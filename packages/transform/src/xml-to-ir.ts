@@ -24,6 +24,7 @@ import {
   isPlainName,
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
+  singleTemplateBody,
   SHELL_FLAG_LITERALS,
   TEMPLATE_START,
   isFormConstraintName,
@@ -3281,6 +3282,10 @@ function readConditionalDefinition(
       'a conditional definition must carry a condition with a non-empty body',
     );
   }
+  const refused = textCondition(condition.trim(), CONDITION_AS_TEXT.uel);
+  if (refused !== undefined) {
+    throw new UnsupportedEventFeatureError(ownerId, ...refused);
+  }
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -5042,6 +5047,18 @@ function readLoopCharacteristics(
   const conditionEl = getEl(loopEl, 'completionCondition');
   const completionCondition =
     conditionEl === undefined ? undefined : readString(conditionEl, 'body');
+  // The engine does not trim this body, so padding makes a string of a template.
+  const refused =
+    completionCondition === undefined
+      ? undefined
+      : textCondition(completionCondition, CONDITION_AS_TEXT.completion);
+  if (refused !== undefined) {
+    throw new UnsupportedLoopCharacteristicsError(
+      id,
+      MULTI_INSTANCE,
+      ...refused,
+    );
+  }
   if (
     completionCondition !== undefined &&
     !EXPRESSION_ANYWHERE.test(completionCondition)
@@ -6000,6 +6017,10 @@ function readErrorMapping(
         "deployment on an 'operaton:errorEventDefinition' that carries no expression",
     );
   }
+  const refused = textCondition(condition, CONDITION_AS_TEXT.errorMapping);
+  if (refused !== undefined) {
+    throw new UnsupportedErrorMappingError(ownerId, ...refused);
+  }
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6444,6 +6465,15 @@ function mapSequenceFlow(
       : dropped === undefined || dropped.body.trim().length === 0
         ? undefined
         : dropped.body;
+  if (conditionExpression !== undefined) {
+    const refused = textCondition(
+      conditionExpression.trim(),
+      CONDITION_AS_TEXT.uel,
+    );
+    if (refused !== undefined) {
+      throw new UnsupportedConditionExpressionError(id, ...refused);
+    }
+  }
   const written = expressionEl !== undefined || dropped !== undefined;
   if (written && conditionExpression === undefined) {
     warnings.push({
@@ -6507,6 +6537,67 @@ function mapSequenceFlow(
   };
 }
 
+/** What the engine does with a condition that is a string, per slot. */
+const CONDITION_AS_TEXT = {
+  uel: `'UelExpressionCondition.evaluate' fails with "condition expression returns non-Boolean" whenever it runs`,
+  completion:
+    "'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes",
+  errorMapping:
+    "'ExternalTaskEntity.errorEventDefinitionMatches' never sees the true it needs, so the mapping never matches",
+} as const;
+
+/**
+ * Refuses a condition body the engine evaluates to text, or the script cannot
+ * write back as the same expression. `text` is the body as the engine reads
+ * it. A body with an opener must be one template, so any text around it makes
+ * a string. A body without one is wrapped into `${...}` on printing, which must
+ * then be one template. An error mapping's string never matches, so one that
+ * opens with a template and holds no other inside it prints as written.
+ * Returns the refusal's detail and notes.
+ */
+function textCondition(
+  text: string,
+  effect: (typeof CONDITION_AS_TEXT)[keyof typeof CONDITION_AS_TEXT],
+): [string, ...string[]] | undefined {
+  const shown = oneLine(text);
+  if (EXPRESSION_ANYWHERE.test(text)) {
+    if (singleTemplateBody(text) !== undefined) return undefined;
+    const keptAsWritten = effect === CONDITION_AS_TEXT.errorMapping;
+    if (keptAsWritten && TEMPLATE_START.test(text) && !nestsTemplate(text)) {
+      return undefined;
+    }
+    return [
+      `its body '${shown}' has text around a template`,
+      `note: the engine evaluates it to a string, and ${effect}`,
+      ...(keptAsWritten
+        ? [
+            'note: the script writes a quoted body as an expression only when it opens with a template that holds no other template, so this one would come back as a different expression',
+          ]
+        : []),
+    ];
+  }
+  if (singleTemplateBody('${' + text + '}') === undefined) {
+    return [
+      `its body '${shown}' cannot be wrapped as an expression`,
+      `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${effect}`,
+      "note: the script can only write it inside '${...}', which is not one template, and 'createExpression' refuses to parse that",
+    ];
+  }
+  return undefined;
+}
+
+/** A second opener before the first template closes, outside any string literal. */
+function nestsTemplate(text: string): boolean {
+  const unquoted = text.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
+  return /[$#]\{[^}]*[$#]\{/.test(unquoted);
+}
+
+/** Appended to a refusal of a condition whose type or language BPMNscript cannot write. */
+const CONDITION_FORM_NOTES = [
+  "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
+  'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
+];
+
 function conditionTypeRefusal(
   xsiType: string,
   id: string,
@@ -6516,6 +6607,7 @@ function conditionTypeRefusal(
     `it is typed 'xsi:type="${xsiType}"'`,
     "note: 'BpmnParse.parseConditionExpression' fails the deployment on it " +
       '("Invalid type, only tFormalExpression is currently supported")',
+    ...CONDITION_FORM_NOTES,
   );
 }
 
@@ -6553,11 +6645,13 @@ function refuseOrWarnScriptedCondition(
           id,
           `it declares 'language="${language}"'`,
           'note: Operaton runs it in a script engine rather than evaluating it as UEL',
+          ...CONDITION_FORM_NOTES,
         )
       : new UnsupportedConditionExpressionError(
           id,
           `it declares 'language="${language}"' with 'operaton:resource="${resource}"'`,
           'note: Operaton runs that deployed script rather than the body written here',
+          ...CONDITION_FORM_NOTES,
         );
   }
   if (resource !== undefined) {

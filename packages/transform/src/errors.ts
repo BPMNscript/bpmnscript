@@ -367,25 +367,18 @@ export class UnsupportedFormReferenceError extends UnsupportedConstructError {
 }
 
 /**
- * `parseConditionExpression` runs a condition with a `language` attribute as a
- * script, not UEL, and refuses an `xsi:type` other than `tFormalExpression`.
+ * A sequence-flow condition the engine refuses (`xsi:type` other than
+ * `tFormalExpression`), runs as a script (`language`), or evaluates to text.
  */
 export class UnsupportedConditionExpressionError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `condition on '${elementId}' cannot be imported: ${detail}`,
-      [
-        ...notes,
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which " +
-          'Operaton evaluates as UEL',
-        'note: a condition of another type, or one Operaton hands to a script ' +
-          'engine, has no spelling in BPMNscript',
-      ],
-      { elementId, detail },
-    );
+    super(`condition on '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 

@@ -18,6 +18,7 @@ import {
   UnsupportedVariableNameError,
   UnsupportedCollaborationError,
   UnsupportedConditionExpressionError,
+  UnsupportedConstructError,
   UnsupportedDocumentError,
   UnsupportedElementError,
   UnsupportedEventDefinitionError,
@@ -7215,4 +7216,174 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       );
     },
   );
+});
+
+describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () => {
+  const esc = (text: string): string =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+  const GRAPH = (userTask: string): string =>
+    `<bpmn:startEvent id="S" />${userTask}<bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />`;
+
+  const TEXT_NOTE =
+    'note: the engine evaluates it to a string, and \'UelExpressionCondition.evaluate\' fails with "condition expression returns non-Boolean" whenever it runs';
+  const COMPLETION_NOTE =
+    "note: the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes";
+  const MAPPING_NOTE =
+    "note: the engine evaluates it to a string, and 'ExternalTaskEntity.errorEventDefinitionMatches' never sees the true it needs, so the mapping never matches";
+
+  interface Slot {
+    xml: (body: string) => string;
+    errorClass: abstract new (...args: never[]) => UnsupportedConstructError;
+    head: (detail: string) => string;
+    /** the note naming what the engine does with a string */
+    effect: string;
+    /** a composite that opens with a template prints as written and re-parses to itself */
+    keepsOpeningComposite: boolean;
+  }
+
+  const SLOTS: Record<string, Slot> = {
+    'a sequence flow': {
+      xml: (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:exclusiveGateway id="X" />
+    <bpmn:userTask id="T" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />
+    <bpmn:sequenceFlow id="F2" sourceRef="X" targetRef="T">
+      <bpmn:conditionExpression>${esc(body)}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" />
+    <bpmn:sequenceFlow id="F4" sourceRef="T" targetRef="E" />`,
+      errorClass: UnsupportedConditionExpressionError,
+      head: (detail) => `condition on 'F2' cannot be imported: ${detail}`,
+      effect: TEXT_NOTE,
+      keepsOpeningComposite: false,
+    },
+    'a conditional event': {
+      xml: (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition>${esc(body)}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
+      errorClass: UnsupportedEventFeatureError,
+      head: (detail) => `element 'B' cannot be imported: ${detail}`,
+      effect: TEXT_NOTE,
+      keepsOpeningComposite: false,
+    },
+    'a completion condition': {
+      xml: (body) =>
+        operatonDoc`${GRAPH(`<bpmn:userTask id="T"><bpmn:multiInstanceLoopCharacteristics operaton:collection="lines"><bpmn:completionCondition>${esc(body)}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>`)}`,
+      errorClass: UnsupportedLoopCharacteristicsError,
+      head: (detail) => `repetition on 'T' cannot be imported: ${detail}`,
+      effect: COMPLETION_NOTE,
+      keepsOpeningComposite: false,
+    },
+    'an external task error mapping': {
+      xml: (body) =>
+        operatonDefs`  <bpmn:error id="Err" errorCode="DECLINED" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    ${GRAPH(`<bpmn:serviceTask id="T" operaton:type="external" operaton:topic="charge"><bpmn:extensionElements><operaton:errorEventDefinition errorRef="Err" expression="${esc(body)}" /></bpmn:extensionElements></bpmn:serviceTask>`)}
+  </bpmn:process>`,
+      errorClass: UnsupportedErrorMappingError,
+      head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
+      effect: MAPPING_NOTE,
+      keepsOpeningComposite: true,
+    },
+  };
+
+  const NOT_AT_START =
+    'note: the script writes a quoted body as an expression only when it opens with a template that holds no other template, so this one would come back as a different expression';
+  const WRAP_FAILS =
+    "note: the script can only write it inside '${...}', which is not one template, and 'createExpression' refuses to parse that";
+
+  const BODIES: [
+    string,
+    string,
+    'composite' | 'text first' | 'bare' | 'one',
+  ][] = [
+    ['a comparison after a template', '${a} == "true"', 'composite'],
+    ['two templates joined by an operator', '${a}&&${b}', 'composite'],
+    ['a composite opening with `#{`', '#{a} && ${b}', 'composite'],
+    ['text before a template', 'LastAction=${x}', 'text first'],
+    ['an escaped opener', '\\${x}', 'text first'],
+    ['braces without an opener', '{a < 4}', 'bare'],
+    ['a space between the hash and the brace', '# {x}', 'bare'],
+    ['one `${...}` template', '${a > 1}', 'one'],
+    ['one `#{...}` template', '#{a > 1}', 'one'],
+  ];
+
+  const printedErrors = async (ir: BpmnProcess) =>
+    (await validate(irToDsl(ir).source)).diagnostics
+      .filter((d) => d.severity === 1)
+      .map((d) => d.message);
+
+  it.each(
+    Object.entries(SLOTS).flatMap(([slotName, slot]) =>
+      BODIES.map(([title, body, shape]) => ({
+        slotName,
+        slot,
+        title,
+        body,
+        shape,
+      })),
+    ),
+  )('$title in $slotName ($body)', async ({ slot, body, shape }) => {
+    const xml = slot.xml(body);
+    const printsAsWritten =
+      shape === 'one' || (shape === 'composite' && slot.keepsOpeningComposite);
+    if (printsAsWritten) {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([]);
+      if (shape === 'one') expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
+    const err = await expectRefusal(xmlToIr(xml), slot.errorClass);
+    const text = `its body '${body}' has text around a template`;
+    const bare = `its body '${body}' cannot be wrapped as an expression`;
+    expect(err.message.split('\n')).toEqual(
+      shape === 'bare'
+        ? [
+            slot.head(bare),
+            slot.effect.replace(
+              'the engine evaluates it to a string',
+              "it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string",
+            ),
+            WRAP_FAILS,
+          ]
+        : [
+            slot.head(text),
+            slot.effect,
+            ...(slot.keepsOpeningComposite ? [NOT_AT_START] : []),
+          ],
+    );
+  });
+
+  it.each([
+    [
+      'a completion condition padded with whitespace, which the engine does not trim',
+      SLOTS['a completion condition']!,
+      ' ${a > 1}\n',
+      "its body ' ${a > 1}\\n' has text around a template",
+    ],
+    [
+      'an error mapping that opens with a template holding another template',
+      SLOTS['an external task error mapping']!,
+      '${a=${b}}',
+      "its body '${a=${b}}' has text around a template",
+    ],
+  ])('%s is refused', async (_title, slot, body, detail) => {
+    const err = await expectRefusal(xmlToIr(slot.xml(body)), slot.errorClass);
+    expect(err.message.split('\n')[0]).toBe(slot.head(detail));
+  });
 });
