@@ -260,6 +260,11 @@ const typeMismatch = (
   op: string,
 ) =>
   `variable '${name}' of type '${type}' cannot be used in ${context} with '${op}'`;
+const stringAgainstNumber = (name: string, op: string) =>
+  warn(
+    `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
+      'note: the engine converts the text to a number and fails when it holds none',
+  );
 const ONE_PROCESS_ONLY =
   'only one process is supported per file\n' +
   'help: move additional processes into separate files';
@@ -367,9 +372,12 @@ const codeNotDeclared = (trigger: string, name: string) =>
   `'${name}' is not declared\nhelp: add '${trigger} ${name}' to the process`;
 
 const unsupportedScriptTag = (subject: string, tag: string) =>
-  `${subject} has an unsupported language tag '${tag}'\n` +
-  "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
-  "'rb', 'ruby', or 'feel'";
+  warn(
+    `${subject} has an unsupported language tag '${tag}'\n` +
+      'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name\n' +
+      "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
+      "'rb', 'ruby', 'feel', or 'freemarker'",
+  );
 const emptyScript = (subject: string) =>
   warn(
     `${subject} has an empty script body\nnote: the engine runs it and it does nothing`,
@@ -380,11 +388,12 @@ const unterminatedScript = (name: string) =>
 
 /** `ScriptingEngines.getScriptEngineForLanguage` lowercases the tag, so a mixed-case alias resolves. */
 const SCRIPT_TAG_MATRIX: ReadonlyArray<
-  readonly [tag: string, refused: boolean]
+  readonly [tag: string, warned: boolean]
 > = [
   ['juel', false],
   ['JavaScript', false],
   ['ecmascript', false],
+  ['freemarker', false],
   ['cobol', true],
 ];
 
@@ -392,10 +401,10 @@ function scriptTagCases(
   buildSource: (tag: string) => string,
   subject: string,
 ): Case[] {
-  return SCRIPT_TAG_MATRIX.map(([tag, refused]) => [
-    `${subject} ${refused ? 'refuses' : 'accepts'} the '${tag}' tag`,
+  return SCRIPT_TAG_MATRIX.map(([tag, warned]) => [
+    `${subject} ${warned ? 'warns on' : 'accepts'} the '${tag}' tag`,
     buildSource(tag),
-    refused ? [unsupportedScriptTag(subject, tag)] : [],
+    warned ? [unsupportedScriptTag(subject, tag)] : [],
   ]);
 }
 
@@ -649,7 +658,7 @@ checks('Validation - variables in expressions', [
 }`,
     [
       warn(undeclared('amount')),
-      typeMismatch('name', 'string', 'an ordered comparison', '>'),
+      stringAgainstNumber('name', '>'),
       typeMismatch('flag', 'boolean', 'an arithmetic expression', '+'),
     ],
   ],
@@ -674,12 +683,9 @@ checks('Validation - variables in expressions', [
     [noFlowSteps('p')],
   ],
   [
-    "a string-typed variable in an 'on condition' comparison is a type error",
+    "a string-typed variable in an 'on condition' comparison with a number warns",
     `process p { var amount: string on condition(amount > 100) { user A } }`,
-    [
-      noFlowSteps('p'),
-      typeMismatch('amount', 'string', 'an ordered comparison', '>'),
-    ],
+    [noFlowSteps('p'), stringAgainstNumber('amount', '>')],
   ],
 ]);
 
@@ -2841,7 +2847,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
   },
   {
     particle: 'at',
-    bad: ['tomorrow', '2026-12-01Z'],
+    bad: ['tomorrow', '2026-12-01Z', '20-12-3'],
     good: [
       '2026-08-01T09:00:00',
       '2026-08-01T09:00:00Z',
@@ -2852,6 +2858,8 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       '2026-W10-1T10:00Z',
       '2026-12-01T',
       'P1W2D',
+      '2020-12-3',
+      '2020-1-2T4:5:6Z',
     ],
     message: AT_SHAPE_MESSAGE,
   },
@@ -2865,6 +2873,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       'R3/2026-01-01T00:00:00/PT1H',
       'R/PT1H/2026-12-31T00:00:00',
       'R2/2026-01-01T00:00:00/2026-01-02T00:00:00',
+      'R/2019-05-05T4:30:00Z/PT12H',
     ],
     message: EVERY_SHAPE_MESSAGE,
   },
@@ -4043,7 +4052,7 @@ checks('Validation - input and output parameters', [
 lines": 3, "Grüße 日本": 4 } }
 }`,
     [
-      typeMismatch('count', 'string', 'an ordered comparison', '>='),
+      stringAgainstNumber('count', '>='),
       unknownDirectionMessage('inp', ['input', 'output']),
       duplicateParameter('input', 'a'),
       unsupportedScriptTag(`input 'xs'`, 'cobol'),
@@ -4507,7 +4516,7 @@ checks('Validation - the repeat clause in scope', [
   user U2 for 3 until (loopCounter >= 2)
   subprocess B for each line in lines { user U3 for 2 }
 }`,
-    [typeMismatch('loopCounter', 'string', 'an ordered comparison', '>=')],
+    [stringAgainstNumber('loopCounter', '>=')],
   ],
   [
     'a process with no clause still warns about a loop variable',
@@ -4790,6 +4799,44 @@ checks('Validation - shapes the engine deploys and runs are warnings', [
     'a duplicate message handler stays an error, since the engine refuses it',
     `process p { on message("X") { user A } on message("X") { user B } }`,
     [noFlowSteps('p'), handlerDuplicate('message', eventName('X'), 'p')],
+  ],
+]);
+
+checks('Validation - rules aligned with what the engine evaluates', [
+  [
+    'a string variable in an ordered comparison with a string literal is clean',
+    `process p { var s: string if (s < "b") { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with another string variable is clean',
+    `process p { var s: string var t: string if (s < t) { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with a number literal warns',
+    `process p { var s: string if (s < 3) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a number variable on the left of a string variable warns on the string side',
+    `process p { var s: string var n: number if (n < s) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a boolean variable in an ordered comparison stays an error',
+    `process p { var b: boolean if (b < 3) { user A } }`,
+    [typeMismatch('b', 'boolean', 'an ordered comparison', '<')],
+  ],
+  [
+    'a hyphenated name in a catch binding is a variable name, never rendered into an expression',
+    `process p { error X var ERROR-CODE: string user M on error(X, code: ERROR-CODE) { user A } }`,
+    [],
+  ],
+  [
+    'reading a hyphenated variable in a condition keeps the hyphen error',
+    `process p { var ERROR-CODE: string if (ERROR-CODE == "X") { user A } }`,
+    [hyphenNameMessage('ERROR-CODE', "execution.getVariable('ERROR-CODE')")],
   ],
 ]);
 

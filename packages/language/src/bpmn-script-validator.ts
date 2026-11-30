@@ -351,10 +351,11 @@ const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\
 
 /**
  * Joda's `dateTimeParser`: the zone sits inside the `T` group, so
- * `2026-12-01T` parses and `2026-12-01Z` does not. Joda's looser spellings
- * stay refused.
+ * `2026-12-01T` parses and `2026-12-01Z` does not. Month, day, week, hour,
+ * minute and second take one or two digits; the year takes four. Joda's other
+ * looser spellings stay refused.
  */
-const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{2}(-\d{2})?)?|\d{4}-\d{3}|\d{4}-W\d{2}(-\d)?)(T(\d{2}(:\d{2}(:\d{2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
+const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{1,2}(-\d{1,2})?)?|\d{4}-\d{3}|\d{4}-W\d{1,2}(-\d)?)(T(\d{1,2}(:\d{1,2}(:\d{1,2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
 
 /**
  * `DurationHelper.parseDurationOrTime`: a duration with optional end, or a
@@ -1642,6 +1643,17 @@ const RESERVED_ID_SHAPE_LIST = RESERVED_ID_PATTERNS.map(
   )
   .join(', ');
 
+/** The type of a literal or declared variable operand; `undefined` for anything else. */
+function operandType(
+  operand: Expr,
+  symbols: VariableTable,
+): ExprType | undefined {
+  if (isLiteralString(operand)) return 'string';
+  if (isLiteralInt(operand) || isLiteralDecimal(operand)) return 'number';
+  if (isVarRef(operand)) return symbols.get(operand.ref.$refText)?.type;
+  return undefined;
+}
+
 /** `any`/`json`/`unknown` fit every operator: Operaton coerces them. */
 type ExprType = VarType | 'unknown';
 
@@ -2448,7 +2460,7 @@ export class BpmnScriptValidator {
           (expr.$containerProperty === 'collection' ||
             (expr.$containerProperty === 'source' &&
               isVariableMapping(container)));
-        if (!isBareLookupName) {
+        if (!isBareLookupName && !isCatchBindingTarget(expr)) {
           checkRenderedNames(expr, accept);
         }
         if (variableUse && !symbols.has(expr.ref.$refText)) {
@@ -2547,6 +2559,24 @@ export class BpmnScriptValidator {
       const type = symbols.get(operand.ref.$refText)?.type;
       if (type === undefined) {
         continue;
+      }
+      if (allowed === ORDERED_OK && type === 'string') {
+        const other = operandType(
+          node[side === 'left' ? 'right' : 'left'],
+          symbols,
+        );
+        if (other === 'number') {
+          accept(
+            'warning',
+            diagnosticText(
+              `variable '${operand.ref.$refText}' of type 'string' is compared with a number using '${node.op}'`,
+              'note: the engine converts the text to a number and fails when it holds none',
+            ),
+            { node, property: side },
+          );
+          continue;
+        }
+        if (other !== 'date' && other !== 'boolean') continue;
       }
       if (!allowed.has(type)) {
         accept(
@@ -4988,9 +5018,10 @@ function checkFencedScript(
 
   if (scriptFormatOf(tag) === undefined) {
     accept(
-      'error',
+      'warning',
       diagnosticText(
         `${subject} has an unsupported language tag '${tag}'`,
+        'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name',
         `help: use ${formatWordList(Object.keys(SCRIPT_FORMAT_ALIASES))}`,
       ),
       target,
@@ -5396,6 +5427,16 @@ function checkEmptyCode(
 
 const isFieldParameter = (param: IoParameter): boolean =>
   param.direction === FIELD_DIRECTION;
+
+/** A catch binding's variable is passed to `setVariable` by name, never rendered into JUEL. */
+function isCatchBindingTarget(ref: VarRef): boolean {
+  const setting = ref.$container;
+  return (
+    isSetting(setting) &&
+    isOnHandler(setting.$container) &&
+    EVENT_BINDING_FIELD_SET.has(setting.key)
+  );
+}
 
 function readsExternalTask(ref: VarRef): boolean {
   return (

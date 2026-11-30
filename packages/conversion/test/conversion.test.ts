@@ -47,7 +47,7 @@ describe('compileDslToBpmn', () => {
     ],
     [
       'a type mismatch blocks the compile and reports the comparison it rejected',
-      `process p {\n  var name: string\n  if (name > 1000) { user A }\n}\n`,
+      `process p {\n  var name: boolean\n  if (name > 1000) { user A }\n}\n`,
       {
         ok: false,
         kind: 'validation',
@@ -58,7 +58,7 @@ describe('compileDslToBpmn', () => {
             endLine: 2,
             endCharacter: 17,
             message:
-              "variable 'name' of type 'string' cannot be used in an ordered comparison with '>'",
+              "variable 'name' of type 'boolean' cannot be used in an ordered comparison with '>'",
             severity: 1,
             text: 'name > 1000',
           },

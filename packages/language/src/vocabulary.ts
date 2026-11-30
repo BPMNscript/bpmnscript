@@ -726,8 +726,10 @@ export function namesACode(trigger: string): boolean {
 }
 
 /**
- * Fence tag -> canonical `scriptFormat`; `juel` is the only engine always
- * registered, every other resolves a JSR-223 engine at first evaluation.
+ * Fence tag -> canonical `scriptFormat`; `juel` and `freemarker` (Operaton's
+ * own template engine) ship with the engine, every other resolves a JSR-223
+ * engine on the classpath at first evaluation. Any other tag is still carried
+ * as written.
  */
 export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   juel: 'juel',
@@ -740,6 +742,7 @@ export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   rb: 'ruby',
   ruby: 'ruby',
   feel: 'feel',
+  freemarker: 'freemarker',
 };
 
 /** Case-insensitive, as Operaton lowercases the language before the engine lookup. */

@@ -249,7 +249,7 @@ const KEYWORD_TYPO_SOURCE = 'proces p { user A }\n';
 
 // Declares `amount` as string, then compares it numerically: severity 1.
 const TYPE_MISMATCH_SOURCE = `process type-mismatch {
-  var amount: string
+  var amount: boolean
   start S
   if (amount > 1000) {
     end A
@@ -294,7 +294,7 @@ describe('bpmns build', () => {
       1,
       [
         'Validation errors:',
-        "  line 4: variable 'amount' of type 'string' cannot be used in an ordered comparison with '>' [amount > 1000]",
+        "  line 4: variable 'amount' of type 'boolean' cannot be used in an ordered comparison with '>' [amount > 1000]",
       ],
       undefined,
     ],
