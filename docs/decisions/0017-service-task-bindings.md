@@ -72,7 +72,7 @@ Like the built-in field checks, these checks ask only once exactly one binding i
 - Bad, because a reader skimming XML sees `operaton:type="external"` as a distinguishing marker that the source surfaces as a setting in a step's parens, and nothing in `service Ship(topic: "...")` tells a reader who does not know `topic` that this step runs in a separately deployed process.
 - Bad, because the shared block holds a fourth member shape, told from a parameter at the third token rather than by a head word.
 - Bad, because `externalTask` is a name the validator admits in one position and warns on in every other.
-- Bad, because the shell flag's case-sensitivity gap, a written `"True"` deploying and reading as `false`, is a fact this surface documents rather than one it closes.
+- Bad, because the shell flag's case-sensitivity gap, a written `"True"` deploying and reading as `false`, is a fact this surface flags with a warning at the flag and documents rather than closes.
 - Bad, because the engine's refusal text for a result variable is quoted by the validator and by the importer separately, so a change in the engine's wording is two edits.
 
 ### Confirmation

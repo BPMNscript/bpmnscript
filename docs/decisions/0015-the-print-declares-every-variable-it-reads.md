@@ -38,7 +38,7 @@ The typed set is the validator's symbol table, `DefaultVariableSymbolProvider.co
 It holds every form field, every catch binding, every input and output parameter name, every loop element variable, and the four counters `MultiInstanceActivityBehavior` sets once anything repeats.
 `externalTask` inside a mapping and the source of an `out` mapping are left out for the reasons the validator leaves them out: the one is resolved on the external task's execution, the other in the called process.
 The type is `any` because a read says nothing more.
-Every declaration of a name has to agree on its type, so a line for a name a form already types would be an error rather than a duplicate.
+A declaration that disagrees with the type a form field or a catch binding gives the name draws a warning, so a line for a name a form already types would repeat it and risk a clash.
 
 The walk reads the model, not the print.
 A condition the print had to drop still declares its variable, since the model reads it, the drop is reported beside it, and the declaration is what the author repairing the drop by hand needs.
