@@ -34,6 +34,7 @@ import {
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
+  withoutStringLiterals,
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
@@ -3282,10 +3283,17 @@ function readConditionalDefinition(
       'a conditional definition must carry a condition with a non-empty body',
     );
   }
-  const refused = textCondition(condition.trim(), CONDITION_AS_TEXT.uel);
+  const refused = textCondition(condition.trim(), 'uel');
   if (refused !== undefined) {
     throw new UnsupportedEventFeatureError(ownerId, ...refused);
   }
+  const bare = bareConditionWarning(
+    condition.trim(),
+    'uel',
+    `'bpmn:condition' on '${ownerId}'`,
+    ownerId,
+  );
+  if (bare !== undefined) warnings.push(bare);
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -3643,8 +3651,9 @@ function readCallVariableMapper(
 ): CallVariableMapper | undefined {
   const classAttr = VARIABLE_MAPPING_ATTR_BY_KIND.class;
   const delegateAttr = VARIABLE_MAPPING_ATTR_BY_KIND.delegateExpression;
-  const className = readNamespacedAttr(el, classAttr);
-  const expression = readNamespacedAttr(el, delegateAttr);
+  // An empty attribute still selects its branch in `parseCallActivity`.
+  const className = readText(el, `operaton:${classAttr}`);
+  const expression = readText(el, `operaton:${delegateAttr}`);
 
   if (className !== undefined && expression !== undefined) {
     warnings.push(
@@ -5051,7 +5060,7 @@ function readLoopCharacteristics(
   const refused =
     completionCondition === undefined
       ? undefined
-      : textCondition(completionCondition, CONDITION_AS_TEXT.completion);
+      : textCondition(completionCondition, 'completion');
   if (refused !== undefined) {
     throw new UnsupportedLoopCharacteristicsError(
       id,
@@ -5059,23 +5068,16 @@ function readLoopCharacteristics(
       ...refused,
     );
   }
-  if (
-    completionCondition !== undefined &&
-    !EXPRESSION_ANYWHERE.test(completionCondition)
-  ) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `'bpmn:completionCondition' on '${id}' is the bare text '${oneLine(completionCondition)}' and is rewritten as an expression\n` +
-        "note: it has no '${...}' or '#{...}' opener\n" +
-        "note: 'parseMultiInstanceLoopCharacteristics' hands it to " +
-        "'createExpression' as a literal, and " +
-        "'MultiInstanceActivityBehavior.completionConditionSatisfied' throws " +
-        "'expressionNotBooleanException' when the first run completes\n" +
-        "note: the script writes it inside '${...}', which evaluates it",
-    });
-  }
+  const bare =
+    completionCondition === undefined
+      ? undefined
+      : bareConditionWarning(
+          completionCondition,
+          'completion',
+          `'bpmn:completionCondition' on '${id}'`,
+          id,
+        );
+  if (bare !== undefined) warnings.push(bare);
   const conditionLanguage =
     conditionEl === undefined ? undefined : readString(conditionEl, 'language');
   if (conditionLanguage !== undefined) {
@@ -5143,6 +5145,20 @@ function readCardinality(
       MULTI_INSTANCE,
       "its 'bpmn:loopCardinality' is empty",
       'note: Operaton has no number of runs to read',
+    );
+  }
+  // Unlike a flow condition, `parseMultiInstanceLoopCharacteristics` does not
+  // trim this body, so padding around a template makes the result a string
+  // that 'Integer.parseInt' refuses.
+  if (
+    EXPRESSION_ANYWHERE.test(cardinality) &&
+    cardinality !== cardinality.trim()
+  ) {
+    throw new UnsupportedLoopCharacteristicsError(
+      id,
+      MULTI_INSTANCE,
+      `its 'bpmn:loopCardinality' body '${oneLine(cardinality)}' has text around a template`,
+      "note: the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.resolveLoopCardinality' fails to read it as a whole number whenever the step starts",
     );
   }
   // The printer has no bare form for this literal; it would come back as an
@@ -5379,7 +5395,8 @@ function readTaskDate(
   id: string,
   attr: 'dueDate' | 'followUpDate',
 ): string | undefined {
-  const value = readNamespacedAttr(el, attr);
+  // `BpmnParse` turns an empty attribute into an expression as well.
+  const value = readText(el, `operaton:${attr}`);
   if (value === undefined || DUE_DATE_TEXT.test(value)) {
     return value;
   }
@@ -6017,10 +6034,17 @@ function readErrorMapping(
         "deployment on an 'operaton:errorEventDefinition' that carries no expression",
     );
   }
-  const refused = textCondition(condition, CONDITION_AS_TEXT.errorMapping);
+  const refused = textCondition(condition, 'errorMapping');
   if (refused !== undefined) {
     throw new UnsupportedErrorMappingError(ownerId, ...refused);
   }
+  const bare = bareConditionWarning(
+    condition,
+    'errorMapping',
+    `error mapping on '${ownerId}'`,
+    ownerId,
+  );
+  if (bare !== undefined) warnings.push(bare);
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6466,10 +6490,7 @@ function mapSequenceFlow(
         ? undefined
         : dropped.body;
   if (conditionExpression !== undefined) {
-    const refused = textCondition(
-      conditionExpression.trim(),
-      CONDITION_AS_TEXT.uel,
-    );
+    const refused = textCondition(conditionExpression.trim(), 'uel');
     if (refused !== undefined) {
       throw new UnsupportedConditionExpressionError(id, ...refused);
     }
@@ -6485,21 +6506,14 @@ function mapSequenceFlow(
         'flow on every run ("condition expression returns non-Boolean")\n' +
         'note: the flow was imported with no condition',
     });
-  } else if (
-    conditionExpression !== undefined &&
-    !EXPRESSION_ANYWHERE.test(conditionExpression)
-  ) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `condition on '${id}' is the bare text '${oneLine(conditionExpression)}' and is rewritten as an expression\n` +
-        "note: it has no '${...}' or '#{...}' opener\n" +
-        "note: 'UelExpressionCondition.evaluate' reads it as a " +
-        'string and fails the flow on every run ("condition expression ' +
-        'returns non-Boolean")\n' +
-        "note: the script writes it inside '${...}', which evaluates it",
-    });
+  } else if (conditionExpression !== undefined) {
+    const bare = bareConditionWarning(
+      conditionExpression,
+      'uel',
+      `condition on '${id}'`,
+      id,
+    );
+    if (bare !== undefined) warnings.push(bare);
   }
 
   // The exporter names a conditioned flow by its condition, so only a differing
@@ -6546,6 +6560,8 @@ const CONDITION_AS_TEXT = {
     "'ExternalTaskEntity.errorEventDefinitionMatches' never sees the true it needs, so the mapping never matches",
 } as const;
 
+type ConditionSlot = keyof typeof CONDITION_AS_TEXT;
+
 /**
  * Refuses a condition body the engine evaluates to text, or the script cannot
  * write back as the same expression. `text` is the body as the engine reads
@@ -6557,12 +6573,13 @@ const CONDITION_AS_TEXT = {
  */
 function textCondition(
   text: string,
-  effect: (typeof CONDITION_AS_TEXT)[keyof typeof CONDITION_AS_TEXT],
+  slot: ConditionSlot,
 ): [string, ...string[]] | undefined {
   const shown = oneLine(text);
+  const effect = CONDITION_AS_TEXT[slot];
   if (EXPRESSION_ANYWHERE.test(text)) {
     if (singleTemplateBody(text) !== undefined) return undefined;
-    const keptAsWritten = effect === CONDITION_AS_TEXT.errorMapping;
+    const keptAsWritten = slot === 'errorMapping';
     if (
       keptAsWritten &&
       text === text.trim() &&
@@ -6584,17 +6601,42 @@ function textCondition(
   if (singleTemplateBody('${' + text + '}') === undefined) {
     return [
       `its body '${shown}' cannot be wrapped as an expression`,
-      `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${effect}`,
+      bareNote(slot),
       "note: the script can only write it inside '${...}', which is not one template, and 'createExpression' refuses to parse that",
     ];
   }
   return undefined;
 }
 
+function bareNote(slot: ConditionSlot): string {
+  return `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${CONDITION_AS_TEXT[slot]}`;
+}
+
+/**
+ * The script writes a body without an opener inside `${...}`, which the engine
+ * evaluates, so the rebuild runs a condition the source only read as text.
+ * `subject` opens the message, such as "condition on 'F1'".
+ */
+function bareConditionWarning(
+  text: string,
+  slot: ConditionSlot,
+  subject: string,
+  elementId: string,
+): ImportWarning | undefined {
+  if (EXPRESSION_ANYWHERE.test(text)) return undefined;
+  return {
+    elementId,
+    category: 'behaviourChanged',
+    message:
+      `${subject} is the bare text '${oneLine(text)}' and is rewritten as an expression\n` +
+      `${bareNote(slot)}\n` +
+      "note: the script writes it inside '${...}', which evaluates it",
+  };
+}
+
 /** A second opener before the first template closes, outside any string literal. */
 function nestsTemplate(text: string): boolean {
-  const unquoted = text.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
-  return /[$#]\{[^}]*[$#]\{/.test(unquoted);
+  return /[$#]\{[^}]*[$#]\{/.test(withoutStringLiterals(text));
 }
 
 /** Appended to a refusal of a condition whose type or language BPMNscript cannot write. */

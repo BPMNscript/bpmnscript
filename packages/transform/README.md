@@ -233,6 +233,7 @@ One conditioned flow beside one plain flow with no default imports, since the en
 
 `UnsupportedLoopCharacteristicsError` covers a multi-instance repetition on an event handler, which its trigger enters rather than repeats, and a multi-instance repetition anywhere in a shape this surface cannot write back.
 That is an `operaton:outputParameter` beside it, which `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on, a `bpmn:loopCardinality` body or an element name it cannot spell, or a combination Operaton refuses to deploy.
+A `bpmn:loopCardinality` template padded with whitespace, such as `${n}`, refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's, a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
@@ -246,7 +247,8 @@ A script task with an empty `scriptFormat` or with neither a body nor a resource
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` does not open with a template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.
-A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
+A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses, empty included, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
+An ISO date-time is anything Joda's `ISODateTimeFormat.dateTimeParser` reads, such as `2020-12-3`, `+2020-12-03`, or a time alone after its `T`.
 
 `UnsupportedErrorMappingError` covers an `operaton:errorEventDefinition` on an external task carrying an `errorRef` and no `expression`, which `parseOperatonErrorEventDefinitions` fails the deployment on, and an `errorRef` naming an error root with no code.
 It also covers an `expression` the engine evaluates to text, which `ExternalTaskEntity.errorEventDefinitionMatches` never matches against the `true` it needs: text around a template, or a body with no opener that cannot be wrapped as one template.
@@ -372,13 +374,14 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
 An absent `operaton:historyTimeToLive` is written back as `P30D`, so the rebuilt process deploys where the source, which `HistoryTimeToLiveParser.parseAndValidate` refuses under the engine's default `enforceHistoryTimeToLive`, did not.
 A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
-A `bpmn:conditionExpression`, `bpmn:completionCondition`, `bpmn:condition`, or error mapping `expression` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it, where `UelExpressionCondition.evaluate` (or `MultiInstanceActivityBehavior.completionConditionSatisfied`) reads the bare text as a string and fails on every run.
+A `bpmn:conditionExpression`, `bpmn:completionCondition`, `bpmn:condition`, or error mapping `expression` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it.
+The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail on every run, and `ExternalTaskEntity.errorEventDefinitionMatches` never matches the mapping, where the rebuilt one matches whenever its expression is true.
 That holds where `${` plus the text plus `}` is one template, and a body such as `{a < 4}` cannot be wrapped and is refused ([Refusals](#refusals)).
 An empty condition body, which fails the same way, is dropped instead: the flow imports with no condition and the rebuild routes along it.
 
 `carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a warning there.
 A shape that fails in every run and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
-On a form field that is a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
+On a form field, it covers a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
 A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case but lowercase, such as `wait="TRUE"`, deploys, and `ShellActivityBehavior.readFields` compares it with `"true"` case-sensitively, so the engine reads it as false.
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.
 A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag, and the printed script warns that the engine resolves the language when the script first runs.

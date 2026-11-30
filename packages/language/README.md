@@ -175,7 +175,7 @@ The header takes no engine settings.
 A `user` task is a step a person performs in Tasklist.
 
 - `assignee`, `candidateUsers` and `candidateGroups` take user or group ids: a bare word or a quoted string is passed as written, and `"${who}"` reads a variable.
-- `dueDate` and `followUpDate` take a period starting with `P`, an ISO date-time such as `"2026-01-01T09:00:00"` (a month, day, or time field may take one digit, as the engine's parser reads it), or an expression.
+- `dueDate` and `followUpDate` take a period starting with `P`, an ISO date-time such as `"2026-01-01T09:00:00"` in any spelling the engine's Joda parser reads (`"2026-1-5"`, `"+2026-01-05"`, a time alone such as `"T09:00"`), or an expression.
   Text holding a `"${...}"` template is evaluated before it is read, so `"2026-${month}-01"` is accepted.
 - `priority` is an integer or an expression yielding one; `"high"` would deploy and then fail every instance.
 - `formKey` or `formRef` names a form deployed elsewhere, never both.
@@ -331,7 +331,9 @@ process tally {
 
 The tags are `juel`, `freemarker`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
 The tag runs to the first whitespace, so on a one-line fence a space separates it from the code.
-`juel` and `freemarker` ship with the engine, and the others need a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs, not at deployment.
+`juel` ships inside the engine.
+Every other tag needs a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs and not at deployment.
+For `freemarker` that engine is Operaton's template-engine module, which the Tomcat and WildFly distributions bundle and Operaton Run leaves out.
 An unknown tag draws a warning and is carried as written, since any JSR-223 engine registered under that name resolves it.
 An unterminated fence is an error, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
 

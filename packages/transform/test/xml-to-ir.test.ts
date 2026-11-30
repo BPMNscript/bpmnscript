@@ -1631,8 +1631,7 @@ describe('xmlToIr: imports a repetition', () => {
         on(
           'behaviourChanged',
           "'bpmn:completionCondition' on 'T' is the bare text 'nrOfCompletedInstances > 1' and is rewritten as an expression\n" +
-            "note: it has no '${...}' or '#{...}' opener\n" +
-            "note: 'parseMultiInstanceLoopCharacteristics' hands it to 'createExpression' as a literal, and 'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes\n" +
+            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and 'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes\n" +
             "note: the script writes it inside '${...}', which evaluates it",
         ),
         on(
@@ -1722,6 +1721,18 @@ describe('xmlToIr: imports a repetition', () => {
       "its 'bpmn:loopCardinality' is '3.5', which BPMNscript cannot write back unchanged",
       'BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     ],
+    ...[
+      [' ${n} ', "' ${n} '"],
+      ['#{n}\n', "'#{n}\\n'"],
+    ].map(([body, shown]) => [
+      `a template loop count padded with whitespace, which the engine evaluates to text (${shown})`,
+      repeatedTaskDoc(
+        '',
+        `<bpmn:loopCardinality>${body}</bpmn:loopCardinality>`,
+      ),
+      `its 'bpmn:loopCardinality' body ${shown} has text around a template`,
+      "the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.resolveLoopCardinality' fails to read it as a whole number whenever the step starts",
+    ]),
     [
       'an element variable with no collection',
       repeatedTaskDoc(
@@ -1845,7 +1856,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     <bpmn:userTask id="Review" />
     <bpmn:boundaryEvent id="Owner" attachedToRef="Review">
       <bpmn:conditionalEventDefinition id="CondDef">
-        <bpmn:condition ${conditionAttrs}>amount &gt; 1000</bpmn:condition>
+        <bpmn:condition ${conditionAttrs}>\${amount &gt; 1000}</bpmn:condition>
       </bpmn:conditionalEventDefinition>
     </bpmn:boundaryEvent>
     <bpmn:endEvent id="PEnd" />
@@ -1956,8 +1967,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       flowDoc(`xsi:type="bpmn:tFormalExpression" ${XSI}`, 'amount &gt; 1000'),
       'amount > 1000',
       "condition on 'F2' is the bare text 'amount > 1000' and is rewritten as an expression\n" +
-        "note: it has no '${...}' or '#{...}' opener\n" +
-        'note: \'UelExpressionCondition.evaluate\' reads it as a string and fails the flow on every run ("condition expression returns non-Boolean")\n' +
+        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and 'UelExpressionCondition.evaluate' fails with \"condition expression returns non-Boolean\" whenever it runs\n" +
         "note: the script writes it inside '${...}', which evaluates it",
     ],
     [
@@ -6950,7 +6960,14 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
     'ServiceTaskDelegateExpressionActivityBehavior.performExecution',
   );
 
-  it.each([
+  type RefusalRow = [
+    title: string,
+    xml: string,
+    errorClass: abstract new (...args: never[]) => UnsupportedConstructError,
+    message: string,
+  ];
+
+  it.each<RefusalRow>([
     [
       'a delegate expression on a service task that is plain text',
       task('serviceTask', 'operaton:delegateExpression="myBean"'),
@@ -7051,6 +7068,30 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which is not one expression\n" +
         `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
     ],
+    ...[
+      ['an empty variable mapping class', 'operaton:variableMappingClass=""'],
+      [
+        'an empty variable mapping class beside a delegate expression, which the engine takes first',
+        'operaton:variableMappingClass="" operaton:variableMappingDelegateExpression="${m}"',
+      ],
+    ].map(([title, attrs]): RefusalRow => [
+      title,
+      task('callActivity', `calledElement="x" ${attrs}`),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"\"', an empty class name\n" +
+        "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by name every time it runs and fails on an empty one\n" +
+        CALL_FORMS,
+    ]),
+    [
+      'an empty variable mapping delegate expression',
+      task(
+        'callActivity',
+        'calledElement="x" operaton:variableMappingDelegateExpression=""',
+      ),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"\"', which is not one expression\n" +
+        `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
+    ],
     [
       "a 'min' constraint on a string field",
       formField(`          <operaton:formField id="note" type="string">
@@ -7132,6 +7173,15 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
         "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
       ),
     ],
+    ...['dueDate', 'followUpDate'].map((attr): RefusalRow => [
+      `an empty ${attr}, which the engine still evaluates`,
+      task('userTask', `operaton:${attr}=""`),
+      UnsupportedExtensionFormError,
+      extension(
+        `'operaton:${attr}=""' is not a period, an ISO date-time, or an expression`,
+        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+      ),
+    ]),
     [
       'a follow-up date with a space before its period',
       task('userTask', 'operaton:followUpDate=" P3D"'),
@@ -7193,6 +7243,21 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       [],
     ],
     [
+      'a due date with a lowercase time separator and a follow-up date that is a time alone, both of which Joda reads',
+      task(
+        'userTask',
+        'operaton:dueDate="2020-12-03t10:00" operaton:followUpDate="T10:00"',
+      ),
+      [],
+    ],
+    [
+      'a number field default with a leading plus sign, which Long.valueOf reads',
+      formField(
+        '          <operaton:formField id="n" type="long" defaultValue="+5" />',
+      ),
+      [],
+    ],
+    [
       'a number field default with text before its template',
       formField(
         '          <operaton:formField id="n" type="long" defaultValue="1${days}" />',
@@ -7242,6 +7307,8 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     effect: string;
     /** a composite that opens with a template prints as written and re-parses to itself */
     keepsOpeningComposite: boolean;
+    /** the element and the words a warning about the slot opens with */
+    warnedAt: [elementId: string, subject: string];
   }
 
   const SLOTS: Record<string, Slot> = {
@@ -7261,6 +7328,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `condition on 'F2' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      warnedAt: ['F2', "condition on 'F2'"],
     },
     'a conditional event': {
       xml: (body) =>
@@ -7280,6 +7348,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `element 'B' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      warnedAt: ['B', "'bpmn:condition' on 'B'"],
     },
     'a completion condition': {
       xml: (body) =>
@@ -7288,6 +7357,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `repetition on 'T' cannot be imported: ${detail}`,
       effect: COMPLETION_NOTE,
       keepsOpeningComposite: false,
+      warnedAt: ['T', "'bpmn:completionCondition' on 'T'"],
     },
     'an external task error mapping': {
       xml: (body) =>
@@ -7299,6 +7369,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
       effect: MAPPING_NOTE,
       keepsOpeningComposite: true,
+      warnedAt: ['T', "error mapping on 'T'"],
     },
   };
 
@@ -7310,7 +7381,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   const BODIES: [
     string,
     string,
-    'composite' | 'text first' | 'bare' | 'one',
+    'composite' | 'text first' | 'bare' | 'wrapped' | 'one',
   ][] = [
     ['a comparison after a template', '${a} == "true"', 'composite'],
     ['two templates joined by an operator', '${a}&&${b}', 'composite'],
@@ -7319,6 +7390,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     ['an escaped opener', '\\${x}', 'text first'],
     ['braces without an opener', '{a < 4}', 'bare'],
     ['a space between the hash and the brace', '# {x}', 'bare'],
+    ['a comparison without an opener', 'a > 1', 'wrapped'],
     ['one `${...}` template', '${a > 1}', 'one'],
     ['one `#{...}` template', '#{a > 1}', 'one'],
   ];
@@ -7340,6 +7412,27 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     ),
   )('$title in $slotName ($body)', async ({ slot, body, shape }) => {
     const xml = slot.xml(body);
+    const bareNote = slot.effect.replace(
+      'the engine evaluates it to a string',
+      "it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string",
+    );
+    if (shape === 'wrapped') {
+      const { ir, warnings } = await xmlToIr(xml);
+      const [elementId, subject] = slot.warnedAt;
+      expect(warnings).toEqual([
+        {
+          elementId,
+          category: 'behaviourChanged',
+          message: [
+            `${subject} is the bare text '${body}' and is rewritten as an expression`,
+            bareNote,
+            "note: the script writes it inside '${...}', which evaluates it",
+          ].join('\n'),
+        },
+      ]);
+      expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
     const printsAsWritten =
       shape === 'one' || (shape === 'composite' && slot.keepsOpeningComposite);
     if (printsAsWritten) {
@@ -7363,14 +7456,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     const bare = `its body '${body}' cannot be wrapped as an expression`;
     expect(err.message.split('\n')).toEqual(
       shape === 'bare'
-        ? [
-            slot.head(bare),
-            slot.effect.replace(
-              'the engine evaluates it to a string',
-              "it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string",
-            ),
-            WRAP_FAILS,
-          ]
+        ? [slot.head(bare), bareNote, WRAP_FAILS]
         : [
             slot.head(text),
             slot.effect,

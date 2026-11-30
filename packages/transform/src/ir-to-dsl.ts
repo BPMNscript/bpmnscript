@@ -15,6 +15,7 @@ import {
   type EngineKey,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
+  EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -4483,14 +4484,16 @@ function documentedCondition(
  * opener as written: the engine evaluates `#{...}` like `${...}`, but the
  * rebuilt document must hold the same text, and re-wrapping a composite would
  * change what is evaluated. Only a body with no opener at all is wrapped. A
- * single template prints trimmed: the engine trims a condition before it
- * parses it, so the outer whitespace never reaches the expression.
+ * single template prints trimmed. That is safe only because the engine trims
+ * a sequence flow's and a conditional event's condition, and the importer
+ * refuses a padded template in the other slots, where the engine evaluates
+ * the padding into a string.
  */
 function renderRawCondition(body: string): string {
   const bare = bareExpression(body);
   if (bare !== undefined) return renderRawFallback(bare);
   if (singleTemplateBody(body.trim()) !== undefined) return quote(body.trim());
-  if (/[$#]\{/.test(body)) return quote(body);
+  if (EXPRESSION_ANYWHERE.test(body)) return quote(body);
   return renderRawFallback(parseJuel(body));
 }
 
