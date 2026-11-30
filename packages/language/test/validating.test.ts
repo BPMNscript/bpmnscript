@@ -288,10 +288,16 @@ const duplicateStepName = (name: string, process: string) =>
 const stepNameEqualsProcess = (name: string) =>
   `step name '${name}' equals the process id\n` +
   'note: the compiled document can hold only one element with that id';
+const TYPE_CLASH_NOTE =
+  'note: the engine converts each value on its own and keeps no per-process variable type';
 const catchBindingTypeClash = (name: string, prior: string) =>
-  `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'`;
+  warn(
+    `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+  );
 const formFieldTypeClash = (id: string, type: string, prior: string) =>
-  `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'`;
+  warn(
+    `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+  );
 
 const duplicateSetting = (key: string) => `duplicate setting '${key}'`;
 const notValidOn = (key: string, description: string) =>
@@ -317,6 +323,8 @@ const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
   `${subject} declares more than one binding: 'class' and a fenced script body\n` +
   `note: exactly one of ${LISTENER_BINDINGS}, or a fenced script body, is allowed`;
+const emptyListenerExpression =
+  "setting 'expression' is empty\nnote: the engine evaluates the empty text and does nothing";
 const emptyBinding = (key: string, noun: string) =>
   `setting '${key}' is empty\nhelp: name the ${noun}`;
 const bindingRequired = (subject: string, keys: string, alternative = '') =>
@@ -421,11 +429,14 @@ const BINDING_IS_VERSION =
 const bindingVersionClash = (subject: string) =>
   `${subject} combines 'binding' and 'version'\n` +
   "help: write 'version: <number>' to pin a specific version, or 'binding: latest' or 'binding: deployment' for the other modes";
+const MAPPING_ORDER_NOTE =
+  'note: the engine applies each mapping in order, so the later one wins';
 const duplicateMapping = (direction: string, target: string) =>
-  `duplicate '${direction}' mapping target '${target}'`;
+  warn(
+    `duplicate '${direction}' mapping target '${target}'\n${MAPPING_ORDER_NOTE}`,
+  );
 const duplicateAllMapping = (direction: string) =>
-  `duplicate '${direction} *' mapping\n` +
-  'note: a direction can copy every variable only once';
+  warn(`duplicate '${direction} *' mapping\n${MAPPING_ORDER_NOTE}`);
 
 const startNotFirst = (name: string) =>
   `'start ${name}' is neither a top-level statement nor the first statement of its block\n` +
@@ -491,9 +502,12 @@ const PARTICLE_ONLY = "only 'on timer' takes a particle";
 const noBindings = (trigger: string) =>
   `a ${trigger} carries no code to bind\n` +
   "note: '(code: c)' bindings belong to error and escalation handlers";
-const handlerDuplicate = (trigger: string, caught: string, scope: string) =>
-  `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
-  `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+const handlerDuplicate = (trigger: string, caught: string, scope: string) => {
+  const text =
+    `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
+    `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+  return trigger === 'error' ? warn(text) : text;
+};
 const everyEvent = 'every event of this kind';
 const code = (value: string) => `code '${value}'`;
 const eventName = (value: string) => `name '${value}'`;
@@ -939,7 +953,11 @@ checks('Validation - binding values', [
   ).map(([key, noun]): Case => [
     `a blank ${key} on a listener`,
     `process p { user U { on start(${key}: " ") } }`,
-    [emptyBinding(key, noun)],
+    [
+      key === 'expression'
+        ? warn(emptyListenerExpression)
+        : emptyBinding(key, noun),
+    ],
   ]),
 ]);
 
@@ -1274,7 +1292,7 @@ checks('Validation - the mail and shell bindings', [
       TYPE_VALUE_MESSAGE,
       TYPE_VALUE_MESSAGE,
       shellFieldExpressionMessage('command'),
-      shellFlagValueMessage('wait'),
+      warn(shellFlagValueMessage('wait')),
       unknownBuiltinFieldMessage('recipient', 'mail'),
       unknownBuiltinFieldMessage('args', 'shell'),
       fieldValueMessage('command'),
@@ -2225,11 +2243,6 @@ checks('Validation - form fields', [
     [oneFormBlock('a start event')],
   ],
   [
-    'a field must agree with a var of the same name',
-    `process p { var amount: string start Begin { form { amount: number "Amount" } } }`,
-    [formFieldTypeClash('amount', 'number', 'string')],
-  ],
-  [
     'a field agreeing with the var is clean',
     `process p { var amount: number start Begin { form { amount: number "Amount" } } }`,
     [],
@@ -2359,11 +2372,6 @@ checks('Validation - form field defaults', [
     'a quoted non-digit default on a number field is not an integer',
     `process p { start S { form { n: number = "high" } } }`,
     [numberDefaultMessage('n', '"high"')],
-  ],
-  [
-    'a quoted word default on a boolean field is neither true nor false',
-    `process p { start S { form { b: boolean = "yes" } } }`,
-    [booleanDefaultMessage('b', '"yes"')],
   ],
   [
     'an ISO default on a date field with no pattern reads against the engine default instead',
@@ -2638,16 +2646,6 @@ checks('Validation - event handlers', [
     [noFlowSteps('p'), EMPTY_CODE_MESSAGE],
   ],
   [
-    'two handlers with one trigger and code are ambiguous',
-    `process p { error X on error(X) { user A } on error(X) { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
-  ],
-  [
-    'two catch-all handlers of one trigger are ambiguous',
-    `process p { on error { user A } on error { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
-  ],
-  [
     'alongside does not separate two handlers catching one code',
     `process p { escalation X on escalation(X) { user A } on escalation(X, alongside) { user B } }`,
     [noFlowSteps('p'), handlerDuplicate('escalation', code('X'), 'p')],
@@ -2671,11 +2669,6 @@ checks('Validation - event handlers', [
     'a binding key filled with a name is the keyed spelling of a binding',
     `process p { error X var c: string on error(X, code: c) { user A } }`,
     [noFlowSteps('p')],
-  ],
-  [
-    'a binding fills a string, so a number-typed var of that name disagrees',
-    `process p { error X var c: number on error(X, code: c) { user A } }`,
-    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
   ],
   [
     'a handler body reading a binding variable is clean',
@@ -4392,16 +4385,6 @@ checks('Validation - process header value shapes', [
     [VERSION_TAG_LENGTH_MESSAGE],
   ],
   [
-    'a template anywhere in a starter list is stored as a literal id, so it is refused',
-    header(
-      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
-    ),
-    [
-      candidateStarterMessage('candidateStarterUsers'),
-      candidateStarterMessage('candidateStarterGroups'),
-    ],
-  ],
-  [
     'a quoted isStartableInTasklist is refused, since it would lower to nothing',
     header('isStartableInTasklist: "false"'),
     [booleanShapeMessage('isStartableInTasklist')],
@@ -4741,6 +4724,74 @@ const UNPARSED_SLOT: Array<
     unterminatedScript('total'),
   ],
 ];
+
+checks('Validation - shapes the engine deploys and runs are warnings', [
+  [
+    'a form field typed against a var of the same name',
+    `process p { var amount: string start Begin { form { amount: number } } }`,
+    [formFieldTypeClash('amount', 'number', 'string')],
+  ],
+  [
+    'a catch binding typed against a var of the same name',
+    `process p { error X var c: number on error(X, code: c) { user A } }`,
+    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
+  ],
+  [
+    'an empty expression on a listener',
+    `process p { user U { on start(expression: "") } }`,
+    [warn(emptyListenerExpression)],
+  ],
+  [
+    'a repeated in target and a repeated in *',
+    `process p { call C(process: "q") { in x in x in * in * } }`,
+    [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
+  ],
+  [
+    'a repeated out target',
+    `process p { call C(process: "q") { out y out y } }`,
+    [duplicateMapping('out', 'y')],
+  ],
+  [
+    'a boolean form default other than true or false',
+    `process p { start S { form { b: boolean = "yes" } } }`,
+    [warn(booleanDefaultMessage('b', '"yes"'))],
+  ],
+  [
+    'a shell flag field other than true or false',
+    `process p { service R(type: "shell") { field command = "ls" field wait = "True" } }`,
+    [warn(shellFlagValueMessage('wait'))],
+  ],
+  [
+    'two catch-all error handlers in one scope',
+    `process p { on error { user A } on error { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
+  ],
+  [
+    'two error handlers with one code in one scope',
+    `process p { error X on error(X) { user A } on error(X) { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
+  ],
+  [
+    'a template in the starter lists',
+    header(
+      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
+    ),
+    [
+      warn(candidateStarterMessage('candidateStarterUsers')),
+      warn(candidateStarterMessage('candidateStarterGroups')),
+    ],
+  ],
+  [
+    'an empty expression on a service task stays an error, since the engine reads it as absent',
+    `process p { service S(expression: "") }`,
+    [emptyBinding('expression', 'expression to evaluate')],
+  ],
+  [
+    'a duplicate message handler stays an error, since the engine refuses it',
+    `process p { on message("X") { user A } on message("X") { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('message', eventName('X'), 'p')],
+  ],
+]);
 
 describe('Validation - an unparsed slot', () => {
   test('no unparsed slot crashes a check or draws a diagnostic naming what it cannot name, and the expected one is drawn once', async () => {

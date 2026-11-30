@@ -857,18 +857,30 @@ export const templateAsClassMessage = (key: string, alternative: string) =>
 
 /**
  * The engine refuses a blank `class`, `expression` or `delegateExpression` at
- * deployment; the other keys deploy blank and fail at the step. Quoted text is
- * a valid JUEL expression evaluating to itself, so on `expression` it deploys
- * and runs as a no-op, while a delegate resolving to a string fails the step.
+ * deployment; the other keys deploy blank and fail at the step. A listener
+ * takes a blank `expression` and the engine evaluates it to nothing. Quoted
+ * text is a valid JUEL expression evaluating to itself, so on `expression` it
+ * deploys and runs as a no-op, while a delegate resolving to a string fails
+ * the step.
  */
 function bindingValueMessage(
   key: string,
   value: Expr,
+  onListener: boolean,
 ): ['error' | 'warning', string] | undefined {
   const noun = EMPTY_BINDING_NOUN[key];
   if (noun === undefined) return undefined;
   if (isLiteralString(value)) {
     if (value.value.trim().length === 0) {
+      if (onListener && key === 'expression') {
+        return [
+          'warning',
+          diagnosticText(
+            `setting '${key}' is empty`,
+            'note: the engine evaluates the empty text and does nothing',
+          ),
+        ];
+      }
       return [
         'error',
         diagnosticText(`setting '${key}' is empty`, `help: name the ${noun}`),
@@ -894,6 +906,9 @@ export const unknownDirectionMessage = (
     `unknown parameter direction '${word}'`,
     `help: write ${formatWordList(legal)}`,
   );
+
+const TYPE_CLASH_NOTE =
+  'note: the engine converts each value on its own and keeps no per-process variable type';
 
 export const FORM_KEY_AND_REF_MESSAGE = diagnosticText(
   "a user task names its form with both 'formKey' and 'formRef'",
@@ -1117,7 +1132,12 @@ const versionTag: ValueShapeRule = (_key, value) =>
       ? VERSION_TAG_LENGTH_MESSAGE
       : undefined;
 
-/** A bare name is an id; only a template is refused. */
+const CANDIDATE_STARTER_KEYS: ReadonlySet<string> = new Set([
+  'candidateStarterUsers',
+  'candidateStarterGroups',
+]);
+
+/** A bare name is an id; a template is stored as text, so it only warns. */
 const candidateStarters: ValueShapeRule = (key, value) =>
   isRawExpr(value) ||
   (isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value))
@@ -1130,8 +1150,9 @@ const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   documentation: headerLiteral,
   versionTag,
   historyTimeToLive,
-  candidateStarterUsers: candidateStarters,
-  candidateStarterGroups: candidateStarters,
+  ...Object.fromEntries(
+    [...CANDIDATE_STARTER_KEYS].map((key) => [key, candidateStarters]),
+  ),
   [STARTABLE_KEY]: unquotedBoolean,
 };
 
@@ -2192,7 +2213,10 @@ export class BpmnScriptValidator {
     }
   }
 
-  /** Each binds the same process variable; a catch binding always fills a `string`. */
+  /**
+   * Each binds the same process variable; a catch binding always fills a
+   * `string`. The first declaration wins in the symbol table.
+   */
   private checkFormVariableAgreement(
     process: Process,
     nodes: readonly AstNode[],
@@ -2222,8 +2246,11 @@ export class BpmnScriptValidator {
           const prior = clash(binding.variable, 'string');
           if (prior === undefined) continue;
           accept(
-            'error',
-            `catch-binding variable '${binding.variable}' is typed 'string', but '${binding.variable}' is already declared as '${prior}'`,
+            'warning',
+            diagnosticText(
+              `catch-binding variable '${binding.variable}' is typed 'string', but '${binding.variable}' is already declared as '${prior}'`,
+              TYPE_CLASH_NOTE,
+            ),
             { node: binding.node, property: 'value' },
           );
         }
@@ -2238,8 +2265,11 @@ export class BpmnScriptValidator {
           const prior = clash(field.id, type);
           if (prior === undefined) continue;
           accept(
-            'error',
-            `form field '${field.id}' is typed '${field.type}', but '${field.id}' is already declared as '${prior}'`,
+            'warning',
+            diagnosticText(
+              `form field '${field.id}' is typed '${field.type}', but '${field.id}' is already declared as '${prior}'`,
+              TYPE_CLASH_NOTE,
+            ),
             { node: field, property: 'type' },
           );
         }
@@ -2316,7 +2346,11 @@ export class BpmnScriptValidator {
         attr.value,
       );
       if (message !== undefined) {
-        accept('error', message, { node: attr, property: 'value' });
+        accept(
+          CANDIDATE_STARTER_KEYS.has(attr.key) ? 'warning' : 'error',
+          message,
+          { node: attr, property: 'value' },
+        );
       }
     }
     this.checkFlags(process.items, [], 'a process header', accept);
@@ -2778,7 +2812,7 @@ export class BpmnScriptValidator {
         isLiteralString(field.value) &&
         !SHELL_FLAG_LITERAL_SET.has(field.value.value)
       ) {
-        accept('error', shellFlagValueMessage(field.name), {
+        accept('warning', shellFlagValueMessage(field.name), {
           node: field,
           property: 'value',
         });
@@ -2984,7 +3018,10 @@ export class BpmnScriptValidator {
       settings.some((setting) => setting.key === DATE_PATTERN_KEY),
     );
     if (defaultShape !== undefined) {
-      accept('error', defaultShape, { node: field, property: 'defaultValue' });
+      accept(field.type === 'boolean' ? 'warning' : 'error', defaultShape, {
+        node: field,
+        property: 'defaultValue',
+      });
     }
 
     const isEnum = field.type === 'enum';
@@ -3075,6 +3112,7 @@ export class BpmnScriptValidator {
     allowed: ReadonlySet<string>,
     description: string,
     accept: ValidationAcceptor,
+    onListener = false,
   ): void {
     for (const attr of attrs) {
       if (!allowed.has(attr.key)) {
@@ -3085,7 +3123,7 @@ export class BpmnScriptValidator {
         );
       }
     }
-    this.checkAttributeValues(attrs, allowed, accept);
+    this.checkAttributeValues(attrs, allowed, accept, onListener);
   }
 
   /** Counts distinct keys; returns whether exactly one binding is written. */
@@ -3152,6 +3190,7 @@ export class BpmnScriptValidator {
     attrs: readonly Setting[],
     allowed: ReadonlySet<string>,
     accept: ValidationAcceptor,
+    onListener: boolean,
   ): void {
     for (const attr of attrs) {
       if (!allowed.has(attr.key)) {
@@ -3207,7 +3246,7 @@ export class BpmnScriptValidator {
           property: 'value',
         });
       } else {
-        const binding = bindingValueMessage(attr.key, attr.value);
+        const binding = bindingValueMessage(attr.key, attr.value, onListener);
         if (binding !== undefined) {
           accept(binding[0], binding[1], { node: attr, property: 'value' });
         }
@@ -3719,6 +3758,7 @@ export class BpmnScriptValidator {
       LISTENER_BINDING_KEY_SET,
       'a listener',
       accept,
+      true,
     );
     this.checkFlags(listener.items, [], 'a listener', accept);
     if (listener.script === undefined) {
@@ -4156,7 +4196,7 @@ export class BpmnScriptValidator {
     );
   }
 
-  /** `in` and `out` are separate; a second `*` collides, `*` beside a named target does not. */
+  /** `in` and `out` are separate; a second `*` repeats, `*` beside a named target does not. */
   private checkCallMappingDuplicates(
     call: CallActivity,
     accept: ValidationAcceptor,
@@ -4167,13 +4207,13 @@ export class BpmnScriptValidator {
         duplicateKey(mapping.direction, mapping.all ? '*' : mapping.target),
       (mapping) =>
         accept(
-          'error',
-          mapping.all
-            ? diagnosticText(
-                `duplicate '${mapping.direction} *' mapping`,
-                'note: a direction can copy every variable only once',
-              )
-            : `duplicate '${mapping.direction}' mapping target '${mapping.target}'`,
+          'warning',
+          diagnosticText(
+            mapping.all
+              ? `duplicate '${mapping.direction} *' mapping`
+              : `duplicate '${mapping.direction}' mapping target '${mapping.target}'`,
+            'note: the engine applies each mapping in order, so the later one wins',
+          ),
           mapping.all
             ? { node: mapping }
             : { node: mapping, property: 'target' },
@@ -4635,7 +4675,7 @@ export class BpmnScriptValidator {
           ),
         (handler) =>
           accept(
-            'error',
+            handler.trigger === 'error' ? 'warning' : 'error',
             handler.trigger === 'compensation'
               ? COMPENSATION_DUPLICATE_MESSAGE
               : handlerDuplicateMessage(handler, scope),
@@ -5285,7 +5325,7 @@ export const HANDLER_DUPLICATE_RULE: Readonly<Record<string, string>> = {
   cancel:
     'Operaton keeps one cancel handler per attempt block, so the deployment fails',
   error:
-    'the engine refuses nothing here and takes the first match after sorting its handlers, so BPMNscript keeps one handler per code',
+    'the engine sorts its error handlers and runs the first match, so this handler never runs',
 };
 
 /**
