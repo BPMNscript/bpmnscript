@@ -153,18 +153,19 @@ const CONDITIONAL_START_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// A number field whose default the engine's `LongFormType` cannot convert:
-// imported as written, refused by the validator.
-const DECIMAL_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A number default with text before its template: the engine evaluates it to
+// text and converts that, while the printed script quotes it as plain text,
+// which the validator refuses as a non-integer.
+const COMPOSITE_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="decimal-default-carry" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="composite-default" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
     <bpmn:userTask id="Review">
       <bpmn:extensionElements>
         <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1.5" />
+          <operaton:formField id="amount" type="long" defaultValue="1\${days}" />
         </operaton:formData>
       </bpmn:extensionElements>
     </bpmn:userTask>
@@ -236,40 +237,31 @@ describe('decompileBpmnToDsl', () => {
     ],
     [
       'the printed script is re-validated, so an error it draws is reported while the script is still returned',
-      DECIMAL_DEFAULT_BPMN,
+      COMPOSITE_DEFAULT_BPMN,
       {
         ok: true,
-        output: `process decimal-default-carry {
+        output: `process composite-default {
   start S
   user Review {
     form {
-      amount: number = 1.5
+      amount: number = "1\${days}"
     }
   }
   end E
 }
 `,
-        warnings: [
-          {
-            elementId: 'Review',
-            category: 'carriedAsWritten',
-            message:
-              "the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\n" +
-              "note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\n" +
-              'note: it was imported as written, and the printed script draws an error at the field',
-          },
-        ],
+        warnings: [],
         buildErrors: [
           {
             line: 4,
             character: 23,
             endLine: 4,
-            endCharacter: 26,
+            endCharacter: 33,
             message:
-              "the default 1.5 of number field 'amount' is not an integer\n" +
+              'the default "1${days}" of number field \'amount\' is not an integer\n' +
               'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
             severity: 1,
-            text: '1.5',
+            text: '"1${days}"',
           },
         ],
       },

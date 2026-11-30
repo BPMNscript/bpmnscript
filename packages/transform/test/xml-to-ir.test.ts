@@ -504,7 +504,7 @@ describe('xmlToIr: script task support', () => {
       { format: 'cobol' },
       'carriedAsWritten',
       "script on 'ST' names the language 'cobol', which BPMNscript has no fence alias for\n" +
-        'note: it was imported as written, and the printed script draws an error there',
+        'note: it was imported as written, and the printed script draws a warning there',
     ],
     [
       'a self-closing bpmn:script imports as an empty body without a warning, since ScriptUtil.getScript deploys it',
@@ -549,7 +549,7 @@ describe('xmlToIr: script task support', () => {
     },
   );
 
-  it('a URI scriptFormat prints a fence whose error names the whole format', async () => {
+  it('a URI scriptFormat prints a fence whose warning names the whole format', async () => {
     const { ir } = await xmlToIr(
       scriptTask(
         'scriptFormat="http://www.java.com/java"',
@@ -559,9 +559,10 @@ describe('xmlToIr: script task support', () => {
     const { diagnostics } = await validate(irToDsl(ir).source);
     expect(diagnostics.map((d) => [d.severity, d.message])).toEqual([
       [
-        1,
+        2,
         "script task 'ST' has an unsupported language tag 'http://www.java.com/java'\n" +
-          "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', 'rb', 'ruby', or 'feel'",
+          'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name\n' +
+          "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', 'rb', 'ruby', 'feel', or 'freemarker'",
       ],
     ]);
   });
@@ -4917,21 +4918,6 @@ describe('xmlToIr: task listeners', () => {
       warnings: [],
     },
     {
-      case: 'an empty class carries as written, since parseTaskListener checks no attribute for emptiness',
-      children: `        <operaton:taskListener event="create" class="" />`,
-      listeners: [{ event: 'create', binding: classBinding('') }],
-      warnings: [
-        {
-          elementId: 'Review',
-          category: 'carriedAsWritten',
-          message:
-            "an 'operaton:taskListener' on 'Review' has 'class=\"\"' and fails when its event fires\n" +
-            "note: 'BpmnParse.parseTaskListener' checks no listener attribute for emptiness, so the task deploys\n" +
-            'note: the rebuilt document carries the empty text',
-        },
-      ],
-    },
-    {
       case: 'an empty expression on a task listener carries as written, since ExpressionTaskListener evaluates it rather than failing',
       children: `        <operaton:taskListener event="complete" expression="" />`,
       listeners: [{ event: 'complete', binding: exprBinding('') }],
@@ -4943,21 +4929,6 @@ describe('xmlToIr: task listeners', () => {
             "an 'operaton:taskListener' on 'Review' has 'expression=\"\"'\n" +
             "note: 'ExpressionTaskListener' evaluates the empty text rather than refusing it\n" +
             'note: the rebuilt document carries it',
-        },
-      ],
-    },
-    {
-      case: 'an empty delegateExpression on a task listener warns the same way as an empty class',
-      children: `        <operaton:taskListener event="update" delegateExpression="" />`,
-      listeners: [{ event: 'update', binding: delegateBinding('') }],
-      warnings: [
-        {
-          elementId: 'Review',
-          category: 'carriedAsWritten',
-          message:
-            "an 'operaton:taskListener' on 'Review' has 'delegateExpression=\"\"' and fails when its event fires\n" +
-            "note: 'BpmnParse.parseTaskListener' checks no listener attribute for emptiness, so the task deploys\n" +
-            'note: the rebuilt document carries the empty text',
         },
       ],
     },
@@ -5261,7 +5232,7 @@ describe('xmlToIr: a mail or shell task imports with its fields on the three tag
           category: 'carriedAsWritten',
           message:
             "shell field 'wait' on 'T' is 'TRUE', which the engine reads as false\n" +
-            'note: it was imported as written, and the printed script draws an error at the field\n' +
+            'note: it was imported as written, and the printed script draws a warning at the field\n' +
             "note: 'ShellActivityBehavior.readFields' compares it with 'true' case-sensitively",
         },
       ],
@@ -5738,8 +5709,6 @@ ${validation(constraints)}
   });
 
   const reviewWarning = (message: string) => warning('Review', message);
-  const carried = (message: string) =>
-    warning('Review', message, 'carriedAsWritten');
   const rewrote = (message: string) => warning('Review', message, 'rewritten');
 
   it.each([
@@ -5791,86 +5760,6 @@ ${validation('              <operaton:constraint name="required" config="true" /
       warnings: [
         reviewWarning(
           "config 'true' on the 'required' constraint of form field 'note' of 'Review' was not imported\nnote: 'RequiredValidator.validate' never reads it",
-        ),
-      ],
-    },
-    {
-      case: "a 'min' on a string field is carried and the script draws an error",
-      field: `          <operaton:formField id="note" type="string">
-${validation('              <operaton:constraint name="min" config="0" />')}
-          </operaton:formField>`,
-      imported: {
-        id: 'note',
-        type: 'string',
-        constraints: [{ name: 'min', config: '0' }],
-      },
-      warnings: [
-        carried(
-          "the engine cannot use 'min' constraint on form field 'note' of 'Review' as written\nnote: 'min' fits a number field alone, and 'note' is a string field, whose every submitted value 'MinValidator.validate' refuses\nnote: it was imported as written, and the printed script draws an error at the field",
-        ),
-      ],
-    },
-    {
-      case: "a non-numeric 'min' is carried and the script draws an error",
-      field: `          <operaton:formField id="amount" type="long">
-${validation('              <operaton:constraint name="min" config="abc" />')}
-          </operaton:formField>`,
-      imported: {
-        id: 'amount',
-        type: 'number',
-        constraints: [{ name: 'min', config: 'abc' }],
-      },
-      warnings: [
-        carried(
-          "the engine cannot use 'min' constraint on form field 'amount' of 'Review' as written\nnote: 'MinValidator.validate' parses its config as an integer on every submission, and 'abc' is not one\nnote: it was imported as written, and the printed script draws an error at the field",
-        ),
-      ],
-    },
-    {
-      case: 'an enum default naming no value is carried and the script draws an error',
-      field: `          <operaton:formField id="plan" type="enum" defaultValue="zzz">
-            <operaton:value id="a" />
-            <operaton:value id="b" />
-          </operaton:formField>`,
-      imported: {
-        id: 'plan',
-        type: 'enum',
-        defaultValue: 'zzz',
-        values: [{ id: 'a' }, { id: 'b' }],
-      },
-      warnings: [
-        carried(
-          "the engine cannot use default 'zzz' on form field 'plan' of 'Review' as written\nnote: it names none of the field's values, and 'EnumFormType.validateValue' refuses it on every render of the form\nnote: it was imported as written, and the printed script draws an error at the field",
-        ),
-      ],
-    },
-    {
-      case: 'a decimal default on a number field is carried and the script draws an error',
-      field: `          <operaton:formField id="amount" type="long" defaultValue="1.5" />`,
-      imported: { id: 'amount', type: 'number', defaultValue: '1.5' },
-      warnings: [
-        carried(
-          "the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\nnote: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\nnote: it was imported as written, and the printed script draws an error at the field",
-        ),
-      ],
-    },
-    {
-      case: 'a word default on a boolean field is carried and the script draws an error',
-      field: `          <operaton:formField id="flag" type="boolean" defaultValue="maybe" />`,
-      imported: { id: 'flag', type: 'boolean', defaultValue: 'maybe' },
-      warnings: [
-        carried(
-          "the engine cannot use default 'maybe' on form field 'flag' of 'Review' as written\nnote: 'BooleanFormType.convertValue' reads it through 'Boolean.valueOf' on every render of the form\nnote: it was imported as written, and the printed script draws an error at the field",
-        ),
-      ],
-    },
-    {
-      case: 'an ISO default on a date field with no pattern is carried and the script draws an error',
-      field: `          <operaton:formField id="due" type="date" defaultValue="2026-01-01" />`,
-      imported: { id: 'due', type: 'date', defaultValue: '2026-01-01' },
-      warnings: [
-        carried(
-          "the engine cannot use default '2026-01-01' on form field 'due' of 'Review' as written\nnote: 'DateFormType' parses it on every render of the form under the engine's own 'dd/MM/yyyy' ('ProcessEngineConfigurationImpl.initFormTypes'), since the field names no pattern, and an ISO date does not fit it\nnote: it was imported as written, and the printed script draws an error at the field",
         ),
       ],
     },
@@ -7011,6 +6900,304 @@ describe('xmlToIr: error and message roots', () => {
         undefined,
         [{ elementId: id, category: 'unreferencedRoot', message }],
       ]);
+    },
+  );
+});
+
+describe('xmlToIr: a shape the engine deploys and then fails on every run is refused', () => {
+  const task = (tag: string, attrs: string, children = ''): string =>
+    oneNodeDoc(tag, { attrs, children });
+  const listener = (tag: string, kind: string, attrs: string): string =>
+    task(
+      tag,
+      '',
+      extensionElements(
+        `        <operaton:${kind} event="${kind === 'taskListener' ? 'create' : 'start'}" ${attrs} />`,
+      ),
+    );
+  const formField = (fieldXml: string): string =>
+    task('userTask', '', extensionElements(formOn(fieldXml)));
+  const thrownMessage = (attrs: string): string =>
+    operatonDefs`  <bpmn:message id="M" name="m" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition messageRef="M" ${attrs} /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+  </bpmn:process>`;
+
+  const extension = (detail: string, ...notes: string[]) =>
+    [
+      `the Operaton extension content on 'T' cannot be imported: ${detail}`,
+      ...notes,
+    ].join('\n');
+  const constraint = (
+    name: string,
+    field: string,
+    detail: string,
+    note: string,
+  ) =>
+    `constraint '${name}' on form field '${field}' of 'T' cannot be imported: ${detail}\nnote: ${note}`;
+  const CALL_FORMS =
+    "note: a supported call activity names a 'calledElement', an optional 'latest', 'deployment' or 'version' binding, a 'businessKey', a 'variableMappingClass' or 'variableMappingDelegateExpression', and in and out mappings using 'source' with 'target', 'sourceExpression' with 'target', or 'variables=\"all\"'";
+  const CLASS_HOLDS_EXPRESSION =
+    "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by that literal name every time it runs and fails, since no class name contains '{'";
+  const delegateText = (resolver: string) =>
+    `note: the engine evaluates it to text every time it runs, and '${resolver}' refuses text as a delegate`;
+  const TASK_DELEGATE = delegateText(
+    'ServiceTaskDelegateExpressionActivityBehavior.performExecution',
+  );
+
+  it.each([
+    [
+      'a delegate expression on a service task that is plain text',
+      task('serviceTask', 'operaton:delegateExpression="myBean"'),
+      UnsupportedServiceTaskFormError,
+      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which does not start with an expression\n" +
+        TASK_DELEGATE,
+    ],
+    [
+      'a delegate expression on a send task with text before its template',
+      task('sendTask', 'operaton:delegateExpression="a${b}"'),
+      UnsupportedServiceTaskFormError,
+      "send task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"a${b}\"', which does not start with an expression\n" +
+        TASK_DELEGATE,
+    ],
+    [
+      'a delegate expression on a thrown message that is plain text',
+      thrownMessage('operaton:delegateExpression="bean"'),
+      UnsupportedEventFeatureError,
+      "element 'T' cannot be imported: its message definition binds 'operaton:delegateExpression=\"bean\"', which does not start with an expression\n" +
+        TASK_DELEGATE,
+    ],
+    [
+      'a class on a service task that starts with a template',
+      task('serviceTask', 'operaton:class="${pkg}.Worker"'),
+      UnsupportedServiceTaskFormError,
+      "service task 'T' uses an unsupported execution form: 'operaton:class=\"${pkg}.Worker\"', a class name holding an expression\n" +
+        CLASS_HOLDS_EXPRESSION,
+    ],
+    [
+      'a class on a business rule task with a template inside it',
+      task('businessRuleTask', 'operaton:class="com.#{pkg}.Rules"'),
+      UnsupportedServiceTaskFormError,
+      "business rule task 'T' uses an unsupported execution form: 'operaton:class=\"com.#{pkg}.Rules\"', a class name holding an expression\n" +
+        CLASS_HOLDS_EXPRESSION,
+    ],
+    [
+      'a class on an execution listener that is a template',
+      listener('task', 'executionListener', 'class="${x}"'),
+      UnsupportedExtensionFormError,
+      extension(
+        "an 'operaton:executionListener' has 'class=\"${x}\"', a class name holding an expression",
+        CLASS_HOLDS_EXPRESSION,
+      ),
+    ],
+    [
+      'a delegate expression on an execution listener that is plain text',
+      listener('task', 'executionListener', 'delegateExpression="bean"'),
+      UnsupportedExtensionFormError,
+      extension(
+        "an 'operaton:executionListener' has 'delegateExpression=\"bean\"', which does not start with an expression",
+        delegateText('DelegateExpressionExecutionListener.notify'),
+      ),
+    ],
+    [
+      'an empty class on a task listener',
+      listener('userTask', 'taskListener', 'class=""'),
+      UnsupportedExtensionFormError,
+      extension(
+        "an 'operaton:taskListener' has 'class=\"\"', an empty class name",
+        "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by name every time it runs and fails on an empty one",
+      ),
+    ],
+    [
+      'an empty delegate expression on a task listener',
+      listener('userTask', 'taskListener', 'delegateExpression=""'),
+      UnsupportedExtensionFormError,
+      extension(
+        "an 'operaton:taskListener' has 'delegateExpression=\"\"', which does not start with an expression",
+        delegateText('DelegateExpressionTaskListener.notify'),
+      ),
+    ],
+    [
+      'a delegate expression on a task listener that is plain text',
+      listener('userTask', 'taskListener', 'delegateExpression="bean"'),
+      UnsupportedExtensionFormError,
+      extension(
+        "an 'operaton:taskListener' has 'delegateExpression=\"bean\"', which does not start with an expression",
+        delegateText('DelegateExpressionTaskListener.notify'),
+      ),
+    ],
+    [
+      'a variable mapping class that is a template',
+      task(
+        'callActivity',
+        'calledElement="x" operaton:variableMappingClass="${bean}"',
+      ),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"${bean}\"', a class name holding an expression\n" +
+        `${CLASS_HOLDS_EXPRESSION}\n${CALL_FORMS}`,
+    ],
+    [
+      'a variable mapping delegate expression that is plain text',
+      task(
+        'callActivity',
+        'calledElement="x" operaton:variableMappingDelegateExpression="bean"',
+      ),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which does not start with an expression\n" +
+        `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
+    ],
+    [
+      "a 'min' constraint on a string field",
+      formField(`          <operaton:formField id="note" type="string">
+${validation('              <operaton:constraint name="min" config="3" />')}
+          </operaton:formField>`),
+      UnsupportedFormFieldConstraintError,
+      constraint(
+        'min',
+        'note',
+        'it does not fit a string field',
+        "'min' fits a number field alone, and 'MinValidator.validate' refuses every value submitted to a string field",
+      ),
+    ],
+    [
+      "a 'minlength' constraint on a number field",
+      formField(`          <operaton:formField id="amount" type="long">
+${validation('              <operaton:constraint name="minlength" config="3" />')}
+          </operaton:formField>`),
+      UnsupportedFormFieldConstraintError,
+      constraint(
+        'minlength',
+        'amount',
+        'it does not fit a number field',
+        "'minlength' fits a string field alone, and 'MinLengthValidator.validate' refuses every value submitted to a number field",
+      ),
+    ],
+    [
+      "a 'maxlength' bound that is not an integer",
+      formField(`          <operaton:formField id="note" type="string">
+${validation('              <operaton:constraint name="maxlength" config="3.5" />')}
+          </operaton:formField>`),
+      UnsupportedFormFieldConstraintError,
+      constraint(
+        'maxlength',
+        'note',
+        "its config '3.5' is not an integer",
+        "'MaxLengthValidator.validate' parses its config as an integer on every submission",
+      ),
+    ],
+    [
+      'an enum default naming none of its values',
+      formField(`          <operaton:formField id="plan" type="enum" defaultValue="zzz">
+            <operaton:value id="basic" />
+          </operaton:formField>`),
+      UnsupportedExtensionFormError,
+      extension(
+        "form field 'plan' has the default 'zzz', which the engine cannot use",
+        "note: it names none of the field's values, and 'EnumFormType.validateValue' refuses it on every render of the form",
+      ),
+    ],
+    [
+      'a decimal default on a number field',
+      formField(
+        '          <operaton:formField id="amount" type="long" defaultValue="1.5" />',
+      ),
+      UnsupportedExtensionFormError,
+      extension(
+        "form field 'amount' has the default '1.5', which the engine cannot use",
+        "note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer",
+      ),
+    ],
+    [
+      'an ISO default on a date field with no pattern',
+      formField(
+        '          <operaton:formField id="due" type="date" defaultValue="2026-01-01" />',
+      ),
+      UnsupportedExtensionFormError,
+      extension(
+        "form field 'due' has the default '2026-01-01', which the engine cannot use",
+        "note: 'DateFormType' parses it on every render of the form under the engine's own 'dd/MM/yyyy' ('ProcessEngineConfigurationImpl.initFormTypes'), since the field names no pattern, and an ISO date does not fit it",
+      ),
+    ],
+    [
+      'a due date that is a word',
+      task('userTask', 'operaton:dueDate="soon"'),
+      UnsupportedExtensionFormError,
+      extension(
+        '\'operaton:dueDate="soon"\' is not a period, an ISO date-time, or an expression',
+        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+      ),
+    ],
+    [
+      'a follow-up date with a space before its period',
+      task('userTask', 'operaton:followUpDate=" P3D"'),
+      UnsupportedExtensionFormError,
+      extension(
+        '\'operaton:followUpDate=" P3D"\' is not a period, an ISO date-time, or an expression',
+        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+      ),
+    ],
+  ])('%s is refused', async (_title, xml, errorClass, message) => {
+    const err = await expectRefusal(xmlToIr(xml), errorClass);
+    expect(err.message).toBe(message);
+  });
+
+  const printedErrors = async (ir: BpmnProcess) =>
+    (await validate(irToDsl(ir).source)).diagnostics
+      .filter((d) => d.severity === 1)
+      .map((d) => d.message);
+
+  it.each([
+    [
+      'a word default on a boolean field, which the printed script warns on',
+      formField(
+        '          <operaton:formField id="flag" type="boolean" defaultValue="maybe" />',
+      ),
+      [
+        "the engine cannot use default 'maybe' on form field 'flag' of 'T' as written\n" +
+          "note: 'BooleanFormType.convertValue' reads it through 'Boolean.valueOf' on every render of the form\n" +
+          'note: it was imported as written, and the printed script draws a warning at the field',
+      ],
+    ],
+    [
+      'a default on an enum field with no values, which the printed script warns on',
+      formField(
+        '          <operaton:formField id="plan" type="enum" defaultValue="zzz" />',
+      ),
+      [
+        "the engine cannot use default 'zzz' on form field 'plan' of 'T' as written\n" +
+          "note: it names none of the field's values, and 'EnumFormType.validateValue' refuses it on every render of the form\n" +
+          'note: it was imported as written, and the printed script draws a warning at the field',
+      ],
+    ],
+    [
+      'a delegate expression that is a template',
+      task('serviceTask', 'operaton:delegateExpression="${bean}"'),
+      [],
+    ],
+    [
+      'a class name with a dollar sign',
+      task('serviceTask', 'operaton:class="com.example.Outer$Inner"'),
+      [],
+    ],
+    [
+      'a due date period holding a template',
+      task(
+        'userTask',
+        'operaton:dueDate="P${days}D" operaton:followUpDate="${later}"',
+      ),
+      [],
+    ],
+  ])(
+    '%s is carried, and the printed script draws no error',
+    async (_title, xml, messages) => {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect([warnings.map((w) => w.message), await printedErrors(ir)]).toEqual(
+        [messages, []],
+      );
     },
   );
 });
