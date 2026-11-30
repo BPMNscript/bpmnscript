@@ -1817,32 +1817,6 @@ describe('xmlToIr: imports a repetition', () => {
   });
 });
 
-describe('xmlToIr: a #{...} body the printer spells bare is rebuilt inside ${...}, and says so', () => {
-  const loopDoc = (children: string): string =>
-    oneNodeDoc('userTask', {
-      children: `<bpmn:multiInstanceLoopCharacteristics operaton:collection="lines">${children}</bpmn:multiInstanceLoopCharacteristics>`,
-    });
-
-  const rewrapped = (slot: string, id: string): string =>
-    `'${slot}' on '${id}' is rewritten from '#{...}' to '\${...}'\n` +
-    'note: the script prints its body as bare DSL, and the rebuilt ' +
-    "document writes it inside '${...}'\n" +
-    'note: Operaton evaluates both the same';
-
-  it('a loop cardinality reports the rewrap', async () => {
-    const { warnings } = await xmlToIr(
-      loopDoc('<bpmn:loopCardinality>#{lineCount}</bpmn:loopCardinality>'),
-    );
-    expect(warnings).toEqual([
-      {
-        elementId: 'T',
-        category: 'rewritten',
-        message: rewrapped('bpmn:loopCardinality', 'T'),
-      },
-    ]);
-  });
-});
-
 describe('xmlToIr: a scripted condition on a sequence flow or a conditional event definition', () => {
   const flowDoc = (
     conditionAttrs: string,

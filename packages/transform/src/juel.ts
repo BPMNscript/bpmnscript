@@ -10,7 +10,11 @@
  * to itself.
  */
 
-import { ID_TERMINAL, isPlainName } from '@bpmn-script/language';
+import {
+  ID_TERMINAL,
+  isPlainName,
+  singleTemplateBody,
+} from '@bpmn-script/language';
 
 export type JuelNode =
   | { kind: 'int'; value: number }
@@ -92,9 +96,22 @@ export function escapeQuoted(value: string): string {
 }
 
 /**
- * Operaton evaluates `#{...}` and `${...}` alike, so a structured `#{...}`
- * body prints bare and is rewritten inside `${...}`.
+ * The parse of a body that prints as bare DSL, `undefined` for one that prints
+ * as a quoted template. Only a single `${...}` template inside the subset
+ * qualifies: a bare body lowers to `${...}`, so a `#{...}` body stays quoted
+ * to keep its opener, and a composite stays quoted to keep its text.
  */
+export function bareExpression(
+  body: string,
+): Extract<ExprResult, { kind: 'structured' }> | undefined {
+  const trimmed = body.trim();
+  if (!trimmed.startsWith('${') || singleTemplateBody(trimmed) === undefined) {
+    return undefined;
+  }
+  const result = parseJuel(trimmed);
+  return result.kind === 'structured' ? result : undefined;
+}
+
 const OPEN_WRAPPER = /^[$#]\{/;
 
 function stripWrapper(body: string): string | undefined {

@@ -124,7 +124,6 @@ import {
   isElidedOnPrint,
   type PrintContainer,
 } from './ir-to-dsl.js';
-import { parseJuel } from './juel.js';
 import {
   conditionLabel,
   createModdle,
@@ -3279,7 +3278,6 @@ function readConditionalDefinition(
       'a conditional definition must carry a condition with a non-empty body',
     );
   }
-  noteRewrappedExpression(condition, ownerId, "'bpmn:condition'", warnings);
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -4370,34 +4368,6 @@ function childElements(el: ModdleElement): ModdleElement[] {
   return children;
 }
 
-/**
- * A `#{...}` body the printer spells as bare DSL comes back inside `${...}`;
- * one it keeps quoted lowers as written.
- */
-function noteRewrappedExpression(
-  body: string | undefined,
-  ownerId: string,
-  slot: string,
-  warnings: ImportWarning[],
-): void {
-  if (
-    body === undefined ||
-    !/^\s*#\{/.test(body) ||
-    parseJuel(body).kind !== 'structured'
-  ) {
-    return;
-  }
-  warnings.push({
-    elementId: ownerId,
-    category: 'rewritten',
-    message:
-      `${slot} on '${ownerId}' is rewritten from '#{...}' to '\${...}'\n` +
-      'note: the script prints its body as bare DSL, and the rebuilt ' +
-      "document writes it inside '${...}'\n" +
-      'note: Operaton evaluates both the same',
-  });
-}
-
 function mapStartEvent(
   el: ModdleElement,
   warnings: ImportWarning[],
@@ -5081,12 +5051,6 @@ function readLoopCharacteristics(
         'note: the imported step runs the same',
     });
   }
-  noteRewrappedExpression(
-    completionCondition,
-    id,
-    "'bpmn:completionCondition'",
-    warnings,
-  );
   const childDocumentation = (
     child: 'loopCardinality' | 'completionCondition',
     value: string | undefined,
@@ -5156,7 +5120,6 @@ function readCardinality(
       'note: BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     );
   }
-  noteRewrappedExpression(cardinality, id, "'bpmn:loopCardinality'", warnings);
   return cardinality;
 }
 
@@ -5985,12 +5948,6 @@ function readErrorMapping(
     return undefined;
   }
   const condition = readString(defEl, 'expression');
-  noteRewrappedExpression(
-    condition,
-    ownerId,
-    "'operaton:errorEventDefinition' expression",
-    warnings,
-  );
   if (condition === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6428,12 +6385,6 @@ function mapSequenceFlow(
         "note: the script writes it inside '${...}', which evaluates it",
     });
   }
-  noteRewrappedExpression(
-    conditionExpression,
-    id,
-    "'bpmn:conditionExpression'",
-    warnings,
-  );
 
   // The exporter names a conditioned flow by its condition, so only a differing
   // name is lost.

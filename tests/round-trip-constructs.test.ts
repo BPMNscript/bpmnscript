@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { xmlToIr, astToIr, isGateway } from '@bpmn-script/transform';
+import { xmlToIr, astToIr, irToXml, isGateway } from '@bpmn-script/transform';
 import type { BpmnProcess } from '@bpmn-script/transform';
 
+import { compareModels } from './helpers/model-equivalence.js';
 import { realNodeReachability } from './helpers/real-node-reachability.js';
 import {
   parseToAst,
@@ -753,5 +754,60 @@ describe('two-pass round trip: printed expression text stays engine-runnable and
         pair.split('->').map(owned).join('->'),
       ),
     );
+  });
+});
+
+describe('a #{...} body keeps its opener through the round trip', () => {
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+    'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test">\n' +
+    '  <bpmn:process id="P" isExecutable="true" operaton:historyTimeToLive="P30D">\n' +
+    '    <bpmn:startEvent id="S" />\n' +
+    '    <bpmn:exclusiveGateway id="G" default="f3" />\n' +
+    '    <bpmn:userTask id="Review" operaton:assignee="demo">\n' +
+    '      <bpmn:multiInstanceLoopCharacteristics>\n' +
+    '        <bpmn:loopCardinality>#{lineCount}</bpmn:loopCardinality>\n' +
+    '        <bpmn:completionCondition>#{done}</bpmn:completionCondition>\n' +
+    '      </bpmn:multiInstanceLoopCharacteristics>\n' +
+    '    </bpmn:userTask>\n' +
+    '    <bpmn:endEvent id="E1" />\n' +
+    '    <bpmn:endEvent id="E2" />\n' +
+    '    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="G" />\n' +
+    '    <bpmn:sequenceFlow id="f2" sourceRef="G" targetRef="Review">\n' +
+    '      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">#{amount &gt; 1}</bpmn:conditionExpression>\n' +
+    '    </bpmn:sequenceFlow>\n' +
+    '    <bpmn:sequenceFlow id="f3" sourceRef="G" targetRef="E2" />\n' +
+    '    <bpmn:sequenceFlow id="f4" sourceRef="Review" targetRef="E1" />\n' +
+    '  </bpmn:process>\n' +
+    '</bpmn:definitions>\n';
+
+  it('a flow condition, a loop count and a completion condition rebuild their #{...} text byte for byte, with no import warning', async () => {
+    const imported = await xmlToIr(xml);
+    expect(imported.warnings).toEqual([]);
+
+    const dsl = printDsl(imported.ir);
+    expect(dsl.split('\n').filter((line) => line.includes('#{'))).toEqual([
+      '  if ("#{amount > 1}") {',
+      '    user Review for "#{lineCount}" until ("#{done}")(assignee: "demo")',
+    ]);
+    expect(dsl).not.toContain('var ');
+    expect((await validate(dsl)).diagnostics.map((d) => d.message)).toEqual([]);
+
+    const rebuilt = astToIr(await parseToAst(dsl));
+    const rebuiltXml = await irToXml(rebuilt);
+    for (const text of [
+      '>#{amount &gt; 1}</bpmn:conditionExpression>',
+      '>#{lineCount}</bpmn:loopCardinality>',
+      '>#{done}</bpmn:completionCondition>',
+    ]) {
+      expect(rebuiltXml).toContain(text);
+    }
+
+    const report = compareModels(imported.ir, rebuilt);
+    expect(report.differences).toEqual([]);
+    expect(
+      report.normalizations.flatMap((applied) => applied.names),
+    ).not.toContain('expression-parse-trees');
   });
 });
