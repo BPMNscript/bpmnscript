@@ -62,11 +62,14 @@ A value inside an element is documented by a key named for the word that introdu
 The types are `string`, `number`, `boolean`, `date`, `json`, and `any`.
 Reading a variable nothing declares draws a warning, and declaring one twice is an error.
 Using a declared variable where its type cannot fit, as a condition or an operand of `<`, `<=`, `>`, `>=`, arithmetic, `&&` or `||`, is an error; `==` and `!=` are not checked.
+A `string` variable in an ordered comparison is fine beside another string, which JUEL compares lexically, and draws a warning beside a number, since the engine converts the text and fails when it holds none.
+A form field or a catch binding that types a variable already declared with another type draws a warning, since the engine keeps no type per process variable.
 A form field, a catch binding, a parameter and a repetition's element declare a variable as well, and the repetition variables listed under [Repetition](#repetition) need no declaration.
 The importer declares `var x: any` for every variable a printed script reads and nothing else declares ([ADR-0015](../../docs/decisions/0015-the-print-declares-every-variable-it-reads.md)).
 
 A variable named like a reserved word, such as `process`, is written as the raw expression `"${process}"`.
 A name that ends up in an engine expression can't be a JUEL reserved word or contain a hyphen; the reserved words are `empty`, `div`, `mod`, `not`, `and`, `or`, `le`, `lt`, `eq`, `ne`, `ge`, `gt`, and `instanceof`, plus the literals `true`, `false`, and `null`.
+A catch binding's variable is the exception to both rules: the engine receives it by name and never renders it into an expression, so a hyphenated or reserved name is accepted there.
 The same words are refused as a property read inside a `"${...}"` template, such as `"${order.and}"`.
 
 ## Expressions
@@ -159,6 +162,8 @@ process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTi
 | `candidateStarterUsers`, `candidateStarterGroups` | quoted, comma-separated ids allowed to start the process from Tasklist              |
 | `isStartableInTasklist`                           | an unquoted boolean; `false` hides the process from Tasklist's start list           |
 
+A `"${...}"` template in either candidate starter key draws a warning, since the engine stores each entry as an id as written.
+
 An absent `historyTimeToLive` compiles to `"P30D"`, because the engine's default configuration refuses to deploy a process without one.
 History cleanup itself runs only once its batch window is configured in the engine.
 The header takes no engine settings.
@@ -170,7 +175,8 @@ The header takes no engine settings.
 A `user` task is a step a person performs in Tasklist.
 
 - `assignee`, `candidateUsers` and `candidateGroups` take user or group ids: a bare word or a quoted string is passed as written, and `"${who}"` reads a variable.
-- `dueDate` and `followUpDate` take a period starting with `P`, an ISO date-time such as `"2026-01-01T09:00:00"`, or a `"${...}"` expression.
+- `dueDate` and `followUpDate` take a period starting with `P`, an ISO date-time such as `"2026-01-01T09:00:00"` (a month, day, or time field may take one digit, as the engine's parser reads it), or an expression.
+  Text holding a `"${...}"` template is evaluated before it is read, so `"2026-${month}-01"` is accepted.
 - `priority` is an integer or an expression yielding one; `"high"` would deploy and then fail every instance.
 - `formKey` or `formRef` names a form deployed elsewhere, never both.
   `formRef` also needs `binding: latest`, `binding: deployment`, or `version: <n>` beside it, since the engine refuses a form reference it cannot resolve a version for, and `binding` or `version` without a `formRef` is an error.
@@ -231,7 +237,9 @@ A flag is on when written and off otherwise, so `required: false` is an error te
 A bound on the wrong type would deploy and then fail every submission, so it's an error.
 
 A literal default is converted through the field's type every time the form renders.
-A `number` default has to be an integer and a `boolean` default `true` or `false` (the engine reads anything else as `false`).
+A `number` default has to be an integer.
+A `boolean` default other than `true` or `false` draws a warning, since the engine reads it as `false`.
+A quoted default holding a template is evaluated first and not checked.
 A `date` default is read against the field's `pattern`, or against the engine's default `dd/MM/yyyy` when there is none, so `"2026-01-01"` needs a matching `pattern`.
 A bare name or a `"${...}"` default is evaluated by the engine at each render and not checked.
 
@@ -304,6 +312,7 @@ A shell task needs `command`.
 `arg1` to `arg5` are positional arguments appended after it in order, unset ones skipped, and `directory` sets the working directory, which defaults to the engine process's own.
 `outputVariable` names the variable that receives the command's stdout and `errorCodeVariable` the one that receives its exit code.
 Every shell field is a quoted literal, never an expression, and the flags `wait`, `redirectError`, and `cleanEnv` are `"true"` or `"false"`.
+Any other spelling of a flag draws a warning, since the engine compares the text with `"true"` and reads the rest as false.
 
 A missing required field is an error, and so is a field name the behaviour does not know.
 `resultVariable` beside `type` draws the same warning as beside `topic`.
@@ -320,10 +329,11 @@ process tally {
 }
 ````
 
-The tags are `juel`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
+The tags are `juel`, `freemarker`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
 The tag runs to the first whitespace, so on a one-line fence a space separates it from the code.
-Only `juel` runs on every Operaton installation; the others need a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs, not at deployment.
-An unknown tag and an unterminated fence are errors, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
+`juel` and `freemarker` ship with the engine, and the others need a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs, not at deployment.
+An unknown tag draws a warning and is carried as written, since any JSR-223 engine registered under that name resolves it.
+An unterminated fence is an error, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
 
 ## What an element carries
 
@@ -449,6 +459,7 @@ A listener runs code on a step's lifecycle and goes in the element's braces as `
 
 A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script.
 A listener with both a fenced script and a `class`, `expression`, or `delegate` is an error.
+An empty `expression` on a listener draws a warning, since the engine evaluates the empty text and does nothing.
 A `class` or `delegate` listener may open braces holding [fields](#field-injection).
 `on timeout` carries the timer saying when it fires, an `after`, `at`, or `every` particle and a time, and no other event takes one.
 The same event may carry several listeners on one element, and each compiles to its own listener in the order written.
@@ -608,7 +619,7 @@ Its body uses the same statements as a process body, including another `subproce
 `call X(process: "<id>") { }` starts another process and waits for it to finish ([ADR-0019](../../docs/decisions/0019-a-call-activitys-variable-mapping.md)).
 In the braces, `in target = source` passes a value into it and `out target = source` reads one back, the left side naming the variable in the receiving process; `in x` and `out x` copy a variable under its own name, and `in *` and `out *` copy every variable.
 `in local x = y` reads from or writes to variables of the call step itself rather than the whole process, which is mostly useful for imported diagrams.
-A mapping repeated within one direction is an error.
+A mapping repeated within one direction draws a warning, since the engine applies each in order and the later one wins.
 
 `version: <n>`, `binding: latest`, or `binding: deployment` picks the deployed version of the called process, never more than one.
 `businessKey: "<value>"` sets the started instance's business key.
@@ -704,6 +715,7 @@ process payment {
 
 A catch binding pairs a field of the event (`code`, and for `error` also `message`) with the variable that receives it, like the `e` in `catch (Exception e)`.
 Leaving the code out, as in `on error { }`, catches any event of that kind.
+A second `on error` handler for one code draws a warning, since the engine sorts its error handlers and runs the first match, so the later one never runs.
 `alongside`, written as a bare word in the trigger's parens as in `on Review: timer("PT1H", alongside) { ... }`, makes a handler non-interrupting, so the guarded body keeps running beside it.
 
 `throw <trigger>` raises an event and ends the current path, and `emit <trigger>` raises it and continues.

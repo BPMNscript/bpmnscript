@@ -138,6 +138,8 @@ What it cannot represent falls into two buckets, split where the engine's own pa
 
 Content the IR cannot express at all is refused: `xmlToIr` throws a subclass of `UnsupportedConstructError` before producing any IR, so there is no partial output.
 Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message names the engine method that fails the deployment.
+A shape the engine deploys and then fails on in every run that reaches it is refused when the printed script would draw an error.
+Where the printed script would draw a warning, the shape is carried with a `carriedAsWritten` warning instead.
 A document that is malformed rather than unsupported, such as one moddle cannot read, one whose root is not `bpmn:definitions`, or one with a sequence flow whose `sourceRef` or `targetRef` resolves to nothing, throws a `MalformedDocumentError`, which the CLI reports as a parse failure and exits `2`.
 Any other exception from `xmlToIr` is a bug, and the CLI exits `3`.
 Content the IR does not carry (an extra Operaton extension attribute, a lane, a text annotation) comes back through the `warnings` array instead.
@@ -184,6 +186,7 @@ The first three of those are refused by `refuseDocumentShapes` on the raw docume
 
 `UnsupportedServiceTaskFormError` covers a service, send, or business rule task that carries no execution binding the engine would reach, that carries an `operaton:type` outside `external`, `mail`, and `shell`, or that carries an `<operaton:connector>` element beside its implementation attributes, which the Connect plugin runs in their place.
 A mail or shell task refuses when it misses a field its behaviour's parse requires, names a field its behaviour class does not declare, or carries a shell field as an expression or a flag outside `true`/`false`.
+A task also refuses on a class name that is empty or holds a `${` or `#{` expression, which `ClassDelegateUtil.instantiateDelegate` loads by the literal name, and on a delegate expression that does not open with a template, which the engine evaluates to text and `ServiceTaskDelegateExpressionActivityBehavior.performExecution` refuses as a delegate.
 A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since a thrown message has no member block to carry the fields either requires ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A service, send, or business rule task without a decision reference refuses when it carries `operaton:resultVariable`, or the older `operaton:resultVariableName`, beside `operaton:class` or `operaton:delegateExpression`, which `BpmnParse.parseServiceTaskLike` refuses to deploy ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
@@ -191,6 +194,7 @@ A business rule task refuses on an `operaton:decisionRefTenantId`, which pins th
 `UnsupportedFormFieldTypeError` covers a form field typed outside `string`/`long`/`boolean`/`date`/`enum`.
 
 `UnsupportedFormFieldConstraintError` covers a form field constraint the engine refuses to deploy or the script cannot spell.
+It also covers a bound on a type its validator refuses (`min` or `max` on a string field, `minlength` or `maxlength` on a number field) and a bound whose `config` is not an integer, since each fails every submission.
 That is a constraint with no name, or a name outside the seven the surface takes, since `FormValidators.createValidator` fails the deployment on any name it has not registered.
 It is also a `validator` or a bound with no `config`, and a name repeated on one field, which `DefaultFormHandler.parseValidation` deploys and this script holds once per field.
 
@@ -201,6 +205,7 @@ It is also a `validator` or a bound with no `config`, and a name repeated on one
 `UnsupportedCallActivityError` covers a call activity naming neither a `calledElement` nor an `operaton:caseRef`, or both, which `BpmnParse.parseCallActivity` refuses to deploy.
 It covers one naming a `caseRef` alone, which the engine runs through `CaseCallActivityBehavior` and this surface has no form for.
 It covers a `calledElementTenantId`, which pins the tenant `parseTenantId` resolves the called process against, and `calledElementBinding="version"` without a version or `="versionTag"`, which this surface has no setting for.
+It covers a `variableMappingClass` that is empty or holds an expression and a `variableMappingDelegateExpression` that does not open with a template, which `CallableElementActivityBehavior.getDelegateVariableMapping` fails on whenever the call runs.
 And it covers an `operaton:in`/`out` carrying a `variables` other than `all`, a `source=""`, which `parseCallableElementProvider` refuses, a `source` or `sourceExpression` with no `target`, or none of the recognized shapes.
 
 `UnsupportedEventDefinitionError` covers an event definition of the wrong kind for its position.
@@ -238,12 +243,23 @@ On the engine's side, each naming the method: an `operaton:inputOutput` on a sta
 A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it; the retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
+An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` does not open with a template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
+A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
+A quoted default holding a template is evaluated first and passes.
+A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
 
 `UnsupportedErrorMappingError` covers an `operaton:errorEventDefinition` on an external task carrying an `errorRef` and no `expression`, which `parseOperatonErrorEventDefinitions` fails the deployment on, and an `errorRef` naming an error root with no code.
+It also covers an `expression` the engine evaluates to text, which `ExternalTaskEntity.errorEventDefinitionMatches` never matches against the `true` it needs: text around a template, or a body with no opener that cannot be wrapped as one template.
+A body that opens with a template and holds no other template, such as `${a}=="ok"`, is carried and printed as written, so it rebuilds unchanged.
+A padded body or one nesting a second template is refused, since the printer would write a different expression.
 
 `UnsupportedAssignmentError` covers a user task carrying a `bpmn:humanPerformer` beside `operaton:assignee`, which `parseUserTaskCustomExtensions` refuses as a duplicate assignee, and more than one `bpmn:humanPerformer`, which `parseHumanPerformer` refuses.
 
 `UnsupportedConditionExpressionError` covers a sequence flow's condition or a conditional event definition's condition carrying a `language`, which Operaton evaluates in a script engine rather than as the UEL expression this tool writes, and one typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
+It also covers a condition the engine evaluates to text, which `UelExpressionCondition.evaluate` refuses with "condition expression returns non-Boolean" whenever the flow is reached: a body with text around a template (`${a} == "true"`, `${a}&&${b}`, `LastAction=${x}`), and a body with no opener that cannot be wrapped as one template (`{a < 4}`).
+A conditional event's condition (`UnsupportedEventFeatureError`) and a repetition's `bpmn:completionCondition` (`UnsupportedLoopCharacteristicsError`, which refuses a padded body too, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed) refuse on the same grounds.
+The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it.
+A composite loop count prints quoted and is carried.
 
 ### Import warnings
 
@@ -339,8 +355,7 @@ An `operaton:errorEventDefinition` on an external task written with no `errorRef
 The category also covers an attribute written without a namespace that BPMN does not declare, attributed to the element carrying it.
 
 `rewritten` covers content imported in a changed form that the engine reads as the source, where nothing is dropped.
-One is an expression body opening with `#{` on a `bpmn:loopCardinality`, a `bpmn:completionCondition`, a `bpmn:conditionExpression`, a `bpmn:condition`, or an `operaton:errorEventDefinition`'s `expression` that the printer spells as bare DSL: the rebuilt document writes that body inside `${...}`, which Operaton evaluates identically.
-Everywhere else a `#{...}` body is carried and printed back as written, a body the printer keeps quoted included.
+A `#{...}` body is carried and printed back as written in every position, a quoted raw template with its opener, so the rebuilt document holds the text the source did.
 The `camunda` namespace, when the document declares it, is reported once against the process: it was read as the `operaton` namespace and the document written back carries `operaton:` alone.
 A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualTaskActivityBehavior` and `TaskActivityBehavior` differ in nothing Operaton reads, so token flow, waiting, listeners, async, and job configuration are unchanged, but `HistoricActivityInstance.getActivityType()` reports `task` where the source wrote `manualTask`, and the warning names that rewrite.
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
@@ -357,16 +372,17 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
 An absent `operaton:historyTimeToLive` is written back as `P30D`, so the rebuilt process deploys where the source, which `HistoryTimeToLiveParser.parseAndValidate` refuses under the engine's default `enforceHistoryTimeToLive`, did not.
 A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
-A `bpmn:conditionExpression` or `bpmn:completionCondition` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it, where `UelExpressionCondition.evaluate` (or `MultiInstanceActivityBehavior.completionConditionSatisfied`) reads the bare text as a string and fails on every run.
+A `bpmn:conditionExpression`, `bpmn:completionCondition`, `bpmn:condition`, or error mapping `expression` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it, where `UelExpressionCondition.evaluate` (or `MultiInstanceActivityBehavior.completionConditionSatisfied`) reads the bare text as a string and fails on every run.
+That holds where `${` plus the text plus `}` is one template, and a body such as `{a < 4}` cannot be wrapped and is refused ([Refusals](#refusals)).
 An empty condition body, which fails the same way, is dropped instead: the flow imports with no condition and the rebuild routes along it.
 
-`carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a diagnostic there.
-On a form field that is a bound on a type its validator refuses, a bound whose `config` is not an integer, and a literal enum default naming none of the values.
-A literal default the field's type cannot convert goes the same way: a `number` default that is not an integer, which `LongFormType.convertValue` throws on, a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and an ISO date default on a `date` field naming no pattern, which `DateFormType` parses under `dd/MM/yyyy`.
+`carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a warning there.
+A shape that fails in every run and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
+On a form field that is a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
 A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case but lowercase, such as `wait="TRUE"`, deploys, and `ShellActivityBehavior.readFields` compares it with `"true"` case-sensitively, so the engine reads it as false.
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.
-A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag.
-An execution listener with `expression=""` and a task listener with `class=""`, `expression=""`, or `delegateExpression=""` carry the empty text: `ExpressionExecutionListener` and `ExpressionTaskListener` evaluate it, while `ClassDelegateTaskListener` and `DelegateExpressionTaskListener` fail when the listener's event fires.
+A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag, and the printed script warns that the engine resolves the language when the script first runs.
+An execution listener or a task listener with `expression=""` carries the empty text: `ExpressionExecutionListener` and `ExpressionTaskListener` evaluate it to the empty string.
 A cancel end and the cancel boundary event that catches it are wired together when Operaton parses the boundary, and nothing but such an end ever reaches such a boundary, so either half alone deploys and then goes wrong at run time.
 A block holding a cancel end with no cancel boundary attached imports whole, and the warning names the error the engine stops with the first time that end is reached.
 A cancel boundary on a block nothing inside gives up imports whole too, and the warning names the path that can never run.

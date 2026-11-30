@@ -36,6 +36,11 @@ Moving a slot from `quote()` to `quoteLiteral()` is a behaviour change rather th
 The terminal opens on `${` or `#{`; `renderExpression` returns a top-level raw template verbatim, and `renderRawFallback` prints a raw body with the opener it was read with.
 A raw template nested under an operator splices its body in parentheses, `!"${x}"` rendering `${!(x)}`, since JUEL has no `${` token inside an expression and `JuelExpressionManager.createValueExpression` rejects `${${x}}` at deployment.
 A composite raw template such as `"${a} and ${b}"` has no one body to splice, and the validator refuses it under an operator.
+A structured slot (a flow or event condition, a loop count or completion condition, an error mapping) prints bare only when its body is one `${...}` template inside the JUEL subset.
+A `#{...}` body or a body with an opener anywhere else prints as a quoted raw template, so the rebuilt document holds the text the source held.
+A composite condition such as `${a}=="ok"` prints verbatim for the same reason, since wrapping it again would change what the engine evaluates.
+Only a body with no opener at all is wrapped in `${...}`.
+A variable read only inside a quoted body is not declared, since the printer does not parse it.
 A prose value that happens to open with either opener, a label, a map key, a form value, goes through `quoteLiteral()`, which puts a backslash before it, `"\${..."`, so the value lexes as `STRING` and reads back byte for byte.
 The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys; a message start keeps its refusal, since the engine rejects an expression there.
 
@@ -45,9 +50,10 @@ The importer carries a message or signal name opening with `${` as written, sinc
 - Good, because a Camunda-authored `#{...}` expression imports, compiles and deploys unchanged, in every position the surface has.
 - Good, because an expression name on a message end, emit, handler start or signal imports instead of refusing a document the engine deploys.
 - Bad, because a backslash inside a raw template is an escape, so `\"` reaches the engine as one character; an author who wants the engine to see a backslash writes two.
-- Bad, because a structured `#{...}` body in a condition or cardinality comes back inside `${...}`; the import warns about that one rewrite.
+- Bad, because a `#{...}` body in a condition or cardinality is printed as a raw template, so the editor gives it no type checks and no hover, and the validator reads it as an opaque string.
 
 ### Confirmation
 
 The `renderExpression` table in `packages/language/test/parsing.test.ts` pins the converter's read, both openers and the nested splice, and `packages/transform/test/juel.test.ts` re-parses every printed raw fallback through the grammar and asserts the body it reads back.
-`packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, and `packages/transform/test/xml-to-ir.test.ts` pins the refused expression name on a message start and the rewrite a `#{...}` loop cardinality reports.
+`packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, the table of structured slots that keeps the opener or the text, the composite conditions that rebuild unchanged, and the absence of a declaration for a variable read only inside a printed `#{...}` body.
+`packages/transform/test/xml-to-ir.test.ts` pins the refused expression name on a message start, and its table of condition bodies across the four slots pins which composites import and which are refused.
