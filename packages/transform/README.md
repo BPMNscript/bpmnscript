@@ -233,7 +233,7 @@ One conditioned flow beside one plain flow with no default imports, since the en
 
 `UnsupportedLoopCharacteristicsError` covers a multi-instance repetition on an event handler, which its trigger enters rather than repeats, and a multi-instance repetition anywhere in a shape this surface cannot write back.
 That is an `operaton:outputParameter` beside it, which `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on, a `bpmn:loopCardinality` body or an element name it cannot spell, or a combination Operaton refuses to deploy.
-A `bpmn:loopCardinality` template padded with whitespace, such as `${n}`, refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
+A `bpmn:loopCardinality` template with a space or a line break before or after it refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's, a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
