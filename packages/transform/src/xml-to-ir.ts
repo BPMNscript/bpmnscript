@@ -6563,7 +6563,12 @@ function textCondition(
   if (EXPRESSION_ANYWHERE.test(text)) {
     if (singleTemplateBody(text) !== undefined) return undefined;
     const keptAsWritten = effect === CONDITION_AS_TEXT.errorMapping;
-    if (keptAsWritten && TEMPLATE_START.test(text) && !nestsTemplate(text)) {
+    if (
+      keptAsWritten &&
+      text === text.trim() &&
+      TEMPLATE_START.test(text) &&
+      !nestsTemplate(text)
+    ) {
       return undefined;
     }
     return [

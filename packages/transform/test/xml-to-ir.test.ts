@@ -81,7 +81,7 @@ import {
 } from './helpers/bpmn-doc.js';
 import { importById, importOnly } from './helpers/import-node.js';
 import { byId, subProcess } from './helpers/ir-query.js';
-import { parse, validate } from './helpers/parse.js';
+import { ir as parseIr, parse, validate } from './helpers/parse.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HANDWRITTEN_XML = readFileSync(
@@ -7345,7 +7345,17 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     if (printsAsWritten) {
       const { ir, warnings } = await xmlToIr(xml);
       expect(warnings).toEqual([]);
-      if (shape === 'one') expect(await printedErrors(ir)).toEqual([]);
+      expect(await printedErrors(ir)).toEqual([]);
+      if (slot.keepsOpeningComposite) {
+        const printed = irToDsl(ir).source;
+        const back = await parseIr(printed);
+        const node = byId(back, 'T');
+        const mappings =
+          'binding' in node && node.binding?.kind === 'external'
+            ? (node.binding.errorMappings ?? []).map((m) => m.condition)
+            : [];
+        expect(mappings).toEqual([body]);
+      }
       return;
     }
     const err = await expectRefusal(xmlToIr(xml), slot.errorClass);
@@ -7381,6 +7391,18 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       SLOTS['an external task error mapping']!,
       '${a=${b}}',
       "its body '${a=${b}}' has text around a template",
+    ],
+    [
+      'an error mapping with a trailing space, which the printer trims into a different expression',
+      SLOTS['an external task error mapping']!,
+      '${a} ',
+      "its body '${a} ' has text around a template",
+    ],
+    [
+      'an error mapping with a trailing newline',
+      SLOTS['an external task error mapping']!,
+      '${a}\n',
+      "its body '${a}\\n' has text around a template",
     ],
   ])('%s is refused', async (_title, slot, body, detail) => {
     const err = await expectRefusal(xmlToIr(slot.xml(body)), slot.errorClass);
