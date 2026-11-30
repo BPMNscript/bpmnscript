@@ -537,12 +537,20 @@ export const TEMPLATE_START = /^[$#]\{/;
  */
 export const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{1,2}(-\d{1,2})?)?|\d{4}-\d{3}|\d{4}-W\d{1,2}(-\d)?)(T(\d{1,2}(:\d{1,2}(:\d{1,2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
 
-/** Joda's `ISOPeriodFormat.standard`, read under `at` and for due dates; it takes `W` beside the other fields. */
-export const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?`;
+/**
+ * Joda's `ISOPeriodFormat.standard`, which `DueDateBusinessCalendar` reads for
+ * any value starting with `P` (a `timeDate` timer takes the same path). Each
+ * field takes an optional sign and may be absent, so a bare `P` parses and
+ * `PT` does not. Designators are case-insensitive after the leading `P`.
+ * Seconds alone take a fraction: `.` or `,`, with either digit run optional,
+ * except that a signed value needs digits before the separator. Joda also
+ * overflows on numbers past `int`, which this does not model.
+ */
+export const JODA_PERIOD_BODY = String.raw`P(?:[-+]?\d+[Yy])?(?:[-+]?\d+[Mm])?(?:[-+]?\d+[Ww])?(?:[-+]?\d+[Dd])?(?:[Tt](?=[-+.,\d])(?:[-+]?\d+[Hh])?(?:[-+]?\d+[Mm])?(?:(?:[-+]?\d+(?:[.,]\d*)?|[.,]\d+)[Ss])?)?`;
 
 /**
- * A due or follow-up date. `DueDateBusinessCalendar` takes a period or
- * anything Joda reads, and the task decorator evaluates a value holding a
+ * A due or follow-up date. `DueDateBusinessCalendar` takes a `P` period
+ * (see `JODA_PERIOD_BODY`) or anything Joda reads, and the task decorator evaluates a value holding a
  * template first, so a composite such as `2020-${m}-01` runs.
  */
 export const DUE_DATE_TEXT = new RegExp(

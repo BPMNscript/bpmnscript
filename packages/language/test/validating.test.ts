@@ -1250,6 +1250,9 @@ const VALUE_SHAPES: ValueShape[] = [
     (v) => userWith(`dueDate: ${v}`),
     [
       '"P2D"',
+      '"P-1D"',
+      '"PT1,5S"',
+      '"P"',
       '"2026-01-01T00:00:00"',
       '"${d}"',
       '"2020-12-3"',
