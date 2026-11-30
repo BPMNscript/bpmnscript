@@ -148,7 +148,7 @@ FormFieldType returns string:
 // One line per value an `enum` offers, in the order the engine keeps them
 // (`FormTypes.parseFormPropertyType` fills a LinkedHashMap).
 EnumValue:
-    id=ID (label=STRING)?;
+    id=Name (label=STRING)?;
 
 // A payload sits first and unkeyed, a setting carries `key: value`, and a flag
 // is a bare word; `:` makes a setting, a flag word is a keyword no expression

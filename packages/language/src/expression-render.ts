@@ -102,12 +102,19 @@ function renderAccessor(accessor: Accessor): string {
 }
 
 /**
+ * Drops every JUEL string literal, so a `}` or an opener inside one is not
+ * read as template structure.
+ */
+export function withoutStringLiterals(text: string): string {
+  return text.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
+}
+
+/**
  * `undefined` for a composite such as `${a} and ${b}`, which the engine
- * evaluates to text. A `}` inside a JUEL string literal is string text.
+ * evaluates to text.
  */
 export function singleTemplateBody(raw: string): string | undefined {
   if (!/^[$#]\{[^]*\}$/.test(raw)) return undefined;
   const body = raw.slice(2, -1);
-  const unquoted = body.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
-  return /\}|[$#]\{/.test(unquoted) ? undefined : body;
+  return /\}|[$#]\{/.test(withoutStringLiterals(body)) ? undefined : body;
 }

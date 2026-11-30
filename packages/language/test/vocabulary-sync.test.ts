@@ -17,6 +17,7 @@ import {
   splitFencedScript,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
+  TEMPLATE_START,
   THROW_TRIGGERS,
   createBpmnScriptServices,
   reservedWordsOf,
@@ -219,4 +220,18 @@ describe('the Monarch grammar patch', () => {
       `(else)(\\s+)(${ELSE_FAIL_WORD})`,
     );
   });
+});
+
+test('TEMPLATE_START opens exactly the quoted values the grammar lexes as a raw template', () => {
+  const grammar = readFileSync(
+    fileURLToPath(new URL('../src/bpmn-script.langium', import.meta.url)),
+    'utf8',
+  );
+  const source = /terminal RAW_TEMPLATE: \/(.*)\/;/.exec(grammar)?.[1];
+  const rawTemplate = new RegExp(`^(?:${source})$`);
+  const bodies = ['${x}', '#{x}', ' ${x}', 'a${x}', '$x}', '{x}', '${x} tail'];
+
+  expect(bodies.map((body) => [body, rawTemplate.test(`"${body}"`)])).toEqual(
+    bodies.map((body) => [body, TEMPLATE_START.test(body)]),
+  );
 });

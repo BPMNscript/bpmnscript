@@ -1,5 +1,7 @@
 import { it, expect } from 'vitest';
+import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
+import { astToIr, irToXml } from '@bpmn-script/transform';
 import type { EventDefinition } from '@bpmn-script/transform';
 
 import {
@@ -12,6 +14,7 @@ import {
   subProcess,
 } from './helpers/ir-query.js';
 import { definitionRefOf, errorRoots } from './helpers/xml-query.js';
+import { parseToAst, validate } from './helpers/pipeline.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 
 const rt = roundTripFixture('event-handlers', {
@@ -139,3 +142,39 @@ describeImportFirst(
   },
   [camundaAliasWarning('import-first')],
 );
+
+it('two catch-all error handlers in one scope build with a warning, and the XML holds both', async () => {
+  const source = `process p {
+  start S
+  service Work(class: "com.example.W")
+  end E
+  on error {
+    start CatchA
+    end DoneA
+  }
+  on error {
+    start CatchB
+    end DoneB
+  }
+}`;
+  const { diagnostics } = await validate(source);
+  expect(
+    diagnostics.map((d) => [
+      d.severity,
+      Diagnostic.getMessageString(d).split('\n')[0],
+    ]),
+  ).toEqual([
+    [
+      DiagnosticSeverity.Warning,
+      "another 'on error' handler already catches every event of this kind on scope 'p'",
+    ],
+  ]);
+
+  const xml = await irToXml(astToIr(await parseToAst(source)));
+  for (const id of ['CatchA', 'CatchB']) {
+    expect(xml).toMatch(
+      new RegExp(`<bpmn:startEvent id="${id}">[^]*?<bpmn:errorEventDefinition`),
+    );
+  }
+  expect(xml.match(/<bpmn:errorEventDefinition/g)).toHaveLength(2);
+});

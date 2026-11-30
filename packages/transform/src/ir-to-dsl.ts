@@ -15,6 +15,7 @@ import {
   type EngineKey,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
+  EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -88,6 +89,7 @@ import { oneLine } from './errors.js';
 import { HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
 import {
+  bareExpression,
   escapeQuoted,
   type JuelNode,
   parseJuel,
@@ -3974,9 +3976,8 @@ function fieldBlockMembers(field: FormField): Lines[] {
 }
 
 function renderFormValue(value: FormFieldValue): string {
-  return value.label === undefined
-    ? value.id
-    : `${value.id} ${quoteLiteral(value.label)}`;
+  const id = printName(value.id);
+  return value.label === undefined ? id : `${id} ${quoteLiteral(value.label)}`;
 }
 
 /**
@@ -4325,8 +4326,8 @@ function variableDecls(process: BpmnProcess): string[] {
 
   const read = (body: string | undefined, exempt?: string): void => {
     if (body === undefined) return;
-    const result = parseJuel(body);
-    if (result.kind !== 'structured') return;
+    const result = bareExpression(body);
+    if (result === undefined) return;
     for (const name of varRoots(result.expr)) {
       if (name !== exempt) reads.add(name);
     }
@@ -4478,7 +4479,21 @@ function documentedCondition(
   ].join(', ');
 }
 
+/**
+ * Prints a structured `${...}` body as DSL and any other body that carries an
+ * opener as written: the engine evaluates `#{...}` like `${...}`, but the
+ * rebuilt document must hold the same text, and re-wrapping a composite would
+ * change what is evaluated. Only a body with no opener at all is wrapped. A
+ * single template prints trimmed. That is safe only because the engine trims
+ * a sequence flow's and a conditional event's condition, and the importer
+ * refuses a padded template in the other slots, where the engine evaluates
+ * the padding into a string.
+ */
 function renderRawCondition(body: string): string {
+  const bare = bareExpression(body);
+  if (bare !== undefined) return renderRawFallback(bare);
+  if (singleTemplateBody(body.trim()) !== undefined) return quote(body.trim());
+  if (EXPRESSION_ANYWHERE.test(body)) return quote(body);
   return renderRawFallback(parseJuel(body));
 }
 

@@ -63,6 +63,7 @@ The four therefore import back as the matching `run`-prefixed settings rather th
 Two refusals on import are this tool's limit rather than the engine's, and both exist because the printer has no second spelling to write the content back in.
 A `bpmn:loopCardinality` body that is neither a run of digits nor an expression refuses, since Operaton's `resolveLoopCardinality` reads `+3` as three while this printer writes a count only as a plain number or as an expression, and an `operaton:elementVariable` or `bpmn:inputDataItem` name outside the grammar's `ID` terminal refuses, since the clause writes the name each run sees as a bare identifier and an element named `größe` would come back as a file this language cannot parse.
 Everything Operaton's own parse rejects, a repetition with neither a count nor a collection among it, refuses rather than importing into a process that cannot deploy.
+A `bpmn:loopCardinality` template padded with whitespace refuses for the engine's sake: Operaton does not trim that body, so it evaluates to the padded text, which `resolveLoopCardinality` fails to parse as a number on every run.
 
 ### Consequences
 

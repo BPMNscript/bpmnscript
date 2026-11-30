@@ -177,7 +177,7 @@ const STATEMENTS: Item[] = [
   [
     'script',
     CONSTRUCT,
-    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel|}\n\t$0\n```',
+    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel,freemarker|}\n\t$0\n```',
   ],
   ['step', CONSTRUCT, 'step ${1:id}'],
   ['send', CONSTRUCT, 'send ${1:id}(class: "${2:com.example.Delegate}")'],

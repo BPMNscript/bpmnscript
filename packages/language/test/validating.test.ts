@@ -32,6 +32,7 @@ import {
   COMPENSATION_PLACEMENT_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
   CONDITIONAL_TYPO_MESSAGE,
+  compositeDelegateMessage,
   constraintMisfitMessage,
   createBpmnScriptServices,
   DEAD_LOOP_MESSAGE,
@@ -260,6 +261,11 @@ const typeMismatch = (
   op: string,
 ) =>
   `variable '${name}' of type '${type}' cannot be used in ${context} with '${op}'`;
+const stringAgainstNumber = (name: string, op: string) =>
+  warn(
+    `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
+      'note: the engine converts the text to a number and fails when it holds none',
+  );
 const ONE_PROCESS_ONLY =
   'only one process is supported per file\n' +
   'help: move additional processes into separate files';
@@ -288,10 +294,16 @@ const duplicateStepName = (name: string, process: string) =>
 const stepNameEqualsProcess = (name: string) =>
   `step name '${name}' equals the process id\n` +
   'note: the compiled document can hold only one element with that id';
+const TYPE_CLASH_NOTE =
+  'note: the engine converts each value on its own and keeps no per-process variable type';
 const catchBindingTypeClash = (name: string, prior: string) =>
-  `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'`;
+  warn(
+    `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+  );
 const formFieldTypeClash = (id: string, type: string, prior: string) =>
-  `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'`;
+  warn(
+    `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+  );
 
 const duplicateSetting = (key: string) => `duplicate setting '${key}'`;
 const notValidOn = (key: string, description: string) =>
@@ -317,6 +329,8 @@ const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
   `${subject} declares more than one binding: 'class' and a fenced script body\n` +
   `note: exactly one of ${LISTENER_BINDINGS}, or a fenced script body, is allowed`;
+const emptyListenerExpression =
+  "setting 'expression' is empty\nnote: the engine evaluates the empty text and does nothing";
 const emptyBinding = (key: string, noun: string) =>
   `setting '${key}' is empty\nhelp: name the ${noun}`;
 const bindingRequired = (subject: string, keys: string, alternative = '') =>
@@ -359,9 +373,12 @@ const codeNotDeclared = (trigger: string, name: string) =>
   `'${name}' is not declared\nhelp: add '${trigger} ${name}' to the process`;
 
 const unsupportedScriptTag = (subject: string, tag: string) =>
-  `${subject} has an unsupported language tag '${tag}'\n` +
-  "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
-  "'rb', 'ruby', or 'feel'";
+  warn(
+    `${subject} has an unsupported language tag '${tag}'\n` +
+      'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name\n' +
+      "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
+      "'rb', 'ruby', 'feel', or 'freemarker'",
+  );
 const emptyScript = (subject: string) =>
   warn(
     `${subject} has an empty script body\nnote: the engine runs it and it does nothing`,
@@ -372,11 +389,12 @@ const unterminatedScript = (name: string) =>
 
 /** `ScriptingEngines.getScriptEngineForLanguage` lowercases the tag, so a mixed-case alias resolves. */
 const SCRIPT_TAG_MATRIX: ReadonlyArray<
-  readonly [tag: string, refused: boolean]
+  readonly [tag: string, warned: boolean]
 > = [
   ['juel', false],
   ['JavaScript', false],
   ['ecmascript', false],
+  ['freemarker', false],
   ['cobol', true],
 ];
 
@@ -384,10 +402,10 @@ function scriptTagCases(
   buildSource: (tag: string) => string,
   subject: string,
 ): Case[] {
-  return SCRIPT_TAG_MATRIX.map(([tag, refused]) => [
-    `${subject} ${refused ? 'refuses' : 'accepts'} the '${tag}' tag`,
+  return SCRIPT_TAG_MATRIX.map(([tag, warned]) => [
+    `${subject} ${warned ? 'warns on' : 'accepts'} the '${tag}' tag`,
     buildSource(tag),
-    refused ? [unsupportedScriptTag(subject, tag)] : [],
+    warned ? [unsupportedScriptTag(subject, tag)] : [],
   ]);
 }
 
@@ -421,11 +439,14 @@ const BINDING_IS_VERSION =
 const bindingVersionClash = (subject: string) =>
   `${subject} combines 'binding' and 'version'\n` +
   "help: write 'version: <number>' to pin a specific version, or 'binding: latest' or 'binding: deployment' for the other modes";
+const MAPPING_ORDER_NOTE =
+  'note: the engine applies each mapping in order, so the later one wins';
 const duplicateMapping = (direction: string, target: string) =>
-  `duplicate '${direction}' mapping target '${target}'`;
+  warn(
+    `duplicate '${direction}' mapping target '${target}'\n${MAPPING_ORDER_NOTE}`,
+  );
 const duplicateAllMapping = (direction: string) =>
-  `duplicate '${direction} *' mapping\n` +
-  'note: a direction can copy every variable only once';
+  warn(`duplicate '${direction} *' mapping\n${MAPPING_ORDER_NOTE}`);
 
 const startNotFirst = (name: string) =>
   `'start ${name}' is neither a top-level statement nor the first statement of its block\n` +
@@ -491,9 +512,12 @@ const PARTICLE_ONLY = "only 'on timer' takes a particle";
 const noBindings = (trigger: string) =>
   `a ${trigger} carries no code to bind\n` +
   "note: '(code: c)' bindings belong to error and escalation handlers";
-const handlerDuplicate = (trigger: string, caught: string, scope: string) =>
-  `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
-  `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+const handlerDuplicate = (trigger: string, caught: string, scope: string) => {
+  const text =
+    `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
+    `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+  return trigger === 'error' ? warn(text) : text;
+};
 const everyEvent = 'every event of this kind';
 const code = (value: string) => `code '${value}'`;
 const eventName = (value: string) => `name '${value}'`;
@@ -635,7 +659,7 @@ checks('Validation - variables in expressions', [
 }`,
     [
       warn(undeclared('amount')),
-      typeMismatch('name', 'string', 'an ordered comparison', '>'),
+      stringAgainstNumber('name', '>'),
       typeMismatch('flag', 'boolean', 'an arithmetic expression', '+'),
     ],
   ],
@@ -660,12 +684,9 @@ checks('Validation - variables in expressions', [
     [noFlowSteps('p')],
   ],
   [
-    "a string-typed variable in an 'on condition' comparison is a type error",
+    "a string-typed variable in an 'on condition' comparison with a number warns",
     `process p { var amount: string on condition(amount > 100) { user A } }`,
-    [
-      noFlowSteps('p'),
-      typeMismatch('amount', 'string', 'an ordered comparison', '>'),
-    ],
+    [noFlowSteps('p'), stringAgainstNumber('amount', '>')],
   ],
 ]);
 
@@ -900,6 +921,9 @@ checks('Validation - binding values', [
   service S3(delegate: bean) service T(expression: bean.method) service U3(class: "com.acme.D3") call C4(process: "q", mapper: com.acme.M)
   user U { on start(expression: "bean.run()") }
   user U2 { on start(class: "\${cls}") }
+  service S4(class: "com.\${pkg}.X") call C5(process: "q", mapper: "com.\${pkg}.M")
+  service S5(delegate: "\${a}x") call C6(process: "q", mapperDelegate: "\${a}\${b}")
+  service S6(delegate: "\${bean}") service S7(expression: "\${a}x")
 }`,
     [
       literalElBindingMessage('delegate'),
@@ -911,6 +935,10 @@ checks('Validation - binding values', [
       emptyBinding('mapperDelegate', 'mapping delegate to resolve'),
       warn(literalElBindingMessage('expression')),
       templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('mapper', 'mapperDelegate'),
+      compositeDelegateMessage('delegate'),
+      compositeDelegateMessage('mapperDelegate'),
     ],
   ],
   [
@@ -939,7 +967,11 @@ checks('Validation - binding values', [
   ).map(([key, noun]): Case => [
     `a blank ${key} on a listener`,
     `process p { user U { on start(${key}: " ") } }`,
-    [emptyBinding(key, noun)],
+    [
+      key === 'expression'
+        ? warn(emptyListenerExpression)
+        : emptyBinding(key, noun),
+    ],
   ]),
 ]);
 
@@ -1195,7 +1227,7 @@ const VALUE_SHAPES: ValueShape[] = [
   [
     'priority',
     (v) => `process p { var weight: number user U(priority: ${v}) }`,
-    ['7', '"7"', '"${p}"', 'weight'],
+    ['7', '"7"', '"+7"', '"${p}"', 'weight'],
     ['1.5', '"high"'],
     priorityShapeMessage('priority'),
   ],
@@ -1216,8 +1248,39 @@ const VALUE_SHAPES: ValueShape[] = [
   [
     'dueDate',
     (v) => userWith(`dueDate: ${v}`),
-    ['"P2D"', '"2026-01-01T00:00:00"', '"${d}"'],
-    ['"tomorrow"'],
+    [
+      '"P2D"',
+      '"P-1D"',
+      '"PT1,5S"',
+      '"P"',
+      '"2026-01-01T00:00:00"',
+      '"${d}"',
+      '"2020-12-3"',
+      '"2020-12"',
+      '"2020"',
+      '"2020-${m}-01"',
+      '"20-12-01"',
+      '"+2020-12-03"',
+      '"12020-01-01"',
+      '"20201203"',
+      '"2020-123"',
+      '"2020-w05-1"',
+      '"2020-12-03t10:00"',
+      '"2020-12-03T10:00:00z"',
+      '"2020-12-03T10.5+0100"',
+      '"2020-12-03T"',
+      '"T10:00"',
+    ],
+    [
+      '"tomorrow"',
+      '"Pfoo"',
+      '"2020-12-03Z"',
+      '"T"',
+      '"2020-1234"',
+      '"2020-12-03T10+1"',
+      '"2020-12-03T10+24"',
+      '"1234567890"',
+    ],
     dueDateShapeMessage('dueDate'),
   ],
   [
@@ -1274,7 +1337,7 @@ checks('Validation - the mail and shell bindings', [
       TYPE_VALUE_MESSAGE,
       TYPE_VALUE_MESSAGE,
       shellFieldExpressionMessage('command'),
-      shellFlagValueMessage('wait'),
+      warn(shellFlagValueMessage('wait')),
       unknownBuiltinFieldMessage('recipient', 'mail'),
       unknownBuiltinFieldMessage('args', 'shell'),
       fieldValueMessage('command'),
@@ -2225,11 +2288,6 @@ checks('Validation - form fields', [
     [oneFormBlock('a start event')],
   ],
   [
-    'a field must agree with a var of the same name',
-    `process p { var amount: string start Begin { form { amount: number "Amount" } } }`,
-    [formFieldTypeClash('amount', 'number', 'string')],
-  ],
-  [
     'a field agreeing with the var is clean',
     `process p { var amount: number start Begin { form { amount: number "Amount" } } }`,
     [],
@@ -2318,6 +2376,11 @@ checks('Validation - form fields', [
     [enumDefaultMessage('plan', 'zzz', ['a', 'b'])],
   ],
   [
+    'a default with text before its template is evaluated, so it is not checked against the ids',
+    `process p { start S { form { plan: enum = "a\${x}" { a "A" } } } }`,
+    [],
+  ],
+  [
     'an expression default is left to the engine',
     `process p { start S { form { plan: enum = "\${plan}" { a } } } }`,
     [],
@@ -2361,11 +2424,6 @@ checks('Validation - form field defaults', [
     [numberDefaultMessage('n', '"high"')],
   ],
   [
-    'a quoted word default on a boolean field is neither true nor false',
-    `process p { start S { form { b: boolean = "yes" } } }`,
-    [booleanDefaultMessage('b', '"yes"')],
-  ],
-  [
     'an ISO default on a date field with no pattern reads against the engine default instead',
     `process p { start S { form { d: date = "2026-01-01" } } }`,
     [isoDateDefaultMessage('d', '2026-01-01')],
@@ -2373,6 +2431,11 @@ checks('Validation - form field defaults', [
   [
     'an integer, a literal or quoted boolean, and a date fit to its pattern are clean',
     `process p { start S { form { n: number = 5 b: boolean = true c: boolean = "false" d: date = "2026-01-01" (pattern: "yyyy-MM-dd") e: date = "01/01/2026" } } }`,
+    [],
+  ],
+  [
+    'a default with text before its template is evaluated, so a number field takes it',
+    `process p { start S { form { n: number = "1\${days}" } } }`,
     [],
   ],
   [
@@ -2638,16 +2701,6 @@ checks('Validation - event handlers', [
     [noFlowSteps('p'), EMPTY_CODE_MESSAGE],
   ],
   [
-    'two handlers with one trigger and code are ambiguous',
-    `process p { error X on error(X) { user A } on error(X) { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
-  ],
-  [
-    'two catch-all handlers of one trigger are ambiguous',
-    `process p { on error { user A } on error { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
-  ],
-  [
     'alongside does not separate two handlers catching one code',
     `process p { escalation X on escalation(X) { user A } on escalation(X, alongside) { user B } }`,
     [noFlowSteps('p'), handlerDuplicate('escalation', code('X'), 'p')],
@@ -2671,11 +2724,6 @@ checks('Validation - event handlers', [
     'a binding key filled with a name is the keyed spelling of a binding',
     `process p { error X var c: string on error(X, code: c) { user A } }`,
     [noFlowSteps('p')],
-  ],
-  [
-    'a binding fills a string, so a number-typed var of that name disagrees',
-    `process p { error X var c: number on error(X, code: c) { user A } }`,
-    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
   ],
   [
     'a handler body reading a binding variable is clean',
@@ -2848,7 +2896,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
   },
   {
     particle: 'at',
-    bad: ['tomorrow', '2026-12-01Z'],
+    bad: ['tomorrow', '2026-12-01Z', '2026-12-01T10+1', '2020-123-4'],
     good: [
       '2026-08-01T09:00:00',
       '2026-08-01T09:00:00Z',
@@ -2859,6 +2907,10 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       '2026-W10-1T10:00Z',
       '2026-12-01T',
       'P1W2D',
+      '2020-12-3',
+      '2020-1-2T4:5:6Z',
+      '20-12-3',
+      't10:00z',
     ],
     message: AT_SHAPE_MESSAGE,
   },
@@ -2872,6 +2924,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       'R3/2026-01-01T00:00:00/PT1H',
       'R/PT1H/2026-12-31T00:00:00',
       'R2/2026-01-01T00:00:00/2026-01-02T00:00:00',
+      'R/2019-05-05T4:30:00Z/PT12H',
     ],
     message: EVERY_SHAPE_MESSAGE,
   },
@@ -4050,7 +4103,7 @@ checks('Validation - input and output parameters', [
 lines": 3, "Grüße 日本": 4 } }
 }`,
     [
-      typeMismatch('count', 'string', 'an ordered comparison', '>='),
+      stringAgainstNumber('count', '>='),
       unknownDirectionMessage('inp', ['input', 'output']),
       duplicateParameter('input', 'a'),
       unsupportedScriptTag(`input 'xs'`, 'cobol'),
@@ -4392,16 +4445,6 @@ checks('Validation - process header value shapes', [
     [VERSION_TAG_LENGTH_MESSAGE],
   ],
   [
-    'a template anywhere in a starter list is stored as a literal id, so it is refused',
-    header(
-      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
-    ),
-    [
-      candidateStarterMessage('candidateStarterUsers'),
-      candidateStarterMessage('candidateStarterGroups'),
-    ],
-  ],
-  [
     'a quoted isStartableInTasklist is refused, since it would lower to nothing',
     header('isStartableInTasklist: "false"'),
     [booleanShapeMessage('isStartableInTasklist')],
@@ -4524,7 +4567,7 @@ checks('Validation - the repeat clause in scope', [
   user U2 for 3 until (loopCounter >= 2)
   subprocess B for each line in lines { user U3 for 2 }
 }`,
-    [typeMismatch('loopCounter', 'string', 'an ordered comparison', '>=')],
+    [stringAgainstNumber('loopCounter', '>=')],
   ],
   [
     'a process with no clause still warns about a loop variable',
@@ -4741,6 +4784,112 @@ const UNPARSED_SLOT: Array<
     unterminatedScript('total'),
   ],
 ];
+
+checks('Validation - shapes the engine deploys and runs are warnings', [
+  [
+    'a form field typed against a var of the same name',
+    `process p { var amount: string start Begin { form { amount: number } } }`,
+    [formFieldTypeClash('amount', 'number', 'string')],
+  ],
+  [
+    'a catch binding typed against a var of the same name',
+    `process p { error X var c: number on error(X, code: c) { user A } }`,
+    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
+  ],
+  [
+    'a repeated in target and a repeated in *',
+    `process p { call C(process: "q") { in x in x in * in * } }`,
+    [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
+  ],
+  [
+    'a repeated out target',
+    `process p { call C(process: "q") { out y out y } }`,
+    [duplicateMapping('out', 'y')],
+  ],
+  [
+    'a boolean form default other than true or false',
+    `process p { start S { form { b: boolean = "yes" } } }`,
+    [warn(booleanDefaultMessage('b', '"yes"'))],
+  ],
+  [
+    'a shell flag field other than true or false',
+    `process p { service R(type: "shell") { field command = "ls" field wait = "True" } }`,
+    [warn(shellFlagValueMessage('wait'))],
+  ],
+  [
+    'two catch-all error handlers in one scope',
+    `process p { on error { user A } on error { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
+  ],
+  [
+    'two error handlers with one code in one scope',
+    `process p { error X on error(X) { user A } on error(X) { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
+  ],
+  [
+    'a template in the starter lists',
+    header(
+      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
+    ),
+    [
+      warn(candidateStarterMessage('candidateStarterUsers')),
+      warn(candidateStarterMessage('candidateStarterGroups')),
+    ],
+  ],
+  [
+    'an empty expression on a service task stays an error, since the engine reads it as absent',
+    `process p { service S(expression: "") }`,
+    [emptyBinding('expression', 'expression to evaluate')],
+  ],
+  [
+    'a duplicate message handler stays an error, since the engine refuses it',
+    `process p { on message("X") { user A } on message("X") { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('message', eventName('X'), 'p')],
+  ],
+]);
+
+checks('Validation - rules aligned with what the engine evaluates', [
+  [
+    'a string variable in an ordered comparison with a string literal is clean',
+    `process p { var s: string if (s < "b") { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with another string variable is clean',
+    `process p { var s: string var t: string if (s < t) { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with a number literal warns',
+    `process p { var s: string if (s < 3) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a number variable on the left of a string variable warns on the string side',
+    `process p { var s: string var n: number if (n < s) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a boolean variable in an ordered comparison stays an error',
+    `process p { var b: boolean if (b < 3) { user A } }`,
+    [typeMismatch('b', 'boolean', 'an ordered comparison', '<')],
+  ],
+  [
+    'a string variable in an ordered comparison with a date variable stays an error',
+    `process p { var s: string var d: date if (s < d) { user A } }`,
+    [typeMismatch('s', 'string', 'an ordered comparison', '<')],
+  ],
+  [
+    'a hyphenated name in a catch binding is a variable name, never rendered into an expression',
+    `process p { error X var ERROR-CODE: string user M on error(X, code: ERROR-CODE) { user A } }`,
+    [],
+  ],
+  [
+    'reading a hyphenated variable in a condition keeps the hyphen error',
+    `process p { var ERROR-CODE: string if (ERROR-CODE == "X") { user A } }`,
+    [hyphenNameMessage('ERROR-CODE', "execution.getVariable('ERROR-CODE')")],
+  ],
+]);
 
 describe('Validation - an unparsed slot', () => {
   test('no unparsed slot crashes a check or draws a diagnostic naming what it cannot name, and the expected one is drawn once', async () => {

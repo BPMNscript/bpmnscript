@@ -106,24 +106,28 @@ const dropped = (condition: string, step: string): string =>
   '  note: when the condition is false, Operaton stops the original process with an error\n' +
   '  note: the rebuilt process always continues';
 
-// A number field whose default the engine's `LongFormType` cannot convert:
-// imported as written, refused by the validator.
-const DECIMAL_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A second incoming route into a branch of a parallel block, from outside it:
+// the decompiler prints it as a jump, which the validator refuses.
+const JUMP_INTO_BRANCH_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="decimal-default-carry" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="jump-into-branch" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:userTask id="Review">
-      <bpmn:extensionElements>
-        <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1.5" />
-        </operaton:formData>
-      </bpmn:extensionElements>
-    </bpmn:userTask>
+    <bpmn:parallelGateway id="Fk" />
+    <bpmn:parallelGateway id="P" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:userTask id="A" name="A" />
+    <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" />
-    <bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" />
+    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Fk" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Fk" targetRef="P" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fk" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="P" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="P" targetRef="B" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="F6" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="F7" sourceRef="J" targetRef="E" />
   </bpmn:process>
 </bpmn:definitions>`;
 
@@ -202,21 +206,32 @@ describe('bpmns parse', () => {
 `,
     ],
     [
-      'a setting the import warning names as an eventual failure is confirmed, after that warning, by re-validating the printed script',
-      { text: DECIMAL_DEFAULT_BPMN },
+      'an error the printed script draws is reported by re-validating it, and the script is still written',
+      { text: JUMP_INTO_BRANCH_BPMN },
       [
-        "Warning: the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\n" +
-          "  note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\n" +
-          '  note: it was imported as written, and the printed script draws an error at the field',
+        "Warning: the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
+          '  note: the printed script draws an error there when it is read back\n' +
+          '  note: the steps of a branch run only when the whole block is reached\n' +
+          '  help: redraw the route in the model, or move the step out of the branch',
         'Warning: the printed script draws 1 error(s) when built and needs hand-repair:',
-        "  line 5: the default 1.5 of number field 'amount' is not an integer [1.5]\n" +
-          '    note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+        "  line 7: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch [A]\n" +
+          "    note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
       ],
-      `process decimal-default-carry {
+      `process jump-into-branch {
   start S
-  user Review {
-    form {
-      amount: number = 1.5
+  parallel {
+    {
+      parallel {
+        {
+          goto A
+        }
+        {
+          user B
+        }
+      }
+    }
+    {
+      user A
     }
   }
   end E
@@ -249,7 +264,7 @@ const KEYWORD_TYPO_SOURCE = 'proces p { user A }\n';
 
 // Declares `amount` as string, then compares it numerically: severity 1.
 const TYPE_MISMATCH_SOURCE = `process type-mismatch {
-  var amount: string
+  var amount: boolean
   start S
   if (amount > 1000) {
     end A
@@ -294,7 +309,7 @@ describe('bpmns build', () => {
       1,
       [
         'Validation errors:',
-        "  line 4: variable 'amount' of type 'string' cannot be used in an ordered comparison with '>' [amount > 1000]",
+        "  line 4: variable 'amount' of type 'boolean' cannot be used in an ordered comparison with '>' [amount > 1000]",
       ],
       undefined,
     ],

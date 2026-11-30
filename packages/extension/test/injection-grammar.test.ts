@@ -16,7 +16,7 @@ const EMBEDDED_SCOPE_BY_FORMAT: Readonly<Record<string, string>> = {
 };
 
 // VS Code ships no grammar for these.
-const NO_INSTALLED_GRAMMAR = new Set(['feel', 'juel']);
+const NO_INSTALLED_GRAMMAR = new Set(['feel', 'freemarker', 'juel']);
 
 const EXTENSION_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

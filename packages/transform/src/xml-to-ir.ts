@@ -9,8 +9,10 @@ import {
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
   DECISION_RESULT_MAPPINGS,
+  DUE_DATE_TEXT,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_TEXT,
   EXECUTION_LISTENER_EVENTS,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
@@ -18,18 +20,21 @@ import {
   FORM_CONSTRAINT_TYPES,
   formatPlainWordList,
   formatWordList,
-  ENGINE_ID_TEXT,
+  isFormConstraintName,
+  ISO_DATE_ONLY_TEXT,
   isPlainName,
+  ON_TRIGGERS,
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
-  isFormConstraintName,
-  ON_TRIGGERS,
+  singleTemplateBody,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
+  TEMPLATE_START,
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
+  withoutStringLiterals,
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
@@ -124,7 +129,6 @@ import {
   isElidedOnPrint,
   type PrintContainer,
 } from './ir-to-dsl.js';
-import { parseJuel } from './juel.js';
 import {
   conditionLabel,
   createModdle,
@@ -3279,7 +3283,17 @@ function readConditionalDefinition(
       'a conditional definition must carry a condition with a non-empty body',
     );
   }
-  noteRewrappedExpression(condition, ownerId, "'bpmn:condition'", warnings);
+  const refused = textCondition(condition.trim(), 'uel');
+  if (refused !== undefined) {
+    throw new UnsupportedEventFeatureError(ownerId, ...refused);
+  }
+  const bare = bareConditionWarning(
+    condition.trim(),
+    'uel',
+    `'bpmn:condition' on '${ownerId}'`,
+    ownerId,
+  );
+  if (bare !== undefined) warnings.push(bare);
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -3637,8 +3651,9 @@ function readCallVariableMapper(
 ): CallVariableMapper | undefined {
   const classAttr = VARIABLE_MAPPING_ATTR_BY_KIND.class;
   const delegateAttr = VARIABLE_MAPPING_ATTR_BY_KIND.delegateExpression;
-  const className = readNamespacedAttr(el, classAttr);
-  const expression = readNamespacedAttr(el, delegateAttr);
+  // An empty attribute still selects its branch in `parseCallActivity`.
+  const className = readText(el, `operaton:${classAttr}`);
+  const expression = readText(el, `operaton:${delegateAttr}`);
 
   if (className !== undefined && expression !== undefined) {
     warnings.push(
@@ -3650,10 +3665,22 @@ function readCallVariableMapper(
     );
   }
 
-  if (className !== undefined) return { kind: 'class', className };
-  if (expression !== undefined)
-    return { kind: 'delegateExpression', expression };
-  return undefined;
+  const mapper: CallVariableMapper | undefined =
+    className !== undefined
+      ? { kind: 'class', className }
+      : expression !== undefined
+        ? { kind: 'delegateExpression', expression }
+        : undefined;
+  if (mapper === undefined) return undefined;
+  const unrunnable = unrunnableCodeBinding(
+    mapper,
+    `operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[mapper.kind]}`,
+    'mapper',
+  );
+  if (unrunnable !== undefined) {
+    throw new UnsupportedCallActivityError(id, ...unrunnable);
+  }
+  return mapper;
 }
 
 /** Builds a refusal from a short cause and the `note:`/`help:` lines after it. */
@@ -4370,34 +4397,6 @@ function childElements(el: ModdleElement): ModdleElement[] {
   return children;
 }
 
-/**
- * A `#{...}` body the printer spells as bare DSL comes back inside `${...}`;
- * one it keeps quoted lowers as written.
- */
-function noteRewrappedExpression(
-  body: string | undefined,
-  ownerId: string,
-  slot: string,
-  warnings: ImportWarning[],
-): void {
-  if (
-    body === undefined ||
-    !/^\s*#\{/.test(body) ||
-    parseJuel(body).kind !== 'structured'
-  ) {
-    return;
-  }
-  warnings.push({
-    elementId: ownerId,
-    category: 'rewritten',
-    message:
-      `${slot} on '${ownerId}' is rewritten from '#{...}' to '\${...}'\n` +
-      'note: the script prints its body as bare DSL, and the rebuilt ' +
-      "document writes it inside '${...}'\n" +
-      'note: Operaton evaluates both the same',
-  });
-}
-
 function mapStartEvent(
   el: ModdleElement,
   warnings: ImportWarning[],
@@ -4858,6 +4857,12 @@ function readThrownMessageBinding(
     );
   if (binding !== undefined) {
     refuseResultVariableBeside(binding, defEl, elementName, refusal);
+    const unrunnable = unrunnableCodeBinding(
+      binding,
+      `operaton:${binding.kind}`,
+      'task',
+    );
+    if (unrunnable !== undefined) throw refusal(...unrunnable);
   }
   const resultVariableAttr = writtenResultVariableAttr(defEl);
   if (resultVariableAttr !== undefined) {
@@ -5051,23 +5056,28 @@ function readLoopCharacteristics(
   const conditionEl = getEl(loopEl, 'completionCondition');
   const completionCondition =
     conditionEl === undefined ? undefined : readString(conditionEl, 'body');
-  if (
-    completionCondition !== undefined &&
-    !EXPRESSION_ANYWHERE.test(completionCondition)
-  ) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `'bpmn:completionCondition' on '${id}' is the bare text '${oneLine(completionCondition)}' and is rewritten as an expression\n` +
-        "note: it has no '${...}' or '#{...}' opener\n" +
-        "note: 'parseMultiInstanceLoopCharacteristics' hands it to " +
-        "'createExpression' as a literal, and " +
-        "'MultiInstanceActivityBehavior.completionConditionSatisfied' throws " +
-        "'expressionNotBooleanException' when the first run completes\n" +
-        "note: the script writes it inside '${...}', which evaluates it",
-    });
+  // The engine does not trim this body, so padding makes a string of a template.
+  const refused =
+    completionCondition === undefined
+      ? undefined
+      : textCondition(completionCondition, 'completion');
+  if (refused !== undefined) {
+    throw new UnsupportedLoopCharacteristicsError(
+      id,
+      MULTI_INSTANCE,
+      ...refused,
+    );
   }
+  const bare =
+    completionCondition === undefined
+      ? undefined
+      : bareConditionWarning(
+          completionCondition,
+          'completion',
+          `'bpmn:completionCondition' on '${id}'`,
+          id,
+        );
+  if (bare !== undefined) warnings.push(bare);
   const conditionLanguage =
     conditionEl === undefined ? undefined : readString(conditionEl, 'language');
   if (conditionLanguage !== undefined) {
@@ -5081,12 +5091,6 @@ function readLoopCharacteristics(
         'note: the imported step runs the same',
     });
   }
-  noteRewrappedExpression(
-    completionCondition,
-    id,
-    "'bpmn:completionCondition'",
-    warnings,
-  );
   const childDocumentation = (
     child: 'loopCardinality' | 'completionCondition',
     value: string | undefined,
@@ -5143,6 +5147,20 @@ function readCardinality(
       'note: Operaton has no number of runs to read',
     );
   }
+  // Unlike a flow condition, `parseMultiInstanceLoopCharacteristics` does not
+  // trim this body, so padding around a template makes the result a string
+  // that 'Integer.parseInt' refuses.
+  if (
+    EXPRESSION_ANYWHERE.test(cardinality) &&
+    cardinality !== cardinality.trim()
+  ) {
+    throw new UnsupportedLoopCharacteristicsError(
+      id,
+      MULTI_INSTANCE,
+      `its 'bpmn:loopCardinality' body '${oneLine(cardinality)}' has text around a template`,
+      "note: the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.resolveLoopCardinality' fails to read it as a whole number whenever the step starts",
+    );
+  }
   // The printer has no bare form for this literal; it would come back as an
   // expression.
   if (
@@ -5156,7 +5174,6 @@ function readCardinality(
       'note: BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     );
   }
-  noteRewrappedExpression(cardinality, id, "'bpmn:loopCardinality'", warnings);
   return cardinality;
 }
 
@@ -5349,8 +5366,8 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const formRef = readFormRef(el, id, warnings);
   const formFields = readFormFields(el, id, warnings);
   const taskListeners = readTaskListeners(el, id, warnings);
-  const dueDate = readNamespacedAttr(el, 'dueDate');
-  const followUpDate = readNamespacedAttr(el, 'followUpDate');
+  const dueDate = readTaskDate(el, id, 'dueDate');
+  const followUpDate = readTaskDate(el, id, 'followUpDate');
   const priority = readNamespacedAttr(el, 'priority');
 
   return {
@@ -5370,6 +5387,24 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
   };
+}
+
+/** The engine resolves the date when it creates the task, so a misfit fails every run. */
+function readTaskDate(
+  el: ModdleElement,
+  id: string,
+  attr: 'dueDate' | 'followUpDate',
+): string | undefined {
+  // `BpmnParse` turns an empty attribute into an expression as well.
+  const value = readText(el, `operaton:${attr}`);
+  if (value === undefined || DUE_DATE_TEXT.test(value)) {
+    return value;
+  }
+  throw new UnsupportedExtensionFormError(
+    id,
+    `'operaton:${attr}="${oneLine(value)}"' is not a period, an ISO date-time, or an expression`,
+    "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+  );
 }
 
 const ROLE_READERS: ReadonlyMap<string, string> = new Map([
@@ -5790,6 +5825,12 @@ function readServiceTaskBinding(
     `${element ?? 'service'}Task`,
     refusal,
   );
+  const unrunnable = unrunnableCodeBinding(
+    binding,
+    `operaton:${binding.kind}`,
+    'task',
+  );
+  if (unrunnable !== undefined) throw refusal(...unrunnable);
 
   const bound = withInjectedFields(binding, el, id, `'${id}'`, warnings);
   if (bound.kind === 'builtin') {
@@ -5871,7 +5912,7 @@ function refuseBuiltinShapes(
         category: 'carriedAsWritten',
         message:
           `shell field '${field.name}' on '${id}' is '${field.value}', which the engine reads as false\n` +
-          'note: it was imported as written, and the printed script draws an error at the field\n' +
+          'note: it was imported as written, and the printed script draws a warning at the field\n' +
           "note: 'ShellActivityBehavior.readFields' compares it " +
           "with 'true' case-sensitively",
       });
@@ -5985,12 +6026,6 @@ function readErrorMapping(
     return undefined;
   }
   const condition = readString(defEl, 'expression');
-  noteRewrappedExpression(
-    condition,
-    ownerId,
-    "'operaton:errorEventDefinition' expression",
-    warnings,
-  );
   if (condition === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -5999,6 +6034,17 @@ function readErrorMapping(
         "deployment on an 'operaton:errorEventDefinition' that carries no expression",
     );
   }
+  const refused = textCondition(condition, 'errorMapping');
+  if (refused !== undefined) {
+    throw new UnsupportedErrorMappingError(ownerId, ...refused);
+  }
+  const bare = bareConditionWarning(
+    condition,
+    'errorMapping',
+    `error mapping on '${ownerId}'`,
+    ownerId,
+  );
+  if (bare !== undefined) warnings.push(bare);
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6011,6 +6057,48 @@ function readErrorMapping(
 
 /** A throw has no place for the built-in forms' fields. */
 type BindingHost = 'task' | 'thrownMessage';
+
+/** Where a delegate expression that evaluates to text fails. */
+const DELEGATE_RESOLVER = {
+  task: 'ServiceTaskDelegateExpressionActivityBehavior.performExecution',
+  taskListener: 'DelegateExpressionTaskListener.notify',
+  executionListener: 'DelegateExpressionExecutionListener.notify',
+  mapper: 'CallableElementActivityBehavior.getDelegateVariableMapping',
+} as const;
+
+/**
+ * A class or delegate binding the engine deploys and fails on whenever it
+ * runs: it loads a class by the name as written, and a delegate expression
+ * that is not one template evaluates to text. Returns the refusal's
+ * detail and note.
+ */
+function unrunnableCodeBinding(
+  binding: { kind: string; className?: string; expression?: string },
+  attr: string,
+  resolver: keyof typeof DELEGATE_RESOLVER,
+): [string, string] | undefined {
+  if (binding.kind === 'class') {
+    const name = binding.className ?? '';
+    if (name === '') {
+      return [
+        `'${attr}=""', an empty class name`,
+        "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by name every time it runs and fails on an empty one",
+      ];
+    }
+    if (!EXPRESSION_ANYWHERE.test(name)) return undefined;
+    return [
+      `'${attr}="${oneLine(name)}"', a class name holding an expression`,
+      "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by that literal name every time it runs and fails, since no class name contains '{'",
+    ];
+  }
+  if (binding.kind !== 'delegateExpression') return undefined;
+  const text = binding.expression ?? '';
+  if (singleTemplateBody(text) !== undefined) return undefined;
+  return [
+    `'${attr}="${oneLine(text)}"', which is not one expression`,
+    `note: the engine evaluates it to text every time it runs, and '${DELEGATE_RESOLVER[resolver]}' refuses text as a delegate`,
+  ];
+}
 
 /**
  * A `type` this position cannot carry returns `undefined`, not a code attribute
@@ -6271,7 +6359,7 @@ function mapScriptTask(
         category: 'carriedAsWritten',
         message:
           `script on '${id}' names the language '${rawFormat}', which BPMNscript has no fence alias for\n` +
-          'note: it was imported as written, and the printed script draws an error there',
+          'note: it was imported as written, and the printed script draws a warning there',
       });
     } else {
       format = canonical;
@@ -6401,6 +6489,12 @@ function mapSequenceFlow(
       : dropped === undefined || dropped.body.trim().length === 0
         ? undefined
         : dropped.body;
+  if (conditionExpression !== undefined) {
+    const refused = textCondition(conditionExpression.trim(), 'uel');
+    if (refused !== undefined) {
+      throw new UnsupportedConditionExpressionError(id, ...refused);
+    }
+  }
   const written = expressionEl !== undefined || dropped !== undefined;
   if (written && conditionExpression === undefined) {
     warnings.push({
@@ -6412,28 +6506,15 @@ function mapSequenceFlow(
         'flow on every run ("condition expression returns non-Boolean")\n' +
         'note: the flow was imported with no condition',
     });
-  } else if (
-    conditionExpression !== undefined &&
-    !EXPRESSION_ANYWHERE.test(conditionExpression)
-  ) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `condition on '${id}' is the bare text '${oneLine(conditionExpression)}' and is rewritten as an expression\n` +
-        "note: it has no '${...}' or '#{...}' opener\n" +
-        "note: 'UelExpressionCondition.evaluate' reads it as a " +
-        'string and fails the flow on every run ("condition expression ' +
-        'returns non-Boolean")\n' +
-        "note: the script writes it inside '${...}', which evaluates it",
-    });
+  } else if (conditionExpression !== undefined) {
+    const bare = bareConditionWarning(
+      conditionExpression,
+      'uel',
+      `condition on '${id}'`,
+      id,
+    );
+    if (bare !== undefined) warnings.push(bare);
   }
-  noteRewrappedExpression(
-    conditionExpression,
-    id,
-    "'bpmn:conditionExpression'",
-    warnings,
-  );
 
   // The exporter names a conditioned flow by its condition, so only a differing
   // name is lost.
@@ -6470,6 +6551,100 @@ function mapSequenceFlow(
   };
 }
 
+/** What the engine does with a condition that is a string, per slot. */
+const CONDITION_AS_TEXT = {
+  uel: `'UelExpressionCondition.evaluate' fails with "condition expression returns non-Boolean" whenever it runs`,
+  completion:
+    "'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes",
+  errorMapping:
+    "'ExternalTaskEntity.errorEventDefinitionMatches' never sees the true it needs, so the mapping never matches",
+} as const;
+
+type ConditionSlot = keyof typeof CONDITION_AS_TEXT;
+
+/**
+ * Refuses a condition body the engine evaluates to text, or the script cannot
+ * write back as the same expression. `text` is the body as the engine reads
+ * it. A body with an opener must be one template, so any text around it makes
+ * a string. A body without one is wrapped into `${...}` on printing, which must
+ * then be one template. An error mapping's string never matches, so one that
+ * opens with a template and holds no other inside it prints as written.
+ * Returns the refusal's detail and notes.
+ */
+function textCondition(
+  text: string,
+  slot: ConditionSlot,
+): [string, ...string[]] | undefined {
+  const shown = oneLine(text);
+  const effect = CONDITION_AS_TEXT[slot];
+  if (EXPRESSION_ANYWHERE.test(text)) {
+    if (singleTemplateBody(text) !== undefined) return undefined;
+    const keptAsWritten = slot === 'errorMapping';
+    if (
+      keptAsWritten &&
+      text === text.trim() &&
+      TEMPLATE_START.test(text) &&
+      !nestsTemplate(text)
+    ) {
+      return undefined;
+    }
+    return [
+      `its body '${shown}' has text around a template`,
+      `note: the engine evaluates it to a string, and ${effect}`,
+      ...(keptAsWritten
+        ? [
+            'note: the script writes a quoted body as an expression only when it opens with a template that holds no other template, so this one would come back as a different expression',
+          ]
+        : []),
+    ];
+  }
+  if (singleTemplateBody('${' + text + '}') === undefined) {
+    return [
+      `its body '${shown}' cannot be wrapped as an expression`,
+      bareNote(slot),
+      "note: the script can only write it inside '${...}', which is not one template, and 'createExpression' refuses to parse that",
+    ];
+  }
+  return undefined;
+}
+
+function bareNote(slot: ConditionSlot): string {
+  return `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${CONDITION_AS_TEXT[slot]}`;
+}
+
+/**
+ * The script writes a body without an opener inside `${...}`, which the engine
+ * evaluates, so the rebuild runs a condition the source only read as text.
+ * `subject` opens the message, such as "condition on 'F1'".
+ */
+function bareConditionWarning(
+  text: string,
+  slot: ConditionSlot,
+  subject: string,
+  elementId: string,
+): ImportWarning | undefined {
+  if (EXPRESSION_ANYWHERE.test(text)) return undefined;
+  return {
+    elementId,
+    category: 'behaviourChanged',
+    message:
+      `${subject} is the bare text '${oneLine(text)}' and is rewritten as an expression\n` +
+      `${bareNote(slot)}\n` +
+      "note: the script writes it inside '${...}', which evaluates it",
+  };
+}
+
+/** A second opener before the first template closes, outside any string literal. */
+function nestsTemplate(text: string): boolean {
+  return /[$#]\{[^}]*[$#]\{/.test(withoutStringLiterals(text));
+}
+
+/** Appended to a refusal of a condition whose type or language BPMNscript cannot write. */
+const CONDITION_FORM_NOTES = [
+  "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
+  'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
+];
+
 function conditionTypeRefusal(
   xsiType: string,
   id: string,
@@ -6479,6 +6654,7 @@ function conditionTypeRefusal(
     `it is typed 'xsi:type="${xsiType}"'`,
     "note: 'BpmnParse.parseConditionExpression' fails the deployment on it " +
       '("Invalid type, only tFormalExpression is currently supported")',
+    ...CONDITION_FORM_NOTES,
   );
 }
 
@@ -6516,11 +6692,13 @@ function refuseOrWarnScriptedCondition(
           id,
           `it declares 'language="${language}"'`,
           'note: Operaton runs it in a script engine rather than evaluating it as UEL',
+          ...CONDITION_FORM_NOTES,
         )
       : new UnsupportedConditionExpressionError(
           id,
           `it declares 'language="${language}"' with 'operaton:resource="${resource}"'`,
           'note: Operaton runs that deployed script rather than the body written here',
+          ...CONDITION_FORM_NOTES,
         );
   }
   if (resource !== undefined) {
@@ -6922,19 +7100,6 @@ interface FieldContext {
   report: Report;
 }
 
-function warnCarriedAsWritten(
-  { subject, report }: FieldContext,
-  what: string,
-  reason: string,
-): void {
-  report(
-    `the engine cannot use ${what} on ${subject} as written\n` +
-      `note: ${reason}\n` +
-      'note: it was imported as written, and the printed script draws an error at the field',
-    'carriedAsWritten',
-  );
-}
-
 /**
  * The id or name is the variable the engine sets, so a minted one would change
  * it.
@@ -6989,14 +7154,26 @@ function readFormField(
 
   // The engine converts the default on every render; a literal is checked here.
   if (defaultValue !== undefined && !EXPRESSION_ANYWHERE.test(defaultValue)) {
-    const reason = literalDefaultReason(
+    const misfit = literalDefaultMisfit(
       defaultValue,
       type,
       datePattern,
       values,
     );
-    if (reason !== undefined) {
-      warnCarriedAsWritten(ctx, `default '${defaultValue}'`, reason);
+    if (misfit?.refused === true) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `form field '${fieldId}' has the default '${oneLine(defaultValue)}', which the engine cannot use`,
+        `note: ${misfit.reason}`,
+      );
+    }
+    if (misfit !== undefined) {
+      ctx.report(
+        `the engine cannot use default '${defaultValue}' on ${ctx.subject} as written\n` +
+          `note: ${misfit.reason}\n` +
+          'note: it was imported as written, and the printed script draws a warning at the field',
+        'carriedAsWritten',
+      );
     }
   }
 
@@ -7010,39 +7187,61 @@ function readFormField(
   };
 }
 
-const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
+interface DefaultMisfit {
+  reason: string;
+  /** Refused where the printed script draws an error, carried where it warns. */
+  refused: boolean;
+}
 
-function literalDefaultReason(
+function literalDefaultMisfit(
   value: string,
   type: FormFieldType,
   datePattern: string | undefined,
   values: FormFieldValue[],
-): string | undefined {
+): DefaultMisfit | undefined {
   switch (type) {
     case 'number':
       return FORM_BOUND_TEXT.test(value)
         ? undefined
-        : "'LongFormType.convertValue' parses it with 'Long.valueOf' on every " +
-            'render of the form, and it is not an integer';
+        : {
+            reason:
+              "'LongFormType.convertValue' parses it with 'Long.valueOf' on " +
+              'every render of the form, and it is not an integer',
+            refused: true,
+          };
     case 'boolean': {
+      // `Boolean.valueOf` reads any other text as false, so the form opens.
       const lower = value.toLowerCase();
       return lower === 'true' || lower === 'false'
         ? undefined
-        : "'BooleanFormType.convertValue' reads it through 'Boolean.valueOf' on " +
-            'every render of the form';
+        : {
+            reason:
+              "'BooleanFormType.convertValue' reads it through " +
+              "'Boolean.valueOf' on every render of the form",
+            refused: false,
+          };
     }
     case 'date':
       return datePattern === undefined && ISO_DATE_ONLY_TEXT.test(value)
-        ? "'DateFormType' parses it on every render of the form under the " +
-            "engine's own 'dd/MM/yyyy' ('ProcessEngineConfigurationImpl." +
-            "initFormTypes'), since the field names no pattern, and an ISO " +
-            'date does not fit it'
+        ? {
+            reason:
+              "'DateFormType' parses it on every render of the form under the " +
+              "engine's own 'dd/MM/yyyy' ('ProcessEngineConfigurationImpl." +
+              "initFormTypes'), since the field names no pattern, and an ISO " +
+              'date does not fit it',
+            refused: true,
+          }
         : undefined;
     case 'enum':
+      // With no values the script reports the empty field, as a warning.
       return values.some((entry) => entry.id === value)
         ? undefined
-        : "it names none of the field's values, and 'EnumFormType.validateValue' " +
-            'refuses it on every render of the form';
+        : {
+            reason:
+              "it names none of the field's values, and " +
+              "'EnumFormType.validateValue' refuses it on every render of the form",
+            refused: values.length > 0,
+          };
     case 'string':
       return undefined;
     default: {
@@ -7171,20 +7370,16 @@ function readConstraints(
     if (bound !== undefined) {
       const fits = FORM_CONSTRAINT_TYPES[name];
       if (!fits.includes(type)) {
-        warnCarriedAsWritten(
-          ctx,
-          `'${name}' constraint`,
-          `'${name}' fits a ${formatPlainWordList(fits)} field alone, and ` +
-            `'${fieldId}' is a ${type} field, whose every submitted value ` +
-            `'${bound}' refuses`,
+        throw refuse(
+          `it does not fit a ${type} field`,
+          `note: '${name}' fits a ${formatPlainWordList(fits)} field alone, ` +
+            `and '${bound}' refuses every value submitted to a ${type} field`,
         );
       }
       if (!FORM_BOUND_TEXT.test(config)) {
-        warnCarriedAsWritten(
-          ctx,
-          `'${name}' constraint`,
-          `'${bound}' parses its config as an integer on every submission, ` +
-            `and '${config}' is not one`,
+        throw refuse(
+          `its config '${oneLine(config)}' is not an integer`,
+          `note: '${bound}' parses its config as an integer on every submission`,
         );
       }
     }
@@ -7601,26 +7796,6 @@ function readListenerBinding(
 }
 
 /**
- * The engine checks no binding for emptiness: an empty class fails when the
- * event fires, an empty expression yields empty text.
- */
-function buildEmptyTaskListenerBindingWarning(
-  ownerId: string,
-  tag: string,
-  attr: 'class' | 'delegateExpression',
-): ImportWarning {
-  return {
-    elementId: ownerId,
-    category: 'carriedAsWritten',
-    message:
-      `an ${tag} on '${ownerId}' has '${attr}=""' and fails when its event fires\n` +
-      "note: 'BpmnParse.parseTaskListener' checks no listener attribute for " +
-      'emptiness, so the task deploys\n' +
-      'note: the rebuilt document carries the empty text',
-  };
-}
-
-/**
  * `class`, `expression`, `delegateExpression`, then `operaton:script`; the
  * first wins and losers warn.
  */
@@ -7649,6 +7824,20 @@ function resolveListenerBinding(
       "note: it runs one of 'class', 'expression', 'delegateExpression', or an 'operaton:script' child",
     );
   }
+  const refuseUnrunnableListener = (binding: ListenerBinding) => {
+    const unrunnable = unrunnableCodeBinding(
+      binding,
+      binding.kind,
+      isExecutionListener ? 'executionListener' : 'taskListener',
+    );
+    if (unrunnable === undefined) return binding;
+    const [detail, note] = unrunnable;
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `an ${tag} has ${detail}`,
+      note,
+    );
+  };
   const [winner, ...losers] = present;
   // Named against the listener: "on 'Svc'" would read as the step's own
   // binding.
@@ -7674,11 +7863,8 @@ function resolveListenerBinding(
               `("Attribute 'class' cannot be empty")`,
           );
         }
-        warnings.push(
-          buildEmptyTaskListenerBindingWarning(ownerId, tag, 'class'),
-        );
       }
-      return { kind: 'class', className: className! };
+      return refuseUnrunnableListener({ kind: 'class', className: className! });
     case 'expression':
       // Both listener kinds call `expression.getValue`, and JUEL reads `""` as
       // the empty string.
@@ -7704,15 +7890,11 @@ function resolveListenerBinding(
               "'delegateExpression' cannot be empty\")",
           );
         }
-        warnings.push(
-          buildEmptyTaskListenerBindingWarning(
-            ownerId,
-            tag,
-            'delegateExpression',
-          ),
-        );
       }
-      return { kind: 'delegateExpression', expression: delegate! };
+      return refuseUnrunnableListener({
+        kind: 'delegateExpression',
+        expression: delegate!,
+      });
     case 'script':
       return readScriptValue(
         script!,

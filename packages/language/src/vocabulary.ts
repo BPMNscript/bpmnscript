@@ -474,9 +474,10 @@ export const FORM_CONSTRAINT_TYPES: Readonly<
 
 /**
  * Parsed with `Long.parseLong`/`Integer.parseInt`, never as an expression; a
- * decimal bound deploys and then fails every submission.
+ * decimal bound deploys and then fails every submission. Both take a leading
+ * `-` or `+`.
  */
-export const FORM_BOUND_TEXT = /^-?\d+$/;
+export const FORM_BOUND_TEXT = /^[-+]?\d+$/;
 
 function terminalNamed(name: string): RegExp {
   return GrammarUtils.terminalRegex(
@@ -522,6 +523,52 @@ export const EXPRESSION_OPEN = /^\s*[$#]\{/;
 
 /** JUEL evaluates a composite such as `a-${b}`, so an opening anywhere counts. */
 export const EXPRESSION_ANYWHERE = /[$#]\{/;
+
+/**
+ * The script lexes a quoted value as an expression only when it opens with
+ * the template (the `RAW_TEMPLATE` terminal), so anything else prints as text.
+ */
+export const TEMPLATE_START = /^[$#]\{/;
+
+const JODA_TIME = String.raw`\d{1,2}(?:[.,]\d{1,9}|:\d{1,2}(?:[.,]\d{1,9}|:\d{1,2}(?:[.,]\d{1,9})?)?)?`;
+
+/** Unlike the other fields, the offset's hours and minutes are range-checked while parsing. */
+const JODA_OFFSET = String.raw`[Zz]|[+-](?:[01]\d|2[0-3])(?::[0-5]\d(?::[0-5]\d(?:[.,]\d{1,3})?)?|[0-5]\d(?:[0-5]\d\d{0,3})?)?`;
+
+/**
+ * Joda's `ISODateTimeFormat.dateTimeParser`, which `DateTimeUtil.parseDateTime`
+ * uses for a due date, a `timeDate` timer and both ends of a timer interval.
+ * The zone sits inside the `T` group, so `2026-12-01T` parses and
+ * `2026-12-01Z` does not, and a time may stand alone after its `T`. The year
+ * takes a sign and up to nine digits, so `20261201` is a year. Every other
+ * number takes up to its width; the last field of the time takes a fraction.
+ * Letters match in either case. Field ranges (month 13, hour 24) are not
+ * modelled.
+ */
+export const ISO_DATE_TIME_BODY = String.raw`(?:[Tt]${JODA_TIME}(?:${JODA_OFFSET})?|[+-]?\d{1,9}(?:-\d{1,3}|-\d{1,2}-\d{1,2}|-[Ww]\d{1,2}(?:-\d)?)?(?:[Tt](?:${JODA_TIME})?(?:${JODA_OFFSET})?)?)`;
+
+/**
+ * Joda's `ISOPeriodFormat.standard`, which `DueDateBusinessCalendar` reads for
+ * any value starting with `P` (a `timeDate` timer takes the same path). Each
+ * field takes an optional sign and may be absent, so a bare `P` parses and
+ * `PT` does not. Designators are case-insensitive after the leading `P`.
+ * Seconds alone take a fraction: `.` or `,`, with either digit run optional,
+ * except that a signed value needs digits before the separator. Joda also
+ * overflows on numbers past `int`, which this does not model.
+ */
+export const JODA_PERIOD_BODY = String.raw`P(?:[-+]?\d+[Yy])?(?:[-+]?\d+[Mm])?(?:[-+]?\d+[Ww])?(?:[-+]?\d+[Dd])?(?:[Tt](?=[-+.,\d])(?:[-+]?\d+[Hh])?(?:[-+]?\d+[Mm])?(?:(?:[-+]?\d+(?:[.,]\d*)?|[.,]\d+)[Ss])?)?`;
+
+/**
+ * A due or follow-up date. `DueDateBusinessCalendar` takes a `P` period
+ * (see `JODA_PERIOD_BODY`) or anything Joda reads, and the task decorator evaluates a value holding a
+ * template first, so a composite such as `2020-${m}-01` runs.
+ */
+export const DUE_DATE_TEXT = new RegExp(
+  `^(${JODA_PERIOD_BODY}|${ISO_DATE_TIME_BODY})$|${EXPRESSION_ANYWHERE.source}`,
+);
+
+/** Refused as a date default unless `pattern` overrides the engine's "dd/MM/yyyy". */
+export const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * JUEL operator words besides the literals; a variable of one of these names
@@ -726,8 +773,11 @@ export function namesACode(trigger: string): boolean {
 }
 
 /**
- * Fence tag -> canonical `scriptFormat`; `juel` is the only engine always
- * registered, every other resolves a JSR-223 engine at first evaluation.
+ * Fence tag -> canonical `scriptFormat`. Only `juel` ships inside the engine.
+ * Every other tag resolves a JSR-223 engine on the classpath when the script
+ * first runs; for `freemarker` that is Operaton's template-engine module,
+ * which the Tomcat and WildFly distributions bundle and Operaton Run leaves
+ * out. Any other tag is still carried as written.
  */
 export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   juel: 'juel',
@@ -740,6 +790,7 @@ export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   rb: 'ruby',
   ruby: 'ruby',
   feel: 'feel',
+  freemarker: 'freemarker',
 };
 
 /** Case-insensitive, as Operaton lowercases the language before the engine lookup. */

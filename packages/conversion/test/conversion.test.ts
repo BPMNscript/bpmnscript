@@ -47,7 +47,7 @@ describe('compileDslToBpmn', () => {
     ],
     [
       'a type mismatch blocks the compile and reports the comparison it rejected',
-      `process p {\n  var name: string\n  if (name > 1000) { user A }\n}\n`,
+      `process p {\n  var name: boolean\n  if (name > 1000) { user A }\n}\n`,
       {
         ok: false,
         kind: 'validation',
@@ -58,7 +58,7 @@ describe('compileDslToBpmn', () => {
             endLine: 2,
             endCharacter: 17,
             message:
-              "variable 'name' of type 'string' cannot be used in an ordered comparison with '>'",
+              "variable 'name' of type 'boolean' cannot be used in an ordered comparison with '>'",
             severity: 1,
             text: 'name > 1000',
           },
@@ -153,24 +153,28 @@ const CONDITIONAL_START_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// A number field whose default the engine's `LongFormType` cannot convert:
-// imported as written, refused by the validator.
-const DECIMAL_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A second incoming route into a branch of a parallel block, from outside it:
+// the decompiler prints it as a jump, which the validator refuses.
+const JUMP_INTO_BRANCH_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="decimal-default-carry" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="jump-into-branch" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:userTask id="Review">
-      <bpmn:extensionElements>
-        <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1.5" />
-        </operaton:formData>
-      </bpmn:extensionElements>
-    </bpmn:userTask>
+    <bpmn:parallelGateway id="Fk" />
+    <bpmn:parallelGateway id="P" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:userTask id="A" name="A" />
+    <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" />
-    <bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" />
+    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Fk" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Fk" targetRef="P" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fk" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="P" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="P" targetRef="B" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="F6" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="F7" sourceRef="J" targetRef="E" />
   </bpmn:process>
 </bpmn:definitions>`;
 
@@ -236,14 +240,24 @@ describe('decompileBpmnToDsl', () => {
     ],
     [
       'the printed script is re-validated, so an error it draws is reported while the script is still returned',
-      DECIMAL_DEFAULT_BPMN,
+      JUMP_INTO_BRANCH_BPMN,
       {
         ok: true,
-        output: `process decimal-default-carry {
+        output: `process jump-into-branch {
   start S
-  user Review {
-    form {
-      amount: number = 1.5
+  parallel {
+    {
+      parallel {
+        {
+          goto A
+        }
+        {
+          user B
+        }
+      }
+    }
+    {
+      user A
     }
   }
   end E
@@ -251,25 +265,26 @@ describe('decompileBpmnToDsl', () => {
 `,
         warnings: [
           {
-            elementId: 'Review',
-            category: 'carriedAsWritten',
+            elementId: 'A',
+            category: 'refusedStatement',
             message:
-              "the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\n" +
-              "note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\n" +
-              'note: it was imported as written, and the printed script draws an error at the field',
+              "the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
+              'note: the printed script draws an error there when it is read back\n' +
+              'note: the steps of a branch run only when the whole block is reached\n' +
+              'help: redraw the route in the model, or move the step out of the branch',
           },
         ],
         buildErrors: [
           {
-            line: 4,
-            character: 23,
-            endLine: 4,
-            endCharacter: 26,
+            line: 6,
+            character: 15,
+            endLine: 6,
+            endCharacter: 16,
             message:
-              "the default 1.5 of number field 'amount' is not an integer\n" +
-              'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+              "'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
+              "note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
             severity: 1,
-            text: '1.5',
+            text: 'A',
           },
         ],
       },
@@ -287,6 +302,22 @@ describe('decompileBpmnToDsl', () => {
         .filter((d) => d.severity === 1)
         .map((d) => Diagnostic.getMessageString(d)),
     ).toEqual(result.buildErrors.map((e) => e.message));
+  });
+
+  test('a form default with text before its template survives the round trip and draws no error', async () => {
+    const field =
+      '<operaton:formField id="amount" type="long" defaultValue="1${days}" />';
+    const xml = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test"><bpmn:process id="composite-default" isExecutable="true" operaton:historyTimeToLive="P30D"><bpmn:startEvent id="S" /><bpmn:userTask id="Review"><bpmn:extensionElements><operaton:formData>${field}</operaton:formData></bpmn:extensionElements></bpmn:userTask><bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" /><bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" /></bpmn:process></bpmn:definitions>`;
+
+    const decompiled = await decompileBpmnToDsl(xml);
+    expect(decompiled).toMatchObject({
+      ok: true,
+      warnings: [],
+      buildErrors: [],
+    });
+    if (!decompiled.ok) return;
+    const rebuilt = await compileDslToBpmn(decompiled.output, '0.0.1');
+    expect(rebuilt.ok && rebuilt.output).toContain(field);
   });
 
   // The file picker offers every file, and the message goes into a

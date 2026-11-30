@@ -1442,6 +1442,35 @@ describe('irToDsl: form fields print their parens and block only with something 
   });
 });
 
+describe('irToDsl: enum value ids', () => {
+  it.each([
+    ['a keyword id prints in backticks', 'true', '`true`'],
+    ['another keyword id prints in backticks', 'false', '`false`'],
+    ['a dotted id prints in backticks', '_1.10', '`_1.10`'],
+    ['a plain id prints unchanged', 'basic', 'basic'],
+  ])('%s and round-trips', async (_title, id, printedId) => {
+    const field: FormField = {
+      id: 'plan',
+      type: 'enum',
+      defaultValue: id,
+      values: [{ id, label: 'Label' }, { id: 'other' }],
+    };
+    const ir = around({ kind: 'userTask', id: 'T', formFields: [field] });
+    const dsl = await printed(ir);
+    expect(formBlockLines(dsl)).toEqual([
+      'plan: enum = "' + id + '" {',
+      `${printedId} "Label"`,
+      'other',
+      '}',
+    ]);
+    const back = byId(await reDesugar(dsl), 'T');
+    expect(back.kind === 'userTask' && back.formFields?.[0]?.values).toEqual([
+      { id, label: 'Label' },
+      { id: 'other' },
+    ]);
+  });
+});
+
 describe('irToDsl: engine attributes', () => {
   const ENGINE_IR: BpmnProcess = {
     id: 'p',
@@ -2064,7 +2093,7 @@ describe('irToDsl: repeated activities', () => {
     ],
     [{ cardinality: '3' }, 'for 3'],
     [{ cardinality: '${n}' }, 'for n'],
-    [{ cardinality: '#{lineCount}' }, 'for lineCount'],
+    [{ cardinality: '#{lineCount}' }, 'for "#{lineCount}"'],
     [{ cardinality: '${a} #{b}' }, 'for "${a} #{b}"'],
     [
       { cardinality: '3', collection: 'lines', elementVariable: 'line' },
@@ -2171,6 +2200,84 @@ describe('irToDsl: repeated activities', () => {
     for (const text of has) expect(dsl).toContain(text);
     for (const text of hasNot) expect(dsl).not.toContain(text);
     expect(dsl.match(/var lines: any/g) ?? []).toHaveLength(declarations);
+  });
+});
+
+describe('irToDsl: a structured expression slot keeps its opener and its text', () => {
+  const flowProcess = (condition: string): BpmnProcess =>
+    minimalProcess(
+      [start('S'), user('Triage'), user('A'), end('E1'), end('E2')],
+      [
+        edge('S', 'Triage'),
+        edge('Triage', 'A', { condition }),
+        edge('Triage', 'E2'),
+        edge('A', 'E1'),
+      ],
+    );
+  const loopProcess = (loop: LoopCharacteristics): BpmnProcess =>
+    around({ ...task('Record'), asyncBefore: true, loop });
+
+  it.each([
+    [
+      'a #{...} flow condition prints as a raw template with its opener',
+      flowProcess('#{a > 1}'),
+      '    if ("#{a > 1}") {',
+    ],
+    [
+      'a ${...} flow condition still prints as bare DSL',
+      flowProcess('${a > 1}'),
+      '    if (a > 1) {',
+    ],
+    [
+      'a flow condition with no opener is still wrapped as one template',
+      flowProcess('amount > 1000'),
+      '    if ("${amount > 1000}") {',
+    ],
+    [
+      'a #{...} completion condition prints as a raw template',
+      loopProcess({ cardinality: '3', completionCondition: '#{done}' }),
+      '  step Record for 3 until ("#{done}")(asyncBefore: true)',
+    ],
+    [
+      'a ${...} completion condition still prints as bare DSL',
+      loopProcess({ cardinality: '3', completionCondition: '${done}' }),
+      '  step Record for 3 until (done)(asyncBefore: true)',
+    ],
+  ] as const satisfies ReadonlyArray<readonly [string, BpmnProcess, string]>)(
+    '%s',
+    async (_title, ir, line) => {
+      const dsl = await printed(ir);
+      expect(dsl.split('\n')).toContain(line);
+    },
+  );
+
+  // The validator refuses a composite condition, so these are only re-parsed.
+  it.each([
+    [
+      'text around a template',
+      '${esitoConferma}=="ok"',
+      '    if ("${esitoConferma}==\\"ok\\"") {',
+    ],
+    ['two templates', '#{a} && ${b}', '    if ("#{a} && ${b}") {'],
+  ])(
+    'a composite flow condition with %s prints as written and rebuilds unchanged',
+    async (_title, condition, line) => {
+      const dsl = irToDsl(flowProcess(condition));
+      expect(dsl.split('\n')).toContain(line);
+      const rebuilt = await reDesugar(dsl);
+      expect(
+        rebuilt.sequenceFlows.flatMap((f) => f.conditionExpression ?? []),
+      ).toEqual([condition]);
+    },
+  );
+
+  it('declares no variable for one read only inside a #{...} body that prints raw', () => {
+    const declarations = (condition: string): string[] =>
+      irToDsl(flowProcess(condition))
+        .split('\n')
+        .filter((line) => line.startsWith('  var '));
+    expect(declarations('#{x > 1}')).toEqual([]);
+    expect(declarations('${x > 1}')).toEqual(['  var x: any']);
   });
 });
 
