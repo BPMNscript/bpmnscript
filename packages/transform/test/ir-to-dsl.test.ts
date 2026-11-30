@@ -1442,6 +1442,35 @@ describe('irToDsl: form fields print their parens and block only with something 
   });
 });
 
+describe('irToDsl: enum value ids', () => {
+  it.each([
+    ['a keyword id prints in backticks', 'true', '`true`'],
+    ['another keyword id prints in backticks', 'false', '`false`'],
+    ['a dotted id prints in backticks', '_1.10', '`_1.10`'],
+    ['a plain id prints unchanged', 'basic', 'basic'],
+  ])('%s and round-trips', async (_title, id, printedId) => {
+    const field: FormField = {
+      id: 'plan',
+      type: 'enum',
+      defaultValue: id,
+      values: [{ id, label: 'Label' }, { id: 'other' }],
+    };
+    const ir = around({ kind: 'userTask', id: 'T', formFields: [field] });
+    const dsl = await printed(ir);
+    expect(formBlockLines(dsl)).toEqual([
+      'plan: enum = "' + id + '" {',
+      `${printedId} "Label"`,
+      'other',
+      '}',
+    ]);
+    const back = byId(await reDesugar(dsl), 'T');
+    expect(back.kind === 'userTask' && back.formFields?.[0]?.values).toEqual([
+      { id, label: 'Label' },
+      { id: 'other' },
+    ]);
+  });
+});
+
 describe('irToDsl: engine attributes', () => {
   const ENGINE_IR: BpmnProcess = {
     id: 'p',

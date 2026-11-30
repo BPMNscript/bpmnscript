@@ -3975,9 +3975,8 @@ function fieldBlockMembers(field: FormField): Lines[] {
 }
 
 function renderFormValue(value: FormFieldValue): string {
-  return value.label === undefined
-    ? value.id
-    : `${value.id} ${quoteLiteral(value.label)}`;
+  const id = printName(value.id);
+  return value.label === undefined ? id : `${id} ${quoteLiteral(value.label)}`;
 }
 
 /**
