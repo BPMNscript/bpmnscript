@@ -1240,8 +1240,16 @@ const VALUE_SHAPES: ValueShape[] = [
   [
     'dueDate',
     (v) => userWith(`dueDate: ${v}`),
-    ['"P2D"', '"2026-01-01T00:00:00"', '"${d}"'],
-    ['"tomorrow"'],
+    [
+      '"P2D"',
+      '"2026-01-01T00:00:00"',
+      '"${d}"',
+      '"2020-12-3"',
+      '"2020-12"',
+      '"2020"',
+      '"2020-${m}-01"',
+    ],
+    ['"tomorrow"', '"20-12-01"'],
     dueDateShapeMessage('dueDate'),
   ],
   [
@@ -2337,6 +2345,11 @@ checks('Validation - form fields', [
     [enumDefaultMessage('plan', 'zzz', ['a', 'b'])],
   ],
   [
+    'a default with text before its template is evaluated, so it is not checked against the ids',
+    `process p { start S { form { plan: enum = "a\${x}" { a "A" } } } }`,
+    [],
+  ],
+  [
     'an expression default is left to the engine',
     `process p { start S { form { plan: enum = "\${plan}" { a } } } }`,
     [],
@@ -2387,6 +2400,11 @@ checks('Validation - form field defaults', [
   [
     'an integer, a literal or quoted boolean, and a date fit to its pattern are clean',
     `process p { start S { form { n: number = 5 b: boolean = true c: boolean = "false" d: date = "2026-01-01" (pattern: "yyyy-MM-dd") e: date = "01/01/2026" } } }`,
+    [],
+  ],
+  [
+    'a default with text before its template is evaluated, so a number field takes it',
+    `process p { start S { form { n: number = "1\${days}" } } }`,
     [],
   ],
   [

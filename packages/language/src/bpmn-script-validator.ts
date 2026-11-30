@@ -160,7 +160,10 @@ import {
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
   EXECUTION_LISTENER_EVENTS,
+  DUE_DATE_TEXT,
   EXPRESSION_ANYWHERE,
+  ISO_DATE_ONLY_TEXT,
+  ISO_DATE_TIME_BODY,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -325,12 +328,6 @@ const TEXT_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...USER_TASK_DUE_DATE_KEYS,
 ]);
 
-/**
- * `DueDateBusinessCalendar` reads a `P...` period or an ISO date-time; anything
- * else fails task creation.
- */
-const DUE_DATE_TEXT = /^(P|\d{4}-\d{2}-\d{2})/;
-
 /** `version` names no variable, so a bare name is refused; a raw template computes one. */
 const VERSION_TEXT = /^[1-9]\d*$/;
 
@@ -348,14 +345,6 @@ const ISO_DURATION_BODY = String.raw`(?:P\d+W|P(?!$)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d
 
 /** Joda's `ISOPeriodFormat.standard`, read under `at`; it takes `W` beside the other fields. */
 const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?`;
-
-/**
- * Joda's `dateTimeParser`: the zone sits inside the `T` group, so
- * `2026-12-01T` parses and `2026-12-01Z` does not. Month, day, week, hour,
- * minute and second take one or two digits; the year takes four. Joda's other
- * looser spellings stay refused.
- */
-const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{1,2}(-\d{1,2})?)?|\d{4}-\d{3}|\d{4}-W\d{1,2}(-\d)?)(T(\d{1,2}(:\d{1,2}(:\d{1,2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
 
 /**
  * `DurationHelper.parseDurationOrTime`: a duration with optional end, or a
@@ -394,9 +383,6 @@ const NON_NEGATIVE_INT_TEXT = /^\d+$/;
 /** The letters `SimpleDateFormat` reads, a quoted run, or a non-letter. */
 const PATTERN_LETTERS_TEXT =
   /^(?:'[^']*'|[^A-Za-z]|[GyYMLwWDdFEuaHkKhmsSzZX])*$/;
-
-/** Refused as a date default unless `pattern` overrides the engine's "dd/MM/yyyy". */
-const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 
 const ON_TRIGGERS_SET: ReadonlySet<string> = new Set(ON_TRIGGERS);
 const END_TRIGGERS_SET: ReadonlySet<string> = new Set(END_TRIGGERS);
@@ -3080,6 +3066,7 @@ export class BpmnScriptValidator {
         .filter((id) => id !== undefined);
       if (
         isLiteralString(field.defaultValue) &&
+        !isQuotedExpression(field.defaultValue) &&
         !ids.includes(field.defaultValue.value)
       ) {
         accept(
@@ -5504,13 +5491,22 @@ function isVersionValue(value: Expr): boolean {
   );
 }
 
+/** Text holding a template is evaluated first, so "1${days}" reads as 1 at render. */
+const isQuotedExpression = (value: Expr): boolean =>
+  isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value);
+
 /** Only a literal default is checked; anything else is evaluated at render. */
 function formDefaultShape(
   field: FormField,
   hasPattern: boolean,
 ): string | undefined {
   const value = field.defaultValue;
-  if (value === undefined || isRawExpr(value) || isVarRef(value)) {
+  if (
+    value === undefined ||
+    isRawExpr(value) ||
+    isVarRef(value) ||
+    isQuotedExpression(value)
+  ) {
     return undefined;
   }
   const text = value.$cstNode?.text ?? '';

@@ -14,6 +14,7 @@ import {
   ID_TERMINAL,
   isPlainName,
   singleTemplateBody,
+  TEMPLATE_START,
 } from '@bpmn-script/language';
 
 export type JuelNode =
@@ -112,12 +113,10 @@ export function bareExpression(
   return result.kind === 'structured' ? result : undefined;
 }
 
-const OPEN_WRAPPER = /^[$#]\{/;
-
 function stripWrapper(body: string): string | undefined {
   const trimmed = body.trim();
   if (
-    OPEN_WRAPPER.test(trimmed) &&
+    TEMPLATE_START.test(trimmed) &&
     trimmed.endsWith('}') &&
     trimmed.length >= 3
   ) {
@@ -132,7 +131,7 @@ function stripWrapper(body: string): string | undefined {
  */
 function stripWrapperLenient(body: string): string {
   const trimmed = body.trim();
-  return OPEN_WRAPPER.test(trimmed) ? trimmed.slice(2) : trimmed;
+  return TEMPLATE_START.test(trimmed) ? trimmed.slice(2) : trimmed;
 }
 
 type TokenType =

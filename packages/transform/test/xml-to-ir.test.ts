@@ -7184,6 +7184,21 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       [],
     ],
     [
+      'a due date that is a partial or one-digit date, or a date with a template inside',
+      task(
+        'userTask',
+        'operaton:dueDate="2020-12-3" operaton:followUpDate="2020-${m}-01"',
+      ),
+      [],
+    ],
+    [
+      'a number field default with text before its template',
+      formField(
+        '          <operaton:formField id="n" type="long" defaultValue="1${days}" />',
+      ),
+      [],
+    ],
+    [
       'a due date period holding a template',
       task(
         'userTask',

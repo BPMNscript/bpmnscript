@@ -524,6 +524,32 @@ export const EXPRESSION_OPEN = /^\s*[$#]\{/;
 export const EXPRESSION_ANYWHERE = /[$#]\{/;
 
 /**
+ * The script lexes a quoted value as an expression only when it opens with
+ * the template (the `RAW_TEMPLATE` terminal), so anything else prints as text.
+ */
+export const TEMPLATE_START = /^[$#]\{/;
+
+/**
+ * Joda's `dateTimeParser`: the zone sits inside the `T` group, so
+ * `2026-12-01T` parses and `2026-12-01Z` does not. Month, day, week, hour,
+ * minute and second take one or two digits; the year takes four. Joda's other
+ * looser spellings stay refused.
+ */
+export const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{1,2}(-\d{1,2})?)?|\d{4}-\d{3}|\d{4}-W\d{1,2}(-\d)?)(T(\d{1,2}(:\d{1,2}(:\d{1,2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
+
+/**
+ * A due or follow-up date. `DueDateBusinessCalendar` takes a `P...` period or
+ * anything Joda reads, and the task decorator evaluates a value holding a
+ * template first, so a composite such as `2020-${m}-01` runs.
+ */
+export const DUE_DATE_TEXT = new RegExp(
+  `^(P|${ISO_DATE_TIME_BODY}$)|${EXPRESSION_ANYWHERE.source}`,
+);
+
+/** Refused as a date default unless `pattern` overrides the engine's "dd/MM/yyyy". */
+export const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
  * JUEL operator words besides the literals; a variable of one of these names
  * renders as `${mod > 1}`, which JUEL refuses at deployment.
  */

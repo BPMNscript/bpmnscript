@@ -12,7 +12,9 @@ import {
   EMIT_TRIGGERS,
   END_TRIGGERS,
   EXECUTION_LISTENER_EVENTS,
+  DUE_DATE_TEXT,
   EXPRESSION_ANYWHERE,
+  ISO_DATE_ONLY_TEXT,
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
   FORM_CONSTRAINT_TYPES,
@@ -23,6 +25,7 @@ import {
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
+  TEMPLATE_START,
   isFormConstraintName,
   ON_TRIGGERS,
   START_TRIGGERS,
@@ -5353,12 +5356,6 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   };
 }
 
-/**
- * `DueDateBusinessCalendar` reads a `P...` period or an ISO date-time. The
- * validator's due-date check spells the same shape, so the two change together.
- */
-const DUE_DATE_TEXT = /^(P|\d{4}-\d{2}-\d{2})/;
-
 /** The engine resolves the date when it creates the task, so a misfit fails every run. */
 function readTaskDate(
   el: ModdleElement,
@@ -5366,11 +5363,7 @@ function readTaskDate(
   attr: 'dueDate' | 'followUpDate',
 ): string | undefined {
   const value = readNamespacedAttr(el, attr);
-  if (
-    value === undefined ||
-    TEMPLATE_START.test(value) ||
-    DUE_DATE_TEXT.test(value)
-  ) {
+  if (value === undefined || DUE_DATE_TEXT.test(value)) {
     return value;
   }
   throw new UnsupportedExtensionFormError(
@@ -6019,12 +6012,6 @@ function readErrorMapping(
 
 /** A throw has no place for the built-in forms' fields. */
 type BindingHost = 'task' | 'thrownMessage';
-
-/**
- * The script lexes a quoted value as an expression only when it opens with
- * the template, so anything else prints as text.
- */
-const TEMPLATE_START = /^[$#]\{/;
 
 /** Where a delegate expression that evaluates to text fails. */
 const DELEGATE_RESOLVER = {
@@ -7058,8 +7045,6 @@ function readFormField(
     ...(properties.length === 0 ? {} : { properties }),
   };
 }
-
-const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 
 interface DefaultMisfit {
   reason: string;

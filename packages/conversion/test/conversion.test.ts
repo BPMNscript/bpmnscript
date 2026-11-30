@@ -153,25 +153,28 @@ const CONDITIONAL_START_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// A number default with text before its template: the engine evaluates it to
-// text and converts that, while the printed script quotes it as plain text,
-// which the validator refuses as a non-integer.
-const COMPOSITE_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A second incoming route into a branch of a parallel block, from outside it:
+// the decompiler prints it as a jump, which the validator refuses.
+const JUMP_INTO_BRANCH_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="composite-default" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="jump-into-branch" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:userTask id="Review">
-      <bpmn:extensionElements>
-        <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1\${days}" />
-        </operaton:formData>
-      </bpmn:extensionElements>
-    </bpmn:userTask>
+    <bpmn:parallelGateway id="Fk" />
+    <bpmn:parallelGateway id="P" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:userTask id="A" name="A" />
+    <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" />
-    <bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" />
+    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Fk" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Fk" targetRef="P" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fk" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="P" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="P" targetRef="B" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="F6" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="F7" sourceRef="J" targetRef="E" />
   </bpmn:process>
 </bpmn:definitions>`;
 
@@ -237,31 +240,51 @@ describe('decompileBpmnToDsl', () => {
     ],
     [
       'the printed script is re-validated, so an error it draws is reported while the script is still returned',
-      COMPOSITE_DEFAULT_BPMN,
+      JUMP_INTO_BRANCH_BPMN,
       {
         ok: true,
-        output: `process composite-default {
+        output: `process jump-into-branch {
   start S
-  user Review {
-    form {
-      amount: number = "1\${days}"
+  parallel {
+    {
+      parallel {
+        {
+          goto A
+        }
+        {
+          user B
+        }
+      }
+    }
+    {
+      user A
     }
   }
   end E
 }
 `,
-        warnings: [],
+        warnings: [
+          {
+            elementId: 'A',
+            category: 'refusedStatement',
+            message:
+              "the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
+              'note: the printed script draws an error there when it is read back\n' +
+              'note: the steps of a branch run only when the whole block is reached\n' +
+              'help: redraw the route in the model, or move the step out of the branch',
+          },
+        ],
         buildErrors: [
           {
-            line: 4,
-            character: 23,
-            endLine: 4,
-            endCharacter: 33,
+            line: 6,
+            character: 15,
+            endLine: 6,
+            endCharacter: 16,
             message:
-              'the default "1${days}" of number field \'amount\' is not an integer\n' +
-              'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+              "'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
+              "note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
             severity: 1,
-            text: '"1${days}"',
+            text: 'A',
           },
         ],
       },
@@ -279,6 +302,22 @@ describe('decompileBpmnToDsl', () => {
         .filter((d) => d.severity === 1)
         .map((d) => Diagnostic.getMessageString(d)),
     ).toEqual(result.buildErrors.map((e) => e.message));
+  });
+
+  test('a form default with text before its template survives the round trip and draws no error', async () => {
+    const field =
+      '<operaton:formField id="amount" type="long" defaultValue="1${days}" />';
+    const xml = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test"><bpmn:process id="composite-default" isExecutable="true" operaton:historyTimeToLive="P30D"><bpmn:startEvent id="S" /><bpmn:userTask id="Review"><bpmn:extensionElements><operaton:formData>${field}</operaton:formData></bpmn:extensionElements></bpmn:userTask><bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" /><bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" /></bpmn:process></bpmn:definitions>`;
+
+    const decompiled = await decompileBpmnToDsl(xml);
+    expect(decompiled).toMatchObject({
+      ok: true,
+      warnings: [],
+      buildErrors: [],
+    });
+    if (!decompiled.ok) return;
+    const rebuilt = await compileDslToBpmn(decompiled.output, '0.0.1');
+    expect(rebuilt.ok && rebuilt.output).toContain(field);
   });
 
   // The file picker offers every file, and the message goes into a
