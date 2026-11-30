@@ -4482,7 +4482,9 @@ function documentedCondition(
  * Prints a structured `${...}` body as DSL and any other body that carries an
  * opener as written: the engine evaluates `#{...}` like `${...}`, but the
  * rebuilt document must hold the same text, and re-wrapping a composite would
- * change what is evaluated. Only a body with no opener at all is wrapped.
+ * change what is evaluated. Only a body with no opener at all is wrapped. A
+ * single template prints trimmed: the engine trims a condition before it
+ * parses it, so the outer whitespace never reaches the expression.
  */
 function renderRawCondition(body: string): string {
   const bare = bareExpression(body);

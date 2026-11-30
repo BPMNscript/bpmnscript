@@ -537,13 +537,16 @@ export const TEMPLATE_START = /^[$#]\{/;
  */
 export const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{1,2}(-\d{1,2})?)?|\d{4}-\d{3}|\d{4}-W\d{1,2}(-\d)?)(T(\d{1,2}(:\d{1,2}(:\d{1,2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
 
+/** Joda's `ISOPeriodFormat.standard`, read under `at` and for due dates; it takes `W` beside the other fields. */
+export const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?`;
+
 /**
- * A due or follow-up date. `DueDateBusinessCalendar` takes a `P...` period or
+ * A due or follow-up date. `DueDateBusinessCalendar` takes a period or
  * anything Joda reads, and the task decorator evaluates a value holding a
  * template first, so a composite such as `2020-${m}-01` runs.
  */
 export const DUE_DATE_TEXT = new RegExp(
-  `^(P|${ISO_DATE_TIME_BODY}$)|${EXPRESSION_ANYWHERE.source}`,
+  `^(${JODA_PERIOD_BODY}|${ISO_DATE_TIME_BODY})$|${EXPRESSION_ANYWHERE.source}`,
 );
 
 /** Refused as a date default unless `pattern` overrides the engine's "dd/MM/yyyy". */

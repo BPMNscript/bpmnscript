@@ -9,28 +9,28 @@ import {
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
   DECISION_RESULT_MAPPINGS,
+  DUE_DATE_TEXT,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_TEXT,
   EXECUTION_LISTENER_EVENTS,
-  DUE_DATE_TEXT,
   EXPRESSION_ANYWHERE,
-  ISO_DATE_ONLY_TEXT,
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
   FORM_CONSTRAINT_TYPES,
   formatPlainWordList,
   formatWordList,
-  ENGINE_ID_TEXT,
+  isFormConstraintName,
+  ISO_DATE_ONLY_TEXT,
   isPlainName,
+  ON_TRIGGERS,
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
-  singleTemplateBody,
   SHELL_FLAG_LITERALS,
-  TEMPLATE_START,
-  isFormConstraintName,
-  ON_TRIGGERS,
+  singleTemplateBody,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
+  TEMPLATE_START,
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
@@ -6045,7 +6045,7 @@ const DELEGATE_RESOLVER = {
 /**
  * A class or delegate binding the engine deploys and fails on whenever it
  * runs: it loads a class by the name as written, and a delegate expression
- * that does not open with a template evaluates to text. Returns the refusal's
+ * that is not one template evaluates to text. Returns the refusal's
  * detail and note.
  */
 function unrunnableCodeBinding(
@@ -6069,9 +6069,9 @@ function unrunnableCodeBinding(
   }
   if (binding.kind !== 'delegateExpression') return undefined;
   const text = binding.expression ?? '';
-  if (TEMPLATE_START.test(text)) return undefined;
+  if (singleTemplateBody(text) !== undefined) return undefined;
   return [
-    `'${attr}="${oneLine(text)}"', which does not start with an expression`,
+    `'${attr}="${oneLine(text)}"', which is not one expression`,
     `note: the engine evaluates it to text every time it runs, and '${DELEGATE_RESOLVER[resolver]}' refuses text as a delegate`,
   ];
 }

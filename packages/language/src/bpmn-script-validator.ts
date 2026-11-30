@@ -133,25 +133,31 @@ import {
 } from './expression-render.js';
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
-  ATTEMPT_BLOCK_RULE,
   ASYNC_FLAG_KEYS,
+  ATTEMPT_BLOCK_RULE,
   ATTRIBUTE_BLOCK_RULES,
+  type AttributeBlockRule,
   attributeBlockRuleOf,
+  type AttributeOwner,
   BOOLEAN_SETTING_KEYS,
   BUILTIN_FIELD_NAMES,
   BUILTIN_REQUIRED_FIELDS,
+  type BuiltinTaskType,
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
   CATCH_TRIGGERS,
   DATE_PATTERN_KEY,
-  DECLARED_CODE_TRIGGERS,
-  DOCUMENTATION_KEY,
   DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
+  DECLARED_CODE_TRIGGERS,
   diagnosticText,
+  DOCUMENTATION_KEY,
+  DUE_DATE_TEXT,
+  ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_TEXT,
   ENGINE_KEYS,
   engineSpellings,
   ERROR_MAPPING_HEAD,
@@ -160,10 +166,7 @@ import {
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
   EXECUTION_LISTENER_EVENTS,
-  DUE_DATE_TEXT,
   EXPRESSION_ANYWHERE,
-  ISO_DATE_ONLY_TEXT,
-  ISO_DATE_TIME_BODY,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -174,15 +177,15 @@ import {
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
-  formFieldVariableType,
   formatPlainWordList,
   formatWordList,
+  formFieldVariableType,
   gatewayStatementRuleOf,
-  ELSE_FAIL_WORD,
-  ENGINE_ID_TEXT,
-  printName,
   INPUT_DIRECTION,
   IO_DIRECTIONS,
+  ISO_DATE_ONLY_TEXT,
+  ISO_DATE_TIME_BODY,
+  JODA_PERIOD_BODY,
   JOIN_ENGINE_KEYS,
   JOIN_KEY_BY_ENGINE_KEY,
   joinSettingKey,
@@ -193,9 +196,10 @@ import {
   ON_TRIGGERS,
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
+  printName,
   PROCESS_HEADER_KEYS,
-  STARTABLE_KEY,
   PROPERTY_DIRECTION,
+  type RequiredFieldGroup,
   RUN_ENGINE_KEYS,
   runSettingKey,
   SCRIPT_FORMAT_ALIASES,
@@ -205,6 +209,7 @@ import {
   SHELL_FLAG_LITERALS,
   splitFencedScript,
   START_TRIGGERS,
+  STARTABLE_KEY,
   TASK_LISTENER_EVENTS,
   TASK_PRIORITY_KEY,
   THROW_BINDING_KEYS,
@@ -214,17 +219,13 @@ import {
   TIMER_PARTICLES,
   type TimerParticle,
   TRIGGER_PAYLOAD,
+  type TriggerPayloadRule,
   TYPE_BINDING_KEY,
   TYPE_BINDING_VALUES,
   USER_TASK_DUE_DATE_KEYS,
   USER_TASK_PRIORITY_KEY,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
-  type AttributeBlockRule,
-  type AttributeOwner,
-  type BuiltinTaskType,
-  type RequiredFieldGroup,
-  type TriggerPayloadRule,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -342,9 +343,6 @@ const VERSION_TAG_MAX_LENGTH = 64;
  * XML Schema duration, which has no `W` and throws on a bare `P` or empty `T`.
  */
 const ISO_DURATION_BODY = String.raw`(?:P\d+W|P(?!$)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)`;
-
-/** Joda's `ISOPeriodFormat.standard`, read under `at`; it takes `W` beside the other fields. */
-const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?`;
 
 /**
  * `DurationHelper.parseDurationOrTime`: a duration with optional end, or a
@@ -804,10 +802,14 @@ export const NESTED_TEMPLATE_MESSAGE = diagnosticText(
   'help: close the template before any text around it, as in "1${x}"',
 );
 
-const EL_BINDING_KEYS: ReadonlySet<string> = new Set([
-  'expression',
+const DELEGATE_BINDING_KEYS: ReadonlySet<string> = new Set([
   'delegate',
   CALL_MAPPER_KEY_BY_KIND.delegateExpression,
+]);
+
+const EL_BINDING_KEYS: ReadonlySet<string> = new Set([
+  'expression',
+  ...DELEGATE_BINDING_KEYS,
 ]);
 
 const CLASS_BINDING_ALTERNATIVE: Readonly<Record<string, string>> = {
@@ -842,6 +844,13 @@ export const templateAsClassMessage = (key: string, alternative: string) =>
     `help: write '${key}: com.example.X', or '${alternative}: "\${bean}"' to resolve one at runtime`,
   );
 
+export const compositeDelegateMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is a template with text around it, which evaluates to a string`,
+    'note: a delegate that evaluates to a string fails every time the step runs',
+    `help: write '${key}: "\${...}"' as one template, or '${key}: <name>'`,
+  );
+
 /**
  * The engine refuses a blank `class`, `expression` or `delegateExpression` at
  * deployment; the other keys deploy blank and fail at the step. A listener
@@ -873,15 +882,29 @@ function bindingValueMessage(
         diagnosticText(`setting '${key}' is empty`, `help: name the ${noun}`),
       ];
     }
+    if (
+      CLASS_BINDING_ALTERNATIVE[key] !== undefined &&
+      EXPRESSION_ANYWHERE.test(value.value)
+    ) {
+      return [
+        'error',
+        templateAsClassMessage(key, CLASS_BINDING_ALTERNATIVE[key]),
+      ];
+    }
     if (!EL_BINDING_KEYS.has(key)) return undefined;
     return [
       key === 'expression' ? 'warning' : 'error',
       literalElBindingMessage(key),
     ];
   }
+  if (!isRawExpr(value)) return undefined;
   const alternative = CLASS_BINDING_ALTERNATIVE[key];
-  return isRawExpr(value) && alternative !== undefined
-    ? ['error', templateAsClassMessage(key, alternative)]
+  if (alternative !== undefined) {
+    return ['error', templateAsClassMessage(key, alternative)];
+  }
+  return DELEGATE_BINDING_KEYS.has(key) &&
+    singleTemplateBody(value.raw) === undefined
+    ? ['error', compositeDelegateMessage(key)]
     : undefined;
 }
 
@@ -1137,9 +1160,8 @@ const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   documentation: headerLiteral,
   versionTag,
   historyTimeToLive,
-  ...Object.fromEntries(
-    [...CANDIDATE_STARTER_KEYS].map((key) => [key, candidateStarters]),
-  ),
+  candidateStarterUsers: candidateStarters,
+  candidateStarterGroups: candidateStarters,
   [STARTABLE_KEY]: unquotedBoolean,
 };
 

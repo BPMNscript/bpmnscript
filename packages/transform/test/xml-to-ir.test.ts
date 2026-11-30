@@ -6955,21 +6955,21 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       'a delegate expression on a service task that is plain text',
       task('serviceTask', 'operaton:delegateExpression="myBean"'),
       UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which does not start with an expression\n" +
+      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which is not one expression\n" +
         TASK_DELEGATE,
     ],
     [
       'a delegate expression on a send task with text before its template',
       task('sendTask', 'operaton:delegateExpression="a${b}"'),
       UnsupportedServiceTaskFormError,
-      "send task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"a${b}\"', which does not start with an expression\n" +
+      "send task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"a${b}\"', which is not one expression\n" +
         TASK_DELEGATE,
     ],
     [
       'a delegate expression on a thrown message that is plain text',
       thrownMessage('operaton:delegateExpression="bean"'),
       UnsupportedEventFeatureError,
-      "element 'T' cannot be imported: its message definition binds 'operaton:delegateExpression=\"bean\"', which does not start with an expression\n" +
+      "element 'T' cannot be imported: its message definition binds 'operaton:delegateExpression=\"bean\"', which is not one expression\n" +
         TASK_DELEGATE,
     ],
     [
@@ -7000,7 +7000,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       listener('task', 'executionListener', 'delegateExpression="bean"'),
       UnsupportedExtensionFormError,
       extension(
-        "an 'operaton:executionListener' has 'delegateExpression=\"bean\"', which does not start with an expression",
+        "an 'operaton:executionListener' has 'delegateExpression=\"bean\"', which is not one expression",
         delegateText('DelegateExpressionExecutionListener.notify'),
       ),
     ],
@@ -7018,7 +7018,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       listener('userTask', 'taskListener', 'delegateExpression=""'),
       UnsupportedExtensionFormError,
       extension(
-        "an 'operaton:taskListener' has 'delegateExpression=\"\"', which does not start with an expression",
+        "an 'operaton:taskListener' has 'delegateExpression=\"\"', which is not one expression",
         delegateText('DelegateExpressionTaskListener.notify'),
       ),
     ],
@@ -7027,7 +7027,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       listener('userTask', 'taskListener', 'delegateExpression="bean"'),
       UnsupportedExtensionFormError,
       extension(
-        "an 'operaton:taskListener' has 'delegateExpression=\"bean\"', which does not start with an expression",
+        "an 'operaton:taskListener' has 'delegateExpression=\"bean\"', which is not one expression",
         delegateText('DelegateExpressionTaskListener.notify'),
       ),
     ],
@@ -7048,7 +7048,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
         'calledElement="x" operaton:variableMappingDelegateExpression="bean"',
       ),
       UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which does not start with an expression\n" +
+      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which is not one expression\n" +
         `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
     ],
     [

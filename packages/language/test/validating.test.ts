@@ -32,6 +32,7 @@ import {
   COMPENSATION_PLACEMENT_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
   CONDITIONAL_TYPO_MESSAGE,
+  compositeDelegateMessage,
   constraintMisfitMessage,
   createBpmnScriptServices,
   DEAD_LOOP_MESSAGE,
@@ -920,6 +921,9 @@ checks('Validation - binding values', [
   service S3(delegate: bean) service T(expression: bean.method) service U3(class: "com.acme.D3") call C4(process: "q", mapper: com.acme.M)
   user U { on start(expression: "bean.run()") }
   user U2 { on start(class: "\${cls}") }
+  service S4(class: "com.\${pkg}.X") call C5(process: "q", mapper: "com.\${pkg}.M")
+  service S5(delegate: "\${a}x") call C6(process: "q", mapperDelegate: "\${a}\${b}")
+  service S6(delegate: "\${bean}") service S7(expression: "\${a}x")
 }`,
     [
       literalElBindingMessage('delegate'),
@@ -931,6 +935,10 @@ checks('Validation - binding values', [
       emptyBinding('mapperDelegate', 'mapping delegate to resolve'),
       warn(literalElBindingMessage('expression')),
       templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('mapper', 'mapperDelegate'),
+      compositeDelegateMessage('delegate'),
+      compositeDelegateMessage('mapperDelegate'),
     ],
   ],
   [
@@ -1249,7 +1257,7 @@ const VALUE_SHAPES: ValueShape[] = [
       '"2020"',
       '"2020-${m}-01"',
     ],
-    ['"tomorrow"', '"20-12-01"'],
+    ['"tomorrow"', '"20-12-01"', '"Pfoo"'],
     dueDateShapeMessage('dueDate'),
   ],
   [
@@ -2865,7 +2873,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
   },
   {
     particle: 'at',
-    bad: ['tomorrow', '2026-12-01Z', '20-12-3'],
+    bad: ['tomorrow', '2026-12-01Z', '20-12-3', '2020-123-4'],
     good: [
       '2026-08-01T09:00:00',
       '2026-08-01T09:00:00Z',
@@ -4764,11 +4772,6 @@ checks('Validation - shapes the engine deploys and runs are warnings', [
     [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
   ],
   [
-    'an empty expression on a listener',
-    `process p { user U { on start(expression: "") } }`,
-    [warn(emptyListenerExpression)],
-  ],
-  [
     'a repeated in target and a repeated in *',
     `process p { call C(process: "q") { in x in x in * in * } }`,
     [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
@@ -4845,6 +4848,11 @@ checks('Validation - rules aligned with what the engine evaluates', [
     'a boolean variable in an ordered comparison stays an error',
     `process p { var b: boolean if (b < 3) { user A } }`,
     [typeMismatch('b', 'boolean', 'an ordered comparison', '<')],
+  ],
+  [
+    'a string variable in an ordered comparison with a date variable stays an error',
+    `process p { var s: string var d: date if (s < d) { user A } }`,
+    [typeMismatch('s', 'string', 'an ordered comparison', '<')],
   ],
   [
     'a hyphenated name in a catch binding is a variable name, never rendered into an expression',

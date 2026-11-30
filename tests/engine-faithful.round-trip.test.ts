@@ -10,7 +10,6 @@ import {
   irToXml,
   LayoutError,
   UnsupportedConditionExpressionError,
-  UnsupportedConstructError,
   UnsupportedErrorMappingError,
   UnsupportedEventFeatureError,
   UnsupportedExtensionFormError,
@@ -245,6 +244,11 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       [],
     ],
     [
+      'a loop count with text after its template',
+      multiInstance('<bpmn:loopCardinality>${a}x</bpmn:loopCardinality>'),
+      [],
+    ],
+    [
       'a number form default with text before its template',
       oneStep(
         'T',
@@ -311,7 +315,58 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         '<bpmn:serviceTask id="T" operaton:delegateExpression="myBean" />',
       ),
       UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which does not start with an expression",
+      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which is not one expression",
+    ],
+    [
+      'a delegateExpression with text after its template',
+      oneStep(
+        'T',
+        '<bpmn:serviceTask id="T" operaton:delegateExpression="${a}x" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"${a}x\"', which is not one expression",
+    ],
+    [
+      'a delegateExpression on an execution listener holding literal text',
+      oneStep(
+        'T',
+        `<bpmn:serviceTask id="T" operaton:class="com.example.Svc">${extension('<operaton:executionListener event="start" delegateExpression="myBean" />')}</bpmn:serviceTask>`,
+      ),
+      UnsupportedExtensionFormError,
+      "the Operaton extension content on 'T' cannot be imported: an 'operaton:executionListener' has 'delegateExpression=\"myBean\"', which is not one expression",
+    ],
+    [
+      'a class name holding a #{...} template',
+      oneStep('T', '<bpmn:serviceTask id="T" operaton:class="#{pkg}.Svc" />'),
+      UnsupportedServiceTaskFormError,
+      "service task 'T' uses an unsupported execution form: 'operaton:class=\"#{pkg}.Svc\"', a class name holding an expression",
+    ],
+    [
+      'a number default that is not an integer',
+      oneStep('T', userTaskForm('T', field('n', 'long', 'defaultValue="abc"'))),
+      UnsupportedExtensionFormError,
+      "the Operaton extension content on 'T' cannot be imported: form field 'n' has the default 'abc', which the engine cannot use",
+    ],
+    [
+      'an ISO date default on a date field with no pattern',
+      oneStep(
+        'T',
+        userTaskForm('T', field('d', 'date', 'defaultValue="2026-01-31"')),
+      ),
+      UnsupportedExtensionFormError,
+      "the Operaton extension content on 'T' cannot be imported: form field 'd' has the default '2026-01-31', which the engine cannot use",
+    ],
+    [
+      'a due date that is literal text',
+      taskWith('operaton:dueDate="soon"'),
+      UnsupportedExtensionFormError,
+      "the Operaton extension content on 'T' cannot be imported: 'operaton:dueDate=\"soon\"' is not a period, an ISO date-time, or an expression",
+    ],
+    [
+      'a due date that opens with P but is no period',
+      taskWith('operaton:dueDate="Pfoo"'),
+      UnsupportedExtensionFormError,
+      "the Operaton extension content on 'T' cannot be imported: 'operaton:dueDate=\"Pfoo\"' is not a period, an ISO date-time, or an expression",
     ],
     [
       'a class name holding a template',
@@ -373,13 +428,13 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
           ),
         ),
       ),
-      UnsupportedConstructError,
+      UnsupportedExtensionFormError,
       "the Operaton extension content on 'T' cannot be imported: form field 'e' has the default 'gold', which the engine cannot use",
     ],
     [
       'a follow-up date that is literal text',
       taskWith('operaton:followUpDate="soon"'),
-      UnsupportedConstructError,
+      UnsupportedExtensionFormError,
       "the Operaton extension content on 'T' cannot be imported: 'operaton:followUpDate=\"soon\"' is not a period, an ISO date-time, or an expression",
     ],
     [
