@@ -517,6 +517,10 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:UserTask/operaton:FormProperty',
     'reads it as a field of the task form',
   ],
+  [
+    'bpmn:UserTask/formHandlerClass',
+    'reads it as the class that handles the task form',
+  ],
   ...[
     'initial:bpmn:StartEvent/operaton:FormData/businessKey',
     'bpmn:UserTask/operaton:FormData/businessKey',
@@ -2829,7 +2833,8 @@ function mapEventSubProcess(
 
 /**
  * The sub-process's own copy reaches only its async job, has no spelling, and
- * would print beside the start's.
+ * would print beside the start's. It matters only when the sub-process has an
+ * async continuation.
  */
 function dropContinuationCopyOfTimerJobSettings(
   settings: EngineAttributes,
@@ -2837,6 +2842,8 @@ function dropContinuationCopyOfTimerJobSettings(
   warnings: ImportWarning[],
 ): Omit<EngineAttributes, TimerJobKey> {
   const { timer, continuation } = splitTimerJobSettings(settings);
+  const continues =
+    continuation.asyncBefore === true || continuation.asyncAfter === true;
   for (const key of Object.keys(timer)) {
     warnings.push({
       elementId: id,
@@ -2846,7 +2853,7 @@ function dropContinuationCopyOfTimerJobSettings(
         `note: the 'on timer' head's '${key}' configures the timer job its start event creates\n` +
         "note: the event sub-process's own copy, which only its async " +
         'continuation job takes, has no spelling in the script',
-      ...ENGINE_READS,
+      ...(continues ? ENGINE_READS : {}),
     });
   }
   return continuation;
@@ -3586,6 +3593,7 @@ function warnElidedNamedDrop(
     category: ImportWarningCategory,
     subject: string,
     noun: string = category,
+    engineReads = false,
   ): void => {
     const reserved =
       `note: '${el.id}' is the kind of name BPMNscript generates for ` +
@@ -3607,12 +3615,22 @@ function warnElidedNamedDrop(
             help,
           ]
     ).join('\n');
-    warnings.push({ elementId: el.id, category, message });
+    warnings.push({
+      elementId: el.id,
+      category,
+      message,
+      ...(engineReads ? ENGINE_READS : {}),
+    });
   };
   if (el.name !== undefined) report('label', `label '${oneLine(el.name)}'`);
   if (el.documentation !== undefined) report('documentation', 'documentation');
   if (el.kind === 'startEvent' && el.initiator !== undefined) {
-    report('extensionAttribute', "'operaton:initiator' setting", 'initiator');
+    report(
+      'extensionAttribute',
+      "'operaton:initiator' setting",
+      'initiator',
+      true,
+    );
   }
 }
 
@@ -4143,6 +4161,9 @@ function collectUnmappedBpmnDrops(
         message:
           `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
+        ...(el.$type === 'bpmn:UserTask' && child.$type === 'bpmn:Property'
+          ? ENGINE_READS
+          : {}),
       });
     }
   }
@@ -7126,7 +7147,13 @@ function readJobSettings(
     ...(timer === undefined
       ? {}
       : {
-          exclusive: timerJobExclusive(timer, run.exclusive, ownerId, warnings),
+          exclusive: timerJobExclusive(
+            timer,
+            run.exclusive,
+            run.asyncBefore === true || run.asyncAfter === true,
+            ownerId,
+            warnings,
+          ),
         }),
     jobPriority: requireIntegerOrExpression(
       readNamespacedAttr(el, 'jobPriority'),
@@ -7138,11 +7165,13 @@ function readJobSettings(
 
 /**
  * The definition's `operaton:exclusive` locks the timer job, the tag's only the
- * async job; the surface spells one, so the definition's wins.
+ * async job; the surface spells one, so the definition's wins. The tag's value
+ * only matters when the event has an async continuation (`continues`).
  */
 function timerJobExclusive(
   defEl: ModdleElement,
   tagValue: boolean | undefined,
+  continues: boolean,
   ownerId: string,
   warnings: ImportWarning[],
 ): boolean | undefined {
@@ -7157,7 +7186,7 @@ function timerJobExclusive(
         'note: it governs the async continuation job of the event\n' +
         `note: 'operaton:exclusive="${value}"' on its timer definition governs the timer job\n` +
         "note: BPMNscript keeps one value for both and took the timer definition's",
-      ...ENGINE_READS,
+      ...(continues ? ENGINE_READS : {}),
     });
   }
   return value;
@@ -7214,11 +7243,20 @@ function readFormFields(
   return fields.map((field) => readFormField(field, ownerId, warnings));
 }
 
-type Report = (message: string, category?: ImportWarningCategory) => void;
+type Report = (
+  message: string,
+  category?: ImportWarningCategory,
+  engineReads?: boolean,
+) => void;
 
 function reporter(warnings: ImportWarning[], ownerId: string): Report {
-  return (message, category = 'extensionAttribute') => {
-    warnings.push({ elementId: ownerId, category, message });
+  return (message, category = 'extensionAttribute', engineReads = false) => {
+    warnings.push({
+      elementId: ownerId,
+      category,
+      message,
+      ...(engineReads ? ENGINE_READS : {}),
+    });
   };
 }
 
@@ -7407,6 +7445,8 @@ function readEnumValues(
     if (id === undefined) {
       report(
         `'operaton:value' #${i + 1} of ${subject} has no id and was not imported`,
+        'extensionAttribute',
+        true,
       );
       return;
     }
@@ -7546,6 +7586,8 @@ function readPropertyEntries(
         `'operaton:property' ${key === undefined ? `#${i + 1}` : `'${key}'`} ` +
           `of ${subject} has no '${key === undefined ? keyAttr : 'value'}' and ` +
           'was not imported',
+        'extensionAttribute',
+        true,
       );
       return;
     }
@@ -8084,6 +8126,7 @@ function readListenerTimer(
         'note: BPMNscript has no setting for it there\n' +
         "note: Operaton locks the timeout job by it ('BpmnParse.parseTimeoutTaskListener' " +
         "through 'parseTimer'), so the rebuilt document runs without it",
+      ...ENGINE_READS,
     });
   }
   return { kind: 'timer', ...readTimerDefinition(defs[0], ownerId, warnings) };
@@ -8193,6 +8236,7 @@ function readField(
   if (name === undefined) {
     return drop(
       'a field is injected under the name it declares, and this one declares none',
+      true,
     );
   }
 

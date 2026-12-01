@@ -202,10 +202,11 @@ describe('decompileBpmnToDsl', () => {
           {
             elementId: 'AsyncTask',
             category: 'extensionAttribute',
+            engineReads: true,
             message:
               "setting 'operaton:formHandlerClass' on 'AsyncTask' was not imported\n" +
               "note: BPMNscript reads no such setting on a 'bpmn:userTask'\n" +
-              'note: the rebuilt document carries none',
+              'note: Operaton reads it as the class that handles the task form, so the rebuilt document runs without it',
           },
         ],
         buildErrors: [],

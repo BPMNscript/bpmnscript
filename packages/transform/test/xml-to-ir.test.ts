@@ -2284,6 +2284,7 @@ ${children}
             "note: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat\n" +
             'note: this start is left out entirely, and its initiator with it\n' +
             'help: rename it in the diagram to keep the initiator',
+          engineReads: true,
         },
       ],
     },
@@ -4507,19 +4508,21 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
   </bpmn:process>`;
 
-  const CONTINUATION_COPY_WARNING = warning(
-    'Handler',
-    "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates\nnote: the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
-    'extensionAttribute',
-    true,
-  );
+  const continuationCopy = (engineReads: boolean): ImportWarning =>
+    warning(
+      'Handler',
+      "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates\nnote: the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
+      'extensionAttribute',
+      engineReads,
+    );
 
-  const BOTH_JOBS_WARNING = warning(
-    'B',
-    "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event\nnote: 'operaton:exclusive=\"false\"' on its timer definition governs the timer job\nnote: BPMNscript keeps one value for both and took the timer definition's",
-    'extensionAttribute',
-    true,
-  );
+  const bothJobs = (engineReads: boolean): ImportWarning =>
+    warning(
+      'B',
+      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event\nnote: 'operaton:exclusive=\"false\"' on its timer definition governs the timer job\nnote: BPMNscript keeps one value for both and took the timer definition's",
+      'extensionAttribute',
+      engineReads,
+    );
 
   it.each<
     [string, string, { tag?: string; def?: string; sub?: string }, unknown]
@@ -4531,10 +4534,19 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
       { exclusive: false, warnings: [] },
     ],
     [
-      'the tag true beside the definition false takes the definition and says which job each governs',
+      'the tag true beside the definition false takes the definition and says which job each governs, a drop Operaton reads when the event is async',
+      'B',
+      {
+        tag: 'operaton:exclusive="true" operaton:asyncBefore="true"',
+        def: 'operaton:exclusive="false"',
+      },
+      { asyncBefore: true, exclusive: false, warnings: [bothJobs(true)] },
+    ],
+    [
+      'the same disagreement on an event with no async continuation is an inert drop',
       'B',
       { tag: 'operaton:exclusive="true"', def: 'operaton:exclusive="false"' },
-      { exclusive: false, warnings: [BOTH_JOBS_WARNING] },
+      { exclusive: false, warnings: [bothJobs(false)] },
     ],
     [
       "a timer job key on the event sub-process itself is dropped under one warning, since the head's copy is the start's",
@@ -4543,8 +4555,14 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
       {
         asyncBefore: true,
         jobPriority: undefined,
-        warnings: [CONTINUATION_COPY_WARNING],
+        warnings: [continuationCopy(true)],
       },
+    ],
+    [
+      'a timer job key on an event sub-process with no async continuation is an inert drop',
+      'Handler',
+      { sub: 'operaton:jobPriority="7"' },
+      { jobPriority: undefined, warnings: [continuationCopy(false)] },
     ],
   ])('%s', async (_title, id, { tag = '', def = '', sub = '' }, expected) => {
     const xml =
@@ -4976,6 +4994,7 @@ describe('xmlToIr: task listeners', () => {
             "'operaton:exclusive=\"false\"' on the timer of an 'operaton:taskListener' with 'event=\"timeout\"' on 'Review' was not imported\n" +
             'note: BPMNscript has no setting for it there\n' +
             "note: Operaton locks the timeout job by it ('BpmnParse.parseTimeoutTaskListener' through 'parseTimer'), so the rebuilt document runs without it",
+          engineReads: true,
         },
       ],
     },
@@ -5040,8 +5059,8 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
   const dropped = (reason: string, name = "'greeting'"): ImportWarning =>
     warned(`injected field ${name} on 'Svc' was not imported\nnote: ${reason}`);
 
-  const respelled = (reason: string): ImportWarning => ({
-    ...dropped(reason),
+  const respelled = (reason: string, name?: string): ImportWarning => ({
+    ...dropped(reason, name),
     engineReads: true,
   });
 
@@ -5149,7 +5168,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       field('stringValue="hello"'),
       SVC,
       [
-        dropped(
+        respelled(
           'a field is injected under the name it declares, and this one ' +
             'declares none',
           '(unnamed)',
@@ -5736,6 +5755,8 @@ ${validation(constraints)}
   });
 
   const reviewWarning = (message: string) => warning('Review', message);
+  const readReviewWarning = (message: string) =>
+    warning('Review', message, 'extensionAttribute', true);
   const rewrote = (message: string) => warning('Review', message, 'rewritten');
 
   it.each([
@@ -5822,7 +5843,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
           </operaton:formField>`,
       imported: { id: 'plan', type: 'enum', values: [{ id: 'a' }] },
       warnings: [
-        reviewWarning(
+        readReviewWarning(
           "'operaton:value' #2 of form field 'plan' of 'Review' has no id and was not imported",
         ),
       ],
@@ -5869,10 +5890,10 @@ ${validation('              <operaton:constraint name="required" config="true" /
         ],
       },
       warnings: [
-        reviewWarning(
+        readReviewWarning(
           "'operaton:property' #1 of form field 'note' of 'Review' has no 'id' and was not imported",
         ),
-        reviewWarning(
+        readReviewWarning(
           "'operaton:property' 'empty' of form field 'note' of 'Review' has no 'value' and was not imported",
         ),
       ],
@@ -5981,6 +6002,8 @@ ${externalTask('', mapping)}
         warning(
           'Charge',
           "'operaton:property' #2 of 'Charge' has no 'name' and was not imported",
+          'extensionAttribute',
+          true,
         ),
         warning(
           'Charge',
@@ -7681,14 +7704,22 @@ ${endOnly}
     ],
     [
       'a timer boundary whose tag and definition disagree on exclusive',
-      timerBoundary('operaton:exclusive="true"', 'operaton:exclusive="false"'),
+      timerBoundary(
+        'operaton:exclusive="true" operaton:asyncBefore="true"',
+        'operaton:exclusive="false"',
+      ),
       [['B', 'extensionAttribute', READ]],
+    ],
+    [
+      'a timer boundary whose disagreeing exclusive has no async job to govern',
+      timerBoundary('operaton:exclusive="true"', 'operaton:exclusive="false"'),
+      [['B', 'extensionAttribute']],
     ],
     [
       "an event sub-process's own copy of a timer job setting",
       operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
-    <bpmn:subProcess id="Handler" triggeredByEvent="true" operaton:jobPriority="7">
+    <bpmn:subProcess id="Handler" triggeredByEvent="true" operaton:asyncBefore="true" operaton:jobPriority="7">
       <bpmn:startEvent id="HStart"><bpmn:timerEventDefinition><bpmn:timeCycle>R/PT1H</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:startEvent>
       <bpmn:endEvent id="HEnd" />
       <bpmn:sequenceFlow id="SF1" sourceRef="HStart" targetRef="HEnd" />
@@ -7696,6 +7727,64 @@ ${endOnly}
 ${endOnly}
   </bpmn:process>`,
       [['Handler', 'extensionAttribute', READ]],
+    ],
+    [
+      'an elided own start with an initiator',
+      startDoc('operaton:initiator="me"').replaceAll('"S"', '"StartEvent_p"'),
+      [['StartEvent_p', 'extensionAttribute', READ]],
+    ],
+    [
+      'a timeout listener timer with an exclusive flag',
+      oneNodeDoc('userTask', {
+        children: extensionElements(
+          '<operaton:taskListener event="timeout" class="com.example.L"><bpmn:timerEventDefinition operaton:exclusive="false"><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></operaton:taskListener>',
+        ),
+      }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form handler class on a user task',
+      oneNodeDoc('userTask', { attrs: 'operaton:formHandlerClass="a.B"' }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a bpmn:property on a user task',
+      oneNodeDoc('userTask', {
+        children: '<bpmn:property id="pp" name="pp" />',
+      }),
+      [['T', 'unmappedConstruct', READ]],
+    ],
+    [
+      'a bpmn:property on a service task, which Operaton does not read',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="a.B"',
+        children: '<bpmn:property id="pp" name="pp" />',
+      }),
+      [['T', 'unmappedConstruct']],
+    ],
+    [
+      'a field without a name',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="a.B"',
+        children: extensionElements('<operaton:field stringValue="x" />'),
+      }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form value without an id and properties without a key or a value',
+      oneNodeDoc('userTask', {
+        children: extensionElements(
+          '<operaton:formData><operaton:formField id="f" type="enum">' +
+            '<operaton:value name="No id" />' +
+            '<operaton:properties><operaton:property value="v" /><operaton:property id="k" /></operaton:properties>' +
+            '</operaton:formField></operaton:formData>',
+        ),
+      }),
+      [
+        ['T', 'extensionAttribute', READ],
+        ['T', 'extensionAttribute', READ],
+        ['T', 'extensionAttribute', READ],
+      ],
     ],
     [
       "a nested start's business key",
