@@ -4918,3 +4918,25 @@ describe('Validation - an unparsed slot', () => {
     ).toEqual([reservedWord('until'), reservedWord('each')]);
   });
 });
+
+const STRING_MAPPING_WARNING = warn(
+  'string in error mapping never matches\nhelp: write an expression, e.g. `when code == "DECLINED"`',
+);
+
+describe('Validation - error mapping conditions', () => {
+  test.each([
+    ['a quoted string', '"true"', [STRING_MAPPING_WARNING]],
+    ['an empty string', '""', [STRING_MAPPING_WARNING]],
+    ['an expression', 'code == "DECLINED"', []],
+    ['a raw template', '"${x}"', []],
+  ])(
+    '%s as the condition: the exact diagnostics',
+    async (_title, condition, expected) => {
+      expect(
+        await diagnosticsOf(
+          `process p { var code: string error E service V(topic: "t") { error E when ${condition} } }`,
+        ),
+      ).toEqual(expected);
+    },
+  );
+});

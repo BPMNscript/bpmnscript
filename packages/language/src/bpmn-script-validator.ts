@@ -541,6 +541,12 @@ export const MAPPING_WHEN_MESSAGE = diagnosticText(
   `help: write '${ERROR_MAPPING_HEAD} <Code> ${ERROR_MAPPING_WHEN} <condition>'`,
 );
 
+/** `ExternalTaskEntity.errorEventDefinitionMatches` accepts only a result equal to `Boolean.TRUE`. */
+export const MAPPING_STRING_MESSAGE = diagnosticText(
+  'string in error mapping never matches',
+  `help: write an expression, e.g. \`${ERROR_MAPPING_WHEN} code == "DECLINED"\``,
+);
+
 export const priorityShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not an integer or a "\${...}" expression`,
@@ -3585,6 +3591,11 @@ export class BpmnScriptValidator {
         accept('error', MAPPING_WHEN_MESSAGE, {
           node: mapping,
           property: 'when',
+        });
+      } else if (isLiteralString(mapping.condition)) {
+        accept('warning', MAPPING_STRING_MESSAGE, {
+          node: mapping,
+          property: 'condition',
         });
       }
     }

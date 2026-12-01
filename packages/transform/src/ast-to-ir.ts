@@ -1773,9 +1773,12 @@ function lowerErrorMappings(
 ): IrErrorMapping[] | undefined {
   const lowered = mappings
     .filter((mapping) => mapping.trigger === ERROR_MAPPING_HEAD)
+    // A string is the literal expression text: wrapping it as `${"x"}` would change what the engine evaluates.
     .map((mapping) => ({
       errorCode: loweredErrorCode(mapping),
-      condition: renderExpression(mapping.condition),
+      condition: isLiteralString(mapping.condition)
+        ? mapping.condition.value
+        : renderExpression(mapping.condition),
     }));
   return lowered.length === 0 ? undefined : lowered;
 }
