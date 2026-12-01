@@ -4296,3 +4296,294 @@ describe('irToDsl: splits whose routes reconverge on a step that is already prin
     expect(bodyOf(irToDsl(rebuilt))).toBe(bodyOf(source));
   });
 });
+
+describe('irToDsl: process settings, start form references, business keys and event parameters', () => {
+  const PROCESS_LISTENERS: ExecutionListener[] = [
+    {
+      event: 'start',
+      binding: {
+        kind: 'class',
+        className: 'com.example.Audit',
+        fields: [{ name: 'level', value: 'INFO' }],
+      },
+    },
+    { event: 'end', binding: exprBinding('${audit.done(execution)}') },
+    { event: 'end', binding: scriptValue('groovy', "println 'bye'\n") },
+  ];
+
+  it.each<[title: string, ir: BpmnProcess, source: string]>([
+    [
+      'a form key on the start prints in its parens',
+      minimalProcess(
+        [
+          {
+            ...start('S'),
+            name: 'Received',
+            formKey: 'embedded:app:forms/start.html',
+            initiator: 'starter',
+          },
+          end('E'),
+        ],
+        chain('S', 'E'),
+      ),
+      `process p {
+  start S(label: "Received", formKey: "embedded:app:forms/start.html", initiator: "starter")
+  end E
+}
+`,
+    ],
+    [
+      'a form reference pinned to a version on the start prints its version',
+      minimalProcess(
+        [
+          {
+            ...start('S'),
+            formRef: {
+              key: 'start-form',
+              binding: { kind: 'version', version: '3' },
+            },
+            asyncBefore: true,
+          },
+          end('E'),
+        ],
+        chain('S', 'E'),
+      ),
+      `process p {
+  start S(formRef: "start-form", version: 3, asyncBefore: true)
+  end E
+}
+`,
+    ],
+    [
+      'the process priorities print in the header after the tasklist flag',
+      {
+        ...minimalProcess([start('S'), end('E')], chain('S', 'E')),
+        isStartableInTasklist: false,
+        jobPriority: '10',
+        taskPriority: '${p}',
+      },
+      `process p(isStartableInTasklist: false, jobPriority: 10, taskPriority: "\${p}") {
+  start S
+  end E
+}
+`,
+    ],
+    [
+      'process listeners print under the header as a step prints its own',
+      {
+        ...minimalProcess([start('S'), end('E')], chain('S', 'E')),
+        executionListeners: PROCESS_LISTENERS,
+      },
+      `process p {
+  on start(class: "com.example.Audit") {
+    field level = "INFO"
+  }
+  on end(expression: "\${audit.done(execution)}")
+  on end \`\`\`groovy
+println 'bye'
+\`\`\`
+  start S
+  end E
+}
+`,
+    ],
+    [
+      'a business key field opens its settings on a start form and on a user task form',
+      minimalProcess(
+        [
+          {
+            ...start('S'),
+            formFields: [
+              {
+                id: 'customer',
+                type: 'string',
+                businessKey: true,
+                constraints: [{ name: 'required' }],
+              },
+              { id: 'note', type: 'string' },
+            ],
+          },
+          {
+            ...user('Review'),
+            formFields: [{ id: 'orderId', type: 'number', businessKey: true }],
+          },
+          end('E'),
+        ],
+        chain('S', 'Review', 'E'),
+      ),
+      `process p {
+  start S {
+    form {
+      customer: string (businessKey: true, required: true)
+      note: string
+    }
+  }
+  user Review {
+    form {
+      orderId: number (businessKey: true)
+    }
+  }
+  end E
+}
+`,
+    ],
+    [
+      'an input parameter on an end prints in its block',
+      minimalProcess(
+        [
+          start('S'),
+          {
+            ...end('E'),
+            inputParameters: [ioParam('outcome', textValue('${result}'))],
+          },
+        ],
+        chain('S', 'E'),
+      ),
+      `process p {
+  start S
+  end E {
+    input outcome = "\${result}"
+  }
+}
+`,
+    ],
+    [
+      'input and output parameters on an emit print in its block',
+      around({
+        ...typedEvent('intermediateThrowEvent', 'Notify', messageDef('Ping')),
+        inputParameters: [ioParam('orderId', textValue('${order.id}'))],
+        outputParameters: [ioParam('sent', textValue('true'))],
+      }),
+      `process p {
+  start S
+  emit message Notify("Ping") {
+    input orderId = "\${order.id}"
+    output sent = "true"
+  }
+  end E
+}
+`,
+    ],
+    [
+      'an output parameter on an await prints in its block',
+      around({
+        ...typedEvent(
+          'intermediateCatchEvent',
+          'Catch_p_1',
+          messageDef('Paid'),
+        ),
+        outputParameters: [ioParam('amount', textValue('${payment.amount}'))],
+      }),
+      `process p {
+  start S
+  await message("Paid") {
+    output amount = "\${payment.amount}"
+  }
+  end E
+}
+`,
+    ],
+    [
+      'an input parameter on a race branch prints in the branch head',
+      minimalProcess(
+        [
+          start('S'),
+          { kind: 'eventBasedGateway', id: 'Gateway_p_1_race' },
+          {
+            ...typedEvent(
+              'intermediateCatchEvent',
+              'Catch_p_1_b0',
+              messageDef('Paid'),
+            ),
+            inputParameters: [ioParam('due', textValue('${order.due}'))],
+          },
+          typedEvent(
+            'intermediateCatchEvent',
+            'Catch_p_1_b1',
+            timerDef('duration', 'P3D'),
+          ),
+          user('Ship'),
+          user('Chase'),
+        ],
+        [
+          ...chain('S', 'Gateway_p_1_race', 'Catch_p_1_b0', 'Ship'),
+          ...chain('Gateway_p_1_race', 'Catch_p_1_b1', 'Chase'),
+        ],
+      ),
+      `process p {
+  start S
+  await {
+    message("Paid") {
+      input due = "\${order.due}"
+    } {
+      user Ship
+    }
+    timer("P3D") {
+      user Chase
+    }
+  }
+}
+`,
+    ],
+  ])(
+    '%s, and the print re-parses without an error',
+    async (_title, ir, source) => {
+      expect(await printed(ir)).toBe(source);
+    },
+  );
+
+  it.each<[title: string, ir: BpmnProcess, id: string, statement: string]>([
+    [
+      'a form key on a start',
+      backEdgeIr({ formKey: 'embedded:app:forms/start.html' }),
+      'StartEvent_p',
+      'start StartEvent_p(formKey: "embedded:app:forms/start.html")',
+    ],
+    [
+      'an input parameter on an end',
+      jumpToEndIr({
+        inputParameters: [ioParam('outcome', textValue('${result}'))],
+      }),
+      'EndEvent_p',
+      'end EndEvent_p {\n    input outcome = "${result}"\n  }',
+    ],
+  ])(
+    '%s with a minted id keeps the line a jump lands on',
+    async (_title, ir, id, statement) => {
+      const dsl = await printed(ir, 'mintedId');
+      expect(dsl).toContain(`  ${statement}\n`);
+      expect(dsl).toContain(`goto ${id}`);
+      expect(dsl).not.toContain('dropped edge');
+    },
+  );
+
+  it('prints process listeners under the header in model order, ahead of code and variable declarations', async () => {
+    const ir: BpmnProcess = {
+      ...minimalProcess(
+        [
+          start('S'),
+          gateway('G'),
+          user('A'),
+          { ...end('Failed'), eventDefinition: errorDef('REJECTED') },
+        ],
+        [
+          ...chain('S', 'G'),
+          edge('G', 'A', { condition: '${approved}' }),
+          edge('G', 'Failed', { condition: '${!approved}' }),
+        ],
+      ),
+      executionListeners: [
+        { event: 'end', binding: classBinding('com.example.Close') },
+        { event: 'start', binding: classBinding('com.example.Open') },
+      ],
+    };
+    const lines = (await printed(ir)).split('\n');
+    expect(lines.slice(0, 5)).toEqual([
+      'process p {',
+      '  on end(class: "com.example.Close")',
+      '  on start(class: "com.example.Open")',
+      '  error REJECTED',
+      '  var approved: any',
+    ]);
+  });
+});
