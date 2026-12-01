@@ -289,8 +289,8 @@ interface ImportWarning {
 ```
 
 `engineReads` is independent of the category.
-It is present and true on a warning that reports a drop of content Operaton reads when it deploys or runs the original, and absent on every other warning, so a caller can pick out the drops that change what runs without parsing the message.
-The sentences below say which warnings carry it.
+It is present and true on a warning that reports a drop of content Operaton reads when it deploys or runs the original, and absent on every other warning.
+A caller can pick out the drops that change what runs without parsing the message.
 
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.

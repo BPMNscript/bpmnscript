@@ -6127,7 +6127,10 @@ function withExternalExtras(
   };
 }
 
-/** No `errorRef` skips the definition; a ref without `expression` refuses. */
+/**
+ * No `errorRef` skips the definition; a ref without `expression` refuses.
+ * An empty `expression` deploys and never matches, so it is carried.
+ */
 function readErrorMapping(
   defEl: ModdleElement,
   ownerId: string,
@@ -6150,7 +6153,7 @@ function readErrorMapping(
     });
     return undefined;
   }
-  const condition = readString(defEl, 'expression');
+  const condition = readText(defEl, 'expression');
   if (condition === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6638,20 +6641,14 @@ function mapSequenceFlow(
     if (rewritten !== undefined) warnings.push(rewritten);
   }
 
-  // The exporter names a conditioned flow by its condition, so a name equal to
-  // the label of the source text or of the text the rebuild writes (which the
-  // printer may re-render) is regenerated and only a differing name is lost.
+  // The exporter names a conditioned flow by the label of the text it writes
+  // back, so a name equal to that label is regenerated and any other is lost.
   const name = readString(el, 'name');
   const derived =
     conditionExpression === undefined
       ? undefined
       : conditionLabel(writtenBackBody(conditionExpression));
-  if (
-    name !== undefined &&
-    name !== derived &&
-    (conditionExpression === undefined ||
-      name !== conditionLabel(conditionExpression))
-  ) {
+  if (name !== undefined && name !== derived) {
     warnings.push({
       elementId: id,
       category: 'label',

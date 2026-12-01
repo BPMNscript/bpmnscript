@@ -46,7 +46,7 @@ export function normalizeIr(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
-  const normalized = normalizeContainer(ir, off);
+  const normalized = normalizeContainer(ir, off, hasErrorCatch(ir));
   if (off.has('element-order')) return normalized;
   const byCode = (a: { code: string }, b: { code: string }): number =>
     a.code.localeCompare(b.code);
@@ -74,6 +74,7 @@ export function isPlainFlow(sf: SequenceFlow): boolean {
 function normalizeContainer<T extends FlowContainer>(
   container: T,
   off: ReadonlySet<NormalizationName>,
+  errorCaught: boolean,
 ): T {
   // Before re-keying, so both halves have the same element set.
   const joined = inlinePassThroughJoins(container, off);
@@ -83,7 +84,7 @@ function normalizeContainer<T extends FlowContainer>(
     : mergeNestedForks(joined, off);
   const split = off.has('uncontrolled-flow')
     ? forks
-    : inlineImplicitSplits(forks, off);
+    : inlineImplicitSplits(forks, off, errorCaught);
   const inlined = off.has('unconditioned-last-route')
     ? split
     : withLastRouteDefaults(split);
@@ -107,7 +108,7 @@ function normalizeContainer<T extends FlowContainer>(
     // a flow of this container, not of its body.
     if (fe.kind === 'subProcess') {
       const normalized = {
-        ...normalizeContainer(fe, off),
+        ...normalizeContainer(fe, off, errorCaught),
         ...reKeyedDefault(fe),
       };
       return fe.triggeredByEvent === true
@@ -274,14 +275,16 @@ function inlinePassThroughJoins(
 // - a conditioned fork stays on any host the engine runs as its own scope
 //   (`evaluatesInOwnScope`). Flows without a condition evaluate nothing, so
 //   timing and scope cannot change a route.
-// Limit: a condition that throws is handled by the host's own error catchers
-// where the engine runs the node, and by the fork's behind a gateway; this is
-// not checked.
+// - a conditioned fork stays behind a script task or an expression service
+//   task when the process has an error catcher anywhere: those hosts call
+//   `leave()` inside their error propagation, so a condition that throws
+//   reaches the catcher, which a gateway would not do.
 // Where no condition holds and there is no default, both refuse, though the
 // engine message then names the fork instead of the node.
 function inlineImplicitSplits(
   ir: FlowContainer,
   off: ReadonlySet<NormalizationName>,
+  errorCaught: boolean,
 ): FlowContainer {
   const byId = new Map(ir.flowElements.map((fe) => [fe.id, fe]));
   const hostOf = new Map<string, string>();
@@ -306,7 +309,8 @@ function inlineImplicitSplits(
     if (host.asyncAfter === true) continue;
     if (
       outgoing.some((sf) => sf.conditionExpression !== undefined) &&
-      evaluatesInOwnScope(host, ir)
+      (evaluatesInOwnScope(host, ir) ||
+        (errorCaught && leavesInErrorPropagation(host)))
     )
       continue;
     if ('loop' in host && host.loop !== undefined) {
@@ -340,6 +344,30 @@ function inlineImplicitSplits(
       sourceRef: hostOf.get(sf.sourceRef) ?? sf.sourceRef,
     }));
   return { ...ir, flowElements, sequenceFlows };
+}
+
+// Whether any container of the process has an error boundary or an error
+// event sub-process.
+function hasErrorCatch(container: FlowContainer): boolean {
+  return container.flowElements.some(
+    (fe) =>
+      (fe.kind === 'boundaryEvent' && fe.eventDefinition.kind === 'error') ||
+      (fe.kind === 'subProcess' &&
+        ((fe.triggeredByEvent === true &&
+          fe.flowElements.some(
+            (e) =>
+              e.kind === 'startEvent' && e.eventDefinition?.kind === 'error',
+          )) ||
+          hasErrorCatch(fe))),
+  );
+}
+
+// Whether `host` calls `leave()` inside `executeWithErrorPropagation`.
+function leavesInErrorPropagation(host: FlowElement): boolean {
+  return (
+    host.kind === 'scriptTask' ||
+    (host.kind === 'serviceTask' && host.binding?.kind === 'expression')
+  );
 }
 
 // Whether Operaton runs `host` as a scope of its own (`BpmnParse` makes one

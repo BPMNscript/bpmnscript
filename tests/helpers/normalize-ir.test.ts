@@ -578,6 +578,7 @@ describe('normalizeIr switches', () => {
   // conditions on its flows see its local variables and run before its output
   // mapping and end listeners; behind a gateway they would run after it.
   const NO_BINDING = { binding: undefined };
+  const catching = boundary('Boundary_D', 'D', ERROR_A);
   const attached = (code: string): FlowElement =>
     boundary('Boundary_A', 'A', { kind: code } as EventDefinition);
   it.each<[string, Record<string, unknown>, FlowElement[], keeps: boolean]>([
@@ -672,6 +673,57 @@ describe('normalizeIr switches', () => {
     ],
     ['a compensation boundary event', {}, [attached('compensation')], false],
     ['no scope of its own', {}, [], false],
+    // Operaton calls leave() inside its error propagation for an expression
+    // service task and a script task, so a condition that throws there reaches
+    // any error catcher of the process; behind a gateway it does not.
+    ['an expression task beside an error boundary', {}, [catching], true],
+    [
+      'a script task beside an error boundary',
+      { kind: 'scriptTask', ...NO_BINDING },
+      [catching],
+      true,
+    ],
+    [
+      'an expression task beside an error event sub-process',
+      {},
+      [
+        {
+          kind: 'subProcess',
+          id: 'Handler',
+          triggeredByEvent: true,
+          flowElements: [
+            { kind: 'startEvent', id: 'S', eventDefinition: ERROR_A },
+          ],
+          sequenceFlows: [],
+        } as unknown as FlowElement,
+      ],
+      true,
+    ],
+    [
+      'an expression task beside an error boundary inside a sub-process',
+      {},
+      [
+        {
+          kind: 'subProcess',
+          id: 'Inner',
+          flowElements: [...tasks('X'), boundary('BX', 'X', ERROR_A)],
+          sequenceFlows: [],
+        } as unknown as FlowElement,
+      ],
+      true,
+    ],
+    [
+      'a user task beside an error boundary',
+      { kind: 'userTask', ...NO_BINDING },
+      [catching],
+      false,
+    ],
+    [
+      'an expression task beside a message boundary only',
+      {},
+      [boundary('Boundary_D', 'D', CANCEL)],
+      false,
+    ],
   ])('a conditioned fork behind %s', (_, host, extra, keeps) => {
     const withExtra = (ir: BpmnProcess): BpmnProcess => ({
       ...ir,

@@ -604,17 +604,28 @@ describe('a flow named after its #{...} condition keeps its name through the rou
     expect(run.rebuiltXml).toContain(`name="${label}"`);
   });
 
-  it('a name that differs from the written condition is still reported', async () => {
-    const xml = branching('<bpmn:userTask id="A" />', '#{v == true}').replace(
+  it.each([
+    ['a name that differs from the condition', '#{v == true}', 'big'],
+    ['a name equal to the #{...} source text', '#{v == true}', '#{v == true}'],
+    [
+      'a name equal to the source label that the printer re-renders',
+      "${order['div']}",
+      "order['div']",
+    ],
+  ] as const)('%s is reported', async (_title, body, label) => {
+    const xml = branching('<bpmn:userTask id="A" />', body).replace(
       'id="F_G_Big" ',
-      'id="F_G_Big" name="big" ',
+      `id="F_G_Big" name="${label}" `,
     );
     const run = await carried(xml);
     expect(
-      run.warnings.map((w) => [w.category, w.message.split('\n')[0]]),
+      run.warnings.filter((w) => w.category === 'label').map((w) => w.message),
     ).toEqual([
-      ['rewritten', "'#{' on 'F_G_Big' is written back as '${'"],
-      ['label', "name 'big' on the flow 'F_G_Big' was not imported"],
+      `name '${label}' on the flow 'F_G_Big' was not imported\n` +
+        'note: the script has no label for a flow\n' +
+        `note: the rebuilt document names this flow by its condition ('${
+          body.startsWith('#') ? 'v == true' : 'order["div"]'
+        }')`,
     ]);
   });
 });
@@ -624,6 +635,7 @@ describe('a bare error mapping round-trips as a literal string', () => {
     ['a word', 'true'],
     ['a code', 'DECLINED'],
     ['braces without an opener', '{a < 4}'],
+    ['an empty body', ''],
   ] as const)('%s', async (_title, body) => {
     const run = await carried(
       errorMappingDoc(`expression="${body.replace('<', '&lt;')}"`),
@@ -642,24 +654,6 @@ describe('a bare error mapping round-trips as a literal string', () => {
     ).toBe(body);
     expect(run.comparison.level).toBe('same');
     expect(run.comparison.differences).toEqual([]);
-  });
-
-  it('an empty `when ""` writes an empty expression attribute the importer then refuses', async () => {
-    const dsl = [
-      'process p {',
-      '  error DECLINED',
-      '  start S',
-      '  service T(topic: "charge") {',
-      '    error DECLINED when ""',
-      '  }',
-      '  end E',
-      '}',
-    ].join('\n');
-    const xml = await irToXml(astToIr(await parseToAst(dsl)));
-    expect(xml).toContain('expression=""');
-    await expect(xmlToIr(xml)).rejects.toBeInstanceOf(
-      UnsupportedErrorMappingError,
-    );
   });
 });
 
