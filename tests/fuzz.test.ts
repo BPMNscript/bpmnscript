@@ -156,6 +156,8 @@ interface Outcome {
   symptom: string;
   comparison?: ModelComparison;
   importWarnings?: number;
+  /** Import warnings of the first import that report a drop Operaton reads. */
+  engineReadDrops?: number;
   importWarningCategories: string[];
   importWarningMessages: string[];
   unstableLines?: {
@@ -381,6 +383,7 @@ async function runPipeline(
     const imported = await importXml(xml1);
     if (imported === undefined) return o;
     o.importWarnings = imported.warnings.length;
+    o.engineReadDrops = imported.warnings.filter((w) => w.engineReads).length;
     o.importWarningCategories = [
       ...new Set(imported.warnings.map((w) => w.category)),
     ].sort();
@@ -851,6 +854,15 @@ describe('round-trip fuzz', () => {
       );
       expect(rows.length).toBe(N);
       expect(failingSeeds).toEqual([]);
+      expect(
+        valid
+          .filter(
+            (r) =>
+              r.outcome?.importWarnings !== undefined &&
+              r.outcome.engineReadDrops !== 0,
+          )
+          .map((r) => r.seed),
+      ).toEqual([]);
       expect(
         Object.keys(importWarningMessages).filter(
           (m) => !UNCAUGHT_CANCEL_WARNING.test(m),

@@ -168,7 +168,15 @@ export interface ImportWarning {
   elementId: string;
   category: ImportWarningCategory;
   message: string;
+  /**
+   * Present, and true, when the warning reports a drop of content Operaton
+   * reads when it deploys or runs the original. Independent of the category.
+   */
+  engineReads?: true;
 }
+
+/** Spread into a warning that reports a drop Operaton reads. */
+const ENGINE_READS = { engineReads: true } as const;
 
 const SERVICE_TASK_LIKE_OWNERS: readonly string[] = Object.values(
   SERVICE_TASK_LIKE_TAG,
@@ -443,7 +451,8 @@ const OPERATON_TO_FORM_FIELD_TYPE: Readonly<Record<string, FormFieldType>> =
 /**
  * What Operaton reads off an owner whose IR node has no slot for it, with the
  * reader. A `throw:`/`initial:` prefix limits a key to a throw or the process's
- * own start.
+ * own start. A key is the owner's type and the path of child types down to the
+ * setting, so one child type can read differently under each owner.
  */
 const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   string,
@@ -499,6 +508,21 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:EndEvent/operaton:InputOutput',
     "reads its input parameters ('BpmnParse.parseActivityInputOutput')",
   ],
+  [
+    'initial:bpmn:StartEvent/operaton:FormProperty',
+    'reads it as a field of the start form',
+  ],
+  [
+    'bpmn:UserTask/operaton:FormProperty',
+    'reads it as a field of the task form',
+  ],
+  ...[
+    'initial:bpmn:StartEvent/operaton:FormData/businessKey',
+    'bpmn:UserTask/operaton:FormData/businessKey',
+  ].map((key): [string, string] => [
+    key,
+    'reads it as the form field that holds the business key',
+  ]),
 ]);
 
 const IMPORTED_FLOW_NOTE =
@@ -1278,6 +1302,50 @@ function positionsUnderRoots(
   return positions;
 }
 
+interface FormPropertyOwner {
+  id: string;
+  type: string;
+  qualifier?: 'initial';
+}
+
+/**
+ * The operaton moddle package declares no `formProperty`, so moddle reports it
+ * as unparsable content with no owner. The owner is read back from the source
+ * by the element's position.
+ */
+function formPropertyOwners(xml: string): Map<string, FormPropertyOwner> {
+  const owners = new Map<string, FormPropertyOwner>();
+  const parser = new Parser();
+  const stack: { local: string; id?: string }[] = [];
+  parser.on(
+    'openTag',
+    (elementName, getAttrs, _decodeEntities, selfClosing, getContext) => {
+      const local = localNameOf(elementName);
+      const owner = stack.at(-2);
+      if (
+        local === 'formProperty' &&
+        stack.at(-1)?.local === 'extensionElements' &&
+        owner?.id !== undefined
+      ) {
+        const { line, column } = getContext();
+        owners.set(positionKey(line, column), {
+          id: owner.id,
+          type: `bpmn:${owner.local.charAt(0).toUpperCase()}${owner.local.slice(1)}`,
+          ...(owner.local === 'startEvent' && stack.at(-3)?.local === 'process'
+            ? { qualifier: 'initial' as const }
+            : {}),
+        });
+      }
+      if (!selfClosing) stack.push({ local, id: getAttrs()['id'] });
+    },
+  );
+  parser.on('closeTag', (_elementName, _decodeEntities, selfClosing) => {
+    if (!selfClosing) stack.pop();
+  });
+  parser.parse(xml);
+  return owners;
+}
+
 interface DroppedCondition {
   xsiType: string;
   body: string;
@@ -1480,6 +1548,7 @@ function collectUnparsableResidualDrops(
     ...positionsUnderRoots(xml, reportedRootIds),
     ...recoveredPositions,
   ]);
+  let formPropertyAt: Map<string, FormPropertyOwner> | undefined;
   for (const warning of moddleWarnings) {
     const message = String(warning.message ?? '');
     const match = /unparsable content <([^>]+)>/i.exec(message);
@@ -1487,11 +1556,24 @@ function collectUnparsableResidualDrops(
     const construct = match[1];
     const lineMatch = /line:\s*(\d+)/i.exec(message);
     const columnMatch = /column:\s*(\d+)/i.exec(message);
-    if (
-      lineMatch !== null &&
-      columnMatch !== null &&
-      underReportedRoot.has(positionKey(+lineMatch[1], +columnMatch[1]))
-    ) {
+    const at =
+      lineMatch !== null && columnMatch !== null
+        ? positionKey(+lineMatch[1], +columnMatch[1])
+        : undefined;
+    if (at !== undefined && underReportedRoot.has(at)) continue;
+    const owner =
+      localNameOf(construct) === 'formProperty' && at !== undefined
+        ? (formPropertyAt ??= formPropertyOwners(xml)).get(at)
+        : undefined;
+    if (owner !== undefined) {
+      warnUnimportedSetting(
+        warnings,
+        owner.id,
+        "'operaton:formProperty'",
+        owner.type,
+        'operaton:FormProperty',
+        owner.qualifier,
+      );
       continue;
     }
     const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
@@ -2763,6 +2845,7 @@ function dropContinuationCopyOfTimerJobSettings(
         `note: the 'on timer' head's '${key}' configures the timer job its start event creates\n` +
         "note: the event sub-process's own copy, which only its async " +
         'continuation job takes, has no spelling in the script',
+      ...ENGINE_READS,
     });
   }
   return continuation;
@@ -3075,13 +3158,9 @@ function readDanglingErrorCode(
     elementId: ownerId,
     category: 'rewritten',
     message:
-      `'errorRef' '${written}' on '${ownerId}' names no 'bpmn:error' root ` +
-      `and imports as the code '${written}'\n` +
-      "note: Operaton takes a dangling reference's text as the code " +
-      "('BpmnParse.parseBoundaryErrorEventDefinition', " +
-      "'parseErrorStartEventDefinition', 'parseEndEvents', " +
-      "'parseOperatonErrorEventDefinitions')\n" +
-      'note: the rebuilt document declares an error root that carries it',
+      `unresolved errorRef '${written}'\n` +
+      'note: Operaton uses it as the error code\n' +
+      `note: the rebuild adds a bpmn:error with code '${written}'`,
   });
   return written;
 }
@@ -4214,6 +4293,7 @@ function warnUnreadExtensionElements(
         describeChild(value, key),
         warnings,
         key,
+        { path: `${el.$type}/${value.$type}`, qualifier },
       );
       continue;
     }
@@ -4281,6 +4361,10 @@ export function unimportedSettingMessage(
   );
 }
 
+/**
+ * `readerPath` is the table key's type part when it differs from `ownerType`,
+ * which only names the tag in the message.
+ */
 function warnUnimportedSetting(
   warnings: ImportWarning[],
   ownerId: string,
@@ -4288,9 +4372,10 @@ function warnUnimportedSetting(
   ownerType: string,
   name: string,
   qualifier?: string,
+  readerPath: string = ownerType,
 ): void {
   const reads = ENGINE_READS_ELSEWHERE.get(
-    `${qualifier === undefined ? '' : `${qualifier}:`}${ownerType}/${name}`,
+    `${qualifier === undefined ? '' : `${qualifier}:`}${readerPath}/${name}`,
   );
   warnings.push({
     elementId: ownerId,
@@ -4301,6 +4386,7 @@ function warnUnimportedSetting(
       describeTag(ownerType),
       reads,
     ),
+    ...(reads === undefined ? {} : ENGINE_READS),
   });
 }
 
@@ -4318,6 +4404,7 @@ function warnUnreadChildAttrs(
   where: string,
   warnings: ImportWarning[],
   key: string,
+  reader: { path: string; qualifier?: string },
 ): void {
   const consumed = CONSUMED_CHILD_ATTRS.get(key);
   if (consumed === undefined) return;
@@ -4329,6 +4416,8 @@ function warnUnreadChildAttrs(
       `'${name}' on ${where}`,
       el.$type,
       name,
+      reader.qualifier,
+      reader.path,
     );
 
   for (const prop of el.$descriptor?.properties ?? []) {
@@ -4350,6 +4439,7 @@ function warnUnreadChildAttrs(
       `${describeChild(child, childKey)} in ${where}`,
       warnings,
       childKey,
+      { ...reader, path: `${reader.path}/${child.$type}` },
     );
   }
 }
@@ -4786,6 +4876,7 @@ function warnThrownMessageExtraDrop(
         : `note: 'BpmnParse.parseExternalServiceTask' reads it off ${readOff} of a ` +
           `thrown message bound with 'operaton:type="external"'\n` +
           'note: the throw in BPMNscript has no position for it, so the rebuilt document runs without it'),
+    ...(readOff === undefined ? {} : ENGINE_READS),
   });
 }
 
@@ -4890,22 +4981,25 @@ function readThrownMessageBinding(
   }
 
   const where = `the message definition of '${id}'`;
+  const receiver =
+    binding !== undefined && carriesFields(binding) ? binding : undefined;
   for (const field of fieldChildren(defEl)) {
     warnFieldDrop(
       field,
       id,
       where,
-      binding !== undefined && carriesFields(binding)
+      receiver !== undefined
         ? [
             FIELD_HAS_NO_HOME,
             "'BpmnParse.parseServiceTaskLike' reads it off the definition " +
-              `into the ${binding.kind} it names, so the rebuilt document runs that without it`,
+              `into the ${receiver.kind} it names, so the rebuilt document runs that without it`,
           ]
         : [
             FIELD_HAS_NO_HOME,
             'Operaton injects a field into a class or a delegate binding and into no other',
           ],
       warnings,
+      receiver !== undefined,
     );
   }
 
@@ -7027,6 +7121,7 @@ function timerJobExclusive(
         'note: it governs the async continuation job of the event\n' +
         `note: 'operaton:exclusive="${value}"' on its timer definition governs the timer job\n` +
         "note: BPMNscript keeps one value for both and took the timer definition's",
+      ...ENGINE_READS,
     });
   }
   return value;
@@ -8053,8 +8148,8 @@ function readField(
   where: string,
   warnings: ImportWarning[],
 ): FieldInjection | undefined {
-  const drop = (reason: string): undefined => {
-    warnFieldDrop(field, ownerId, where, [reason], warnings);
+  const drop = (reason: string, engineReads = false): undefined => {
+    warnFieldDrop(field, ownerId, where, [reason], warnings, engineReads);
     return undefined;
   };
 
@@ -8115,6 +8210,7 @@ function readField(
     return drop(
       `${chosen.slot.subject} holding '${oneLine(chosen.value)}' would be ` +
         `written back as ${writtenBack}`,
+      true,
     );
   }
 
@@ -8149,6 +8245,7 @@ function warnFieldDrop(
   where: string,
   reasons: readonly string[],
   warnings: ImportWarning[],
+  engineReads = false,
 ): void {
   const name = readString(field, 'name');
   warnings.push({
@@ -8158,5 +8255,6 @@ function warnFieldDrop(
       `injected field ${name === undefined ? '(unnamed)' : `'${name}'`} on ${where} was not imported`,
       ...reasons.map((reason) => `note: ${reason}`),
     ].join('\n'),
+    ...(engineReads ? ENGINE_READS : {}),
   });
 }
