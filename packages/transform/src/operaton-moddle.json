@@ -36,6 +36,16 @@
           "name": "isStartableInTasklist",
           "isAttr": true,
           "type": "String"
+        },
+        {
+          "name": "jobPriority",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "taskPriority",
+          "isAttr": true,
+          "type": "String"
         }
       ]
     },
@@ -78,7 +88,7 @@
     {
       "name": "FormSupported",
       "isAbstract": true,
-      "extends": ["bpmn:UserTask"],
+      "extends": ["bpmn:UserTask", "bpmn:StartEvent"],
       "properties": [
         {
           "name": "formKey",
@@ -288,6 +298,11 @@
       "name": "FormData",
       "superClass": ["Element"],
       "properties": [
+        {
+          "name": "businessKey",
+          "isAttr": true,
+          "type": "String"
+        },
         {
           "name": "fields",
           "type": "FormField",

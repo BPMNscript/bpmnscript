@@ -17,9 +17,12 @@ import type {
   ReceiveTask,
   BusinessRuleTask,
   CallActivity,
+  RaceStatement,
 } from '@bpmn-script/language';
 import {
+  attributeBlockRuleOf,
   createBpmnScriptServices,
+  parameterDirectionsFor,
   printName,
   renderExpression,
   settingsOf,
@@ -154,6 +157,75 @@ describe('Parsing - process header', () => {
   ])('%s', async (_title, source, expected) => {
     await expectProcess(source, expected);
   });
+
+  test.each<
+    readonly [
+      title: string,
+      opening: string,
+      expected: { listeners: string[]; decls: string[]; body: string[] },
+    ]
+  >([
+    [
+      'listeners before the declarations',
+      `on start(class: "a.Started") on end(expression: "\${audit.done()}")
+  var amount: number
+  start S`,
+      {
+        listeners: ['start', 'end'],
+        decls: ['VarDecl'],
+        body: ['StartEvent'],
+      },
+    ],
+    [
+      'listeners interleaved with the declarations',
+      `var amount: number
+  on start(class: "a.Started") { field greeting = "hello" }
+  error OUT_OF_STOCK
+  on end(delegate: "\${bean}")
+  start S
+  end E`,
+      {
+        listeners: ['start', 'end'],
+        decls: ['VarDecl', 'CodeDecl'],
+        body: ['StartEvent', 'EndEvent'],
+      },
+    ],
+    [
+      'a script listener with no statement after it',
+      `on end ${FENCE}groovy
+execution.setVariable("x", 1)
+${FENCE}`,
+      { listeners: ['end'], decls: [], body: [] },
+    ],
+    [
+      'an opening message handler stays a handler',
+      `on message(M) { start X user A }
+  start S`,
+      { listeners: [], decls: [], body: ['OnHandler', 'StartEvent'] },
+    ],
+    [
+      'an opening handler with an empty body stays a handler',
+      `on signal("Cancelled") { }
+  on error { }
+  start S`,
+      {
+        listeners: [],
+        decls: [],
+        body: ['OnHandler', 'OnHandler', 'StartEvent'],
+      },
+    ],
+  ])(
+    'a process body opens with listeners and declarations in any order before its first statement: %s',
+    async (_title, opening, expected) => {
+      const [process] = (await parseModel(`process p {\n  ${opening}\n}`))
+        .processes;
+      expect({
+        listeners: process!.listeners.map((listener) => listener.event),
+        decls: process!.decls.map((decl) => decl.$type),
+        body: process!.body.map((statement) => statement.$type),
+      }).toEqual(expected);
+    },
+  );
 });
 
 describe('Parsing - control flow and containers', () => {
@@ -894,6 +966,14 @@ describe('Parsing - sources the parser rejects', () => {
       ["expected a name after '}'", "unexpected '}' outside any process"],
     ],
     [
+      'a process listener takes start or end alone: any other word opens a handler, which needs a body',
+      `process p { on take(class: "a.Taken") start S }`,
+      [
+        "expected '{' after ')'",
+        "expected '}' before the end of the file\nnote: a block is still open",
+      ],
+    ],
+    [
       '`attempt` is reserved: it does not name a step',
       `process p { user attempt }`,
       [reservedWordAsName('attempt'), "expected a name after 'attempt'"],
@@ -1249,5 +1329,38 @@ describe('Parsing - a slot has one spelling', () => {
   ])('%s', async (_title, refused, taken, refusal) => {
     expect(await parseErrors(refused)).toEqual(refusal);
     expect(await parseErrors(taken)).toEqual([]);
+  });
+});
+
+describe('Parsing - the member block of an event', () => {
+  // Operaton refuses to deploy an end event with an output parameter, and
+  // `throw` writes an end event.
+  test('each event kind takes exactly the parameter directions Operaton accepts', async () => {
+    const [process] = (
+      await parseModel(`process p {
+  start S
+  emit signal("Ping")
+  await message("Pong")
+  await { message("Left") { user L } timer("PT1H") { user R } }
+  throw escalation(LATE)
+  end E
+}`)
+    ).processes;
+    const [start, emit, wait, race, thrown, end] = process!.body;
+    expect(
+      [start, emit, wait, (race as RaceStatement).branches[0], thrown, end].map(
+        (node) => [
+          node!.$type,
+          parameterDirectionsFor(attributeBlockRuleOf(node!)!),
+        ],
+      ),
+    ).toEqual([
+      ['StartEvent', []],
+      ['EmitStatement', ['input', 'output']],
+      ['IntermediateCatchEvent', ['input', 'output']],
+      ['RaceBranch', ['input', 'output']],
+      ['ThrowStatement', ['input']],
+      ['EndEvent', ['input']],
+    ]);
   });
 });

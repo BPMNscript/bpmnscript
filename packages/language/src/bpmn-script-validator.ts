@@ -198,6 +198,7 @@ import {
   parameterDirectionsFor,
   printName,
   PROCESS_HEADER_KEYS,
+  PROCESS_PRIORITY_KEYS,
   PROPERTY_DIRECTION,
   type RequiredFieldGroup,
   RUN_ENGINE_KEYS,
@@ -292,7 +293,9 @@ type GatewayStatement =
  * keys and `businessKey` stay out because a bareword there lowers to `${...}`.
  */
 export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
-  ...PROCESS_HEADER_KEYS,
+  ...PROCESS_HEADER_KEYS.filter(
+    (key) => !(PROCESS_PRIORITY_KEYS as readonly string[]).includes(key),
+  ),
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,

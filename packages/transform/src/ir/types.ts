@@ -46,6 +46,15 @@ export interface BpmnProcess extends FlowContainer, Named {
   /** `operaton:isStartableInTasklist`; absent means the engine's default, `true`. */
   isStartableInTasklist?: boolean;
   /**
+   * `operaton:jobPriority` and `operaton:taskPriority`, an integer or EL
+   * verbatim: the priority of every job and external task in the process
+   * that sets none of its own.
+   */
+  jobPriority?: string;
+  taskPriority?: string;
+  /** In the process's own `extensionElements`, run on the instance's start and end. */
+  executionListeners?: ExecutionListener[];
+  /**
    * Codes in use in first-use order, then unused declared ones. Stored, not
    * derived, because a declared code emits its root even when unused and usage
    * cannot recover the message. `name` is the identifier a use site refers to.
@@ -204,6 +213,11 @@ export interface FormField {
   values?: FormFieldValue[];
   constraints?: FormFieldConstraint[];
   properties?: ExtensionProperty[];
+  /**
+   * Serialized as the owning `operaton:formData`'s `businessKey`, naming this
+   * field's id; the engine stores no variable for it on submit.
+   */
+  businessKey?: true;
 }
 
 /**
@@ -351,7 +365,8 @@ export function splitTimerJobSettings<T extends JobSettings>(
 
 /**
  * Gateways extend `JobSettings` directly and take no listeners: a synthesized
- * gateway has no textual identity to author one against.
+ * gateway has no textual identity to author one against. The process carries
+ * its own listeners in {@link BpmnProcess.executionListeners}.
  */
 export interface EngineAttributes extends JobSettings {
   executionListeners?: ExecutionListener[];
@@ -493,7 +508,18 @@ export interface TaskListener {
   timer?: Extract<EventDefinition, { kind: 'timer' }>;
 }
 
-export interface StartEvent extends EngineAttributes, Named {
+/** Shared by a user task and a start, the two owners Operaton opens a form on. */
+export interface FormReference {
+  formKey?: string;
+  /** Operaton refuses to deploy a form reference without a binding. */
+  formRef?: { key: string; binding: VersionBinding };
+}
+
+/**
+ * A form reference opens only on the process's default start; the engine
+ * ignores one anywhere else.
+ */
+export interface StartEvent extends EngineAttributes, FormReference, Named {
   kind: 'startEvent';
   id: string;
   formFields?: FormField[];
@@ -510,6 +536,14 @@ export interface EndEvent extends EngineAttributes, Named {
   kind: 'endEvent';
   id: string;
   eventDefinition?: EndEventDefinition;
+  /** In the event's own `operaton:inputOutput`. */
+  inputParameters?: IoParameter[];
+  /**
+   * Always absent: Operaton refuses to deploy an end event with an output
+   * parameter. Declared so code reading both lists off any mapped element
+   * still compiles.
+   */
+  outputParameters?: never;
   /**
    * What actually sends a thrown message; without it the throw only records.
    * Serializes onto the message definition, not the event.
@@ -517,27 +551,28 @@ export interface EndEvent extends EngineAttributes, Named {
   binding?: ServiceTaskBinding;
 }
 
-/** An error has no emit form: raising one always ends its path. */
-export interface IntermediateThrowEvent extends EngineAttributes {
+/**
+ * An error has no emit form: raising one always ends its path. The parameters
+ * serialize onto the event, a thrown message's binding onto its definition.
+ */
+export interface IntermediateThrowEvent extends EngineAttributes, IoMapped {
   kind: 'intermediateThrowEvent';
   id: string;
   eventDefinition: EmitEventDefinition;
   binding?: ServiceTaskBinding;
 }
 
-export interface IntermediateCatchEvent extends EngineAttributes {
+export interface IntermediateCatchEvent extends EngineAttributes, IoMapped {
   kind: 'intermediateCatchEvent';
   id: string;
   eventDefinition: CatchEventDefinition;
 }
 
-export interface UserTask extends EngineAttributes, IoMapped, Activity, Named {
+export interface UserTask
+  extends EngineAttributes, IoMapped, FormReference, Activity, Named {
   kind: 'userTask';
   id: string;
   assignee?: string;
-  formKey?: string;
-  /** Operaton refuses to deploy a form reference without a binding. */
-  formRef?: { key: string; binding: VersionBinding };
   formFields?: FormField[];
   candidateGroups?: string;
   candidateUsers?: string;
