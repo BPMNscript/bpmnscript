@@ -9,6 +9,7 @@
 import { ENGINE_KEYS } from '@bpmn-script/language';
 import {
   isGateway,
+  repeats,
   type BpmnProcess,
   type EventDefinition,
   type FlowContainer,
@@ -270,12 +271,12 @@ function inlinePassThroughJoins(
 //   its outgoing flow by id itself.
 // - a multi-instance node's flows leave its body, so the node itself finds
 //   no flow, looks for the `default` it names among its own, and fails.
-// - a conditioned fork stays on a host with parameter mappings, an `end`
-//   listener, a body of its own (sub-process, transaction) or multiple
-//   instances: the host evaluates the conditions on its own flows in its own
-//   scope, before its output mapping and end listeners run, where behind a
-//   gateway they are evaluated after that scope has ended. Flows without a
-//   condition evaluate nothing, so timing and scope cannot change a route.
+// - a conditioned fork stays on any host the engine runs as its own scope
+//   (`evaluatesInOwnScope`). Flows without a condition evaluate nothing, so
+//   timing and scope cannot change a route.
+// Limit: a condition that throws is handled by the host's own error catchers
+// where the engine runs the node, and by the fork's behind a gateway; this is
+// not checked.
 // Where no condition holds and there is no default, both refuse, though the
 // engine message then names the fork instead of the node.
 function inlineImplicitSplits(
@@ -305,7 +306,7 @@ function inlineImplicitSplits(
     if (host.asyncAfter === true) continue;
     if (
       outgoing.some((sf) => sf.conditionExpression !== undefined) &&
-      evaluatesInOwnScope(host)
+      evaluatesInOwnScope(host, ir)
     )
       continue;
     if ('loop' in host && host.loop !== undefined) {
@@ -341,22 +342,43 @@ function inlineImplicitSplits(
   return { ...ir, flowElements, sequenceFlows };
 }
 
-function evaluatesInOwnScope(host: FlowElement): boolean {
+// Whether Operaton runs `host` as a scope of its own (`BpmnParse` makes one
+// of each of these), so that the conditions on its flows see its local
+// variables and still run before its output mapping and end listeners.
+// A fork behind it evaluates them after the scope has ended.
+function evaluatesInOwnScope(host: FlowElement, ir: FlowContainer): boolean {
   const h = host as {
     inputParameters?: unknown[];
     outputParameters?: unknown[];
     executionListeners?: { event: string }[];
-    loop?: { cardinality?: string; collection?: string };
+    taskListeners?: { event: string }[];
+    loop?: Parameters<typeof repeats>[0];
+    binding?: { kind: string };
+    messageName?: string;
   };
   return (
     (h.inputParameters?.length ?? 0) > 0 ||
     (h.outputParameters?.length ?? 0) > 0 ||
     (h.executionListeners ?? []).some((l) => l.event === 'end') ||
+    (h.taskListeners ?? []).some((l) => l.event === 'timeout') ||
+    repeats(h.loop) ||
+    // The result of a decision and the variables of a worker are local.
+    h.binding?.kind === 'decision' ||
+    h.binding?.kind === 'external' ||
     host.kind === 'subProcess' ||
-    // As `repeats` in the transform package: a loop with nothing to repeat
-    // over adds no instances.
-    h.loop?.cardinality !== undefined ||
-    h.loop?.collection !== undefined
+    host.kind === 'callActivity' ||
+    host.kind === 'intermediateCatchEvent' ||
+    (host.kind === 'intermediateThrowEvent' &&
+      host.eventDefinition.kind === 'compensation') ||
+    (host.kind === 'receiveTask' && h.messageName !== undefined) ||
+    // An event caught on the host makes it the scope that catches it,
+    // except for compensation.
+    ir.flowElements.some(
+      (fe) =>
+        fe.kind === 'boundaryEvent' &&
+        fe.attachedToRef === host.id &&
+        fe.eventDefinition.kind !== 'compensation',
+    )
   );
 }
 

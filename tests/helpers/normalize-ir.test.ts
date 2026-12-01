@@ -574,44 +574,113 @@ describe('normalizeIr switches', () => {
     },
   );
 
-  // The conditions on a step's own flows are evaluated in the step's scope,
-  // before its output mapping and end listeners run, which a gateway behind it
-  // would no longer see.
-  it.each<[string, Record<string, unknown>, folds: boolean]>([
+  // Operaton runs each of these hosts as a scope of its own, so the
+  // conditions on its flows see its local variables and run before its output
+  // mapping and end listeners; behind a gateway they would run after it.
+  const NO_BINDING = { binding: undefined };
+  const attached = (code: string): FlowElement =>
+    boundary('Boundary_A', 'A', { kind: code } as EventDefinition);
+  it.each<[string, Record<string, unknown>, FlowElement[], keeps: boolean]>([
+    ['an output parameter', { outputParameters: [PARAM] }, [], true],
+    ['an input parameter', { inputParameters: [PARAM] }, [], true],
     [
-      'an output parameter keeps the fork',
-      { outputParameters: [PARAM] },
-      false,
-    ],
-    ['an input parameter keeps the fork', { inputParameters: [PARAM] }, false],
-    [
-      'an end listener keeps the fork',
+      'an end listener',
       { executionListeners: [{ event: 'end', binding: BUILTIN.binding }] },
-      false,
+      [],
+      true,
     ],
     [
-      'a sub-process keeps the fork',
+      'a timeout task listener',
+      {
+        kind: 'userTask',
+        ...NO_BINDING,
+        taskListeners: [
+          { event: 'timeout', binding: BUILTIN.binding, timer: TIMER_PT2H },
+        ],
+      },
+      [],
+      true,
+    ],
+    [
+      'a sub-process',
       {
         kind: 'subProcess',
-        binding: undefined,
+        ...NO_BINDING,
         flowElements: [],
         sequenceFlows: [],
       },
-      false,
-    ],
-    ['multiple instances keep the fork', { loop: MI }, false],
-    [
-      'a start listener folds the fork',
-      { executionListeners: [{ event: 'start', binding: BUILTIN.binding }] },
+      [],
       true,
     ],
-    ['no scope of its own folds the fork', {}, true],
-  ])('a conditioned fork behind a step: %s', (_, host, folds) => {
-    const fork = split({ kind: 'inclusiveGateway', id: 'G' }, host);
-    const direct = split(undefined, host);
-    expect(
-      JSON.stringify(normalizeIr(fork)) === JSON.stringify(normalizeIr(direct)),
-    ).toBe(folds);
+    ['multiple instances', { loop: MI }, [], true],
+    [
+      'a decision binding',
+      { binding: { kind: 'decision', decisionRef: 'd' } },
+      [],
+      true,
+    ],
+    [
+      'an external binding',
+      { binding: { kind: 'external', topic: 't' } },
+      [],
+      true,
+    ],
+    [
+      'a call activity',
+      { kind: 'callActivity', ...NO_BINDING, calledElement: 'c' },
+      [],
+      true,
+    ],
+    [
+      'a receive task with a message',
+      { kind: 'receiveTask', ...NO_BINDING, messageName: 'm' },
+      [],
+      true,
+    ],
+    [
+      'an intermediate catch event',
+      {
+        kind: 'intermediateCatchEvent',
+        ...NO_BINDING,
+        eventDefinition: CANCEL,
+      },
+      [],
+      true,
+    ],
+    [
+      'a compensation throw event',
+      {
+        kind: 'intermediateThrowEvent',
+        ...NO_BINDING,
+        eventDefinition: { kind: 'compensation' },
+      },
+      [],
+      true,
+    ],
+    ['an error boundary event', {}, [attached('error')], true],
+    [
+      'a start listener',
+      { executionListeners: [{ event: 'start', binding: BUILTIN.binding }] },
+      [],
+      false,
+    ],
+    [
+      'a receive task without a message',
+      { kind: 'receiveTask', ...NO_BINDING },
+      [],
+      false,
+    ],
+    ['a compensation boundary event', {}, [attached('compensation')], false],
+    ['no scope of its own', {}, [], false],
+  ])('a conditioned fork behind %s', (_, host, extra, keeps) => {
+    const withExtra = (ir: BpmnProcess): BpmnProcess => ({
+      ...ir,
+      flowElements: [...ir.flowElements, ...extra],
+    });
+    const fork = withExtra(split({ kind: 'inclusiveGateway', id: 'G' }, host));
+    const direct = withExtra(split(undefined, host));
+    if (keeps) expect(normalizeIr(fork)).not.toEqual(normalizeIr(direct));
+    else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
   });
 
   it('the normalizations end with the dangling error reference', () => {

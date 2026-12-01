@@ -8,6 +8,7 @@
 
 import {
   HISTORY_TIME_TO_LIVE,
+  eventIdentities,
   isGateway,
   isSynthesizedTerminalId,
   parseJuel,
@@ -107,31 +108,13 @@ function withDanglingErrorDeclarations(
   b: BpmnProcess,
 ): BpmnProcess {
   const declared = new Set((a.errorDecls ?? []).map((d) => d.code));
-  const used = usedErrorCodes(a);
+  const used = eventIdentities(a).errorCodes;
   const added = (b.errorDecls ?? []).filter(
     (d) => d.message === undefined && used.has(d.code) && !declared.has(d.code),
   );
   return added.length === 0
     ? a
     : { ...a, errorDecls: [...(a.errorDecls ?? []), ...added] };
-}
-
-// Error event definitions and external-task error mappings, in any container.
-function usedErrorCodes(container: FlowContainer): Set<string> {
-  const codes = new Set<string>();
-  for (const el of container.flowElements) {
-    if (el.kind === 'subProcess') {
-      for (const code of usedErrorCodes(el)) codes.add(code);
-    }
-    if ('eventDefinition' in el && el.eventDefinition?.kind === 'error') {
-      if (el.eventDefinition.errorCode !== undefined)
-        codes.add(el.eventDefinition.errorCode);
-    }
-    if (el.kind === 'serviceTask' && el.binding.kind === 'external') {
-      for (const m of el.binding.errorMappings ?? []) codes.add(m.errorCode);
-    }
-  }
-  return codes;
 }
 
 // Expressions are canonicalized before ids: a minted coordinate name embeds
@@ -204,18 +187,24 @@ function withoutImplicitEnds<T extends FlowContainer>(container: T): T {
 // neither, so the smallest jointly needed groups over the names not needed
 // singly stand in for them.
 function needed(original: BpmnProcess, b: BpmnProcess): AppliedNormalization[] {
+  const rebuilds = new Map<string, BpmnProcess>();
+  const rebuild = (off: ReadonlySet<NormalizationName>): BpmnProcess => {
+    const key = [...off].sort().join();
+    if (!rebuilds.has(key)) rebuilds.set(key, reduce(b, off));
+    return rebuilds.get(key)!;
+  };
   const switchedOff = (names: NormalizationName[]) => {
     const off = new Set(names);
     const added = diffModels(
       reduce(bridge(original, b, off), off),
-      reduce(b, off),
+      rebuild(off),
     );
     const elements = [...new Set(added.map(keyOf))].sort();
     return { added: added.length, entry: { names, elements } };
   };
 
   const allOff = new Set(NORMALIZATIONS);
-  if (stable(reduce(original, allOff)) === stable(reduce(b, allOff))) return [];
+  if (stable(reduce(original, allOff)) === stable(rebuild(allOff))) return [];
 
   const singles = NORMALIZATIONS.map((n) => switchedOff([n])).filter(
     ({ added }) => added > 0,
@@ -386,7 +375,12 @@ function canonicalExpressions<T>(value: T): T {
   return Object.fromEntries(
     Object.keys(o).map((k) => {
       const v = o[k];
-      if (typeof v !== 'string' || !EXPRESSION_KEYS.test(k)) {
+      // A property value and the code of another script language are
+      // literals the engine passes on as written.
+      const literal =
+        (k === 'value' && typeof o.key === 'string') ||
+        (k === 'code' && String(o.format).toLowerCase() !== 'juel');
+      if (typeof v !== 'string' || !EXPRESSION_KEYS.test(k) || literal) {
         return [k, canonicalExpressions(v)];
       }
       const body = v.trim();

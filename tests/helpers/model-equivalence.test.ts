@@ -846,6 +846,72 @@ const reportTable: [
       ],
     },
   ],
+  ...(
+    [
+      [
+        'a property value',
+        (v: string) => ({
+          binding: {
+            kind: 'external',
+            topic: 't',
+            properties: [{ key: 'k', value: v }],
+          },
+        }),
+        'binding.properties',
+      ],
+      [
+        'the code of a script in another language',
+        (v: string) => ({ kind: 'scriptTask', format: 'groovy', code: v }),
+        'code',
+      ],
+    ] as const
+  ).map(([what, at, path]): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+    `${what} is a literal, so #{a} and \${a} differ`,
+    carrying(at('#{a}')),
+    carrying(at('${a}')),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: 'A',
+          fields: [
+            path === 'code'
+              ? { path, a: '#{a}', b: '${a}' }
+              : {
+                  path,
+                  a: [{ key: 'k', value: '#{a}' }],
+                  b: [{ key: 'k', value: '${a}' }],
+                },
+          ],
+        },
+      ],
+    },
+  ]),
+  ...(
+    [
+      [
+        'a juel script',
+        (v: string) => ({ kind: 'scriptTask', format: 'juel', code: v }),
+      ],
+      [
+        'a field injection',
+        (v: string) => ({
+          binding: {
+            kind: 'class',
+            className: 'X',
+            fields: [{ name: 'f', value: v }],
+          },
+        }),
+      ],
+    ] as const
+  ).map(([what, at]): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+    `${what} is an expression, so #{a} and \${a} are canonical`,
+    carrying(at('#{a}')),
+    carrying(at('${a}')),
+    bridged('canonical', ['expression-parse-trees'], ['p/A']),
+  ]),
   scriptCase('a script task', (format) => ({
     kind: 'scriptTask',
     format,
@@ -1024,6 +1090,8 @@ const documentedInclusive = documented(
   split(['G -> A ? ${a}', 'G -> B'], 'inclusiveGateway'),
   'G',
 );
+const waiting = (ir: BpmnProcess): BpmnProcess =>
+  withFields(ir, 'W', message('Go'));
 const builtTable: [
   title: string,
   a: BpmnProcess,
@@ -1062,11 +1130,13 @@ const builtTable: [
   ],
   [
     'an event-based gateway with one route out is not a transparent merge',
-    model(
-      { T: 'userTask', R: 'eventBasedGateway', W: 'intermediateCatchEvent' },
-      ['T -> R', 'R -> W'],
+    waiting(
+      model(
+        { T: 'userTask', R: 'eventBasedGateway', W: 'intermediateCatchEvent' },
+        ['T -> R', 'R -> W'],
+      ),
     ),
-    model({ T: 'userTask', W: 'intermediateCatchEvent' }, ['T -> W']),
+    waiting(model({ T: 'userTask', W: 'intermediateCatchEvent' }, ['T -> W'])),
     'changed',
   ],
   [

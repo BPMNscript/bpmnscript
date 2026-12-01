@@ -48,7 +48,12 @@ export type {
 } from './ir/types.js';
 export type { BuiltinTaskType } from '@bpmn-script/language';
 
-export { isGateway, gatewayDefaultFlowId } from './ir/types.js';
+export {
+  isGateway,
+  gatewayDefaultFlowId,
+  eventIdentities,
+  repeats,
+} from './ir/types.js';
 
 export {
   makeGatewaySplitId,
