@@ -595,9 +595,19 @@ describe('the completions offered at a caret', () => {
       [['process', CONSTRUCT, 'process ${1:name} {\n\t$0\n}']],
     ],
     [
-      'the `on` trigger position offers the words a handler catches',
+      'the `on` position at the top of a process offers the process listener events and the words a handler catches',
       'process p {\n  on |\n}',
-      ON_TRIGGERS,
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after a process listener still offers both',
+      'process p {\n  on start(class: "com.example.L")\n  on |\n}',
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after the first statement offers the hosts and the words a handler catches',
+      'process p {\n  user U\n  on |\n}',
+      [['U', 'UserTask', 'U', CompletionItemKind.Reference], ...ON_TRIGGERS],
     ],
     [
       'the `throw` trigger position offers the words a throw ends on',
@@ -1199,6 +1209,11 @@ describe('a scaffold parses and validates once accepted', () => {
       'the listener event position',
       TASK_EVENTS,
       (listener) => `process p {\n  user T {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position of a process listener',
+      EXECUTION_EVENTS,
+      (listener) => `process p {\n  on ${listener}\n  user T\n}`,
     ),
     scaffolds(
       'the trigger position of a handler',

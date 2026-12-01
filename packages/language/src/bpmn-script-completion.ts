@@ -102,6 +102,7 @@ import {
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
   printName,
+  PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
   PROPERTY_DIRECTION,
   RACE_TRIGGERS,
@@ -604,6 +605,16 @@ function innermostOpenBlockAt(context: CompletionContext): Block | undefined {
 }
 
 /**
+ * With only `on` typed the parser has no second token to tell a process
+ * listener from a handler and reads a handler, so the listener events are
+ * offered where a listener may stand: ahead of the process's first statement.
+ */
+function opensProcessBody(handler: OnHandler): boolean {
+  const process = handler.$container;
+  return isProcess(process) && process.body[0] === handler;
+}
+
+/**
  * Host-less, `compensation` belongs in a subprocess; hosted, `cancel` only on a
  * transaction. An unresolved host keeps the whole list.
  */
@@ -896,6 +907,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (next.property === 'trigger' && nodeType) {
       const triggers = STATEMENT_TRIGGERS[nodeType];
       if (triggers) {
+        if (isOnHandler(context.node) && opensProcessBody(context.node)) {
+          this.acceptListenerEvents(context, acceptor, context.node.$container);
+        }
         const words = isOnHandler(context.node)
           ? handlerTriggerWords(context.node, triggers.words, context)
           : triggers.words;
@@ -1119,7 +1133,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     owner: AstNode,
   ): void {
     const host = isListener(owner) ? owner.$container : owner;
-    const rule = host && attributeBlockRuleOf(host);
+    const rule = isProcess(host)
+      ? PROCESS_BLOCK_RULE
+      : host && attributeBlockRuleOf(host);
     if (!rule) {
       return;
     }
