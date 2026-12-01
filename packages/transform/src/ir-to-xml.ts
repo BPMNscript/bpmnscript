@@ -35,6 +35,7 @@ import type {
   FlowContainer,
   FlowElement,
   FormField,
+  FormReference,
   FormFieldConstraint,
   FormFieldType,
   Gateway,
@@ -118,6 +119,23 @@ export async function irToXml(
           'operaton:isStartableInTasklist': String(
             process.isStartableInTasklist,
           ),
+        }
+      : {}),
+    ...(process.jobPriority !== undefined
+      ? { 'operaton:jobPriority': process.jobPriority }
+      : {}),
+    ...(process.taskPriority !== undefined
+      ? { 'operaton:taskPriority': process.taskPriority }
+      : {}),
+    ...(process.executionListeners !== undefined
+      ? {
+          extensionElements: moddle.create('bpmn:ExtensionElements', {
+            values: buildExecutionListeners(
+              moddle,
+              process.executionListeners,
+              roots,
+            ),
+          }),
         }
       : {}),
     flowElements: buildContainerChildren(moddle, process, roots),
@@ -574,6 +592,7 @@ function createFlowNode(
     case 'startEvent': {
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
+        ...formReferenceAttrs(node),
         ...eventDefinitionAttrs(moddle, node.eventDefinition, roots, node),
         ...(node.initiator !== undefined
           ? { 'operaton:initiator': node.initiator }
@@ -616,17 +635,15 @@ function createFlowNode(
     }
 
     case 'userTask': {
-      const attrs: Record<string, unknown> = { ...baseAttrs };
+      const attrs: Record<string, unknown> = {
+        ...baseAttrs,
+        ...formReferenceAttrs(node),
+      };
       for (const key of USER_TASK_VERBATIM_KEYS) {
         const value = node[key];
-        if (value !== undefined) attrs[`operaton:${key}`] = value;
-      }
-      if (node.formRef !== undefined) {
-        attrs['operaton:formRef'] = node.formRef.key;
-        Object.assign(
-          attrs,
-          versionBindingAttrs('operaton:formRef', node.formRef.binding),
-        );
+        if (key !== 'formKey' && value !== undefined) {
+          attrs[`operaton:${key}`] = value;
+        }
       }
       return moddle.create('bpmn:UserTask', attrs);
     }
@@ -869,6 +886,19 @@ function loopCharacteristicsAttrs(
   };
 }
 
+/** One writer for the two owners Operaton opens a form on. */
+function formReferenceAttrs(node: FormReference): Record<string, unknown> {
+  return {
+    ...(node.formKey !== undefined ? { 'operaton:formKey': node.formKey } : {}),
+    ...(node.formRef !== undefined
+      ? {
+          'operaton:formRef': node.formRef.key,
+          ...versionBindingAttrs('operaton:formRef', node.formRef.binding),
+        }
+      : {}),
+  };
+}
+
 function jobSettingAttrs(node: JobSettings): Record<string, unknown> {
   const attrs: Record<string, unknown> = {};
   for (const key of ENGINE_KEYS) {
@@ -958,11 +988,9 @@ function buildExtensionElements(
   if (node.kind === 'callActivity') {
     values.push(...buildCallExtensionValues(moddle, node));
   }
-  for (const listener of node.executionListeners ?? []) {
-    values.push(
-      buildListener(moddle, 'operaton:ExecutionListener', listener, roots),
-    );
-  }
+  values.push(
+    ...buildExecutionListeners(moddle, node.executionListeners ?? [], roots),
+  );
   if (node.kind === 'userTask') {
     // `BpmnParse.parseTimeoutTaskListener` refuses a timeout listener without an
     // id, so each gets one minted; the importer drops it again.
@@ -985,6 +1013,16 @@ function buildExtensionElements(
   return values.length > 0
     ? moddle.create('bpmn:ExtensionElements', { values })
     : undefined;
+}
+
+function buildExecutionListeners(
+  moddle: BpmnModdleInstance,
+  listeners: ExecutionListener[],
+  roots: RootElementIndex,
+): ModdleElement[] {
+  return listeners.map((listener) =>
+    buildListener(moddle, 'operaton:ExecutionListener', listener, roots),
+  );
 }
 
 /** An empty direction still writes its list; only both absent drops the block. */
@@ -1184,7 +1222,11 @@ function buildFormData(
         : {}),
     }),
   );
-  return moddle.create('operaton:FormData', { fields });
+  const businessKey = formFields.find((field) => field.businessKey === true);
+  return moddle.create('operaton:FormData', {
+    ...(businessKey !== undefined ? { businessKey: businessKey.id } : {}),
+    fields,
+  });
 }
 
 /**
