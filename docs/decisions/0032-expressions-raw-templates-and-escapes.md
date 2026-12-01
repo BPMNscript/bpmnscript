@@ -11,24 +11,26 @@ decision-makers: Marlon Kranz
 A quoted string whose body opens with `${` or `#{` is a raw template, the escape hatch for an expression outside the JUEL subset the grammar spells bare.
 Its body reaches the engine as expression text, so the reader that unquotes the token and the printer that quotes it back have to be exact inverses, or a compile and a decompile change what the engine evaluates.
 Imported documents carry both openers, and a quoted body may hold a quote, a backslash or a line break.
-How is a raw template read, printed and nested, and which opener does it keep?
+How is a raw template read, printed and nested, and how does a structured slot print a body that opens with either opener?
 
 ## Decision Drivers
 
 - The printer's quoting and the reader's unquoting have to be exact inverses, or every round trip changes the text.
-- Operaton reads `${` and `#{` the same way, in `Scanner.isEvalStart` and everywhere above it, so the surface should carry either without rewriting.
+- Operaton reads `${` and `#{` the same way, in `Scanner.isEvalStart` and everywhere above it, so a raw template keeps either opener and a structured slot may spell the body with the one the grammar writes bare.
+- A condition, a count or an error mapping that stays in the JUEL subset should read as DSL in the editor, with type checks and hover, whichever opener the source used.
 - A backslash has no meaning outside a string literal in JUEL, where `Scanner.nextEval` refuses one as an invalid character.
 - A message name the engine evaluates is a shape ADR-0012 carries rather than refuses.
 
 ## Considered Options
 
-- Read a raw template with the string escapes, accept either opener and print it back as written, which makes one escaper the inverse of one reader and leaves the engine's spelling alone.
-- Read the token verbatim, unescape at each consumption point, and rewrite `#{` to `${` on the way in, which spreads the inverse over every consumption point and changes text the engine evaluates identically either way.
+- Read a raw template with the string escapes, accept either opener, print a raw template back as written and print a structured slot bare whenever its body is one template inside the JUEL subset, which makes one escaper the inverse of one reader and gives the editor DSL wherever it can check it.
+- Print every structured slot body as a quoted raw template with its opener: the text comes back as it was, but the editor gives a `#{` condition or cardinality no type checks and no hover, and the validator reads it as an opaque string.
+- Read the token verbatim, unescape at each consumption point, and rewrite `#{` to `${` in every quoted body, which spreads the inverse over every consumption point and changes the text of a raw template the engine evaluates identically either way.
 - Read the token verbatim and stop the printer from escaping, which loses a quote, a backslash or a line break inside a body on the way back out.
 
 ## Decision Outcome
 
-Chosen option: read a raw template with the string escapes, accept either opener and print it back as written, because it makes one escaper the inverse of one reader and leaves the engine's spelling alone.
+Chosen option: read a raw template with the string escapes, accept either opener, print a raw template back as written and print a structured slot bare whenever its body is one template inside the JUEL subset, because it makes one escaper the inverse of one reader and gives the editor DSL wherever it can check it.
 
 `BpmnScriptValueConverter` converts a `RAW_TEMPLATE` token with `ValueConverter.convertString`, the routine `STRING` goes through, so `RawExpr.raw` holds the unquoted body with `\"`, `\\`, `\n`, `\r` and `\t` resolved.
 One escaper in `packages/transform/src/juel.ts` maps those five back, and both `quote()` and `renderRawFallback` print through it.
@@ -36,8 +38,10 @@ Moving a slot from `quote()` to `quoteLiteral()` is a behaviour change rather th
 The terminal opens on `${` or `#{`; `renderExpression` returns a top-level raw template verbatim, and `renderRawFallback` prints a raw body with the opener it was read with.
 A raw template nested under an operator splices its body in parentheses, `!"${x}"` rendering `${!(x)}`, since JUEL has no `${` token inside an expression and `JuelExpressionManager.createValueExpression` rejects `${${x}}` at deployment.
 A composite raw template such as `"${a} and ${b}"` has no one body to splice, and the validator refuses it under an operator.
-A structured slot (a flow or event condition, a loop count or completion condition, an error mapping) prints bare only when its body is one `${...}` template inside the JUEL subset.
-A `#{...}` body or a body with an opener anywhere else prints as a quoted raw template, so the rebuilt document holds the text the source held.
+A structured slot (a flow or event condition, a loop count or completion condition, an error mapping) prints bare when its body is one `${...}` or `#{...}` template inside the JUEL subset.
+The import rebuilds a `#{` body with `${` and says so with a `rewritten` warning, since the engine reads both openers the same way.
+A raw-template slot keeps either opener verbatim.
+A body with an opener anywhere else prints as a quoted raw template, so the rebuilt document holds the text the source held.
 A composite condition such as `${a}=="ok"` prints verbatim for the same reason, since wrapping it again would change what the engine evaluates.
 Only a body with no opener at all is wrapped in `${...}`.
 A variable read only inside a quoted body is not declared, since the printer does not parse it.
@@ -47,13 +51,14 @@ The importer carries a message or signal name opening with `${` as written, sinc
 ### Consequences
 
 - Good, because printing and re-parsing a raw template gives back the same text, with a quote, a backslash or a line break inside.
-- Good, because a Camunda-authored `#{...}` expression imports, compiles and deploys unchanged, in every position the surface has.
+- Good, because a Camunda-authored `#{...}` expression imports, compiles and deploys in every position the surface has, and in a structured slot it reads as DSL with type checks and hover.
 - Good, because an expression name on a message end, emit, handler start or signal imports instead of refusing a document the engine deploys.
 - Bad, because a backslash inside a raw template is an escape, so `\"` reaches the engine as one character; an author who wants the engine to see a backslash writes two.
-- Bad, because a `#{...}` body in a condition or cardinality is printed as a raw template, so the editor gives it no type checks and no hover, and the validator reads it as an opaque string.
+- Bad, because a `#{...}` body in a structured slot is rebuilt with `${`, so the rebuilt document differs from the source in the opener, which the `rewritten` warning reports.
+- Bad, because a composite body or one outside the JUEL subset still prints as a quoted raw template, which the editor gives no type checks and no hover, and the validator reads as an opaque string.
 
 ### Confirmation
 
 The `renderExpression` table in `packages/language/test/parsing.test.ts` pins the converter's read, both openers and the nested splice, and `packages/transform/test/juel.test.ts` re-parses every printed raw fallback through the grammar and asserts the body it reads back.
-`packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, the table of structured slots that keeps the opener or the text, the composite conditions that rebuild unchanged, and the absence of a declaration for a variable read only inside a printed `#{...}` body.
+`packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, the table of structured slots that print bare or keep the text, the composite conditions that rebuild unchanged, and the absence of a declaration for a variable read only inside a printed `#{...}` body.
 `packages/transform/test/xml-to-ir.test.ts` pins the refused expression name on a message start, and its table of condition bodies across the four slots pins which composites import and which are refused.

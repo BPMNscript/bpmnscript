@@ -449,6 +449,7 @@ process card-payment {
 
 Each of the three is an error on any other binding, and on a `throw message` or `emit message` bound with `topic`.
 A mapping headed by a word other than `error`, missing its `when`, or naming an undeclared code is an error.
+A quoted string as the condition, such as `error GATEWAY_DOWN when "true"`, draws a warning, since the engine matches a mapping only when its condition evaluates to true and a string never does.
 
 ### Listeners
 
