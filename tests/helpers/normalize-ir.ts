@@ -29,20 +29,35 @@ export const NORMALIZATIONS = [
   'uncontrolled-flow',
   'unconditioned-last-route',
   'nested-forks',
+  'dangling-error-reference',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
 
 /**
  * `off` switches normalizations off. `expression-parse-trees`,
- * `default-history-time-to-live` and `implicit-end` are applied by the
- * caller, never here.
+ * `default-history-time-to-live`, `implicit-end` and
+ * `dangling-error-reference` are applied by the caller, never here.
+ * Declarations are a set: unless `element-order` is off they are sorted by
+ * code, which is unique after the importer's dedup.
  */
 export function normalizeIr(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
-  return normalizeContainer(ir, off);
+  const normalized = normalizeContainer(ir, off);
+  if (off.has('element-order')) return normalized;
+  const byCode = (a: { code: string }, b: { code: string }): number =>
+    a.code.localeCompare(b.code);
+  return {
+    ...normalized,
+    ...(normalized.errorDecls && {
+      errorDecls: [...normalized.errorDecls].sort(byCode),
+    }),
+    ...(normalized.escalationDecls && {
+      escalationDecls: [...normalized.escalationDecls].sort(byCode),
+    }),
+  };
 }
 
 export function hasOnly(x: object, keys: readonly string[]): boolean {
@@ -255,6 +270,12 @@ function inlinePassThroughJoins(
 //   its outgoing flow by id itself.
 // - a multi-instance node's flows leave its body, so the node itself finds
 //   no flow, looks for the `default` it names among its own, and fails.
+// - a conditioned fork stays on a host with parameter mappings, an `end`
+//   listener, a body of its own (sub-process, transaction) or multiple
+//   instances: the host evaluates the conditions on its own flows in its own
+//   scope, before its output mapping and end listeners run, where behind a
+//   gateway they are evaluated after that scope has ended. Flows without a
+//   condition evaluate nothing, so timing and scope cannot change a route.
 // Where no condition holds and there is no default, both refuse, though the
 // engine message then names the fork instead of the node.
 function inlineImplicitSplits(
@@ -282,6 +303,11 @@ function inlineImplicitSplits(
     if (ir.sequenceFlows.filter((sf) => sf.sourceRef === host.id).length > 1)
       continue;
     if (host.asyncAfter === true) continue;
+    if (
+      outgoing.some((sf) => sf.conditionExpression !== undefined) &&
+      evaluatesInOwnScope(host)
+    )
+      continue;
     if ('loop' in host && host.loop !== undefined) {
       if (host.loop.asyncAfter === true) continue;
       if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
@@ -313,6 +339,25 @@ function inlineImplicitSplits(
       sourceRef: hostOf.get(sf.sourceRef) ?? sf.sourceRef,
     }));
   return { ...ir, flowElements, sequenceFlows };
+}
+
+function evaluatesInOwnScope(host: FlowElement): boolean {
+  const h = host as {
+    inputParameters?: unknown[];
+    outputParameters?: unknown[];
+    executionListeners?: { event: string }[];
+    loop?: { cardinality?: string; collection?: string };
+  };
+  return (
+    (h.inputParameters?.length ?? 0) > 0 ||
+    (h.outputParameters?.length ?? 0) > 0 ||
+    (h.executionListeners ?? []).some((l) => l.event === 'end') ||
+    host.kind === 'subProcess' ||
+    // As `repeats` in the transform package: a loop with nothing to repeat
+    // over adds no instances.
+    h.loop?.cardinality !== undefined ||
+    h.loop?.collection !== undefined
+  );
 }
 
 // The printer gives each join that takes only some of a parallel fork's routes

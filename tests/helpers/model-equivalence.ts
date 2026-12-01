@@ -55,7 +55,7 @@ export interface ModelReport {
 }
 
 export function compareModels(a: BpmnProcess, b: BpmnProcess): ModelReport {
-  const bridged = withDefaultTimeToLive(a, b);
+  const bridged = bridge(a, b, new Set());
   const differences = diffModels(reduce(bridged), reduce(b));
   const level: ModelComparison =
     stable(normalizeIr(bridged)) === stable(normalizeIr(b))
@@ -67,9 +67,24 @@ export function compareModels(a: BpmnProcess, b: BpmnProcess): ModelReport {
           : 'changed';
   return {
     level,
-    normalizations: differences.length === 0 ? needed(a, bridged, b) : [],
+    normalizations: differences.length === 0 ? needed(a, b) : [],
     differences,
   };
+}
+
+// Each bridge adjusts the original (`a`) one way, and a normalization switched
+// off takes its bridge away.
+function bridge(
+  a: BpmnProcess,
+  b: BpmnProcess,
+  off: ReadonlySet<NormalizationName>,
+): BpmnProcess {
+  const withTimeToLive = off.has('default-history-time-to-live')
+    ? a
+    : withDefaultTimeToLive(a, b);
+  return off.has('dangling-error-reference')
+    ? withTimeToLive
+    : withDanglingErrorDeclarations(withTimeToLive, b);
 }
 
 // One way only: the exporter writes `HISTORY_TIME_TO_LIVE` for an original
@@ -82,15 +97,53 @@ function withDefaultTimeToLive(a: BpmnProcess, b: BpmnProcess): BpmnProcess {
     : a;
 }
 
+// One way only: an error code the original uses without declaring it (an
+// `errorRef` that resolved to no root) is emitted as a `bpmn:error` of that
+// code, so a rebuild declaration of it is expected. The rebuild cannot invent
+// a message, so a declaration carrying one is a real change, as is a rebuild
+// that loses a declaration the original has.
+function withDanglingErrorDeclarations(
+  a: BpmnProcess,
+  b: BpmnProcess,
+): BpmnProcess {
+  const declared = new Set((a.errorDecls ?? []).map((d) => d.code));
+  const used = usedErrorCodes(a);
+  const added = (b.errorDecls ?? []).filter(
+    (d) => d.message === undefined && used.has(d.code) && !declared.has(d.code),
+  );
+  return added.length === 0
+    ? a
+    : { ...a, errorDecls: [...(a.errorDecls ?? []), ...added] };
+}
+
+// Error event definitions and external-task error mappings, in any container.
+function usedErrorCodes(container: FlowContainer): Set<string> {
+  const codes = new Set<string>();
+  for (const el of container.flowElements) {
+    if (el.kind === 'subProcess') {
+      for (const code of usedErrorCodes(el)) codes.add(code);
+    }
+    if ('eventDefinition' in el && el.eventDefinition?.kind === 'error') {
+      if (el.eventDefinition.errorCode !== undefined)
+        codes.add(el.eventDefinition.errorCode);
+    }
+    if (el.kind === 'serviceTask' && el.binding.kind === 'external') {
+      for (const m of el.binding.errorMappings ?? []) codes.add(m.errorCode);
+    }
+  }
+  return codes;
+}
+
 // Expressions are canonicalized before ids: a minted coordinate name embeds
 // its event definition.
 function reduce(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
+  const scripted = lowercaseScriptFormats(ir);
   const expressions = off.has('expression-parse-trees')
-    ? ir
-    : canonicalExpressions(ir);
+    ? scripted
+    : canonicalExpressions(scripted);
   const normalized = normalizeIr(
     off.has('synthesized-ids')
       ? expressions
@@ -148,39 +201,42 @@ function withoutImplicitEnds<T extends FlowContainer>(container: T): T {
 // `synthesized-ids` off re-labels an existing difference's key, which would
 // read as a new one. A normalization is needed when switching it off alone
 // yields a difference. Two that overlap (each suffices alone) are needed by
-// neither, so the smallest jointly needed groups stand in for them.
-function needed(
-  original: BpmnProcess,
-  bridged: BpmnProcess,
-  b: BpmnProcess,
-): AppliedNormalization[] {
-  const a = (off: ReadonlySet<NormalizationName>) =>
-    off.has('default-history-time-to-live') ? original : bridged;
+// neither, so the smallest jointly needed groups over the names not needed
+// singly stand in for them.
+function needed(original: BpmnProcess, b: BpmnProcess): AppliedNormalization[] {
   const switchedOff = (names: NormalizationName[]) => {
     const off = new Set(names);
-    const added = diffModels(reduce(a(off), off), reduce(b, off));
+    const added = diffModels(
+      reduce(bridge(original, b, off), off),
+      reduce(b, off),
+    );
     const elements = [...new Set(added.map(keyOf))].sort();
     return { added: added.length, entry: { names, elements } };
   };
 
-  const singles = NORMALIZATIONS.map((n) => switchedOff([n]))
-    .filter(({ added }) => added > 0)
-    .map(({ entry }) => entry);
-  if (singles.length > 0) return singles;
-
   const allOff = new Set(NORMALIZATIONS);
-  const identicalWithEverythingOff =
-    stable(reduce(original, allOff)) === stable(reduce(b, allOff));
-  if (identicalWithEverythingOff) return [];
+  if (stable(reduce(original, allOff)) === stable(reduce(b, allOff))) return [];
 
-  for (let size = 2; size <= NORMALIZATIONS.length; size++) {
-    const groups = subsets(NORMALIZATIONS, size)
-      .map(switchedOff)
-      .filter(({ added }) => added > 0)
-      .map(({ entry }) => entry);
-    if (groups.length > 0) return groups;
+  const singles = NORMALIZATIONS.map((n) => switchedOff([n])).filter(
+    ({ added }) => added > 0,
+  );
+  const rest = NORMALIZATIONS.filter(
+    (n) => !singles.some(({ entry }) => entry.names[0] === n),
+  );
+  const groups: AppliedNormalization[] = [];
+  // Switching every remaining one off at once adds nothing when none of them
+  // is needed, alone or in a group.
+  if (switchedOff(rest).added > 0) {
+    for (let size = 2; size <= rest.length; size++) {
+      for (const names of subsets(rest, size)) {
+        if (groups.some((g) => g.names.every((n) => names.includes(n))))
+          continue;
+        const { added, entry } = switchedOff(names);
+        if (added > 0) groups.push(entry);
+      }
+    }
   }
-  return [];
+  return [...singles.map(({ entry }) => entry), ...groups];
 }
 
 function subsets<T>(xs: readonly T[], size: number): T[][] {
@@ -320,7 +376,9 @@ const EXPRESSION_KEYS =
   /^(conditionExpression|condition|expression|value|source|collection|cardinality|completionCondition|delegateExpression|code|stringValue)$/;
 const EXPRESSION_BODY = /^[$#]\{[\s\S]*\}$/;
 
-// A body in the JUEL subset compares by parse tree; a raw body stays verbatim.
+// A body in the JUEL subset compares by parse tree, whichever opener it has,
+// since the engine evaluates `#{` and `${` the same way; a raw body stays
+// verbatim. The `$` prefix is part of the form that callers parse.
 function canonicalExpressions<T>(value: T): T {
   if (Array.isArray(value)) return value.map(canonicalExpressions) as T;
   if (value === null || typeof value !== 'object') return value;
@@ -334,11 +392,28 @@ function canonicalExpressions<T>(value: T): T {
       const body = v.trim();
       if (!EXPRESSION_BODY.test(body)) return [k, v];
       const parsed = parseJuel(body);
-      return [
-        k,
-        parsed.kind === 'structured' ? body[0] + stable(parsed.expr) : v,
-      ];
+      return [k, parsed.kind === 'structured' ? '$' + stable(parsed.expr) : v];
     }),
+  ) as T;
+}
+
+// The engine looks a script engine up by its lower-cased language
+// (`ScriptingEngines.getScriptEngineForLanguage`), so case never matters,
+// wherever the script sits.
+function lowercaseScriptFormats<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(lowercaseScriptFormats) as T;
+  if (value === null || typeof value !== 'object') return value;
+  const o = value as Record<string, unknown>;
+  const scripted =
+    (o.kind === 'script' || o.kind === 'scriptTask') &&
+    typeof o.format === 'string';
+  return Object.fromEntries(
+    Object.entries(o).map(([k, v]) => [
+      k,
+      scripted && k === 'format'
+        ? (v as string).toLowerCase()
+        : lowercaseScriptFormats(v),
+    ]),
   ) as T;
 }
 
@@ -422,7 +497,11 @@ function ownContent(el: object): Record<string, unknown> {
 export function modelSignature(ir: BpmnProcess): string[] {
   return [
     ...new Set(
-      containerSignature(canonicalizeCoordinateIds(canonicalExpressions(ir))),
+      containerSignature(
+        canonicalizeCoordinateIds(
+          canonicalExpressions(lowercaseScriptFormats(ir)),
+        ),
+      ),
     ),
   ].sort();
 }

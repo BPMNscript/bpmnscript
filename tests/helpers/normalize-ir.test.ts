@@ -367,6 +367,7 @@ const DELEGATE_TASK = {
   binding: { kind: 'delegateExpression', expression: '${route}' },
 };
 const MI = { cardinality: '3' };
+const PARAM = { name: 'v', value: { kind: 'text', text: '1' } };
 const MI_AFTER = { cardinality: '3', asyncAfter: true };
 
 describe('normalizeIr switches', () => {
@@ -572,6 +573,62 @@ describe('normalizeIr switches', () => {
       expect(normalizeIr(withFork)).not.toEqual(normalizeIr(direct));
     },
   );
+
+  // The conditions on a step's own flows are evaluated in the step's scope,
+  // before its output mapping and end listeners run, which a gateway behind it
+  // would no longer see.
+  it.each<[string, Record<string, unknown>, folds: boolean]>([
+    [
+      'an output parameter keeps the fork',
+      { outputParameters: [PARAM] },
+      false,
+    ],
+    ['an input parameter keeps the fork', { inputParameters: [PARAM] }, false],
+    [
+      'an end listener keeps the fork',
+      { executionListeners: [{ event: 'end', binding: BUILTIN.binding }] },
+      false,
+    ],
+    [
+      'a sub-process keeps the fork',
+      {
+        kind: 'subProcess',
+        binding: undefined,
+        flowElements: [],
+        sequenceFlows: [],
+      },
+      false,
+    ],
+    ['multiple instances keep the fork', { loop: MI }, false],
+    [
+      'a start listener folds the fork',
+      { executionListeners: [{ event: 'start', binding: BUILTIN.binding }] },
+      true,
+    ],
+    ['no scope of its own folds the fork', {}, true],
+  ])('a conditioned fork behind a step: %s', (_, host, folds) => {
+    const fork = split({ kind: 'inclusiveGateway', id: 'G' }, host);
+    const direct = split(undefined, host);
+    expect(
+      JSON.stringify(normalizeIr(fork)) === JSON.stringify(normalizeIr(direct)),
+    ).toBe(folds);
+  });
+
+  it('the normalizations end with the dangling error reference', () => {
+    expect(NORMALIZATIONS).toEqual([
+      'synthesized-ids',
+      'gateway-names',
+      'pass-through-gateways',
+      'element-order',
+      'expression-parse-trees',
+      'default-history-time-to-live',
+      'implicit-end',
+      'uncontrolled-flow',
+      'unconditioned-last-route',
+      'nested-forks',
+      'dangling-error-reference',
+    ]);
+  });
 
   it('a non-default history time to live stays unequal to none under every switch', () => {
     const a = { ...ordered, historyTimeToLive: 'P7D' };

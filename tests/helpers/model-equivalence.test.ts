@@ -495,6 +495,75 @@ const stops = (endId?: string): BpmnProcess =>
         `T -> ${endId}`,
       ]);
 
+// One node `A` carrying `fields`, as a modeler's document can.
+const carrying = (fields: Record<string, unknown>): BpmnProcess =>
+  withFields(model({ A: 'userTask' }, []), 'A', fields);
+const script = (format: string, code = 'x') => ({
+  kind: 'script',
+  format,
+  code,
+});
+const scriptCase = (
+  title: string,
+  at: (format: string) => Record<string, unknown>,
+): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+  `a script language differing only in case in ${title}`,
+  carrying(at('JavaScript')),
+  carrying(at('javascript')),
+  { level: 'canonical', normalizations: [], differences: [] },
+];
+const withDecls = (ir: BpmnProcess, fields: Partial<BpmnProcess>) => ({
+  ...ir,
+  ...fields,
+});
+// A task with an error boundary on `code`, or an external task whose mapping
+// raises it.
+const raising = (code: string, via: 'boundary' | 'mapping'): BpmnProcess =>
+  via === 'boundary'
+    ? withFields(
+        model({ A: 'userTask', B: 'boundaryEvent', E: 'endEvent' }, ['B -> E']),
+        'B',
+        {
+          attachedToRef: 'A',
+          eventDefinition: { kind: 'error', errorCode: code },
+        },
+      )
+    : carrying({
+        kind: 'serviceTask',
+        binding: {
+          kind: 'external',
+          topic: 't',
+          errorMappings: [{ errorCode: code, condition: '${true}' }],
+        },
+      });
+const DECLARED = { name: 'Declined', code: 'Declined' };
+const forkBeyond = (host: Record<string, unknown>, fork: boolean) =>
+  withFields(
+    model(
+      {
+        T: 'userTask',
+        ...(fork ? { F: 'parallelGateway' } : {}),
+        B: 'userTask',
+        C: 'userTask',
+      },
+      fork
+        ? ['T -> F', 'f1: F -> B', 'f2: F -> C']
+        : ['f1: T -> B', 'f2: T -> C'],
+    ),
+    'T',
+    host,
+  );
+const SUB_PROCESS = {
+  kind: 'subProcess',
+  flowElements: [],
+  sequenceFlows: [],
+};
+const FORK_OF_A = 'Gateway_parallelGateway_[in:A]_[out:B,C]';
+const PASS_THROUGH =
+  'Gateway_parallelGateway_[in:A]_[out:gateway:parallelGateway]';
+const INNER = 'Gateway_parallelGateway_[in:gateway:parallelGateway]_[out:B,C]';
+const FORK_OF_T = 'Gateway_parallelGateway_[in:T]_[out:B,C]';
+
 const reportTable: [
   title: string,
   a: BpmnProcess,
@@ -733,6 +802,210 @@ const reportTable: [
         `p/Flow_B_${JOIN}`,
         `p/Flow_${JOIN}_C`,
         `p/${JOIN}`,
+      ],
+    ),
+  ],
+  ...(
+    [
+      ['a flow condition', (open: string) => choice('G', `${open}{a}`)],
+      [
+        'a completion condition',
+        (open: string) =>
+          carrying({ loop: { completionCondition: `${open}{done}` } }),
+      ],
+      [
+        'a loop cardinality',
+        (open: string) => carrying({ loop: { cardinality: `${open}{n}` } }),
+      ],
+    ] as const
+  ).map(([where, build]): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+    `a #{...} and a \${...} with the same parse tree in ${where}`,
+    build('#'),
+    build('$'),
+    bridged(
+      'canonical',
+      ['expression-parse-trees'],
+      where === 'a flow condition' ? [`p/Flow_${CHOICE}_A`] : ['p/A'],
+    ),
+  ]),
+  [
+    'a #{...} and a ${...} composite stay different',
+    choice('G', '#{a}#{b}'),
+    choice('G', '${a}${b}'),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: `Flow_${CHOICE}_A`,
+          fields: [
+            { path: 'conditionExpression', a: '#{a}#{b}', b: '${a}${b}' },
+          ],
+        },
+      ],
+    },
+  ],
+  scriptCase('a script task', (format) => ({
+    kind: 'scriptTask',
+    format,
+    code: 'x',
+  })),
+  scriptCase('an execution listener', (format) => ({
+    executionListeners: [{ event: 'start', binding: script(format) }],
+  })),
+  scriptCase('a task listener', (format) => ({
+    taskListeners: [{ event: 'create', binding: script(format) }],
+  })),
+  scriptCase('an input parameter', (format) => ({
+    inputParameters: [{ name: 'v', value: script(format) }],
+  })),
+  scriptCase('a map inside a list of an output parameter', (format) => ({
+    outputParameters: [
+      {
+        name: 'v',
+        value: {
+          kind: 'list',
+          items: [
+            { kind: 'map', entries: [{ key: 'k', value: script(format) }] },
+          ],
+        },
+      },
+    ],
+  })),
+  [
+    'declarations in another order',
+    withDecls(choice(), {
+      errorDecls: [DECLARED, { name: 'Late', code: 'Late' }],
+      escalationDecls: [
+        { name: 'A', code: 'A' },
+        { name: 'B', code: 'B' },
+      ],
+    }),
+    withDecls(choice(), {
+      errorDecls: [{ name: 'Late', code: 'Late' }, DECLARED],
+      escalationDecls: [
+        { name: 'B', code: 'B' },
+        { name: 'A', code: 'A' },
+      ],
+    }),
+    bridged('same', ['element-order'], ['p']),
+  ],
+  [
+    'two error codes with their messages swapped',
+    withDecls(choice(), {
+      errorDecls: [
+        { name: 'A', code: 'A', message: 'one' },
+        { name: 'B', code: 'B', message: 'two' },
+      ],
+    }),
+    withDecls(choice(), {
+      errorDecls: [
+        { name: 'A', code: 'A', message: 'two' },
+        { name: 'B', code: 'B', message: 'one' },
+      ],
+    }),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: 'p',
+          fields: [
+            {
+              path: 'errorDecls',
+              a: [
+                { name: 'A', code: 'A', message: 'one' },
+                { name: 'B', code: 'B', message: 'two' },
+              ],
+              b: [
+                { name: 'A', code: 'A', message: 'two' },
+                { name: 'B', code: 'B', message: 'one' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  ...(['boundary', 'mapping'] as const).map(
+    (via): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+      `an error reference without a root against its rebuilt declaration, on a ${via}`,
+      raising('Declined', via),
+      withDecls(raising('Declined', via), { errorDecls: [DECLARED] }),
+      bridged('same', ['dangling-error-reference'], ['p']),
+    ],
+  ),
+  ...(
+    [
+      [
+        'a rebuilt declaration carrying a message',
+        raising('Declined', 'boundary'),
+        withDecls(raising('Declined', 'boundary'), {
+          errorDecls: [{ ...DECLARED, message: 'no' }],
+        }),
+        'b',
+        [{ ...DECLARED, message: 'no' }],
+      ],
+      [
+        'a rebuild losing a declaration of the original',
+        withDecls(raising('Declined', 'boundary'), { errorDecls: [DECLARED] }),
+        raising('Declined', 'boundary'),
+        'a',
+        [DECLARED],
+      ],
+      [
+        'a rebuilt declaration nothing uses',
+        choice(),
+        withDecls(choice(), { errorDecls: [DECLARED] }),
+        'b',
+        [DECLARED],
+      ],
+    ] as const
+  ).map(
+    ([title, a, b, side, decls]): [
+      string,
+      BpmnProcess,
+      BpmnProcess,
+      ModelReport,
+    ] => [
+      `${title} is a difference`,
+      a,
+      b,
+      {
+        level: 'changed',
+        normalizations: [],
+        differences: [
+          {
+            container: 'p',
+            element: 'p',
+            fields: [{ path: 'errorDecls', [side]: decls }],
+          },
+        ],
+      },
+    ],
+  ),
+  [
+    'the same declaration on both sides of a used error code',
+    withDecls(raising('Declined', 'boundary'), { errorDecls: [DECLARED] }),
+    withDecls(raising('Declined', 'boundary'), { errorDecls: [DECLARED] }),
+    { level: 'same', normalizations: [], differences: [] },
+  ],
+  [
+    'two flows leaving a sub-process against a fork after it, with no condition to evaluate',
+    forkBeyond(SUB_PROCESS, true),
+    forkBeyond(SUB_PROCESS, false),
+    bridged(
+      'same',
+      ['uncontrolled-flow'],
+      [
+        `p/Flow_${FORK_OF_T}_B`,
+        `p/Flow_${FORK_OF_T}_C`,
+        'p/Flow_T_B',
+        'p/Flow_T_C',
+        `p/Flow_T_${FORK_OF_T}`,
+        `p/${FORK_OF_T}`,
       ],
     ),
   ],
@@ -978,6 +1251,56 @@ const builtTable: [
 ];
 
 describe('compareModels', () => {
+  // Ids that differ between the sides make `synthesized-ids` needed alone.
+  // The pass-through gateway and the fork behind it are each explained by the
+  // other tolerance as well, so neither is needed alone.
+  it('overlapping tolerances are reported as a group beside one needed alone', () => {
+    const original = model(
+      {
+        A: 'userTask',
+        X: 'parallelGateway',
+        F: 'parallelGateway',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['A -> X', 'X -> F', 'F -> B', 'F -> C'],
+    );
+    const rebuild = model({ A: 'userTask', B: 'userTask', C: 'userTask' }, [
+      'A -> B',
+      'A -> C',
+    ]);
+    expect(compareModels(original, rebuild).normalizations).toEqual([
+      {
+        names: ['synthesized-ids'],
+        elements: ['p/Flow_0', 'p/Flow_1', 'p/Flow_2', 'p/Flow_3'],
+      },
+      {
+        names: ['uncontrolled-flow'],
+        elements: [
+          'p/Flow_A_B',
+          'p/Flow_A_C',
+          `p/Flow_A_${FORK_OF_A}`,
+          `p/Flow_${FORK_OF_A}_B`,
+          `p/Flow_${FORK_OF_A}_C`,
+          `p/${FORK_OF_A}`,
+        ],
+      },
+      {
+        names: ['pass-through-gateways', 'nested-forks'],
+        elements: [
+          'p/Flow_A_B',
+          'p/Flow_A_C',
+          `p/Flow_A_${PASS_THROUGH}`,
+          `p/Flow_${PASS_THROUGH}_${INNER}`,
+          `p/Flow_${INNER}_B`,
+          `p/Flow_${INNER}_C`,
+          `p/${PASS_THROUGH}`,
+          `p/${INNER}`,
+        ],
+      },
+    ]);
+  });
+
   it.each(reportTable)('%s', (_title, a, b, want) => {
     expect(compareModels(a, b)).toEqual(want);
   });
