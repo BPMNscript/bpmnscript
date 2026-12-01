@@ -74,7 +74,7 @@ const errorHandler = (id: string, definition: string) =>
 
 /** Imports, prints, validates, rebuilds through the XML writer and compares. */
 async function carried(xml: string) {
-  const { ir } = await xmlToIr(xml);
+  const { ir, warnings } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   const { diagnostics } = await validate(dsl);
   const rebuilt = astToIr(await parseToAst(dsl));
@@ -86,6 +86,7 @@ async function carried(xml: string) {
   return {
     dsl,
     rebuiltXml,
+    warnings,
     diagnostics: diagnostics.map((d) => [
       d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
       Diagnostic.getMessageString(d).split('\n')[0],
@@ -503,35 +504,162 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
   });
 });
 
-describe('a #{...} structured expression keeps its opener through the round trip', () => {
+const REWRITTEN = (id: string) => ({
+  elementId: id,
+  category: 'rewritten',
+  message: `'#{' on '${id}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+});
+
+describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is reported under expression-parse-trees', () => {
   it.each([
     [
       'a flow condition',
       branching('<bpmn:userTask id="A" />', '#{a &gt; 1}'),
-      '#{a &gt; 1}',
+      'if (a > 1) {',
+      '>${a &gt; 1}</bpmn:conditionExpression>',
+      'F_G_Big',
+      [
+        'synthesized-ids',
+        'element-order',
+        'expression-parse-trees',
+        'uncontrolled-flow',
+      ],
+    ],
+    [
+      'a conditional event',
+      conditionalBoundary('#{a &gt; 1}'),
+      'on T: condition(a > 1) {',
+      '>${a &gt; 1}</bpmn:condition>',
+      'B',
+      ['synthesized-ids', 'element-order', 'expression-parse-trees'],
     ],
     [
       'a loop count',
       multiInstance('<bpmn:loopCardinality>#{n}</bpmn:loopCardinality>'),
-      '#{n}',
+      'user T for n',
+      '>${n}</bpmn:loopCardinality>',
+      'T',
+      ['expression-parse-trees'],
     ],
     [
       'a completion condition',
       multiInstance(
         '<bpmn:loopCardinality>3</bpmn:loopCardinality><bpmn:completionCondition>#{done}</bpmn:completionCondition>',
       ),
-      '#{done}',
+      'user T for 3 until (done)',
+      '>${done}</bpmn:completionCondition>',
+      'T',
+      ['expression-parse-trees'],
     ],
-  ] as const)('%s', async (_title, xml, written) => {
+    [
+      'an error mapping',
+      errorMappingDoc('expression="#{externalTask.retries == 0}"'),
+      'error DECLINED when externalTask.retries == 0',
+      'expression="${externalTask.retries == 0}"',
+      'T',
+      ['expression-parse-trees'],
+    ],
+  ] as const)('%s', async (_title, xml, line, rebuilt, owner, names) => {
     const run = await carried(xml);
+    expect(run.warnings).toEqual([REWRITTEN(owner)]);
+    expect(run.dsl.split('\n').map((l) => l.trim())).toContain(line);
     expect(run.diagnostics).toEqual([]);
-    expect(run.comparison.level).toBe('same');
+    expect(run.rebuiltXml).toContain(rebuilt);
+    expect(run.comparison.differences).toEqual([]);
+    expect(run.comparison.normalizations.flatMap((n) => n.names)).toEqual(
+      names,
+    );
+  });
+
+  it('declares the variables the body reads', async () => {
+    const run = await carried(
+      branching('<bpmn:userTask id="A" />', '#{amount &gt; 1 &amp;&amp; paid}'),
+    );
     expect(
-      run.comparison.normalizations.filter((n) =>
-        n.names.includes('expression-parse-trees'),
-      ),
-    ).toEqual([]);
-    expect(run.rebuiltXml).toContain(`>${written}<`);
+      run.dsl.split('\n').filter((l) => l.trim().startsWith('var ')),
+    ).toEqual(['  var amount: any', '  var paid: any']);
+  });
+});
+
+describe('a flow named after its #{...} condition keeps its name through the round trip', () => {
+  it.each([
+    ['a #{...} body named after it', '#{v == true}', 'v == true'],
+    [
+      'a padded #{...} body named after its content',
+      '#{ v == false }',
+      'v == false',
+    ],
+    [
+      'a padded ${...} body named after its content',
+      '${ v == false }',
+      'v == false',
+    ],
+  ] as const)('%s', async (_title, body, label) => {
+    const xml = branching('<bpmn:userTask id="A" />', body).replace(
+      'id="F_G_Big" ',
+      `id="F_G_Big" name="${label}" `,
+    );
+    const run = await carried(xml);
+    expect(run.warnings.filter((w) => w.category === 'label')).toEqual([]);
+    expect(run.rebuiltXml).toContain(`name="${label}"`);
+  });
+
+  it('a name that differs from the written condition is still reported', async () => {
+    const xml = branching('<bpmn:userTask id="A" />', '#{v == true}').replace(
+      'id="F_G_Big" ',
+      'id="F_G_Big" name="big" ',
+    );
+    const run = await carried(xml);
+    expect(
+      run.warnings.map((w) => [w.category, w.message.split('\n')[0]]),
+    ).toEqual([
+      ['rewritten', "'#{' on 'F_G_Big' is written back as '${'"],
+      ['label', "name 'big' on the flow 'F_G_Big' was not imported"],
+    ]);
+  });
+});
+
+describe('a bare error mapping round-trips as a literal string', () => {
+  it.each([
+    ['a word', 'true'],
+    ['a code', 'DECLINED'],
+    ['braces without an opener', '{a < 4}'],
+  ] as const)('%s', async (_title, body) => {
+    const run = await carried(
+      errorMappingDoc(`expression="${body.replace('<', '&lt;')}"`),
+    );
+    expect(run.warnings).toEqual([]);
+    expect(run.dsl.split('\n').map((l) => l.trim())).toContain(
+      `error DECLINED when "${body}"`,
+    );
+    expect(run.diagnostics).toEqual([
+      ['warning', 'string in error mapping never matches'],
+    ]);
+    expect(
+      /errorRef="[^"]*" expression="([^"]*)"/
+        .exec(run.rebuiltXml)?.[1]
+        ?.replace('&#60;', '<'),
+    ).toBe(body);
+    expect(run.comparison.level).toBe('same');
+    expect(run.comparison.differences).toEqual([]);
+  });
+
+  it('an empty `when ""` writes an empty expression attribute the importer then refuses', async () => {
+    const dsl = [
+      'process p {',
+      '  error DECLINED',
+      '  start S',
+      '  service T(topic: "charge") {',
+      '    error DECLINED when ""',
+      '  }',
+      '  end E',
+      '}',
+    ].join('\n');
+    const xml = await irToXml(astToIr(await parseToAst(dsl)));
+    expect(xml).toContain('expression=""');
+    await expect(xmlToIr(xml)).rejects.toBeInstanceOf(
+      UnsupportedErrorMappingError,
+    );
   });
 });
 

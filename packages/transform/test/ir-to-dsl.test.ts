@@ -315,6 +315,23 @@ describe('irToDsl: an external task prints its priority, properties and mappings
         '    error TIMEOUT when externalTask.retries == 0\n' +
         '  }',
     ],
+    [
+      'a mapping body with no opener prints as a quoted literal that compiles back verbatim',
+      {
+        kind: 'external',
+        topic: 't',
+        errorMappings: [
+          { errorCode: 'DECLINED', condition: 'true' },
+          { errorCode: 'TIMEOUT', condition: '{a < 4}' },
+          { errorCode: 'EMPTY', condition: '' },
+        ],
+      },
+      'service V(topic: "t") {\n' +
+        '    error PaymentDeclined when "true"\n' +
+        '    error TIMEOUT when "{a < 4}"\n' +
+        '    error EMPTY when ""\n' +
+        '  }',
+    ],
   ])('%s', async (_title, binding, expected) => {
     const dsl = await printed({
       ...around(serviceTask('V', binding)),
@@ -2093,7 +2110,7 @@ describe('irToDsl: repeated activities', () => {
     ],
     [{ cardinality: '3' }, 'for 3'],
     [{ cardinality: '${n}' }, 'for n'],
-    [{ cardinality: '#{lineCount}' }, 'for "#{lineCount}"'],
+    [{ cardinality: '#{lineCount}' }, 'for lineCount'],
     [{ cardinality: '${a} #{b}' }, 'for "${a} #{b}"'],
     [
       { cardinality: '3', collection: 'lines', elementVariable: 'line' },
@@ -2219,9 +2236,9 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
 
   it.each([
     [
-      'a #{...} flow condition prints as a raw template with its opener',
+      'a #{...} flow condition prints as bare DSL',
       flowProcess('#{a > 1}'),
-      '    if ("#{a > 1}") {',
+      '    if (a > 1) {',
     ],
     [
       'a ${...} flow condition still prints as bare DSL',
@@ -2234,9 +2251,9 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
       '    if ("${amount > 1000}") {',
     ],
     [
-      'a #{...} completion condition prints as a raw template',
+      'a #{...} completion condition prints as bare DSL',
       loopProcess({ cardinality: '3', completionCondition: '#{done}' }),
-      '  step Record for 3 until ("#{done}")(asyncBefore: true)',
+      '  step Record for 3 until (done)(asyncBefore: true)',
     ],
     [
       'a ${...} completion condition still prints as bare DSL',
@@ -2271,13 +2288,14 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     },
   );
 
-  it('declares no variable for one read only inside a #{...} body that prints raw', () => {
+  it('declares the variables a #{...} body reads, and none for a composite that prints raw', () => {
     const declarations = (condition: string): string[] =>
       irToDsl(flowProcess(condition))
         .split('\n')
         .filter((line) => line.startsWith('  var '));
-    expect(declarations('#{x > 1}')).toEqual([]);
+    expect(declarations('#{x > 1}')).toEqual(['  var x: any']);
     expect(declarations('${x > 1}')).toEqual(['  var x: any']);
+    expect(declarations('#{x} && ${y}')).toEqual([]);
   });
 });
 

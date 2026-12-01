@@ -38,6 +38,7 @@ import {
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
+import { bareExpression, writtenBackBody } from './juel.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
@@ -3373,6 +3374,8 @@ function readConditionalDefinition(
     ownerId,
   );
   if (bare !== undefined) warnings.push(bare);
+  const rewritten = openerRewriteWarning(condition, ownerId);
+  if (rewritten !== undefined) warnings.push(rewritten);
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -5172,6 +5175,11 @@ function readLoopCharacteristics(
           id,
         );
   if (bare !== undefined) warnings.push(bare);
+  const rewritten =
+    completionCondition === undefined
+      ? undefined
+      : openerRewriteWarning(completionCondition, id);
+  if (rewritten !== undefined) warnings.push(rewritten);
   const conditionLanguage =
     conditionEl === undefined ? undefined : readString(conditionEl, 'language');
   if (conditionLanguage !== undefined) {
@@ -5268,6 +5276,8 @@ function readCardinality(
       'note: BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     );
   }
+  const rewritten = openerRewriteWarning(cardinality, id);
+  if (rewritten !== undefined) warnings.push(rewritten);
   return cardinality;
 }
 
@@ -6132,13 +6142,8 @@ function readErrorMapping(
   if (refused !== undefined) {
     throw new UnsupportedErrorMappingError(ownerId, ...refused);
   }
-  const bare = bareConditionWarning(
-    condition,
-    'errorMapping',
-    `error mapping on '${ownerId}'`,
-    ownerId,
-  );
-  if (bare !== undefined) warnings.push(bare);
+  const rewritten = openerRewriteWarning(condition, ownerId);
+  if (rewritten !== undefined) warnings.push(rewritten);
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6608,16 +6613,24 @@ function mapSequenceFlow(
       id,
     );
     if (bare !== undefined) warnings.push(bare);
+    const rewritten = openerRewriteWarning(conditionExpression, id);
+    if (rewritten !== undefined) warnings.push(rewritten);
   }
 
-  // The exporter names a conditioned flow by its condition, so only a differing
-  // name is lost.
+  // The exporter names a conditioned flow by its condition, so a name equal to
+  // the label of the source text or of the text the rebuild writes (which the
+  // printer may re-render) is regenerated and only a differing name is lost.
   const name = readString(el, 'name');
   const derived =
     conditionExpression === undefined
       ? undefined
-      : conditionLabel(conditionExpression);
-  if (name !== undefined && name !== derived) {
+      : conditionLabel(writtenBackBody(conditionExpression));
+  if (
+    name !== undefined &&
+    name !== derived &&
+    (conditionExpression === undefined ||
+      name !== conditionLabel(conditionExpression))
+  ) {
     warnings.push({
       elementId: id,
       category: 'label',
@@ -6661,8 +6674,9 @@ type ConditionSlot = keyof typeof CONDITION_AS_TEXT;
  * write back as the same expression. `text` is the body as the engine reads
  * it. A body with an opener must be one template, so any text around it makes
  * a string. A body without one is wrapped into `${...}` on printing, which must
- * then be one template. An error mapping's string never matches, so one that
- * opens with a template and holds no other inside it prints as written.
+ * then be one template. An error mapping without an opener is a literal string
+ * that prints as a quoted string, so it needs no wrapping. One that opens with
+ * a template and holds no other inside it prints as written.
  * Returns the refusal's detail and notes.
  */
 function textCondition(
@@ -6692,6 +6706,7 @@ function textCondition(
         : []),
     ];
   }
+  if (slot === 'errorMapping') return undefined;
   if (singleTemplateBody('${' + text + '}') === undefined) {
     return [
       `its body '${shown}' cannot be wrapped as an expression`,
@@ -6702,18 +6717,19 @@ function textCondition(
   return undefined;
 }
 
-function bareNote(slot: ConditionSlot): string {
+function bareNote(slot: Exclude<ConditionSlot, 'errorMapping'>): string {
   return `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${CONDITION_AS_TEXT[slot]}`;
 }
 
 /**
  * The script writes a body without an opener inside `${...}`, which the engine
  * evaluates, so the rebuild runs a condition the source only read as text.
- * `subject` opens the message, such as "condition on 'F1'".
+ * `subject` opens the message, such as "condition on 'F1'". An error mapping
+ * stays a literal and draws none.
  */
 function bareConditionWarning(
   text: string,
-  slot: ConditionSlot,
+  slot: Exclude<ConditionSlot, 'errorMapping'>,
   subject: string,
   elementId: string,
 ): ImportWarning | undefined {
@@ -6725,6 +6741,26 @@ function bareConditionWarning(
       `${subject} is the bare text '${oneLine(text)}' and is rewritten as an expression\n` +
       `${bareNote(slot)}\n` +
       "note: the script writes it inside '${...}', which evaluates it",
+  };
+}
+
+/**
+ * A `#{...}` template that prints as DSL compiles to `${...}`, which the
+ * engine reads the same way.
+ */
+function openerRewriteWarning(
+  text: string,
+  elementId: string,
+): ImportWarning | undefined {
+  if (!text.trim().startsWith('#{') || bareExpression(text) === undefined) {
+    return undefined;
+  }
+  return {
+    elementId,
+    category: 'rewritten',
+    message:
+      `'#{' on '${elementId}' is written back as '\${'\n` +
+      'note: Operaton evaluates both openers the same way',
   };
 }
 

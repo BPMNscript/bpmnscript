@@ -3995,8 +3995,19 @@ function errorMappingMembers(
   names: PrintNames,
 ): Lines[] {
   return (mappings ?? []).map((m) => [
-    `${ERROR_MAPPING_HEAD} ${names.error.get(m.errorCode) ?? printName(m.errorCode)} ${ERROR_MAPPING_WHEN} ${renderRawCondition(m.condition)}`,
+    `${ERROR_MAPPING_HEAD} ${names.error.get(m.errorCode) ?? printName(m.errorCode)} ${ERROR_MAPPING_WHEN} ${renderErrorMappingCondition(m.condition)}`,
   ]);
+}
+
+/**
+ * The engine reads an error mapping without an opener as a literal string,
+ * which never matches. It prints as a quoted plain string, which the compiler
+ * writes back verbatim; every other body prints as in any condition.
+ */
+function renderErrorMappingCondition(body: string): string {
+  return EXPRESSION_ANYWHERE.test(body)
+    ? renderRawCondition(body)
+    : quoteLiteral(body);
 }
 
 function renderReceiveTask(
@@ -4480,14 +4491,14 @@ function documentedCondition(
 }
 
 /**
- * Prints a structured `${...}` body as DSL and any other body that carries an
- * opener as written: the engine evaluates `#{...}` like `${...}`, but the
- * rebuilt document must hold the same text, and re-wrapping a composite would
- * change what is evaluated. Only a body with no opener at all is wrapped. A
- * single template prints trimmed. That is safe only because the engine trims
- * a sequence flow's and a conditional event's condition, and the importer
- * refuses a padded template in the other slots, where the engine evaluates
- * the padding into a string.
+ * Prints a single `${...}` or `#{...}` template inside the JUEL subset as DSL,
+ * which compiles to `${...}`; the engine evaluates both openers alike. Any
+ * other body with an opener prints as written, since re-wrapping a composite
+ * would change what is evaluated. Only a body with no opener at all is
+ * wrapped. A single template prints trimmed. That is safe only because the
+ * engine trims a sequence flow's and a conditional event's condition, and the
+ * importer refuses a padded template in the other slots, where the engine
+ * evaluates the padding into a string.
  */
 function renderRawCondition(body: string): string {
   const bare = bareExpression(body);

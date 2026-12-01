@@ -7323,6 +7323,8 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     effect: string;
     /** a composite that opens with a template prints as written and re-parses to itself */
     keepsOpeningComposite: boolean;
+    /** a body with no opener is a literal string that prints quoted, so it is carried as it stands */
+    bareIsLiteral: boolean;
     /** the element and the words a warning about the slot opens with */
     warnedAt: [elementId: string, subject: string];
   }
@@ -7344,6 +7346,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `condition on 'F2' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['F2', "condition on 'F2'"],
     },
     'a conditional event': {
@@ -7364,6 +7367,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `element 'B' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['B', "'bpmn:condition' on 'B'"],
     },
     'a completion condition': {
@@ -7373,6 +7377,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `repetition on 'T' cannot be imported: ${detail}`,
       effect: COMPLETION_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['T', "'bpmn:completionCondition' on 'T'"],
     },
     'an external task error mapping': {
@@ -7385,6 +7390,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
       effect: MAPPING_NOTE,
       keepsOpeningComposite: true,
+      bareIsLiteral: true,
       warnedAt: ['T', "error mapping on 'T'"],
     },
   };
@@ -7397,7 +7403,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   const BODIES: [
     string,
     string,
-    'composite' | 'text first' | 'bare' | 'wrapped' | 'one',
+    'composite' | 'text first' | 'bare' | 'wrapped' | 'one' | 'rewritten',
   ][] = [
     ['a comparison after a template', '${a} == "true"', 'composite'],
     ['two templates joined by an operator', '${a}&&${b}', 'composite'],
@@ -7408,7 +7414,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     ['a space between the hash and the brace', '# {x}', 'bare'],
     ['a comparison without an opener', 'a > 1', 'wrapped'],
     ['one `${...}` template', '${a > 1}', 'one'],
-    ['one `#{...}` template', '#{a > 1}', 'one'],
+    ['one `#{...}` template', '#{a > 1}', 'rewritten'],
   ];
 
   const printedErrors = async (ir: BpmnProcess) =>
@@ -7432,9 +7438,27 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       'the engine evaluates it to a string',
       "it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string",
     );
+    const [elementId, subject] = slot.warnedAt;
+    if ((shape === 'wrapped' || shape === 'bare') && slot.bareIsLiteral) {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([]);
+      expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
+    if (shape === 'rewritten') {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([
+        {
+          elementId,
+          category: 'rewritten',
+          message: `'#{' on '${elementId}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+        },
+      ]);
+      expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
     if (shape === 'wrapped') {
       const { ir, warnings } = await xmlToIr(xml);
-      const [elementId, subject] = slot.warnedAt;
       expect(warnings).toEqual([
         {
           elementId,
