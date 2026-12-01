@@ -483,3 +483,28 @@ describe('astToIr: valid source no other test in this package lowers', () => {
     );
   });
 });
+
+describe('astToIr: error mapping conditions', () => {
+  it('a quoted plain string in an error mapping compiles back exactly as written, any other condition as before', async () => {
+    await expectLowering(
+      [
+        ['"true"', ['true']],
+        ['"DECLINED"', ['DECLINED']],
+        ['"say \\"hi\\""', ['say "hi"']],
+        ['"a\\\\b"', ['a\\b']],
+        ['""', ['']],
+        ['"${x}"', ['${x}']],
+        ['code == "DECLINED"', ['${code == "DECLINED"}']],
+        ['("true")', ['${("true")}']],
+      ],
+      (written) =>
+        `process P { error Declined service S(topic: "t") { error Declined when ${written} } }`,
+      (process) => {
+        const node = byId(process, 'S');
+        return node.kind === 'serviceTask' && node.binding.kind === 'external'
+          ? node.binding.errorMappings?.map((m) => m.condition)
+          : undefined;
+      },
+    );
+  });
+});

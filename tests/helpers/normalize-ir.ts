@@ -9,6 +9,7 @@
 import { ENGINE_KEYS } from '@bpmn-script/language';
 import {
   isGateway,
+  repeats,
   type BpmnProcess,
   type EventDefinition,
   type FlowContainer,
@@ -29,20 +30,35 @@ export const NORMALIZATIONS = [
   'uncontrolled-flow',
   'unconditioned-last-route',
   'nested-forks',
+  'dangling-error-reference',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
 
 /**
  * `off` switches normalizations off. `expression-parse-trees`,
- * `default-history-time-to-live` and `implicit-end` are applied by the
- * caller, never here.
+ * `default-history-time-to-live`, `implicit-end` and
+ * `dangling-error-reference` are applied by the caller, never here.
+ * Declarations are a set: unless `element-order` is off they are sorted by
+ * code, which is unique after the importer's dedup.
  */
 export function normalizeIr(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
-  return normalizeContainer(ir, off);
+  const normalized = normalizeContainer(ir, off, hasErrorCatch(ir));
+  if (off.has('element-order')) return normalized;
+  const byCode = (a: { code: string }, b: { code: string }): number =>
+    a.code.localeCompare(b.code);
+  return {
+    ...normalized,
+    ...(normalized.errorDecls && {
+      errorDecls: [...normalized.errorDecls].sort(byCode),
+    }),
+    ...(normalized.escalationDecls && {
+      escalationDecls: [...normalized.escalationDecls].sort(byCode),
+    }),
+  };
 }
 
 export function hasOnly(x: object, keys: readonly string[]): boolean {
@@ -58,6 +74,7 @@ export function isPlainFlow(sf: SequenceFlow): boolean {
 function normalizeContainer<T extends FlowContainer>(
   container: T,
   off: ReadonlySet<NormalizationName>,
+  errorCaught: boolean,
 ): T {
   // Before re-keying, so both halves have the same element set.
   const joined = inlinePassThroughJoins(container, off);
@@ -67,7 +84,7 @@ function normalizeContainer<T extends FlowContainer>(
     : mergeNestedForks(joined, off);
   const split = off.has('uncontrolled-flow')
     ? forks
-    : inlineImplicitSplits(forks, off);
+    : inlineImplicitSplits(forks, off, errorCaught);
   const inlined = off.has('unconditioned-last-route')
     ? split
     : withLastRouteDefaults(split);
@@ -91,7 +108,7 @@ function normalizeContainer<T extends FlowContainer>(
     // a flow of this container, not of its body.
     if (fe.kind === 'subProcess') {
       const normalized = {
-        ...normalizeContainer(fe, off),
+        ...normalizeContainer(fe, off, errorCaught),
         ...reKeyedDefault(fe),
       };
       return fe.triggeredByEvent === true
@@ -255,11 +272,19 @@ function inlinePassThroughJoins(
 //   its outgoing flow by id itself.
 // - a multi-instance node's flows leave its body, so the node itself finds
 //   no flow, looks for the `default` it names among its own, and fails.
+// - a conditioned fork stays on any host the engine runs as its own scope
+//   (`evaluatesInOwnScope`). Flows without a condition evaluate nothing, so
+//   timing and scope cannot change a route.
+// - a conditioned fork stays behind a script task or an expression service
+//   task when the process has an error catcher anywhere: those hosts call
+//   `leave()` inside their error propagation, so a condition that throws
+//   reaches the catcher, which a gateway would not do.
 // Where no condition holds and there is no default, both refuse, though the
 // engine message then names the fork instead of the node.
 function inlineImplicitSplits(
   ir: FlowContainer,
   off: ReadonlySet<NormalizationName>,
+  errorCaught: boolean,
 ): FlowContainer {
   const byId = new Map(ir.flowElements.map((fe) => [fe.id, fe]));
   const hostOf = new Map<string, string>();
@@ -282,6 +307,12 @@ function inlineImplicitSplits(
     if (ir.sequenceFlows.filter((sf) => sf.sourceRef === host.id).length > 1)
       continue;
     if (host.asyncAfter === true) continue;
+    if (
+      outgoing.some((sf) => sf.conditionExpression !== undefined) &&
+      (evaluatesInOwnScope(host, ir) ||
+        (errorCaught && leavesInErrorPropagation(host)))
+    )
+      continue;
     if ('loop' in host && host.loop !== undefined) {
       if (host.loop.asyncAfter === true) continue;
       if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
@@ -313,6 +344,70 @@ function inlineImplicitSplits(
       sourceRef: hostOf.get(sf.sourceRef) ?? sf.sourceRef,
     }));
   return { ...ir, flowElements, sequenceFlows };
+}
+
+// Whether any container of the process has an error boundary or an error
+// event sub-process.
+function hasErrorCatch(container: FlowContainer): boolean {
+  return container.flowElements.some(
+    (fe) =>
+      (fe.kind === 'boundaryEvent' && fe.eventDefinition.kind === 'error') ||
+      (fe.kind === 'subProcess' &&
+        ((fe.triggeredByEvent === true &&
+          fe.flowElements.some(
+            (e) =>
+              e.kind === 'startEvent' && e.eventDefinition?.kind === 'error',
+          )) ||
+          hasErrorCatch(fe))),
+  );
+}
+
+// Whether `host` calls `leave()` inside `executeWithErrorPropagation`.
+function leavesInErrorPropagation(host: FlowElement): boolean {
+  return (
+    host.kind === 'scriptTask' ||
+    (host.kind === 'serviceTask' && host.binding?.kind === 'expression')
+  );
+}
+
+// Whether Operaton runs `host` as a scope of its own (`BpmnParse` makes one
+// of each of these), so that the conditions on its flows see its local
+// variables and still run before its output mapping and end listeners.
+// A fork behind it evaluates them after the scope has ended.
+function evaluatesInOwnScope(host: FlowElement, ir: FlowContainer): boolean {
+  const h = host as {
+    inputParameters?: unknown[];
+    outputParameters?: unknown[];
+    executionListeners?: { event: string }[];
+    taskListeners?: { event: string }[];
+    loop?: Parameters<typeof repeats>[0];
+    binding?: { kind: string };
+    messageName?: string;
+  };
+  return (
+    (h.inputParameters?.length ?? 0) > 0 ||
+    (h.outputParameters?.length ?? 0) > 0 ||
+    (h.executionListeners ?? []).some((l) => l.event === 'end') ||
+    (h.taskListeners ?? []).some((l) => l.event === 'timeout') ||
+    repeats(h.loop) ||
+    // The result of a decision and the variables of a worker are local.
+    h.binding?.kind === 'decision' ||
+    h.binding?.kind === 'external' ||
+    host.kind === 'subProcess' ||
+    host.kind === 'callActivity' ||
+    host.kind === 'intermediateCatchEvent' ||
+    (host.kind === 'intermediateThrowEvent' &&
+      host.eventDefinition.kind === 'compensation') ||
+    (host.kind === 'receiveTask' && h.messageName !== undefined) ||
+    // An event caught on the host makes it the scope that catches it,
+    // except for compensation.
+    ir.flowElements.some(
+      (fe) =>
+        fe.kind === 'boundaryEvent' &&
+        fe.attachedToRef === host.id &&
+        fe.eventDefinition.kind !== 'compensation',
+    )
+  );
 }
 
 // The printer gives each join that takes only some of a parallel fork's routes

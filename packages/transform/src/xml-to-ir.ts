@@ -38,6 +38,7 @@ import {
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
+import { bareExpression, writtenBackBody } from './juel.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
@@ -168,7 +169,15 @@ export interface ImportWarning {
   elementId: string;
   category: ImportWarningCategory;
   message: string;
+  /**
+   * Present, and true, when the warning reports a drop of content Operaton
+   * reads when it deploys or runs the original. Independent of the category.
+   */
+  engineReads?: true;
 }
+
+/** Spread into a warning that reports a drop Operaton reads. */
+const ENGINE_READS = { engineReads: true } as const;
 
 const SERVICE_TASK_LIKE_OWNERS: readonly string[] = Object.values(
   SERVICE_TASK_LIKE_TAG,
@@ -443,7 +452,8 @@ const OPERATON_TO_FORM_FIELD_TYPE: Readonly<Record<string, FormFieldType>> =
 /**
  * What Operaton reads off an owner whose IR node has no slot for it, with the
  * reader. A `throw:`/`initial:` prefix limits a key to a throw or the process's
- * own start.
+ * own start. A key is the owner's type and the path of child types down to the
+ * setting, so one child type can read differently under each owner.
  */
 const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   string,
@@ -499,6 +509,25 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:EndEvent/operaton:InputOutput',
     "reads its input parameters ('BpmnParse.parseActivityInputOutput')",
   ],
+  [
+    'initial:bpmn:StartEvent/operaton:FormProperty',
+    'reads it as a field of the start form',
+  ],
+  [
+    'bpmn:UserTask/operaton:FormProperty',
+    'reads it as a field of the task form',
+  ],
+  [
+    'bpmn:UserTask/formHandlerClass',
+    'reads it as the class that handles the task form',
+  ],
+  ...[
+    'initial:bpmn:StartEvent/operaton:FormData/businessKey',
+    'bpmn:UserTask/operaton:FormData/businessKey',
+  ].map((key): [string, string] => [
+    key,
+    'reads it as the form field that holds the business key',
+  ]),
 ]);
 
 const IMPORTED_FLOW_NOTE =
@@ -1278,6 +1307,50 @@ function positionsUnderRoots(
   return positions;
 }
 
+interface FormPropertyOwner {
+  id: string;
+  type: string;
+  qualifier?: 'initial';
+}
+
+/**
+ * The operaton moddle package declares no `formProperty`, so moddle reports it
+ * as unparsable content with no owner. The owner is read back from the source
+ * by the element's position.
+ */
+function formPropertyOwners(xml: string): Map<string, FormPropertyOwner> {
+  const owners = new Map<string, FormPropertyOwner>();
+  const parser = new Parser();
+  const stack: { local: string; id?: string }[] = [];
+  parser.on(
+    'openTag',
+    (elementName, getAttrs, _decodeEntities, selfClosing, getContext) => {
+      const local = localNameOf(elementName);
+      const owner = stack.at(-2);
+      if (
+        local === 'formProperty' &&
+        stack.at(-1)?.local === 'extensionElements' &&
+        owner?.id !== undefined
+      ) {
+        const { line, column } = getContext();
+        owners.set(positionKey(line, column), {
+          id: owner.id,
+          type: `bpmn:${owner.local.charAt(0).toUpperCase()}${owner.local.slice(1)}`,
+          ...(owner.local === 'startEvent' && stack.at(-3)?.local === 'process'
+            ? { qualifier: 'initial' as const }
+            : {}),
+        });
+      }
+      if (!selfClosing) stack.push({ local, id: getAttrs()['id'] });
+    },
+  );
+  parser.on('closeTag', (_elementName, _decodeEntities, selfClosing) => {
+    if (!selfClosing) stack.pop();
+  });
+  parser.parse(xml);
+  return owners;
+}
+
 interface DroppedCondition {
   xsiType: string;
   body: string;
@@ -1480,6 +1553,7 @@ function collectUnparsableResidualDrops(
     ...positionsUnderRoots(xml, reportedRootIds),
     ...recoveredPositions,
   ]);
+  let formPropertyAt: Map<string, FormPropertyOwner> | undefined;
   for (const warning of moddleWarnings) {
     const message = String(warning.message ?? '');
     const match = /unparsable content <([^>]+)>/i.exec(message);
@@ -1487,11 +1561,24 @@ function collectUnparsableResidualDrops(
     const construct = match[1];
     const lineMatch = /line:\s*(\d+)/i.exec(message);
     const columnMatch = /column:\s*(\d+)/i.exec(message);
-    if (
-      lineMatch !== null &&
-      columnMatch !== null &&
-      underReportedRoot.has(positionKey(+lineMatch[1], +columnMatch[1]))
-    ) {
+    const at =
+      lineMatch !== null && columnMatch !== null
+        ? positionKey(+lineMatch[1], +columnMatch[1])
+        : undefined;
+    if (at !== undefined && underReportedRoot.has(at)) continue;
+    const owner =
+      localNameOf(construct) === 'formProperty' && at !== undefined
+        ? (formPropertyAt ??= formPropertyOwners(xml)).get(at)
+        : undefined;
+    if (owner !== undefined) {
+      warnUnimportedSetting(
+        warnings,
+        owner.id,
+        "'operaton:formProperty'",
+        owner.type,
+        'operaton:FormProperty',
+        owner.qualifier,
+      );
       continue;
     }
     const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
@@ -2746,7 +2833,8 @@ function mapEventSubProcess(
 
 /**
  * The sub-process's own copy reaches only its async job, has no spelling, and
- * would print beside the start's.
+ * would print beside the start's. It matters only when the sub-process has an
+ * async continuation.
  */
 function dropContinuationCopyOfTimerJobSettings(
   settings: EngineAttributes,
@@ -2754,6 +2842,8 @@ function dropContinuationCopyOfTimerJobSettings(
   warnings: ImportWarning[],
 ): Omit<EngineAttributes, TimerJobKey> {
   const { timer, continuation } = splitTimerJobSettings(settings);
+  const continues =
+    continuation.asyncBefore === true || continuation.asyncAfter === true;
   for (const key of Object.keys(timer)) {
     warnings.push({
       elementId: id,
@@ -2763,6 +2853,7 @@ function dropContinuationCopyOfTimerJobSettings(
         `note: the 'on timer' head's '${key}' configures the timer job its start event creates\n` +
         "note: the event sub-process's own copy, which only its async " +
         'continuation job takes, has no spelling in the script',
+      ...(continues ? ENGINE_READS : {}),
     });
   }
   return continuation;
@@ -3075,13 +3166,9 @@ function readDanglingErrorCode(
     elementId: ownerId,
     category: 'rewritten',
     message:
-      `'errorRef' '${written}' on '${ownerId}' names no 'bpmn:error' root ` +
-      `and imports as the code '${written}'\n` +
-      "note: Operaton takes a dangling reference's text as the code " +
-      "('BpmnParse.parseBoundaryErrorEventDefinition', " +
-      "'parseErrorStartEventDefinition', 'parseEndEvents', " +
-      "'parseOperatonErrorEventDefinitions')\n" +
-      'note: the rebuilt document declares an error root that carries it',
+      `unresolved errorRef '${written}'\n` +
+      'note: Operaton uses it as the error code\n' +
+      `note: the rebuild adds a bpmn:error with code '${written}'`,
   });
   return written;
 }
@@ -3294,6 +3381,8 @@ function readConditionalDefinition(
     ownerId,
   );
   if (bare !== undefined) warnings.push(bare);
+  const rewritten = openerRewriteWarning(condition, ownerId);
+  if (rewritten !== undefined) warnings.push(rewritten);
   const conditionDocumentation = readDocumentation(
     conditionEl!,
     ownerId,
@@ -3504,6 +3593,7 @@ function warnElidedNamedDrop(
     category: ImportWarningCategory,
     subject: string,
     noun: string = category,
+    engineReads = false,
   ): void => {
     const reserved =
       `note: '${el.id}' is the kind of name BPMNscript generates for ` +
@@ -3525,12 +3615,22 @@ function warnElidedNamedDrop(
             help,
           ]
     ).join('\n');
-    warnings.push({ elementId: el.id, category, message });
+    warnings.push({
+      elementId: el.id,
+      category,
+      message,
+      ...(engineReads ? ENGINE_READS : {}),
+    });
   };
   if (el.name !== undefined) report('label', `label '${oneLine(el.name)}'`);
   if (el.documentation !== undefined) report('documentation', 'documentation');
   if (el.kind === 'startEvent' && el.initiator !== undefined) {
-    report('extensionAttribute', "'operaton:initiator' setting", 'initiator');
+    report(
+      'extensionAttribute',
+      "'operaton:initiator' setting",
+      'initiator',
+      true,
+    );
   }
 }
 
@@ -4061,6 +4161,9 @@ function collectUnmappedBpmnDrops(
         message:
           `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
+        ...(el.$type === 'bpmn:UserTask' && child.$type === 'bpmn:Property'
+          ? ENGINE_READS
+          : {}),
       });
     }
   }
@@ -4214,6 +4317,7 @@ function warnUnreadExtensionElements(
         describeChild(value, key),
         warnings,
         key,
+        { path: `${el.$type}/${value.$type}`, qualifier },
       );
       continue;
     }
@@ -4281,6 +4385,10 @@ export function unimportedSettingMessage(
   );
 }
 
+/**
+ * `readerPath` is the table key's type part when it differs from `ownerType`,
+ * which only names the tag in the message.
+ */
 function warnUnimportedSetting(
   warnings: ImportWarning[],
   ownerId: string,
@@ -4288,9 +4396,10 @@ function warnUnimportedSetting(
   ownerType: string,
   name: string,
   qualifier?: string,
+  readerPath: string = ownerType,
 ): void {
   const reads = ENGINE_READS_ELSEWHERE.get(
-    `${qualifier === undefined ? '' : `${qualifier}:`}${ownerType}/${name}`,
+    `${qualifier === undefined ? '' : `${qualifier}:`}${readerPath}/${name}`,
   );
   warnings.push({
     elementId: ownerId,
@@ -4301,6 +4410,7 @@ function warnUnimportedSetting(
       describeTag(ownerType),
       reads,
     ),
+    ...(reads === undefined ? {} : ENGINE_READS),
   });
 }
 
@@ -4318,6 +4428,7 @@ function warnUnreadChildAttrs(
   where: string,
   warnings: ImportWarning[],
   key: string,
+  reader: { path: string; qualifier?: string },
 ): void {
   const consumed = CONSUMED_CHILD_ATTRS.get(key);
   if (consumed === undefined) return;
@@ -4329,6 +4440,8 @@ function warnUnreadChildAttrs(
       `'${name}' on ${where}`,
       el.$type,
       name,
+      reader.qualifier,
+      reader.path,
     );
 
   for (const prop of el.$descriptor?.properties ?? []) {
@@ -4350,6 +4463,7 @@ function warnUnreadChildAttrs(
       `${describeChild(child, childKey)} in ${where}`,
       warnings,
       childKey,
+      { ...reader, path: `${reader.path}/${child.$type}` },
     );
   }
 }
@@ -4786,6 +4900,7 @@ function warnThrownMessageExtraDrop(
         : `note: 'BpmnParse.parseExternalServiceTask' reads it off ${readOff} of a ` +
           `thrown message bound with 'operaton:type="external"'\n` +
           'note: the throw in BPMNscript has no position for it, so the rebuilt document runs without it'),
+    ...(readOff === undefined ? {} : ENGINE_READS),
   });
 }
 
@@ -4890,22 +5005,25 @@ function readThrownMessageBinding(
   }
 
   const where = `the message definition of '${id}'`;
+  const receiver =
+    binding !== undefined && carriesFields(binding) ? binding : undefined;
   for (const field of fieldChildren(defEl)) {
     warnFieldDrop(
       field,
       id,
       where,
-      binding !== undefined && carriesFields(binding)
+      receiver !== undefined
         ? [
             FIELD_HAS_NO_HOME,
             "'BpmnParse.parseServiceTaskLike' reads it off the definition " +
-              `into the ${binding.kind} it names, so the rebuilt document runs that without it`,
+              `into the ${receiver.kind} it names, so the rebuilt document runs that without it`,
           ]
         : [
             FIELD_HAS_NO_HOME,
             'Operaton injects a field into a class or a delegate binding and into no other',
           ],
       warnings,
+      receiver !== undefined,
     );
   }
 
@@ -5078,6 +5196,11 @@ function readLoopCharacteristics(
           id,
         );
   if (bare !== undefined) warnings.push(bare);
+  const rewritten =
+    completionCondition === undefined
+      ? undefined
+      : openerRewriteWarning(completionCondition, id);
+  if (rewritten !== undefined) warnings.push(rewritten);
   const conditionLanguage =
     conditionEl === undefined ? undefined : readString(conditionEl, 'language');
   if (conditionLanguage !== undefined) {
@@ -5174,6 +5297,8 @@ function readCardinality(
       'note: BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     );
   }
+  const rewritten = openerRewriteWarning(cardinality, id);
+  if (rewritten !== undefined) warnings.push(rewritten);
   return cardinality;
 }
 
@@ -6002,7 +6127,10 @@ function withExternalExtras(
   };
 }
 
-/** No `errorRef` skips the definition; a ref without `expression` refuses. */
+/**
+ * No `errorRef` skips the definition; a ref without `expression` refuses.
+ * An empty `expression` deploys and never matches, so it is carried.
+ */
 function readErrorMapping(
   defEl: ModdleElement,
   ownerId: string,
@@ -6025,7 +6153,7 @@ function readErrorMapping(
     });
     return undefined;
   }
-  const condition = readString(defEl, 'expression');
+  const condition = readText(defEl, 'expression');
   if (condition === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6038,13 +6166,8 @@ function readErrorMapping(
   if (refused !== undefined) {
     throw new UnsupportedErrorMappingError(ownerId, ...refused);
   }
-  const bare = bareConditionWarning(
-    condition,
-    'errorMapping',
-    `error mapping on '${ownerId}'`,
-    ownerId,
-  );
-  if (bare !== undefined) warnings.push(bare);
+  const rewritten = openerRewriteWarning(condition, ownerId);
+  if (rewritten !== undefined) warnings.push(rewritten);
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
@@ -6514,15 +6637,17 @@ function mapSequenceFlow(
       id,
     );
     if (bare !== undefined) warnings.push(bare);
+    const rewritten = openerRewriteWarning(conditionExpression, id);
+    if (rewritten !== undefined) warnings.push(rewritten);
   }
 
-  // The exporter names a conditioned flow by its condition, so only a differing
-  // name is lost.
+  // The exporter names a conditioned flow by the label of the text it writes
+  // back, so a name equal to that label is regenerated and any other is lost.
   const name = readString(el, 'name');
   const derived =
     conditionExpression === undefined
       ? undefined
-      : conditionLabel(conditionExpression);
+      : conditionLabel(writtenBackBody(conditionExpression));
   if (name !== undefined && name !== derived) {
     warnings.push({
       elementId: id,
@@ -6567,8 +6692,9 @@ type ConditionSlot = keyof typeof CONDITION_AS_TEXT;
  * write back as the same expression. `text` is the body as the engine reads
  * it. A body with an opener must be one template, so any text around it makes
  * a string. A body without one is wrapped into `${...}` on printing, which must
- * then be one template. An error mapping's string never matches, so one that
- * opens with a template and holds no other inside it prints as written.
+ * then be one template. An error mapping without an opener is a literal string
+ * that prints as a quoted string, so it needs no wrapping. One that opens with
+ * a template and holds no other inside it prints as written.
  * Returns the refusal's detail and notes.
  */
 function textCondition(
@@ -6598,6 +6724,7 @@ function textCondition(
         : []),
     ];
   }
+  if (slot === 'errorMapping') return undefined;
   if (singleTemplateBody('${' + text + '}') === undefined) {
     return [
       `its body '${shown}' cannot be wrapped as an expression`,
@@ -6608,18 +6735,19 @@ function textCondition(
   return undefined;
 }
 
-function bareNote(slot: ConditionSlot): string {
+function bareNote(slot: Exclude<ConditionSlot, 'errorMapping'>): string {
   return `note: it has no '\${...}' or '#{...}' opener, so the engine reads it as a literal string, and ${CONDITION_AS_TEXT[slot]}`;
 }
 
 /**
  * The script writes a body without an opener inside `${...}`, which the engine
  * evaluates, so the rebuild runs a condition the source only read as text.
- * `subject` opens the message, such as "condition on 'F1'".
+ * `subject` opens the message, such as "condition on 'F1'". An error mapping
+ * stays a literal and draws none.
  */
 function bareConditionWarning(
   text: string,
-  slot: ConditionSlot,
+  slot: Exclude<ConditionSlot, 'errorMapping'>,
   subject: string,
   elementId: string,
 ): ImportWarning | undefined {
@@ -6631,6 +6759,26 @@ function bareConditionWarning(
       `${subject} is the bare text '${oneLine(text)}' and is rewritten as an expression\n` +
       `${bareNote(slot)}\n` +
       "note: the script writes it inside '${...}', which evaluates it",
+  };
+}
+
+/**
+ * A `#{...}` template that prints as DSL compiles to `${...}`, which the
+ * engine reads the same way.
+ */
+function openerRewriteWarning(
+  text: string,
+  elementId: string,
+): ImportWarning | undefined {
+  if (!text.trim().startsWith('#{') || bareExpression(text) === undefined) {
+    return undefined;
+  }
+  return {
+    elementId,
+    category: 'rewritten',
+    message:
+      `'#{' on '${elementId}' is written back as '\${'\n` +
+      'note: Operaton evaluates both openers the same way',
   };
 }
 
@@ -6996,7 +7144,13 @@ function readJobSettings(
     ...(timer === undefined
       ? {}
       : {
-          exclusive: timerJobExclusive(timer, run.exclusive, ownerId, warnings),
+          exclusive: timerJobExclusive(
+            timer,
+            run.exclusive,
+            run.asyncBefore === true || run.asyncAfter === true,
+            ownerId,
+            warnings,
+          ),
         }),
     jobPriority: requireIntegerOrExpression(
       readNamespacedAttr(el, 'jobPriority'),
@@ -7008,11 +7162,13 @@ function readJobSettings(
 
 /**
  * The definition's `operaton:exclusive` locks the timer job, the tag's only the
- * async job; the surface spells one, so the definition's wins.
+ * async job; the surface spells one, so the definition's wins. The tag's value
+ * only matters when the event has an async continuation (`continues`).
  */
 function timerJobExclusive(
   defEl: ModdleElement,
   tagValue: boolean | undefined,
+  continues: boolean,
   ownerId: string,
   warnings: ImportWarning[],
 ): boolean | undefined {
@@ -7027,6 +7183,7 @@ function timerJobExclusive(
         'note: it governs the async continuation job of the event\n' +
         `note: 'operaton:exclusive="${value}"' on its timer definition governs the timer job\n` +
         "note: BPMNscript keeps one value for both and took the timer definition's",
+      ...(continues ? ENGINE_READS : {}),
     });
   }
   return value;
@@ -7083,11 +7240,20 @@ function readFormFields(
   return fields.map((field) => readFormField(field, ownerId, warnings));
 }
 
-type Report = (message: string, category?: ImportWarningCategory) => void;
+type Report = (
+  message: string,
+  category?: ImportWarningCategory,
+  engineReads?: boolean,
+) => void;
 
 function reporter(warnings: ImportWarning[], ownerId: string): Report {
-  return (message, category = 'extensionAttribute') => {
-    warnings.push({ elementId: ownerId, category, message });
+  return (message, category = 'extensionAttribute', engineReads = false) => {
+    warnings.push({
+      elementId: ownerId,
+      category,
+      message,
+      ...(engineReads ? ENGINE_READS : {}),
+    });
   };
 }
 
@@ -7276,6 +7442,8 @@ function readEnumValues(
     if (id === undefined) {
       report(
         `'operaton:value' #${i + 1} of ${subject} has no id and was not imported`,
+        'extensionAttribute',
+        true,
       );
       return;
     }
@@ -7415,6 +7583,8 @@ function readPropertyEntries(
         `'operaton:property' ${key === undefined ? `#${i + 1}` : `'${key}'`} ` +
           `of ${subject} has no '${key === undefined ? keyAttr : 'value'}' and ` +
           'was not imported',
+        'extensionAttribute',
+        true,
       );
       return;
     }
@@ -7953,6 +8123,7 @@ function readListenerTimer(
         'note: BPMNscript has no setting for it there\n' +
         "note: Operaton locks the timeout job by it ('BpmnParse.parseTimeoutTaskListener' " +
         "through 'parseTimer'), so the rebuilt document runs without it",
+      ...ENGINE_READS,
     });
   }
   return { kind: 'timer', ...readTimerDefinition(defs[0], ownerId, warnings) };
@@ -8053,8 +8224,8 @@ function readField(
   where: string,
   warnings: ImportWarning[],
 ): FieldInjection | undefined {
-  const drop = (reason: string): undefined => {
-    warnFieldDrop(field, ownerId, where, [reason], warnings);
+  const drop = (reason: string, engineReads = false): undefined => {
+    warnFieldDrop(field, ownerId, where, [reason], warnings, engineReads);
     return undefined;
   };
 
@@ -8062,6 +8233,7 @@ function readField(
   if (name === undefined) {
     return drop(
       'a field is injected under the name it declares, and this one declares none',
+      true,
     );
   }
 
@@ -8115,6 +8287,7 @@ function readField(
     return drop(
       `${chosen.slot.subject} holding '${oneLine(chosen.value)}' would be ` +
         `written back as ${writtenBack}`,
+      true,
     );
   }
 
@@ -8149,6 +8322,7 @@ function warnFieldDrop(
   where: string,
   reasons: readonly string[],
   warnings: ImportWarning[],
+  engineReads = false,
 ): void {
   const name = readString(field, 'name');
   warnings.push({
@@ -8158,5 +8332,6 @@ function warnFieldDrop(
       `injected field ${name === undefined ? '(unnamed)' : `'${name}'`} on ${where} was not imported`,
       ...reasons.map((reason) => `note: ${reason}`),
     ].join('\n'),
+    ...(engineReads ? ENGINE_READS : {}),
   });
 }

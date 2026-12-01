@@ -138,7 +138,8 @@ What it cannot represent falls into two buckets, split where the engine's own pa
 
 Content the IR cannot express at all is refused: `xmlToIr` throws a subclass of `UnsupportedConstructError` before producing any IR, so there is no partial output.
 Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message names the engine method that fails the deployment.
-A shape the engine deploys and then fails on in every run that reaches it is refused when the printed script would draw an error.
+A shape the engine deploys and then fails on whenever it is evaluated is refused when the printed script would draw an error.
+A form constraint or default the engine cannot use is in that group, since the engine fails whenever the form is rendered or submitted.
 Where the printed script would draw a warning, the shape is carried with a `carriedAsWritten` warning instead.
 A document that is malformed rather than unsupported, such as one moddle cannot read, one whose root is not `bpmn:definitions`, or one with a sequence flow whose `sourceRef` or `targetRef` resolves to nothing, throws a `MalformedDocumentError`, which the CLI reports as a parse failure and exits `2`.
 Any other exception from `xmlToIr` is a bug, and the CLI exits `3`.
@@ -251,7 +252,8 @@ A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time
 An ISO date-time is anything Joda's `ISODateTimeFormat.dateTimeParser` reads, such as `2020-12-3`, `+2020-12-03`, or a time alone after its `T`.
 
 `UnsupportedErrorMappingError` covers an `operaton:errorEventDefinition` on an external task carrying an `errorRef` and no `expression`, which `parseOperatonErrorEventDefinitions` fails the deployment on, and an `errorRef` naming an error root with no code.
-It also covers an `expression` the engine evaluates to text, which `ExternalTaskEntity.errorEventDefinitionMatches` never matches against the `true` it needs: text around a template, or a body with no opener that cannot be wrapped as one template.
+It also covers an `expression` with text around a template, which the engine evaluates to text and `ExternalTaskEntity.errorEventDefinitionMatches` never matches against the `true` it needs.
+A body with no opener is not refused: it is the literal string the engine compares with `true`, so it is carried as that string, printed quoted (`error PAYMENT_DECLINED when "true"`) and compiled verbatim, and the validator warns that it never matches.
 A body that opens with a template and holds no other template, such as `${a}=="ok"`, is carried and printed as written, so it rebuilds unchanged.
 A padded body or one nesting a second template is refused, since the printer would write a different expression.
 
@@ -282,8 +284,13 @@ interface ImportWarning {
     | 'behaviourChanged'
     | 'carriedAsWritten';
   message: string; // names the concrete construct
+  engineReads?: true; // present when the drop is of content Operaton reads; never false
 }
 ```
+
+`engineReads` is independent of the category.
+It is present and true on a warning that reports a drop of content Operaton reads when it deploys or runs the original, and absent on every other warning.
+A caller can pick out the drops that change what runs without parsing the message.
 
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
@@ -292,6 +299,8 @@ That is an execution listener on the process (`BpmnParse.parseExecutionListeners
 It is an `operaton:inputOutput` on an intermediate catch, an intermediate throw, or an end event (`parseActivityInputOutput`).
 It is `formKey`, `formRef`, its binding and version, or `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `jobPriority` or `taskPriority` on the process (`parseProcess`).
 And it is `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
+A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form, and a `formData` `businessKey` on either with the note that the engine reads it as the form field that holds the business key; each carries `engineReads`.
+An injected field dropped because the round trip would move its value to the other slot, or because it declares no name, carries it too.
 A `failedJobRetryTimeCycle` written as an attribute is reported with its own sentence: the engine reads the element form alone.
 A timer-started event sub-process's own `exclusive`, `jobPriority`, or `retryCycle` is dropped with a warning: that copy reaches only the sub-process's async continuation job, and the `on timer` head the handler prints as spells those keys for the timer job its start event creates.
 An `operaton:initiator` or an `operaton:formData` on a start that is not the process's own is reported the same way: `parseScopeStartEvent` reads no `operaton:` attribute there and `parseStartFormHandlers` runs for the process's own start alone.
@@ -357,7 +366,8 @@ An `operaton:errorEventDefinition` on an external task written with no `errorRef
 The category also covers an attribute written without a namespace that BPMN does not declare, attributed to the element carrying it.
 
 `rewritten` covers content imported in a changed form that the engine reads as the source, where nothing is dropped.
-A `#{...}` body is carried and printed back as written in every position, a quoted raw template with its opener, so the rebuilt document holds the text the source did.
+A `#{...}` body in a flow condition, a conditional event, a completion condition, a cardinality or an error mapping that prints as DSL is written back as `${...}`, with one warning per body (`'#{' on 'Flow_1' is written back as '${'`, with the note that Operaton evaluates both openers the same way).
+A raw-template slot keeps either opener verbatim, and a body that does not print as DSL stays a quoted raw template with its opener ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 The `camunda` namespace, when the document declares it, is reported once against the process: it was read as the `operaton` namespace and the document written back carries `operaton:` alone.
 A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualTaskActivityBehavior` and `TaskActivityBehavior` differ in nothing Operaton reads, so token flow, waiting, listeners, async, and job configuration are unchanged, but `HistoricActivityInstance.getActivityType()` reports `task` where the source wrote `manualTask`, and the warning names that rewrite.
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
@@ -365,6 +375,7 @@ A spelling the engine reads as one of its own is imported under the spelling thi
 `operaton:async="true"` imports as `asyncBefore` (`BpmnParse.isAsyncBefore`), and `operaton:resultVariableName` as `resultVariable` (`parseResultVariable`).
 A `calledElementBinding` or `decisionRefBinding` word outside the four `parseBinding` matches imports as `latest`, since `BaseCallableElement.isLatestBinding` reads no binding as latest.
 An `errorRef` naming no `bpmn:error` root imports as the error code spelled by its text, on a catch, a throw, and an external task's mapping alike: `parseBoundaryErrorEventDefinition`, `parseErrorStartEventDefinition`, `parseEndEvents`, and `parseOperatonErrorEventDefinitions` each take a dangling reference's text as the code, and the rebuilt document declares an error root carrying it.
+The warning reads `unresolved errorRef 'Declined'`, with the notes that Operaton uses it as the error code and that the rebuild adds a `bpmn:error` with that code.
 A script task with no `scriptFormat` is imported as `juel`, the `ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE` that `BpmnParse.parseScriptTaskElement` substitutes.
 An injected field's `operaton:string` child is written back as a `stringValue` attribute, whose text the engine injects the same way.
 A repeated enum value id on a form field is kept the way `FormTypes.parseFormPropertyType` keeps it, once at its first position with its last `name`, and a repeated `operaton:property` key once at its first position with its last value, as `DefaultFormHandler.parseProperties` and `BpmnParseUtil.parseOperatonExtensionProperties` keep it.
@@ -374,13 +385,14 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
 An absent `operaton:historyTimeToLive` is written back as `P30D`, so the rebuilt process deploys where the source, which `HistoryTimeToLiveParser.parseAndValidate` refuses under the engine's default `enforceHistoryTimeToLive`, did not.
 A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
-A `bpmn:conditionExpression`, `bpmn:completionCondition`, `bpmn:condition`, or error mapping `expression` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it.
-The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail on every run, and `ExternalTaskEntity.errorEventDefinitionMatches` never matches the mapping, where the rebuilt one matches whenever its expression is true.
+A `bpmn:conditionExpression`, `bpmn:completionCondition`, or `bpmn:condition` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it.
+The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail whenever they evaluate it.
 That holds where `${` plus the text plus `}` is one template, and a body such as `{a < 4}` cannot be wrapped and is refused ([Refusals](#refusals)).
+An error mapping `expression` with no opener is not rewrapped: it stays the literal string the engine reads.
 An empty condition body, which fails the same way, is dropped instead: the flow imports with no condition and the rebuild routes along it.
 
 `carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a warning there.
-A shape that fails in every run and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
+A shape that fails whenever it is evaluated and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
 On a form field, it covers a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
 A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case but lowercase, such as `wait="TRUE"`, deploys, and `ShellActivityBehavior.readFields` compares it with `"true"` case-sensitively, so the engine reads it as false.
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.

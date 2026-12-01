@@ -522,3 +522,21 @@ export async function identityLinksOf(
     `identityLinksOf(${taskId})`,
   );
 }
+
+export interface Incident {
+  incidentType: string;
+  activityId: string;
+}
+
+// A failed external task with no retries left is an incident, which is how a
+// failure no error mapping caught shows up.
+export async function incidentsOf(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<Incident[]> {
+  return engineGet<Incident[]>(
+    fixture,
+    `/engine-rest/incident?processInstanceId=${encodeURIComponent(processInstanceId)}`,
+    `incidentsOf(${processInstanceId})`,
+  );
+}

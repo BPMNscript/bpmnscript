@@ -158,7 +158,13 @@ const warning = (
   elementId: string,
   message: string,
   category: ImportWarning['category'] = 'extensionAttribute',
-): ImportWarning => ({ elementId, category, message });
+  engineReads = false,
+): ImportWarning => ({
+  elementId,
+  category,
+  message,
+  ...(engineReads ? { engineReads: true as const } : {}),
+});
 
 const unread = (
   subject: string,
@@ -169,15 +175,16 @@ const unread = (
   elementId: id,
   category: 'extensionAttribute',
   message: unimportedSettingMessage(subject, id, tag, engine),
+  ...(engine === undefined ? {} : { engineReads: true as const }),
 });
 
 const danglingErrorRef = (ownerId: string, ref: string): ImportWarning => ({
   elementId: ownerId,
   category: 'rewritten',
   message:
-    `'errorRef' '${ref}' on '${ownerId}' names no 'bpmn:error' root and imports as the code '${ref}'\n` +
-    "note: Operaton takes a dangling reference's text as the code ('BpmnParse.parseBoundaryErrorEventDefinition', 'parseErrorStartEventDefinition', 'parseEndEvents', 'parseOperatonErrorEventDefinitions')\n" +
-    'note: the rebuilt document declares an error root that carries it',
+    `unresolved errorRef '${ref}'\n` +
+    'note: Operaton uses it as the error code\n' +
+    `note: the rebuild adds a bpmn:error with code '${ref}'`,
 });
 
 const CAMUNDA_ALIAS_WARNING = {
@@ -2277,6 +2284,7 @@ ${children}
             "note: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat\n" +
             'note: this start is left out entirely, and its initiator with it\n' +
             'help: rename it in the diagram to keep the initiator',
+          engineReads: true,
         },
       ],
     },
@@ -2320,7 +2328,7 @@ describe('xmlToIr: undeclared operaton extension element residual', () => {
     </bpmn:userTask>
     <bpmn:userTask id="PropsTask" name="Props Task">
       <bpmn:extensionElements>
-        <operaton:formProperty />
+        <operaton:unknownSetting />
       </bpmn:extensionElements>
     </bpmn:userTask>
     <bpmn:endEvent id="E" />
@@ -2336,7 +2344,7 @@ describe('xmlToIr: undeclared operaton extension element residual', () => {
         elementId: 'p',
         category: 'extensionAttribute',
         message:
-          'engine-specific configuration (operaton:formProperty at line 11) was not imported\n' +
+          'engine-specific configuration (operaton:unknownSetting at line 11) was not imported\n' +
           'note: it could not be attributed to a specific step',
       },
     ]);
@@ -4500,15 +4508,21 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
   </bpmn:process>`;
 
-  const CONTINUATION_COPY_WARNING = warning(
-    'Handler',
-    "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates\nnote: the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
-  );
+  const continuationCopy = (engineReads: boolean): ImportWarning =>
+    warning(
+      'Handler',
+      "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates\nnote: the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
+      'extensionAttribute',
+      engineReads,
+    );
 
-  const BOTH_JOBS_WARNING = warning(
-    'B',
-    "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event\nnote: 'operaton:exclusive=\"false\"' on its timer definition governs the timer job\nnote: BPMNscript keeps one value for both and took the timer definition's",
-  );
+  const bothJobs = (engineReads: boolean): ImportWarning =>
+    warning(
+      'B',
+      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event\nnote: 'operaton:exclusive=\"false\"' on its timer definition governs the timer job\nnote: BPMNscript keeps one value for both and took the timer definition's",
+      'extensionAttribute',
+      engineReads,
+    );
 
   it.each<
     [string, string, { tag?: string; def?: string; sub?: string }, unknown]
@@ -4520,10 +4534,19 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
       { exclusive: false, warnings: [] },
     ],
     [
-      'the tag true beside the definition false takes the definition and says which job each governs',
+      'the tag true beside the definition false takes the definition and says which job each governs, a drop Operaton reads when the event is async',
+      'B',
+      {
+        tag: 'operaton:exclusive="true" operaton:asyncBefore="true"',
+        def: 'operaton:exclusive="false"',
+      },
+      { asyncBefore: true, exclusive: false, warnings: [bothJobs(true)] },
+    ],
+    [
+      'the same disagreement on an event with no async continuation is an inert drop',
       'B',
       { tag: 'operaton:exclusive="true"', def: 'operaton:exclusive="false"' },
-      { exclusive: false, warnings: [BOTH_JOBS_WARNING] },
+      { exclusive: false, warnings: [bothJobs(false)] },
     ],
     [
       "a timer job key on the event sub-process itself is dropped under one warning, since the head's copy is the start's",
@@ -4532,8 +4555,14 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
       {
         asyncBefore: true,
         jobPriority: undefined,
-        warnings: [CONTINUATION_COPY_WARNING],
+        warnings: [continuationCopy(true)],
       },
+    ],
+    [
+      'a timer job key on an event sub-process with no async continuation is an inert drop',
+      'Handler',
+      { sub: 'operaton:jobPriority="7"' },
+      { jobPriority: undefined, warnings: [continuationCopy(false)] },
     ],
   ])('%s', async (_title, id, { tag = '', def = '', sub = '' }, expected) => {
     const xml =
@@ -4965,6 +4994,7 @@ describe('xmlToIr: task listeners', () => {
             "'operaton:exclusive=\"false\"' on the timer of an 'operaton:taskListener' with 'event=\"timeout\"' on 'Review' was not imported\n" +
             'note: BPMNscript has no setting for it there\n' +
             "note: Operaton locks the timeout job by it ('BpmnParse.parseTimeoutTaskListener' through 'parseTimer'), so the rebuilt document runs without it",
+          engineReads: true,
         },
       ],
     },
@@ -5029,6 +5059,11 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
   const dropped = (reason: string, name = "'greeting'"): ImportWarning =>
     warned(`injected field ${name} on 'Svc' was not imported\nnote: ${reason}`);
 
+  const respelled = (reason: string, name?: string): ImportWarning => ({
+    ...dropped(reason, name),
+    engineReads: true,
+  });
+
   const CLASS = 'operaton:class="com.example.Svc"';
   const GREETING = field('name="greeting" stringValue="hello"');
   const SVC = classBinding('com.example.Svc');
@@ -5067,7 +5102,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       field('name="greeting" stringValue="${who}"'),
       SVC,
       [
-        dropped(
+        respelled(
           "a 'stringValue' attribute holding '${who}' would be written back " +
             "as an 'operaton:expression' child, and the engine would evaluate " +
             'it rather than inject the text',
@@ -5084,7 +5119,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ),
       SVC,
       [
-        dropped(
+        respelled(
           "an 'operaton:expression' child holding " +
             "'hello\\n          world' would be written back as a 'stringValue' " +
             'attribute, and the engine would inject that text rather than ' +
@@ -5102,7 +5137,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ),
       SVC,
       [
-        dropped(
+        respelled(
           "an 'operaton:expression' child holding " +
             "'\\n            ${who}\\n          ' would be written back as a " +
             'quoted literal the compiler refuses, since a raw template opens ' +
@@ -5133,7 +5168,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       field('stringValue="hello"'),
       SVC,
       [
-        dropped(
+        respelled(
           'a field is injected under the name it declares, and this one ' +
             'declares none',
           '(unnamed)',
@@ -5720,6 +5755,8 @@ ${validation(constraints)}
   });
 
   const reviewWarning = (message: string) => warning('Review', message);
+  const readReviewWarning = (message: string) =>
+    warning('Review', message, 'extensionAttribute', true);
   const rewrote = (message: string) => warning('Review', message, 'rewritten');
 
   it.each([
@@ -5806,7 +5843,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
           </operaton:formField>`,
       imported: { id: 'plan', type: 'enum', values: [{ id: 'a' }] },
       warnings: [
-        reviewWarning(
+        readReviewWarning(
           "'operaton:value' #2 of form field 'plan' of 'Review' has no id and was not imported",
         ),
       ],
@@ -5853,10 +5890,10 @@ ${validation('              <operaton:constraint name="required" config="true" /
         ],
       },
       warnings: [
-        reviewWarning(
+        readReviewWarning(
           "'operaton:property' #1 of form field 'note' of 'Review' has no 'id' and was not imported",
         ),
-        reviewWarning(
+        readReviewWarning(
           "'operaton:property' 'empty' of form field 'note' of 'Review' has no 'value' and was not imported",
         ),
       ],
@@ -5965,6 +6002,8 @@ ${externalTask('', mapping)}
         warning(
           'Charge',
           "'operaton:property' #2 of 'Charge' has no 'name' and was not imported",
+          'extensionAttribute',
+          true,
         ),
         warning(
           'Charge',
@@ -7307,6 +7346,8 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     effect: string;
     /** a composite that opens with a template prints as written and re-parses to itself */
     keepsOpeningComposite: boolean;
+    /** a body with no opener is a literal string that prints quoted, so it is carried as it stands */
+    bareIsLiteral: boolean;
     /** the element and the words a warning about the slot opens with */
     warnedAt: [elementId: string, subject: string];
   }
@@ -7328,6 +7369,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `condition on 'F2' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['F2', "condition on 'F2'"],
     },
     'a conditional event': {
@@ -7348,6 +7390,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `element 'B' cannot be imported: ${detail}`,
       effect: TEXT_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['B', "'bpmn:condition' on 'B'"],
     },
     'a completion condition': {
@@ -7357,6 +7400,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `repetition on 'T' cannot be imported: ${detail}`,
       effect: COMPLETION_NOTE,
       keepsOpeningComposite: false,
+      bareIsLiteral: false,
       warnedAt: ['T', "'bpmn:completionCondition' on 'T'"],
     },
     'an external task error mapping': {
@@ -7369,6 +7413,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
       effect: MAPPING_NOTE,
       keepsOpeningComposite: true,
+      bareIsLiteral: true,
       warnedAt: ['T', "error mapping on 'T'"],
     },
   };
@@ -7381,7 +7426,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   const BODIES: [
     string,
     string,
-    'composite' | 'text first' | 'bare' | 'wrapped' | 'one',
+    'composite' | 'text first' | 'bare' | 'wrapped' | 'one' | 'rewritten',
   ][] = [
     ['a comparison after a template', '${a} == "true"', 'composite'],
     ['two templates joined by an operator', '${a}&&${b}', 'composite'],
@@ -7392,7 +7437,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     ['a space between the hash and the brace', '# {x}', 'bare'],
     ['a comparison without an opener', 'a > 1', 'wrapped'],
     ['one `${...}` template', '${a > 1}', 'one'],
-    ['one `#{...}` template', '#{a > 1}', 'one'],
+    ['one `#{...}` template', '#{a > 1}', 'rewritten'],
   ];
 
   const printedErrors = async (ir: BpmnProcess) =>
@@ -7416,9 +7461,27 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       'the engine evaluates it to a string',
       "it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string",
     );
+    const [elementId, subject] = slot.warnedAt;
+    if ((shape === 'wrapped' || shape === 'bare') && slot.bareIsLiteral) {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([]);
+      expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
+    if (shape === 'rewritten') {
+      const { ir, warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([
+        {
+          elementId,
+          category: 'rewritten',
+          message: `'#{' on '${elementId}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+        },
+      ]);
+      expect(await printedErrors(ir)).toEqual([]);
+      return;
+    }
     if (shape === 'wrapped') {
       const { ir, warnings } = await xmlToIr(xml);
-      const [elementId, subject] = slot.warnedAt;
       expect(warnings).toEqual([
         {
           elementId,
@@ -7494,4 +7557,400 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     const err = await expectRefusal(xmlToIr(slot.xml(body)), slot.errorClass);
     expect(err.message.split('\n')[0]).toBe(slot.head(detail));
   });
+});
+
+describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => {
+  const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
+  const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
+  const listener = extensionElements(
+    '        <operaton:executionListener event="start" class="com.example.L" />',
+  );
+  const endOnly = `    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
+
+  const startDoc = (startAttrs: string, children = ''): string =>
+    operatonDoc`    <bpmn:startEvent id="S" ${startAttrs}>${children}</bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
+
+  const throwDoc = (definition: string, roots: string): string =>
+    operatonDefs`${roots}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:intermediateThrowEvent id="Ev">${definition}</bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Ev" targetRef="E" />
+  </bpmn:process>`;
+
+  const timerBoundary = (tagAttrs: string, defAttrs: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="Host" />
+    <bpmn:boundaryEvent id="B" attachedToRef="Host" ${tagAttrs}>
+      <bpmn:timerEventDefinition ${defAttrs}>
+        <bpmn:timeDuration>PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="Escaped" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Host" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Host" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="Escaped" />`;
+
+  const formProperty = extensionElements(
+    '        <operaton:formProperty id="amount" />',
+  );
+  const formData = extensionElements(
+    '        <operaton:formData businessKey="key"><operaton:formField id="key" type="string" /></operaton:formData>',
+  );
+
+  const READ = true;
+  it.each<[string, string, [string, string, true?][]]>([
+    [
+      'a process execution listener',
+      operatonDoc`${listener}    <bpmn:startEvent id="S" />
+${endOnly}`,
+      [['p', 'extensionAttribute', READ]],
+    ],
+    [
+      'a take listener on a flow',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E">${listener}</bpmn:sequenceFlow>`,
+      [['F1', 'extensionAttribute', READ]],
+    ],
+    [
+      'a gateway listener',
+      oneNodeDoc('parallelGateway', { children: listener }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'an end event input',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E">${extensionElements(
+      '<operaton:inputOutput><operaton:inputParameter name="a">1</operaton:inputParameter></operaton:inputOutput>',
+    )}</bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      [['E', 'extensionAttribute', READ]],
+    ],
+    [
+      'a thrown signal payload and async delivery',
+      throwDoc(
+        `<bpmn:signalEventDefinition signalRef="Sig" operaton:async="true">${extensionElements('<operaton:in source="a" target="b" />')}</bpmn:signalEventDefinition>`,
+        SIGNAL_ROOT,
+      ),
+      [
+        ['Ev', 'extensionAttribute', READ],
+        ['Ev', 'extensionAttribute', READ],
+      ],
+    ],
+    [
+      'a form key on the start',
+      startDoc('operaton:formKey="app:form"'),
+      [['S', 'extensionAttribute', READ]],
+    ],
+    [
+      'a job priority on the process',
+      operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} operaton:jobPriority="3">
+    <bpmn:startEvent id="S" />
+${endOnly}
+  </bpmn:process>`,
+      [['p', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form property on the start',
+      startDoc('', formProperty),
+      [['S', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form property on a user task',
+      oneNodeDoc('userTask', { children: formProperty }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a business key on the start form',
+      startDoc('', formData),
+      [['S', 'extensionAttribute', READ]],
+    ],
+    [
+      'a business key on a user task form',
+      oneNodeDoc('userTask', { children: formData }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a field the round trip would move to the other slot',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="com.example.W"',
+        children: extensionElements(
+          '<operaton:field name="to"><operaton:expression>plain</operaton:expression></operaton:field>',
+        ),
+      }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a property list beside a thrown external message',
+      throwDoc(
+        '<bpmn:messageEventDefinition messageRef="M" operaton:type="external" operaton:topic="t" operaton:taskPriority="7" />',
+        MESSAGE_ROOT,
+      ),
+      [['Ev', 'extensionAttribute', READ]],
+    ],
+    [
+      'a field beside the class of a thrown message',
+      throwDoc(
+        `<bpmn:messageEventDefinition messageRef="M" operaton:class="com.example.Send">${extensionElements('<operaton:field name="to" stringValue="ops" />')}</bpmn:messageEventDefinition>`,
+        MESSAGE_ROOT,
+      ),
+      [['Ev', 'extensionAttribute', READ]],
+    ],
+    [
+      'a timer boundary whose tag and definition disagree on exclusive',
+      timerBoundary(
+        'operaton:exclusive="true" operaton:asyncBefore="true"',
+        'operaton:exclusive="false"',
+      ),
+      [['B', 'extensionAttribute', READ]],
+    ],
+    [
+      'a timer boundary whose disagreeing exclusive has no async job to govern',
+      timerBoundary('operaton:exclusive="true"', 'operaton:exclusive="false"'),
+      [['B', 'extensionAttribute']],
+    ],
+    [
+      "an event sub-process's own copy of a timer job setting",
+      operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Handler" triggeredByEvent="true" operaton:asyncBefore="true" operaton:jobPriority="7">
+      <bpmn:startEvent id="HStart"><bpmn:timerEventDefinition><bpmn:timeCycle>R/PT1H</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:startEvent>
+      <bpmn:endEvent id="HEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="HStart" targetRef="HEnd" />
+    </bpmn:subProcess>
+${endOnly}
+  </bpmn:process>`,
+      [['Handler', 'extensionAttribute', READ]],
+    ],
+    [
+      'an elided own start with an initiator',
+      startDoc('operaton:initiator="me"').replaceAll('"S"', '"StartEvent_p"'),
+      [['StartEvent_p', 'extensionAttribute', READ]],
+    ],
+    [
+      'a timeout listener timer with an exclusive flag',
+      oneNodeDoc('userTask', {
+        children: extensionElements(
+          '<operaton:taskListener event="timeout" class="com.example.L"><bpmn:timerEventDefinition operaton:exclusive="false"><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></operaton:taskListener>',
+        ),
+      }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form handler class on a user task',
+      oneNodeDoc('userTask', { attrs: 'operaton:formHandlerClass="a.B"' }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a bpmn:property on a user task',
+      oneNodeDoc('userTask', {
+        children: '<bpmn:property id="pp" name="pp" />',
+      }),
+      [['T', 'unmappedConstruct', READ]],
+    ],
+    [
+      'a bpmn:property on a service task, which Operaton does not read',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="a.B"',
+        children: '<bpmn:property id="pp" name="pp" />',
+      }),
+      [['T', 'unmappedConstruct']],
+    ],
+    [
+      'a field without a name',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="a.B"',
+        children: extensionElements('<operaton:field stringValue="x" />'),
+      }),
+      [['T', 'extensionAttribute', READ]],
+    ],
+    [
+      'a form value without an id and properties without a key or a value',
+      oneNodeDoc('userTask', {
+        children: extensionElements(
+          '<operaton:formData><operaton:formField id="f" type="enum">' +
+            '<operaton:value name="No id" />' +
+            '<operaton:properties><operaton:property value="v" /><operaton:property id="k" /></operaton:properties>' +
+            '</operaton:formField></operaton:formData>',
+        ),
+      }),
+      [
+        ['T', 'extensionAttribute', READ],
+        ['T', 'extensionAttribute', READ],
+        ['T', 'extensionAttribute', READ],
+      ],
+    ],
+    [
+      "a nested start's business key",
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SubStart">${formData}</bpmn:startEvent>
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="SubStart" targetRef="SubEnd" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />`,
+      [
+        ['SubStart', 'extensionAttribute'],
+        ['SubStart', 'extensionAttribute'],
+      ],
+    ],
+    [
+      "a nested start's form property",
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SubStart">${formProperty}</bpmn:startEvent>
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="SubStart" targetRef="SubEnd" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />`,
+      [['SubStart', 'extensionAttribute']],
+    ],
+    [
+      'a lane, a flow label and an unreferenced root',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:laneSet id="LS"><bpmn:lane id="L" name="Ops" /></bpmn:laneSet>
+    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" name="go" sourceRef="S" targetRef="E" />
+  </bpmn:process>`,
+      [
+        ['L', 'lane'],
+        ['F1', 'label'],
+        ['M', 'unreferencedRoot'],
+      ],
+    ],
+  ])('%s', async (_title, xml, expected) => {
+    const { warnings } = await xmlToIr(xml);
+    expect(
+      warnings.map(({ elementId, category, engineReads }) => ({
+        elementId,
+        category,
+        engineReads,
+      })),
+    ).toEqual(
+      expected.map(([elementId, category, engineReads]) => ({
+        elementId,
+        category,
+        engineReads,
+      })),
+    );
+  });
+
+  const reads = (what: string, id: string, tag: string, how: string) => ({
+    elementId: id,
+    category: 'extensionAttribute',
+    engineReads: true,
+    message:
+      `${what} on '${id}' was not imported\n` +
+      `note: BPMNscript reads no such setting on ${tag}\n` +
+      `note: Operaton ${how}, so the rebuilt document runs without it`,
+  });
+
+  it.each([
+    [
+      "a form property on the process's own start is labelled as a field of the start form",
+      startDoc('', formProperty),
+      [
+        reads(
+          "'operaton:formProperty'",
+          'S',
+          "a 'bpmn:startEvent'",
+          'reads it as a field of the start form',
+        ),
+      ],
+    ],
+    [
+      'a form property on a user task is labelled as a field of the task form',
+      oneNodeDoc('userTask', { children: formProperty }),
+      [
+        reads(
+          "'operaton:formProperty'",
+          'T',
+          "a 'bpmn:userTask'",
+          'reads it as a field of the task form',
+        ),
+      ],
+    ],
+    [
+      "a business key on the process's own start form is labelled as the key field",
+      startDoc('', formData),
+      [
+        reads(
+          "'businessKey' on an 'operaton:formData'",
+          'S',
+          "an 'operaton:formData'",
+          'reads it as the form field that holds the business key',
+        ),
+      ],
+    ],
+    [
+      'a business key on a user task form is labelled as the key field',
+      oneNodeDoc('userTask', { children: formData }),
+      [
+        reads(
+          "'businessKey' on an 'operaton:formData'",
+          'T',
+          "an 'operaton:formData'",
+          'reads it as the form field that holds the business key',
+        ),
+      ],
+    ],
+  ])('%s', async (_title, xml, expected) => {
+    const { warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual(expected);
+  });
+
+  it.each([
+    [
+      'a boundary error event',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Host">
+      <bpmn:startEvent id="HS" />
+      <bpmn:endEvent id="HE" />
+      <bpmn:sequenceFlow id="HF" sourceRef="HS" targetRef="HE" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="B" attachedToRef="Host"><bpmn:errorEventDefinition errorRef="Declined" /></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="Caught" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Host" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Host" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="Caught" />`,
+      'B',
+    ],
+    [
+      'an external task error mapping',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:type="external" operaton:topic="t"',
+        children: extensionElements(
+          '<operaton:errorEventDefinition errorRef="Declined" expression="${true}" />',
+        ),
+      }),
+      'T',
+    ],
+  ])(
+    'an unresolved errorRef on %s warns with the code note and the rebuild note',
+    async (_title, xml, owner) => {
+      const { warnings } = await xmlToIr(xml);
+      expect(warnings).toEqual([
+        {
+          elementId: owner,
+          category: 'rewritten',
+          message:
+            "unresolved errorRef 'Declined'\n" +
+            'note: Operaton uses it as the error code\n' +
+            "note: the rebuild adds a bpmn:error with code 'Declined'",
+        },
+      ]);
+    },
+  );
 });

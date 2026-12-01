@@ -98,19 +98,32 @@ export function escapeQuoted(value: string): string {
 
 /**
  * The parse of a body that prints as bare DSL, `undefined` for one that prints
- * as a quoted template. Only a single `${...}` template inside the subset
- * qualifies: a bare body lowers to `${...}`, so a `#{...}` body stays quoted
- * to keep its opener, and a composite stays quoted to keep its text.
+ * as a quoted template. Only a single `${...}` or `#{...}` template inside the
+ * subset qualifies: a bare body lowers to `${...}`, which the engine evaluates
+ * like `#{...}`, and a composite stays quoted to keep its text.
  */
 export function bareExpression(
   body: string,
 ): Extract<ExprResult, { kind: 'structured' }> | undefined {
   const trimmed = body.trim();
-  if (!trimmed.startsWith('${') || singleTemplateBody(trimmed) === undefined) {
+  if (
+    !TEMPLATE_START.test(trimmed) ||
+    singleTemplateBody(trimmed) === undefined
+  ) {
     return undefined;
   }
   const result = parseJuel(trimmed);
   return result.kind === 'structured' ? result : undefined;
+}
+
+/**
+ * The text the rebuild holds for a structured body: a bare-printing body
+ * compiles to `${...}` around its rendered expression, any other body is
+ * written as it stands.
+ */
+export function writtenBackBody(body: string): string {
+  const bare = bareExpression(body);
+  return bare === undefined ? body : `\${${renderRawFallback(bare)}}`;
 }
 
 function stripWrapper(body: string): string | undefined {

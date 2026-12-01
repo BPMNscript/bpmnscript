@@ -156,6 +156,8 @@ interface Outcome {
   symptom: string;
   comparison?: ModelComparison;
   importWarnings?: number;
+  /** Import warnings of the first import that report a drop Operaton reads. */
+  engineReadDrops?: number;
   importWarningCategories: string[];
   importWarningMessages: string[];
   unstableLines?: {
@@ -218,6 +220,24 @@ const PROCESS_NAME_PATTERN = new RegExp(PROCESS_NAMES.join('|'), 'g');
  */
 const UNCAUGHT_CANCEL_WARNING =
   /^block '[^']+' has an end event that gives it up, but no cancel boundary event\s/;
+
+/**
+ * The exporter names a flow by its condition, and the printer re-renders a
+ * condition's quotes, so the rebuilt name can differ from the generated one by
+ * quote style alone. The importer reports that name change.
+ */
+const QUOTE_ONLY_NAME_CHANGE =
+  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: the rebuilt document names this flow by its condition \('(.*)'\)$/s;
+
+function isQuoteOnlyNameChange(w: { category: string; message: string }) {
+  const m = QUOTE_ONLY_NAME_CHANGE.exec(w.message);
+  return (
+    w.category === 'label' &&
+    m !== null &&
+    m[1] !== m[2] &&
+    m[1].replace(/["']/g, "'") === m[2].replace(/["']/g, "'")
+  );
+}
 
 function normalizeMessage(m: string): string {
   return m
@@ -378,9 +398,14 @@ async function runPipeline(
     const xml1 = await serialize(ir1);
 
     stage = 'import';
-    const imported = await importXml(xml1);
-    if (imported === undefined) return o;
+    const importedRaw = await importXml(xml1);
+    if (importedRaw === undefined) return o;
+    const imported = {
+      ...importedRaw,
+      warnings: importedRaw.warnings.filter((w) => !isQuoteOnlyNameChange(w)),
+    };
     o.importWarnings = imported.warnings.length;
+    o.engineReadDrops = imported.warnings.filter((w) => w.engineReads).length;
     o.importWarningCategories = [
       ...new Set(imported.warnings.map((w) => w.category)),
     ].sort();
@@ -851,6 +876,15 @@ describe('round-trip fuzz', () => {
       );
       expect(rows.length).toBe(N);
       expect(failingSeeds).toEqual([]);
+      expect(
+        valid
+          .filter(
+            (r) =>
+              r.outcome?.importWarnings !== undefined &&
+              r.outcome.engineReadDrops !== 0,
+          )
+          .map((r) => r.seed),
+      ).toEqual([]);
       expect(
         Object.keys(importWarningMessages).filter(
           (m) => !UNCAUGHT_CANCEL_WARNING.test(m),

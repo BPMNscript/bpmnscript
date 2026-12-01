@@ -757,7 +757,7 @@ describe('two-pass round trip: printed expression text stays engine-runnable and
   });
 });
 
-describe('a #{...} body keeps its opener through the round trip', () => {
+describe('a #{...} body prints as DSL and rebuilds as ${...}', () => {
   const xml =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
@@ -782,32 +782,43 @@ describe('a #{...} body keeps its opener through the round trip', () => {
     '  </bpmn:process>\n' +
     '</bpmn:definitions>\n';
 
-  it('a flow condition, a loop count and a completion condition rebuild their #{...} text byte for byte, with no import warning', async () => {
+  it('a flow condition, a loop count and a completion condition print with their variables declared, rebuild as ${...} and warn once each', async () => {
     const imported = await xmlToIr(xml);
-    expect(imported.warnings).toEqual([]);
+    expect(imported.warnings.map((w) => [w.elementId, w.category])).toEqual([
+      ['Review', 'rewritten'],
+      ['Review', 'rewritten'],
+      ['f2', 'rewritten'],
+    ]);
 
     const dsl = printDsl(imported.ir);
-    expect(dsl.split('\n').filter((line) => line.includes('#{'))).toEqual([
-      '  if ("#{amount > 1}") {',
-      '    user Review for "#{lineCount}" until ("#{done}")(assignee: "demo")',
+    expect(
+      dsl.split('\n').filter((line) => /var |amount|Review/.test(line)),
+    ).toEqual([
+      '  var amount: any',
+      '  var done: any',
+      '  var lineCount: any',
+      '  if (amount > 1) {',
+      '    user Review for lineCount until (done)(assignee: "demo")',
     ]);
-    expect(dsl).not.toContain('var ');
     expect((await validate(dsl)).diagnostics.map((d) => d.message)).toEqual([]);
 
     const rebuilt = astToIr(await parseToAst(dsl));
     const rebuiltXml = await irToXml(rebuilt);
     for (const text of [
-      '>#{amount &gt; 1}</bpmn:conditionExpression>',
-      '>#{lineCount}</bpmn:loopCardinality>',
-      '>#{done}</bpmn:completionCondition>',
+      '>${amount &gt; 1}</bpmn:conditionExpression>',
+      '>${lineCount}</bpmn:loopCardinality>',
+      '>${done}</bpmn:completionCondition>',
     ]) {
       expect(rebuiltXml).toContain(text);
     }
 
     const report = compareModels(imported.ir, rebuilt);
     expect(report.differences).toEqual([]);
-    expect(
-      report.normalizations.flatMap((applied) => applied.names),
-    ).not.toContain('expression-parse-trees');
+    expect(report.normalizations.flatMap((applied) => applied.names)).toEqual([
+      'synthesized-ids',
+      'pass-through-gateways',
+      'element-order',
+      'expression-parse-trees',
+    ]);
   });
 });

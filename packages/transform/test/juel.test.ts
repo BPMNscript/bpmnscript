@@ -6,7 +6,12 @@ import {
 } from '@bpmn-script/language';
 import type { Expr } from '@bpmn-script/language';
 
-import { parseJuel, renderRawFallback } from '../src/juel.js';
+import {
+  bareExpression,
+  parseJuel,
+  renderRawFallback,
+  writtenBackBody,
+} from '../src/juel.js';
 import { parse } from './helpers/parse.js';
 
 // The grammar's reading of `inner` as an `if` condition, or undefined when it does not parse.
@@ -173,4 +178,19 @@ describe('parseJuel: a malformed body is raw rather than a throw', () => {
       }
     },
   );
+});
+
+describe('bareExpression and writtenBackBody: a single in-subset template of either opener prints bare and is written back as ${...}', () => {
+  it.each([
+    ['a ${...} template', '${a > 1}', '${a > 1}'],
+    ['a #{...} template', '#{a > 1}', '${a > 1}'],
+    ['a #{...} template padded inside', '#{ a == false }', '${a == false}'],
+    ['a #{...} template padded outside', ' #{a} ', '${a}'],
+    ['a #{...} body outside the subset', '#{bean.check()}', undefined],
+    ['a composite opening with #{', '#{a} && ${b}', undefined],
+    ['text without an opener', 'a > 1', undefined],
+  ])('%s', (_title, body, written) => {
+    expect(bareExpression(body) !== undefined).toBe(written !== undefined);
+    expect(writtenBackBody(body)).toBe(written ?? body);
+  });
 });

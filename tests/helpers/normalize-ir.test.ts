@@ -367,6 +367,7 @@ const DELEGATE_TASK = {
   binding: { kind: 'delegateExpression', expression: '${route}' },
 };
 const MI = { cardinality: '3' };
+const PARAM = { name: 'v', value: { kind: 'text', text: '1' } };
 const MI_AFTER = { cardinality: '3', asyncAfter: true };
 
 describe('normalizeIr switches', () => {
@@ -572,6 +573,183 @@ describe('normalizeIr switches', () => {
       expect(normalizeIr(withFork)).not.toEqual(normalizeIr(direct));
     },
   );
+
+  // Operaton runs each of these hosts as a scope of its own, so the
+  // conditions on its flows see its local variables and run before its output
+  // mapping and end listeners; behind a gateway they would run after it.
+  const NO_BINDING = { binding: undefined };
+  const catching = boundary('Boundary_D', 'D', ERROR_A);
+  const attached = (code: string): FlowElement =>
+    boundary('Boundary_A', 'A', { kind: code } as EventDefinition);
+  it.each<[string, Record<string, unknown>, FlowElement[], keeps: boolean]>([
+    ['an output parameter', { outputParameters: [PARAM] }, [], true],
+    ['an input parameter', { inputParameters: [PARAM] }, [], true],
+    [
+      'an end listener',
+      { executionListeners: [{ event: 'end', binding: BUILTIN.binding }] },
+      [],
+      true,
+    ],
+    [
+      'a timeout task listener',
+      {
+        kind: 'userTask',
+        ...NO_BINDING,
+        taskListeners: [
+          { event: 'timeout', binding: BUILTIN.binding, timer: TIMER_PT2H },
+        ],
+      },
+      [],
+      true,
+    ],
+    [
+      'a sub-process',
+      {
+        kind: 'subProcess',
+        ...NO_BINDING,
+        flowElements: [],
+        sequenceFlows: [],
+      },
+      [],
+      true,
+    ],
+    ['multiple instances', { loop: MI }, [], true],
+    [
+      'a decision binding',
+      { binding: { kind: 'decision', decisionRef: 'd' } },
+      [],
+      true,
+    ],
+    [
+      'an external binding',
+      { binding: { kind: 'external', topic: 't' } },
+      [],
+      true,
+    ],
+    [
+      'a call activity',
+      { kind: 'callActivity', ...NO_BINDING, calledElement: 'c' },
+      [],
+      true,
+    ],
+    [
+      'a receive task with a message',
+      { kind: 'receiveTask', ...NO_BINDING, messageName: 'm' },
+      [],
+      true,
+    ],
+    [
+      'an intermediate catch event',
+      {
+        kind: 'intermediateCatchEvent',
+        ...NO_BINDING,
+        eventDefinition: CANCEL,
+      },
+      [],
+      true,
+    ],
+    [
+      'a compensation throw event',
+      {
+        kind: 'intermediateThrowEvent',
+        ...NO_BINDING,
+        eventDefinition: { kind: 'compensation' },
+      },
+      [],
+      true,
+    ],
+    ['an error boundary event', {}, [attached('error')], true],
+    [
+      'a start listener',
+      { executionListeners: [{ event: 'start', binding: BUILTIN.binding }] },
+      [],
+      false,
+    ],
+    [
+      'a receive task without a message',
+      { kind: 'receiveTask', ...NO_BINDING },
+      [],
+      false,
+    ],
+    ['a compensation boundary event', {}, [attached('compensation')], false],
+    ['no scope of its own', {}, [], false],
+    // Operaton calls leave() inside its error propagation for an expression
+    // service task and a script task, so a condition that throws there reaches
+    // any error catcher of the process; behind a gateway it does not.
+    ['an expression task beside an error boundary', {}, [catching], true],
+    [
+      'a script task beside an error boundary',
+      { kind: 'scriptTask', ...NO_BINDING },
+      [catching],
+      true,
+    ],
+    [
+      'an expression task beside an error event sub-process',
+      {},
+      [
+        {
+          kind: 'subProcess',
+          id: 'Handler',
+          triggeredByEvent: true,
+          flowElements: [
+            { kind: 'startEvent', id: 'S', eventDefinition: ERROR_A },
+          ],
+          sequenceFlows: [],
+        } as unknown as FlowElement,
+      ],
+      true,
+    ],
+    [
+      'an expression task beside an error boundary inside a sub-process',
+      {},
+      [
+        {
+          kind: 'subProcess',
+          id: 'Inner',
+          flowElements: [...tasks('X'), boundary('BX', 'X', ERROR_A)],
+          sequenceFlows: [],
+        } as unknown as FlowElement,
+      ],
+      true,
+    ],
+    [
+      'a user task beside an error boundary',
+      { kind: 'userTask', ...NO_BINDING },
+      [catching],
+      false,
+    ],
+    [
+      'an expression task beside a message boundary only',
+      {},
+      [boundary('Boundary_D', 'D', CANCEL)],
+      false,
+    ],
+  ])('a conditioned fork behind %s', (_, host, extra, keeps) => {
+    const withExtra = (ir: BpmnProcess): BpmnProcess => ({
+      ...ir,
+      flowElements: [...ir.flowElements, ...extra],
+    });
+    const fork = withExtra(split({ kind: 'inclusiveGateway', id: 'G' }, host));
+    const direct = withExtra(split(undefined, host));
+    if (keeps) expect(normalizeIr(fork)).not.toEqual(normalizeIr(direct));
+    else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
+  });
+
+  it('the normalizations end with the dangling error reference', () => {
+    expect(NORMALIZATIONS).toEqual([
+      'synthesized-ids',
+      'gateway-names',
+      'pass-through-gateways',
+      'element-order',
+      'expression-parse-trees',
+      'default-history-time-to-live',
+      'implicit-end',
+      'uncontrolled-flow',
+      'unconditioned-last-route',
+      'nested-forks',
+      'dangling-error-reference',
+    ]);
+  });
 
   it('a non-default history time to live stays unequal to none under every switch', () => {
     const a = { ...ordered, historyTimeToLive: 'P7D' };
