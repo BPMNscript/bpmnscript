@@ -649,6 +649,107 @@ describe('astToIr: gateway labels and listeners', () => {
   });
 });
 
+describe('astToIr: else fail', () => {
+  // Goes red when the single-branch split is lowered as an exclusive gateway
+  // again, or when the inclusive choice widens to a chain or an `else`.
+  const splitOf = (container: FlowContainer) => {
+    const split = container.flowElements.find((fe) => isGateway(fe));
+    return {
+      split: split && {
+        kind: split.kind,
+        name: split.name,
+        defaultFlowId: 'defaultFlowId' in split ? split.defaultFlowId : null,
+        listeners: split.executionListeners?.map((l) => l.event),
+      },
+      flows: container.sequenceFlows
+        .filter((flow) => flow.sourceRef === split?.id)
+        .map((flow) => [
+          flow.targetRef,
+          flow.conditionExpression !== undefined,
+        ]),
+    };
+  };
+
+  it('a single-branch else fail compiles to an inclusive split with one conditioned flow and no default, every other if keeps its exclusive split', async () => {
+    const rows: Array<[string, string]> = [
+      ['an empty then-block', 'if (x) { } else fail'],
+      ['a then-block with a step', 'if (x) { user A } else fail'],
+      [
+        'head settings, a label and a split listener',
+        'if (x) (label: "Ok?", asyncBefore: true) { on start(class: "a.S") } { user A } else fail',
+      ],
+      [
+        'inside a sub-process',
+        'subprocess Inner { start S if (x) { user A } else fail }',
+      ],
+      [
+        'a two-branch chain',
+        'if (x) { user A } else if (y) { user B } else fail',
+      ],
+      ['a single branch with an else block', 'if (x) { user A } else { }'],
+      ['a single branch with no else', 'if (x) { user A }'],
+    ];
+    const actual: Record<string, unknown> = {};
+    for (const [title, statements] of rows) {
+      const process = await ir(inProcess(statements));
+      actual[title] = splitOf(
+        title === 'inside a sub-process'
+          ? subProcess(process, 'Inner')
+          : process,
+      );
+    }
+    const gatewayRow = (
+      kind: string,
+      flows: Array<[string, boolean]>,
+      extra: object = {},
+      defaultFlowId: string | null = null,
+    ) => ({
+      split: {
+        kind,
+        defaultFlowId,
+        name: undefined,
+        listeners: undefined,
+        ...extra,
+      },
+      flows,
+    });
+    expect(actual).toEqual({
+      'an empty then-block': gatewayRow('inclusiveGateway', [
+        ['Gateway_P_0_join', true],
+      ]),
+      'a then-block with a step': gatewayRow('inclusiveGateway', [['A', true]]),
+      'head settings, a label and a split listener': gatewayRow(
+        'inclusiveGateway',
+        [['A', true]],
+        { name: 'Ok?', listeners: ['start'] },
+      ),
+      'inside a sub-process': gatewayRow('inclusiveGateway', [['A', true]]),
+      'a two-branch chain': gatewayRow('exclusiveGateway', [
+        ['A', true],
+        ['B', true],
+      ]),
+      'a single branch with an else block': gatewayRow(
+        'exclusiveGateway',
+        [
+          ['A', true],
+          ['Gateway_P_0_join', false],
+        ],
+        {},
+        makeDefaultFlowId('Gateway_P_0_split'),
+      ),
+      'a single branch with no else': gatewayRow(
+        'exclusiveGateway',
+        [
+          ['A', true],
+          ['Gateway_P_0_join', false],
+        ],
+        {},
+        makeDefaultFlowId('Gateway_P_0_split'),
+      ),
+    });
+  });
+});
+
 describe('astToIr: flow take listeners', () => {
   const take = (className: string) => [classBinding(className)];
   const listenedFlows = (container: FlowContainer): unknown[] => [

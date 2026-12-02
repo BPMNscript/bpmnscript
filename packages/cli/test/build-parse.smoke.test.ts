@@ -79,7 +79,8 @@ const UNSTRUCTURED_FORK_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// Two steps with one conditioned outgoing flow each, so both draw the same
+// Two steps with one conditioned outgoing flow each, carrying a take listener
+// the step would run whatever the condition says, so both keep the same
 // dropped-condition warning.
 const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -93,9 +94,15 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
     <bpmn:endEvent id="Done" />
     <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="CheckStock" />
     <bpmn:sequenceFlow id="F1" sourceRef="CheckStock" targetRef="ReserveGoods">
+      <bpmn:extensionElements>
+        <operaton:executionListener class="com.acme.Take" event="take" />
+      </bpmn:extensionElements>
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">\${inStock}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F2" sourceRef="ReserveGoods" targetRef="ShipOrder">
+      <bpmn:extensionElements>
+        <operaton:executionListener class="com.acme.Take" event="take" />
+      </bpmn:extensionElements>
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">\${paid}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F3" sourceRef="ShipOrder" targetRef="Done" />
@@ -195,8 +202,12 @@ describe('bpmns parse', () => {
   var inStock: any
   var paid: any
   start Start
-  user CheckStock(label: "Check stock")
-  user ReserveGoods(label: "Reserve goods")
+  user CheckStock(label: "Check stock") {
+    on take(class: "com.acme.Take")
+  }
+  user ReserveGoods(label: "Reserve goods") {
+    on take(class: "com.acme.Take")
+  }
   user ShipOrder(label: "Ship order")
   end Done
 }

@@ -201,22 +201,28 @@ export function variableEventEntries(text: string): string[] {
     } else if (character === '}') {
       insideExpression = false;
     } else if (character === ',' && !insideExpression) {
-      entries.push(trimToSpace(current));
+      entries.push(javaTrim(current));
       current = '';
       continue;
     }
     current += character;
   }
-  if (current !== '') entries.push(trimToSpace(current));
+  if (current !== '') entries.push(javaTrim(current));
   return entries;
 }
 
-function trimToSpace(entry: string): string {
+/**
+ * `String.trim` as Java defines it: characters up to U+0020 are stripped from
+ * both ends and nothing above, so U+00A0 and U+FEFF stay (JavaScript's
+ * `trim()` strips them). Operaton trims condition and documentation text this
+ * way.
+ */
+export function javaTrim(text: string): string {
   let start = 0;
-  let end = entry.length;
-  while (start < end && entry.charCodeAt(start) <= 0x20) start++;
-  while (end > start && entry.charCodeAt(end - 1) <= 0x20) end--;
-  return entry.slice(start, end);
+  let end = text.length;
+  while (start < end && text.charCodeAt(start) <= 0x20) start++;
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) end--;
+  return text.slice(start, end);
 }
 
 const SIGNAL_ASYNC_KEY: (typeof SIGNAL_THROW_KEYS)[number] = 'async';

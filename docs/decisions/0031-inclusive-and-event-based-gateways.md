@@ -52,6 +52,8 @@ A variant of the Operaton invoice example whose approval split names no default 
 - For a split that fails when no condition holds, a closing `else fail` on an `if` chain and on a `parallel` block, with `fail` a soft word legal only after `else`.
 - The same form with `fail` a reserved word, which the TextMate grammar would colour for free, but it would take `var fail` and `user fail` out of the language.
 - `else throw`, which reads as an error, but `throw` already raises a BPMN error that a handler can catch, and this failure cannot be caught.
+- For an `if` with one branch and `else fail`, a validator error, which leaves no gateway to choose, but the printer then has no form for a step or loop whose only route is conditioned, and the import of that model changes what runs.
+- For the same `if`, no gateway at all, with the condition carried on the flow from the previous step, which Operaton also runs, but a statement then holds a condition the source never shows beside it, and a loop exit has no previous step to carry it.
 - No form for that split, and a warning on import, which leaves every such import changing what runs.
 - A `gateway` keyword, or a flat node-and-edge escape hatch, which would express every gateway shape, but a gateway that prints re-parses with an authored id.
 
@@ -68,7 +70,12 @@ All of this is a lowering rule rather than a validator rule because `BpmnParse.p
 
 A split that stops the run when no condition holds closes with `else fail`, and `fail` is a soft word legal only there, so it stays a legal variable and step name.
 `lowerIf` reserves no default flow for it and `lowerParallel` adds no fallback to the join, so the compiled split carries only its conditioned flows and the engine stops the run exactly as the imported model did.
+An `if` with a single branch and `else fail` compiles to an inclusive gateway with one conditioned flow and no default.
+An exclusive gateway whose only outgoing flow is conditioned does not deploy (`BpmnParse.validateExclusiveGateway`), and an inclusive one deploys and stops the run with `ENGINE-02004` when the condition is false, as the exclusive split of a longer chain does.
+Every longer chain stays exclusive.
 The printer writes `else fail` for every exclusive or inclusive split, gateway or step, whose model routes are all conditioned and that names no default, except a fork that degrades to jumps, whose chain of jumps closes without it.
+A step's only route or a loop's exit that carries a condition prints as `if (c) { } else fail` with an empty branch, and a route that follows a chain closes it as `else if (c) { } else fail`.
+A step whose own take listeners would run whatever the condition says keeps the plain print and its warning.
 An `if` chain is conditioned on every branch by its shape, so `else fail` is always legal there.
 On a `parallel` block the validator refuses it with no conditioned branch, beside an unconditioned branch, which always runs, and beside an `else` branch, which runs whenever no condition holds, the same reasons it refuses an `else` in those places.
 A loop takes no `else fail`, because the route out of a `while` or `do ... while` is its fallback, and the remaining exits of a loop head print as an `if` chain that takes `else fail` like any other.
@@ -125,6 +132,7 @@ Neither that shape nor the one Operaton refuses is authorable, so the extra widt
 The frozen pairs `tests/golden/branch-and-race.{bpmnscript,bpmn}` and `tests/golden/gateway-settings.{bpmnscript,bpmn}` each hold an inclusive fork beside an unconditioned branch with no `default` attribute, asserting IR idempotence after normalization and that the decompiled source recompiles cleanly, and a Docker-gated end-to-end test shows the losing race branch canceled and the inclusive join waiting for exactly the branches taken.
 
 `packages/language/test/` also pins both `else fail` heads, each of its validator rules, its completion after `else` and the highlighting of `fail`.
+`packages/transform/test/ast-to-ir.test.ts` pins the single-branch form as an inclusive gateway beside the longer chain as an exclusive one, and `tests/e2e/guard-routes.test.ts` runs a step's only route and a loop's exit, each written as the guard, against their originals on Operaton.
 `tests/else-fail.round-trip.test.ts` pins that an imported exclusive and inclusive split with no default prints as `else fail` and compares with no differences and no warning, and `tests/e2e/claim-routing.test.ts` runs `examples/spring-boot/processes/claim-routing.bpmnscript` on Operaton, where a holding condition runs its route and with none holding both the start request and the task completion before the inclusive fork fail with `ENGINE-02004`.
 
 ## More Information

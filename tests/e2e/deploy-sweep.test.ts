@@ -37,10 +37,10 @@ const ENGINE_REFUSES: Record<string, RegExp> = {
 };
 
 // The files the importer refuses on purpose: the bindingless service task,
-// and an error start event, which the DSL has no form for.
+// and an escalation start event, which the DSL has no form for.
 const IMPORT_REFUSES: ReadonlySet<string> = new Set([
   'golden-bad-service-task-no-binding',
-  'fixture-error-start',
+  'fixture-escalation-start',
 ]);
 
 interface Row {

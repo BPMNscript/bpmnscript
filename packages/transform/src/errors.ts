@@ -195,12 +195,12 @@ export class UnsupportedElementError extends UnsupportedConstructError {
   }
 }
 
-export const PLAIN_NAME_RULE =
-  "BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword";
+export const VARIABLE_NAME_RULE =
+  'BPMNscript writes a variable name in backticks when the plain form cannot spell it, and a name with a line break has no spelling';
 
 /**
  * The engine reads and writes a variable under its exact name, and the script
- * writes one only as a plain name, with no backtick form.
+ * writes any name in backticks except an empty one or one with a line break.
  */
 export class UnsupportedVariableNameError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -212,7 +212,7 @@ export class UnsupportedVariableNameError extends UnsupportedConstructError {
     const detail = `${attribute} names the variable '${oneLine(variableName)}', which BPMNscript cannot write back unchanged`;
     super(
       `element '${elementId}' cannot be imported: ${detail}`,
-      [`note: ${PLAIN_NAME_RULE}`],
+      [`note: ${VARIABLE_NAME_RULE}`],
       { elementId, attribute, variableName, detail },
     );
   }
@@ -350,6 +350,56 @@ export class UnsupportedConditionExpressionError extends UnsupportedConstructErr
     super(`condition on '${elementId}' cannot be imported: ${detail}`, notes, {
       elementId,
       detail,
+    });
+  }
+}
+
+/**
+ * The shapes the engine source shows failing on every run of an element
+ * (never on some data, a classpath or an API call). A harness groups on this
+ * key, so a key never changes its meaning and a new one needs a refusal site.
+ */
+export const ALWAYS_FAILING_SHAPES = [
+  'flow-condition-without-opener',
+  'flow-condition-text-around-template',
+  'flow-condition-empty',
+  'conditional-event-condition-without-opener',
+  'conditional-event-condition-text-around-template',
+  'conditional-event-condition-empty',
+  'completion-condition-without-opener',
+  'completion-condition-text-around-template',
+  'completion-condition-empty',
+  'delegate-expression-not-one-template',
+  'task-listener-blank-class',
+  'task-property-without-dst',
+  'task-property-link-without-src',
+  'task-date-unreadable',
+  'task-priority-not-a-number',
+  'loop-cardinality-text-around-template',
+  'transaction-without-start',
+  'class-name-holding-expression',
+] as const;
+
+export type AlwaysFailingShape = (typeof ALWAYS_FAILING_SHAPES)[number];
+
+/**
+ * A model Operaton deploys, with an element that fails every time it runs. A
+ * host tells it from every other refusal by this class and its `shape`; the
+ * message names the element and, in its note, the cause.
+ */
+export class ElementFailsEveryRunError extends UnsupportedConstructError {
+  declare readonly elementId: string;
+  declare readonly shape: AlwaysFailingShape;
+
+  constructor(
+    elementId: string,
+    shape: AlwaysFailingShape,
+    subject: string,
+    ...notes: string[]
+  ) {
+    super(`the model deploys, but ${subject} fails every time it runs`, notes, {
+      elementId,
+      shape,
     });
   }
 }

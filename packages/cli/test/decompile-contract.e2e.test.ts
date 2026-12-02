@@ -26,9 +26,9 @@ const LANES_AND_ASYNC_BPMN = path.resolve(
   'tests/fixtures/lanes-and-async.bpmn',
 );
 
-const ERROR_START_BPMN = path.resolve(
+const ESCALATION_START_BPMN = path.resolve(
   REPO_ROOT,
-  'tests/fixtures/error-start.bpmn',
+  'tests/fixtures/escalation-start.bpmn',
 );
 
 const labeledTerminalsBpmn = (
@@ -117,23 +117,23 @@ describe('decompile contract on the fixtures', () => {
     ]);
   });
 
-  it('the error-start fixture is refused, by the import and by `bpmns parse` with exit 1 and nothing written, naming the start event without BPMN jargon', async () => {
+  it('the escalation-start fixture is refused, by the import and by `bpmns parse` with exit 1 and nothing written, naming the start event without BPMN jargon', async () => {
     const err: unknown = await xmlToIr(
-      fs.readFileSync(ERROR_START_BPMN, 'utf-8'),
+      fs.readFileSync(ESCALATION_START_BPMN, 'utf-8'),
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnsupportedEventFeatureError);
     expect((err as UnsupportedEventFeatureError).elementId).toBe(
-      'ShipmentFailed',
+      'ShipmentLate',
     );
 
     // 1 means unsupported construct; 2 would mean I/O or generic failure.
-    const run = await runParse({ file: ERROR_START_BPMN });
+    const run = await runParse({ file: ESCALATION_START_BPMN });
     expect(run).toEqual({
       exit: 1,
       stderr: [
-        `Error: ${ERROR_START_BPMN}: element 'ShipmentFailed' cannot be imported: a process cannot start on an error\n` +
+        `Error: ${ESCALATION_START_BPMN}: element 'ShipmentLate' cannot be imported: a process cannot start on an escalation\n` +
           '  note: Operaton ignores the trigger and starts the process as if none were written, so importing it would write back a document the engine runs differently from what it says\n' +
-          "  help: catch it with 'on error' inside the scope that raises it",
+          "  help: catch it with 'on escalation' inside the scope that raises it",
       ],
       output: undefined,
     });
@@ -143,7 +143,8 @@ describe('decompile contract on the fixtures', () => {
 describe('decompile contract: the script it hands back goes through the pipeline again', () => {
   // Only the ids the compiler generates are left out; a modeller's defaults
   // are names like any other. A generated-id start drops its label with an
-  // import warning, a generated-id end prints and is refused on the name.
+  // import warning; a generated-id end prints, and the name is legal because
+  // the body ends in it and the compiler mints no end of its own.
   it.each([
     [
       "a modelling tool's default ids keep their statements and labels",
@@ -159,7 +160,7 @@ describe('decompile contract: the script it hands back goes through the pipeline
       [],
     ],
     [
-      'the start id this tool generates for the process drops its statement and label, but a like-named end keeps both and is refused on the name alone',
+      'the start id this tool generates for the process drops its statement and label, but a like-named end keeps both and compiles, since the body ends in it and mints no end',
       'StartEvent_generated-id-labels',
       'EndEvent_generated-id-labels',
       `process generated-id-labels {
@@ -172,10 +173,7 @@ describe('decompile contract: the script it hands back goes through the pipeline
           "note: 'StartEvent_generated-id-labels' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so this start is left out entirely, and its label with it\n" +
           'help: rename it in the diagram to keep the label',
       ],
-      [
-        "statement name 'EndEvent_generated-id-labels' is the id generated for the implicit end event of 'generated-id-labels'\n" +
-          'help: choose another name',
-      ],
+      [],
     ],
   ])(
     'the DSL produced from a diagram where %s',

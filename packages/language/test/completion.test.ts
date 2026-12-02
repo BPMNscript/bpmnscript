@@ -1190,6 +1190,11 @@ describe('the completions offered at a caret', () => {
       [...LITERALS, ...VARIABLES],
     ],
     [
+      'a variable a parameter or a catch binding sets under a name no plain form spells is left out too',
+      `process p {\n  ${VARS}\n  start S\n  user U {\n    input \`a b\` = 1\n    output \`true\` = 2\n  }\n  end E\n  on U: error(code: \`x.y\`, message: \`"1"\`) { goto E }\n  if (|) {\n    user A\n  }\n}`,
+      [...LITERALS, ...VARIABLES],
+    ],
+    [
       'a typed prefix narrows the offer to the variables matching it',
       `process p {\n  ${VARS}\n  if (am|) {\n    user A\n  }\n}`,
       [VARIABLES[0]!],

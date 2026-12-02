@@ -6,7 +6,6 @@
 
 import {
   AstUtils,
-  GrammarUtils,
   type AstNode,
   type ValidationAcceptor,
   type ValidationChecks,
@@ -324,7 +323,6 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     ParenItem: validator.checkConditionItem,
     ScriptLiteral: validator.checkScriptLiteral,
     Block: validator.checkBlock,
-    IoParameter: validator.checkIoParameterName,
   };
   registry.register(checks, validator);
 }
@@ -484,11 +482,6 @@ const GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT: Readonly<Record<string, string>> =
     GATEWAY_LISTENER_EVENTS.map((event) => [joinSettingKey(event), event]),
   );
 const IO_DIRECTION_SET: ReadonlySet<string> = new Set(IO_DIRECTIONS);
-const VARIABLE_DIRECTION_SET: ReadonlySet<string> = new Set([
-  INPUT_DIRECTION,
-  OUTPUT_DIRECTION,
-  RESPONSE_DIRECTION,
-]);
 const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
   CONNECTOR_DIRECTIONS,
 );
@@ -3199,16 +3192,20 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const node of named) {
-      const container = enclosingContainerName(node);
+      const container = enclosingContainer(node);
       const role =
-        container === undefined
+        container?.name === undefined
           ? undefined
-          : mintedTerminalRole(node.name, container);
-      if (role !== undefined) {
-        accept('error', mintedTerminalMessage(node.name, role, container!), {
-          node,
-          property: 'name',
-        });
+          : mintedTerminalRole(node.name, container.name);
+      if (role !== undefined && mintsTerminal(container!, role)) {
+        accept(
+          'error',
+          mintedTerminalMessage(node.name, role, container!.name!),
+          {
+            node,
+            property: 'name',
+          },
+        );
       } else if (isReservedName(node.name)) {
         accept('error', reservedNameMessage(node.name, 'statement'), {
           node,
@@ -3429,7 +3426,7 @@ export class BpmnScriptValidator {
             'warning',
             diagnosticText(
               `variable '${expr.ref.$refText}' is not declared`,
-              `help: add 'var ${expr.ref.$refText}: <type>' to the process`,
+              `help: add 'var ${printName(expr.ref.$refText)}: <type>' to the process`,
             ),
             { node: expr, property: 'ref' },
           );
@@ -5928,30 +5925,6 @@ export class BpmnScriptValidator {
     }
   }
 
-  /**
-   * A field, property or request key is any string to the engine, but an
-   * 'input', 'output' or 'response' name is the variable it sets, which an
-   * expression reads plain.
-   */
-  checkIoParameterName(param: IoParameter, accept: ValidationAcceptor): void {
-    if (
-      !VARIABLE_DIRECTION_SET.has(param.direction) ||
-      GrammarUtils.findNodeForProperty(param.$cstNode, 'name')?.text.startsWith(
-        '`',
-      ) !== true
-    ) {
-      return;
-    }
-    accept(
-      'error',
-      diagnosticText(
-        `'${param.name}' in backticks is not a variable`,
-        `note: backticks spell a key, or the name of a step, a process or a code, and ${param.direction === RESPONSE_DIRECTION ? 'a' : 'an'} '${param.direction}' parameter names the variable it sets`,
-      ),
-      { node: param, property: 'name' },
-    );
-  }
-
   private checkHandlerBindings(
     handler: OnHandler,
     accept: ValidationAcceptor,
@@ -6342,11 +6315,22 @@ export class BpmnScriptValidator {
   }
 }
 
+/** A name the engine takes as a variable key and never evaluates: a mapping's bare source and a catch binding. */
+function isVariableKeyPosition(ref: VarRef): boolean {
+  return (
+    isCatchBindingTarget(ref) ||
+    (ref.accessors.length === 0 &&
+      ref.$containerProperty === 'source' &&
+      isVariableMapping(ref.$container))
+  );
+}
+
 function isQuotedOutsideCode(ref: VarRef): boolean {
   return (
     ref.ref.$refNode?.text.startsWith('`') === true &&
     !isCodePosition(ref) &&
-    !isStepTarget(ref)
+    !isStepTarget(ref) &&
+    !isVariableKeyPosition(ref)
   );
 }
 
@@ -6388,12 +6372,30 @@ export function isReservedName(name: string, containerId?: string): boolean {
 }
 
 /** Its name seeds the minted start and end; a handler body's are seeded otherwise. */
-function enclosingContainerName(node: NamedStatement): string | undefined {
-  const container = AstUtils.getContainerOfType(
+function enclosingContainer(
+  node: NamedStatement,
+): Process | SubProcess | undefined {
+  return AstUtils.getContainerOfType(
     node.$container,
     (n): n is Process | SubProcess => isProcess(n) || isSubProcess(n),
   );
-  return container?.name;
+}
+
+/**
+ * Mirrors where the lowering mints a container's own terminals: a start unless
+ * the body opens with an authored one, an end unless the body's last flow
+ * statement ends the flow. An empty body, or one of only handlers, mints both.
+ */
+function mintsTerminal(
+  container: Process | SubProcess,
+  role: 'start' | 'end',
+): boolean {
+  const statements = isProcess(container)
+    ? container.body
+    : blockStatements(container.body);
+  return role === 'start'
+    ? !(statements.length > 0 && isStartEvent(statements[0]!))
+    : !blockTerminates(statements);
 }
 
 const FENCE = '`'.repeat(3);
@@ -7519,39 +7521,92 @@ function conditionSlotOf(expr: Expr): ConditionSlot | undefined {
   return undefined;
 }
 
+/**
+ * A condition's expression as far as the boolean check reads it, so a caller
+ * with its own expression tree asks the same question the validator does.
+ * `other` is anything that may be Boolean: accessors, calls, comparisons.
+ */
+export type ConditionProbe =
+  | {
+      kind: 'string' | 'null' | 'number' | 'arithmetic' | 'composite' | 'other';
+    }
+  | { kind: 'variable'; name: string }
+  | { kind: 'ternary'; whenTrue: ConditionProbe; whenFalse: ConditionProbe };
+
+/**
+ * Whether a variable of this type, read alone, is refused as a condition.
+ * `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as
+ * non-Boolean.
+ */
+export function isNonBooleanType(type: VarType | undefined): boolean {
+  return type !== undefined && type !== 'boolean' && type !== 'any';
+}
+
 /** `undefined` where Boolean or unknown: accessors, undeclared names and templates. */
-function nonBooleanShapeOf(
-  expr: Expr,
-  symbols: VariableTable,
+export function nonBooleanShape(
+  probe: ConditionProbe,
+  typeOf: (name: string) => VarType | undefined,
 ): string | undefined {
-  if (isParen(expr)) return nonBooleanShapeOf(expr.inner, symbols);
-  if (isLiteralString(expr)) return 'a string';
-  if (isLiteralNull(expr)) return 'null';
-  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return 'a number';
+  switch (probe.kind) {
+    case 'string':
+      return 'a string';
+    case 'null':
+      return 'null';
+    case 'number':
+      return 'a number';
+    case 'arithmetic':
+      return 'an arithmetic expression';
+    case 'composite':
+      return 'text around a template, which evaluates to a string';
+    case 'variable': {
+      const type = typeOf(probe.name);
+      return isNonBooleanType(type)
+        ? `a variable of type '${type}'`
+        : undefined;
+    }
+    case 'ternary':
+      return nonBooleanShape(probe.whenTrue, typeOf) !== undefined &&
+        nonBooleanShape(probe.whenFalse, typeOf) !== undefined
+        ? 'a ternary with no boolean arm'
+        : undefined;
+    case 'other':
+      return undefined;
+  }
+}
+
+function probeOf(expr: Expr): ConditionProbe {
+  if (isParen(expr)) return probeOf(expr.inner);
+  if (isLiteralString(expr)) return { kind: 'string' };
+  if (isLiteralNull(expr)) return { kind: 'null' };
+  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return { kind: 'number' };
   if (
     isAdditive(expr) ||
     isMultiplicative(expr) ||
     (isUnary(expr) && expr.op === '-')
   ) {
-    return 'an arithmetic expression';
+    return { kind: 'arithmetic' };
   }
   if (isVarRef(expr) && expr.accessors.length === 0) {
-    // `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as non-Boolean.
-    const type = symbols.get(expr.ref.$refText)?.type;
-    return type !== undefined && type !== 'boolean' && type !== 'any'
-      ? `a variable of type '${type}'`
-      : undefined;
+    return { kind: 'variable', name: expr.ref.$refText };
   }
   if (isTernary(expr)) {
-    return nonBooleanShapeOf(expr.whenTrue, symbols) !== undefined &&
-      nonBooleanShapeOf(expr.whenFalse, symbols) !== undefined
-      ? 'a ternary with no boolean arm'
-      : undefined;
+    return {
+      kind: 'ternary',
+      whenTrue: probeOf(expr.whenTrue),
+      whenFalse: probeOf(expr.whenFalse),
+    };
   }
   if (isRawExpr(expr) && singleTemplateBody(expr.raw) === undefined) {
-    return 'text around a template, which evaluates to a string';
+    return { kind: 'composite' };
   }
-  return undefined;
+  return { kind: 'other' };
+}
+
+function nonBooleanShapeOf(
+  expr: Expr,
+  symbols: VariableTable,
+): string | undefined {
+  return nonBooleanShape(probeOf(expr), (name) => symbols.get(name)?.type);
 }
 
 function findEnclosingBranch(

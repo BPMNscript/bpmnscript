@@ -2022,6 +2022,26 @@ describe('irToXml: user task property declarations', () => {
   });
 });
 
+describe('irToXml: a single-branch else fail', () => {
+  // Goes red when the split is lowered as an exclusive gateway: the written
+  // tag changes and the importer refuses the file.
+  it('writes an inclusive gateway with one conditioned flow and no default, and the import reads it back', async () => {
+    const compiled = await parseIr(
+      'process P { var x: boolean start S if (x) { } else fail end E }',
+    );
+    const xml = await irToXml([compiled]);
+    expect(
+      extractNodeBlock(xml, 'Gateway_P_1_split').replace(/>\s+</g, '><'),
+    ).toBe(
+      '<bpmn:inclusiveGateway id="Gateway_P_1_split"><bpmn:incoming>Flow_S_Gateway_P_1_split</bpmn:incoming><bpmn:outgoing>Flow_Gateway_P_1_split_Gateway_P_1_join</bpmn:outgoing></bpmn:inclusiveGateway>',
+    );
+    const { processes } = await xmlToIr(xml);
+    expect(
+      processes[0].flowElements.find((fe) => fe.id === 'Gateway_P_1_split'),
+    ).toEqual({ kind: 'inclusiveGateway', id: 'Gateway_P_1_split' });
+  });
+});
+
 describe('irToXml: task kinds', () => {
   it('emits a bare bpmn:task, and one bpmn:Message root shared by a receive task and an await of its name, re-read clean', async () => {
     const xml = await irToXml([

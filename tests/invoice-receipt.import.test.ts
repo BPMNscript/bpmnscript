@@ -46,6 +46,8 @@ const PRINTED = [
   '      }',
   '    } else fail',
   '  } while (clarified) (label: "Review\\nsuccessful?")',
+  '  if (!clarified) {',
+  '  } else fail',
   '  end invoiceNotProcessed(label: "Invoice not\\nprocessed")',
   '  user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}") {',
   '    var __targetRef_placeholder: string (id: "Property_0bzbsgl")',
@@ -123,9 +125,7 @@ describe('the Operaton invoice example', () => {
 
     const { source: dsl, warnings: printWarnings } = irToDsl([imported]);
     expect(dsl).toEqual(PRINTED);
-    expect(categories(printWarnings)).toEqual([
-      { elementId: 'reviewSuccessful_gw', category: 'droppedCondition' },
-    ]);
+    expect(printWarnings).toEqual([]);
     expect((await validate(dsl)).diagnostics).toEqual([]);
 
     const reDesugared = onlyProcess(astToIr(await parseToAst(dsl)));

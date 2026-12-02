@@ -50,7 +50,8 @@ ${PARTS.map((p, i) => (i === index ? part : p)).join('\n')}
 const base = withPart(-1, '');
 
 const joinSource = `process p {
-  if (true) (joinAsyncAfter: true) {
+  var c: any
+  if (c) (joinAsyncAfter: true) {
   } else {
     await timer Wait(at: "2027-01-01T00:00:00")
   }
@@ -239,7 +240,8 @@ const table: [title: string, a: string, b: string, want: ModelComparison][] = [
     "a route that skips an if's joinAsyncAfter join is changed",
     joinSource,
     `process p {
-  if (true) (joinAsyncAfter: true) {
+  var c: any
+  if (c) (joinAsyncAfter: true) {
   } else {
     goto Wait
   }
@@ -418,15 +420,21 @@ const race = (catchId: string): BpmnProcess =>
     'Catch_p_0_b1',
     message('Cancelled'),
   );
+// T continues after its job, so the gateway behind it stays a gateway: a step
+// would otherwise route for an exclusive gateway with one route and a default.
+const asyncAfterT = (ir: BpmnProcess): BpmnProcess =>
+  withFields(ir, 'T', { asyncAfter: true });
 const choice = (gateway = 'G', condition = '${a}'): BpmnProcess =>
-  model(
-    {
-      T: 'userTask',
-      [gateway]: 'exclusiveGateway',
-      A: 'userTask',
-      B: 'userTask',
-    },
-    [`T -> ${gateway}`, `${gateway} -> A ? ${condition}`, `${gateway} -> B`],
+  asyncAfterT(
+    model(
+      {
+        T: 'userTask',
+        [gateway]: 'exclusiveGateway',
+        A: 'userTask',
+        B: 'userTask',
+      },
+      [`T -> ${gateway}`, `${gateway} -> A ? ${condition}`, `${gateway} -> B`],
+    ),
   );
 // Each node keeps the order of its own flows, which the engine follows.
 const reversed = (ir: BpmnProcess): BpmnProcess => {
@@ -778,10 +786,7 @@ const reportTable: [
         {
           container: 'p',
           element: CHOICE,
-          fields: [
-            { path: 'documentation', a: 'x', b: 'y' },
-            { path: 'name', a: 'Paid?' },
-          ],
+          fields: [{ path: 'name', a: 'Paid?' }],
         },
       ],
     },
@@ -838,8 +843,8 @@ const reportTable: [
   ]),
   [
     'an unconditioned last route of an exclusive split against the same route as its default',
-    split(['G -> A ? ${a}', 'G -> B']),
-    withFields(split(['G -> A ? ${a}', 'G -> B']), 'G', {
+    asyncAfterT(split(['G -> A ? ${a}', 'G -> B'])),
+    withFields(asyncAfterT(split(['G -> A ? ${a}', 'G -> B'])), 'G', {
       defaultFlowId: 'Flow_2',
     }),
     bridged('same', ['unconditioned-last-route'], [`p/${CHOICE}`]),
@@ -1189,14 +1194,37 @@ const reportTable: [
       ],
     ),
   ],
-  ...['exclusiveGateway', 'inclusiveGateway'].map(
-    (kind): [string, BpmnProcess, BpmnProcess, ModelReport] => [
-      `two models that differ only in the condition on the single outgoing flow of an ${kind} are reported as differing`,
-      singleRoute(kind, ' ? ${x}'),
-      singleRoute(kind, ''),
-      keptGateway(kind),
-    ],
-  ),
+  [
+    'two models that differ only in the condition on the single outgoing flow of an exclusiveGateway are reported as differing',
+    singleRoute('exclusiveGateway', ' ? ${x}'),
+    singleRoute('exclusiveGateway', ''),
+    keptGateway('exclusiveGateway'),
+  ],
+  // The step takes the one conditioned flow of an inclusive gateway itself, so
+  // the gateway folds into it and only the condition differs.
+  [
+    'two models that differ only in the condition on the single outgoing flow of an inclusiveGateway are reported as differing',
+    singleRoute('inclusiveGateway', ' ? ${x}'),
+    singleRoute('inclusiveGateway', ''),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: 'Flow_A_B',
+          fields: [
+            {
+              path: 'conditionExpression',
+              a:
+                '$' +
+                JSON.stringify({ accessors: [], kind: 'varRef', name: 'x' }),
+            },
+          ],
+        },
+      ],
+    },
+  ],
 ];
 
 // Documented, so it is not read as T's own split.
@@ -1264,10 +1292,10 @@ const builtTable: [
     'same',
   ],
   [
-    'documentation on an otherwise transparent merge is changed',
+    'documentation on an otherwise transparent merge is tolerated as gateway text',
     nestedSplits(['G1', 'G2'], 'M'),
     documented(nestedSplits(['G1', 'G2'], 'M'), 'M'),
-    'changed',
+    'same',
   ],
   // Each row breaks one condition for an end to stand for a branch that
   // stops, so dropping that one guard turns its row red.
@@ -1367,10 +1395,10 @@ const builtTable: [
     'changed',
   ],
   [
-    'a fork with a conditioned route behind a fork against one flat fork is changed',
+    'a condition on a route out of a fork is never read, so the forks merge',
     innerFork(' ? ${c}'),
     flatFork(' ? ${c}'),
-    'changed',
+    'same',
   ],
   [
     'a fork behind a fork that continues after its job against one flat fork is changed',
@@ -1386,8 +1414,27 @@ const builtTable: [
   ],
   [
     'a fork behind an exclusive split against one flat split is changed',
-    withFields(innerFork(), 'F', { kind: 'exclusiveGateway' }),
-    withFields(flatFork(), 'F', { kind: 'exclusiveGateway' }),
+    model(
+      {
+        S: 'startEvent',
+        F: 'exclusiveGateway',
+        G: 'parallelGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> A ? ${a}', 'F -> G', 'G -> B', 'G -> C'],
+    ),
+    model(
+      {
+        S: 'startEvent',
+        F: 'exclusiveGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> A ? ${a}', 'F -> B ? ${b}', 'F -> C'],
+    ),
     'changed',
   ],
   [
@@ -1402,7 +1449,7 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> F', 'F -> A', 'F -> G', 'T -> G', 'G -> B', 'G -> C'],
+      ['S -> F', 'S -> T', 'F -> A', 'F -> G', 'T -> G', 'G -> B', 'G -> C'],
     ),
     model(
       {
@@ -1418,7 +1465,7 @@ const builtTable: [
     'changed',
   ],
   [
-    'a fork behind a fork on a conditioned flow against one flat fork is changed',
+    'a condition on the flow from a fork into a second fork is never read, so the forks merge',
     model(
       {
         S: 'startEvent',
@@ -1431,7 +1478,7 @@ const builtTable: [
       ['S -> F', 'F -> A', 'F -> G ? ${c}', 'G -> B', 'G -> C'],
     ),
     flatFork(),
-    'changed',
+    'same',
   ],
   [
     'a fork with no route out behind a fork against the outer fork alone is restructured',
@@ -1452,7 +1499,7 @@ const builtTable: [
     'restructured',
   ],
   [
-    'two forks that only feed each other, splitting their routes differently, are restructured',
+    'two forks that feed each other, splitting their routes differently, are changed',
     model(
       {
         S: 'startEvent',
@@ -1463,7 +1510,15 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> E', 'G1 -> G2', 'G1 -> A', 'G2 -> G1', 'G2 -> B', 'G2 -> C'],
+      [
+        'S -> E',
+        'S -> G1',
+        'G1 -> G2',
+        'G1 -> A',
+        'G2 -> G1',
+        'G2 -> B',
+        'G2 -> C',
+      ],
     ),
     model(
       {
@@ -1475,9 +1530,17 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> E', 'G1 -> G2', 'G1 -> A', 'G1 -> B', 'G2 -> G1', 'G2 -> C'],
+      [
+        'S -> E',
+        'S -> G1',
+        'G1 -> G2',
+        'G1 -> A',
+        'G1 -> B',
+        'G2 -> G1',
+        'G2 -> C',
+      ],
     ),
-    'restructured',
+    'changed',
   ],
 ];
 
@@ -2009,4 +2072,439 @@ describe('take listeners through the splicing normalizations', () => {
       names: report.normalizations.map((n) => n.names),
     }).toEqual({ level, names });
   });
+});
+
+describe('spellings Operaton reads identically', () => {
+  const flow = (condition: ConditionValue): BpmnProcess => {
+    const ir = model({ A: 'userTask', B: 'userTask' }, ['A -> B']);
+    return {
+      ...ir,
+      sequenceFlows: ir.sequenceFlows.map((f) => ({
+        ...f,
+        conditionExpression: condition,
+      })),
+    };
+  };
+  const onElement = (
+    kind: string,
+    extra: Record<string, unknown>,
+  ): BpmnProcess => ({
+    ...model({}, []),
+    flowElements: [{ kind, id: 'A', ...extra } as unknown as FlowElement],
+  });
+  const conditional = (condition: ConditionValue): BpmnProcess =>
+    onElement('intermediateCatchEvent', {
+      eventDefinition: { kind: 'conditional', condition },
+    });
+  const completion = (completionCondition: string): BpmnProcess =>
+    onElement('userTask', { loop: { collection: 'xs', completionCondition } });
+  const cardinality = (value: string): BpmnProcess =>
+    onElement('userTask', { loop: { cardinality: value } });
+  const scriptTask = (code: string): BpmnProcess =>
+    onElement('scriptTask', { format: 'groovy', code });
+  const documented = (documentation?: string): BpmnProcess => ({
+    ...onElement('userTask', {
+      ...(documentation === undefined ? {} : { documentation }),
+    }),
+    ...(documentation === undefined ? {} : { documentation }),
+  });
+  const groovy = (code: string): ConditionValue => ({
+    kind: 'script',
+    format: 'groovy',
+    code,
+  });
+  const NBSP = ' ';
+
+  // How a compared text reads after canonicalization: its JUEL parse tree.
+  const tree = (node: object) => '$' + JSON.stringify(node);
+  const x = tree({ accessors: [], kind: 'varRef', name: 'x' });
+  const int = (value: string) => tree({ kind: 'int', value });
+
+  const same = (names: string[][]) => ({ level: 'canonical', names });
+  const parsed = [['expression-parse-trees']];
+
+  it.each<
+    [
+      title: string,
+      a: BpmnProcess,
+      b: BpmnProcess,
+      want: { level: string; names: string[][] },
+      changes: [path: string, a: unknown, b: unknown][],
+    ]
+  >([
+    [
+      'a flow condition with surrounding newlines equals the bare one',
+      flow('\n  ${x == 1}\n'),
+      flow('${x == 1}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a raw flow condition with a trailing space equals the bare one',
+      flow('#{not weatherOk} '),
+      flow('#{not weatherOk}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a no-break space around a flow condition is kept',
+      flow(`\${x}${NBSP}`),
+      flow('${x}'),
+      { level: 'changed', names: [] },
+      [['conditionExpression', `\${x}${NBSP}`, x]],
+    ],
+    [
+      'a bare number is not a template',
+      flow('111'),
+      flow('${111}'),
+      { level: 'changed', names: [] },
+      [['conditionExpression', '111', int('111')]],
+    ],
+    [
+      'a conditional event condition is trimmed',
+      conditional(' ${ready} '),
+      conditional('${ready}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a script condition is trimmed',
+      flow(groovy('\n  x > 1\n')),
+      flow(groovy('x > 1')),
+      same(parsed),
+      [],
+    ],
+    [
+      'script task code is not trimmed',
+      scriptTask('\nx = 1\n'),
+      scriptTask('x = 1'),
+      { level: 'changed', names: [] },
+      [['code', '\nx = 1\n', 'x = 1']],
+    ],
+    [
+      'a completion condition is not trimmed',
+      completion(' ${done}'),
+      completion('${done}'),
+      { level: 'changed', names: [] },
+      [
+        [
+          'loop.completionCondition',
+          ' ${done}',
+          tree({ accessors: [], kind: 'varRef', name: 'done' }),
+        ],
+      ],
+    ],
+    [
+      'an integer cardinality equals the template of that integer',
+      cardinality('4'),
+      cardinality('${4}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a negative integer cardinality equals its template',
+      cardinality('-4'),
+      cardinality('${-4}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a cardinality with a leading space is refused by the engine and stays different',
+      cardinality(' 4'),
+      cardinality('${4}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', ' 4', int('4')]],
+    ],
+    [
+      'a cardinality template with a leading space is not trimmed',
+      cardinality(' ${4}'),
+      cardinality('${4}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', ' ${4}', int('4')]],
+    ],
+    [
+      'a collection with a trailing space is not trimmed',
+      onElement('userTask', { loop: { collection: '${xs} ' } }),
+      onElement('userTask', { loop: { collection: '${xs}' } }),
+      { level: 'changed', names: [] },
+      [
+        [
+          'loop.collection',
+          '${xs} ',
+          tree({ accessors: [], kind: 'varRef', name: 'xs' }),
+        ],
+      ],
+    ],
+    [
+      'a cardinality beyond the int range stays different',
+      cardinality('2147483648'),
+      cardinality('${2147483648}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', '2147483648', int('2147483648')]],
+    ],
+    [
+      'documentation with surrounding whitespace equals the trimmed text',
+      documented('\n  why\n'),
+      documented('why'),
+      same([]),
+      [],
+    ],
+    [
+      'whitespace-only documentation equals the empty text',
+      documented('\n'),
+      documented(''),
+      same([]),
+      [],
+    ],
+    [
+      'whitespace-only documentation differs from none',
+      documented('\n'),
+      documented(),
+      { level: 'changed', names: [] },
+      [
+        ['documentation', '', undefined],
+        ['documentation', '', undefined],
+      ],
+    ],
+  ])('%s', (_title, a, b, want, changes) => {
+    const report = compareModels(a, b);
+    expect({
+      level: report.level,
+      names: report.normalizations.map((n) => n.names),
+      changes: report.differences.flatMap((d) =>
+        d.fields.map((f) => [f.path, f.a, f.b]),
+      ),
+    }).toEqual({ ...want, changes });
+  });
+
+  it.each<[title: string, condition: string, kept: boolean]>([
+    ['${true} is no condition', '${true}', false],
+    ['#{ true } is no condition', '#{ true }', false],
+    ['a parenthesised true is no condition', '${(true)}', false],
+    ["the string 'true' is a condition", "${'true'}", true],
+    ['false is a condition', '${false}', true],
+  ])('%s', (_title, condition, kept) => {
+    const routes = (kind: string, c?: string): BpmnProcess =>
+      model({ T: 'userTask', G: kind, A: 'userTask', B: 'userTask' }, [
+        'T -> G',
+        `G -> A${c === undefined ? '' : ` ? ${c}`}`,
+        'G -> B ? ${y}',
+      ]);
+    const step = (c?: string): BpmnProcess =>
+      model({ A: 'userTask', B: 'userTask' }, [
+        `A -> B${c === undefined ? '' : ` ? ${c}`}`,
+      ]);
+    const levels = [
+      compareModels(
+        routes('exclusiveGateway', condition),
+        routes('exclusiveGateway'),
+      ),
+      compareModels(
+        routes('inclusiveGateway', condition),
+        routes('inclusiveGateway'),
+      ),
+      compareModels(step(condition), step()),
+    ].map((r) => r.level);
+    expect(levels).toEqual(
+      kept ? Array(3).fill('changed') : Array(3).fill('canonical'),
+    );
+  });
+});
+
+describe('a compiled guard compares with the original it prints from', () => {
+  it.each([
+    {
+      title: 'a loop exit whose default is a conditioned guard',
+      names: ['synthesized-ids', 'pass-through-gateways', 'element-order'],
+      source: `process p {
+  var retry: any
+  do {
+    step A
+  } while (retry)
+  if (!retry) {
+  } else fail
+}`,
+      original: model(
+        {
+          StartEvent_p: 'startEvent',
+          A: 'task',
+          G: 'exclusiveGateway',
+          EndEvent_p: 'endEvent',
+        },
+        [
+          'StartEvent_p -> A',
+          'A -> G',
+          'G -> A ? ${retry}',
+          'G -> EndEvent_p ? ${!retry}',
+        ],
+      ),
+    },
+    {
+      title: 'a step whose only route is conditioned',
+      names: [
+        'synthesized-ids',
+        'pass-through-gateways',
+        'element-order',
+        'uncontrolled-flow',
+      ],
+      source: `process p {
+  var ok: any
+  step A
+  if (ok) {
+  } else fail
+  step B
+}`,
+      original: model(
+        {
+          StartEvent_p: 'startEvent',
+          A: 'task',
+          B: 'task',
+          EndEvent_p: 'endEvent',
+        },
+        ['StartEvent_p -> A', 'A -> B ? ${ok}', 'B -> EndEvent_p'],
+      ),
+    },
+  ])('$title', async ({ source, original, names }) => {
+    const report = compareModels(await compile(source), {
+      ...original,
+      historyTimeToLive: HISTORY_TIME_TO_LIVE,
+    });
+    expect({
+      level: report.level,
+      names: report.normalizations.flatMap((n) => n.names),
+      differences: report.differences,
+    }).toEqual({ level: 'same', names, differences: [] });
+  });
+});
+
+describe('an original with a branch nothing can activate', () => {
+  const original = {
+    ...model(
+      {
+        StartEvent_p: 'startEvent',
+        G: 'exclusiveGateway',
+        B: 'task',
+        C: 'task',
+        EndEvent_p: 'endEvent',
+      },
+      [
+        'StartEvent_p -> G',
+        'G -> B',
+        'G -> C ? ${c}',
+        'B -> EndEvent_p',
+        'C -> EndEvent_p',
+      ],
+    ),
+    historyTimeToLive: HISTORY_TIME_TO_LIVE,
+  };
+
+  // Revert: removing the `unreachable` step from `normalizeContainer`
+  // leaves step `C` as an element only the original has.
+  it('compares with its rebuild once the dead step is left out, naming unreachable', async () => {
+    const report = compareModels(
+      await compile('process p {\n  step B\n}'),
+      original,
+    );
+    expect({
+      level: report.level,
+      names: report.normalizations.flatMap((n) => n.names),
+      differences: report.differences,
+    }).toEqual({
+      level: 'same',
+      names: [
+        'synthesized-ids',
+        'pass-through-gateways',
+        'unconditioned-last-route',
+        'unreachable',
+      ],
+      differences: [],
+    });
+  });
+});
+
+describe('an original with a flow that nothing takes into a gateway that waits for it', () => {
+  const rebuilt = model({ S: 'startEvent', A: 'userTask', E: 'endEvent' }, [
+    'S -> A',
+    'A -> E',
+  ]);
+
+  // Revert: dropping the join check in `withoutShadowedRoutes` or
+  // `withoutUnreachable` lets a rebuild without the flow compare equal, though
+  // the original's join waits for it forever.
+  it.each([
+    {
+      title: 'a step no flow reaches that flows into a parallel join',
+      original: model(
+        {
+          S: 'startEvent',
+          A: 'userTask',
+          D: 'userTask',
+          J: 'parallelGateway',
+          E: 'endEvent',
+        },
+        ['S -> A', 'A -> J', 'D -> J', 'J -> E'],
+      ),
+      other: rebuilt,
+    },
+    {
+      title: 'a route behind an unconditioned one into a parallel join',
+      original: model(
+        {
+          S: 'startEvent',
+          G: 'exclusiveGateway',
+          A: 'userTask',
+          J: 'parallelGateway',
+          E: 'endEvent',
+        },
+        ['S -> G', 'G -> A', 'G -> J ? ${x}', 'A -> J', 'J -> E'],
+      ),
+      other: rebuilt,
+    },
+    {
+      title:
+        'a route behind an unconditioned one that keeps an inclusive join waiting',
+      original: model(
+        {
+          S: 'startEvent',
+          F: 'parallelGateway',
+          A: 'userTask',
+          X: 'userTask',
+          G: 'exclusiveGateway',
+          E2: 'endEvent',
+          J: 'inclusiveGateway',
+          T: 'userTask',
+          E: 'endEvent',
+        },
+        [
+          'S -> F',
+          'F -> A',
+          'F -> X',
+          'A -> J',
+          'X -> G',
+          'G -> E2',
+          'G -> J ? ${c}',
+          'J -> T',
+          'T -> E',
+        ],
+      ),
+      other: model(
+        {
+          S: 'startEvent',
+          F: 'parallelGateway',
+          A: 'userTask',
+          X: 'userTask',
+          E2: 'endEvent',
+          J: 'inclusiveGateway',
+          T: 'userTask',
+          E: 'endEvent',
+        },
+        ['S -> F', 'F -> A', 'F -> X', 'A -> J', 'X -> E2', 'J -> T', 'T -> E'],
+      ),
+    },
+  ])(
+    '$title does not compare equal to a rebuild without it',
+    ({ original, other }) => {
+      expect(compareModels(other, original).level).toBe('changed');
+    },
+  );
 });

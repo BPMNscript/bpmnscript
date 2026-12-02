@@ -1051,8 +1051,15 @@ function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
       ? reserveDefaultFlowId(builder, splitId)
       : undefined;
 
+  // An exclusive gateway whose only flow is conditioned does not deploy. An
+  // inclusive one does, and stops the run the same way when the condition fails.
+  const soleGuard =
+    stmt.fail !== undefined &&
+    stmt.elseIfs.length === 0 &&
+    stmt.elseBlock === undefined;
+
   builder.flowElements.push({
-    kind: 'exclusiveGateway',
+    kind: soleGuard ? 'inclusiveGateway' : 'exclusiveGateway',
     id: splitId,
     ...defined({ defaultFlowId }),
     ...readGatewayAttributes(stmt),

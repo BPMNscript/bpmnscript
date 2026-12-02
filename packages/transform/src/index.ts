@@ -53,6 +53,7 @@ export type {
   ServiceTaskBinding,
 } from './ir/types.js';
 export type { BuiltinTaskType } from '@bpmn-script/language';
+export { javaTrim } from '@bpmn-script/language';
 
 export {
   isGateway,
@@ -75,6 +76,14 @@ export {
   makeBoundaryEventId,
   resolveCollision,
 } from './synthesize-ids.js';
+
+export {
+  changesAJoin,
+  isAlwaysTaken,
+  isConstantTrueBody,
+  isDisjointChoice,
+} from './route-semantics.js';
+export { conditionsAreDisjoint } from './disjoint-conditions.js';
 
 export { parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
@@ -105,10 +114,13 @@ export {
   UnsupportedFormFieldConstraintError,
   UnsupportedErrorMappingError,
   UnsupportedAssignmentError,
+  ElementFailsEveryRunError,
+  ALWAYS_FAILING_SHAPES,
   LayoutError,
   MalformedDocumentError,
   SERVICE_TASK_FORM_ATTRIBUTES,
 } from './errors.js';
+export type { AlwaysFailingShape } from './errors.js';
 
 export { astToIr } from './ast-to-ir.js';
 export {

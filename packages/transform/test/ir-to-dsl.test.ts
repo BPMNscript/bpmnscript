@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 
-import { irToDsl as printDsl, UNSTRUCTURED_MARKER } from '../src/ir-to-dsl.js';
+import {
+  endsTheFlow,
+  irToDsl as printDsl,
+  UNSTRUCTURED_MARKER,
+} from '../src/ir-to-dsl.js';
 import { astToIr } from '../src/ast-to-ir.js';
 import { xmlToIr } from '../src/xml-to-ir.js';
 import { isGateway } from '../src/ir/types.js';
@@ -11,7 +15,7 @@ import {
   isScriptLiteral,
   NO_HISTORY_TIME_TO_LIVE_MESSAGE,
 } from '@bpmn-script/language';
-import { HISTORY_TIME_TO_LIVE } from '../src/ir-to-xml.js';
+import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
 import { byId, only, onlyProcess } from './helpers/ir-query.js';
 import {
   around,
@@ -68,6 +72,7 @@ import type {
   Task,
   UserTask,
   EndEvent,
+  CatchEventDefinition,
   EventDefinition,
   ExclusiveGateway,
   ServiceTaskBinding,
@@ -1843,37 +1848,22 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
     ]
   >([
     [
-      'an exit listed before the back edge of a do-while stays tested first',
+      'an exit listed before the back edge of a do-while drops the back edge, which never runs',
       [start('S'), user('T'), gateway('L'), end('E')],
       [...chain('S', 'T', 'L', 'E'), edge('L', 'T', { condition: '${c}' })],
-      [
-        '  user T',
-        '  if (true) {',
-        '  } else if (c) {',
-        '    goto T',
-        '  }',
-        '  end E',
-      ],
-      [],
+      ['  user T', '  end E'],
+      [['droppedRoutes', 'L']],
       [{ c: true }, { c: false }],
     ],
     [
-      'an exit listed before a route back into a printed step stays tested first',
+      'an exit listed before a route back into a printed step drops that route, which never runs',
       [start('S'), user('T'), gateway('G'), user('A'), end('EA')],
       [
         ...chain('S', 'T', 'G', 'A', 'EA'),
         edge('G', 'T', { condition: '${x > 5}' }),
       ],
-      [
-        '  user T',
-        '  if (true) {',
-        '  } else if (x > 5) {',
-        '    goto T',
-        '  }',
-        '  user A',
-        '  end EA',
-      ],
-      [],
+      ['  user T', '  user A', '  end EA'],
+      [['droppedRoutes', 'G']],
       [{ x: 0 }, { x: 10 }],
     ],
     [
@@ -1960,7 +1950,11 @@ describe('irToDsl: a split inside a loop body whose every route is conditioned',
 
   const loopHead = (declared: string): string =>
     `process p {\n${declared}  start S\n  do {\n    user Approve\n`;
-  const loopTail = '    } else fail\n' + '  } while (clarified)\n';
+  const loopTail =
+    '    } else fail\n' +
+    '  } while (clarified)\n' +
+    '  if (!clarified) {\n' +
+    '  } else fail\n';
   const reviewBranch = '    } else if (!approved) {\n' + '      user Review\n';
 
   it.each([
@@ -2014,7 +2008,7 @@ describe('irToDsl: a split inside a loop body whose every route is conditioned',
   ])('%s', async (_title, ir, expected) => {
     const { source, warnings } = printDsl([ir]);
     expect(source).toBe(expected);
-    expectReports(warnings, ['droppedFlowCondition', 'G2']);
+    expect(warnings).toEqual([]);
     await printed(ir);
   });
 });
@@ -3256,9 +3250,17 @@ const REPORT = {
     says: ['on the fallback', 'refuses to deploy'],
     never: ['the run is the same without it'],
   },
-  deadFallback: {
+  droppedFallback: {
     category: 'defaultFlow',
-    says: ['always runs', 'draws an error'],
+    says: ['fallback of gateway', 'was not written', 'never does'],
+  },
+  droppedRoutes: {
+    category: 'droppedEdge',
+    says: ['routes after the unconditioned route', 'never run'],
+  },
+  plainWait: {
+    category: 'foldedGateway',
+    says: ['with one branch', 'plain wait', 'current step'],
   },
   droppedSetting: {
     category: 'droppedSetting',
@@ -3362,7 +3364,7 @@ describe('warnings: text the script has nowhere to write', () => {
     const plain = printDsl([gatewayTextIr(false)]);
 
     expect(carried.source).toBe(await printed(gatewayTextIr(false)));
-    expect(plain.warnings).toEqual([]);
+    expectReports(plain.warnings, ['plainWait', 'Race']);
     expectReports(
       carried.warnings,
       ['documentation', 'Choice'],
@@ -3370,6 +3372,7 @@ describe('warnings: text the script has nowhere to write', () => {
       ['documentation', 'Some'],
       ['documentation', 'Race'],
       ['documentation', 'Nested'],
+      ['plainWait', 'Race'],
       ['label', 'Choice'],
     );
   });
@@ -4089,22 +4092,6 @@ describe('warnings: a condition the script has nowhere to write', () => {
     );
 
   it.each([
-    ['a step', user('T'), 'droppedFlowCondition'],
-    [
-      'a one-way exclusive split',
-      { kind: 'exclusiveGateway', id: 'G' },
-      'droppedFlowCondition',
-    ],
-    [
-      'a one-way inclusive split',
-      { kind: 'inclusiveGateway', id: 'G' },
-      'droppedFlowCondition',
-    ],
-    [
-      'a split naming a fallback it has no route for',
-      { kind: 'exclusiveGateway', id: 'G', defaultFlowId: 'Flow_absent' },
-      'droppedFlowCondition',
-    ],
     [
       'a fork that opens every route',
       { kind: 'parallelGateway', id: 'G' },
@@ -4122,7 +4109,13 @@ describe('warnings: a condition the script has nowhere to write', () => {
       const { source, warnings } = printDsl([ir]);
 
       expect(bodyOf(source)).not.toContain('approved');
-      expectReports(warnings, [report, node.id]);
+      expectReports(
+        warnings,
+        ...(node.kind === 'eventBasedGateway'
+          ? ([['plainWait', node.id]] as const)
+          : []),
+        [report, node.id],
+      );
       await printed(ir);
     },
   );
@@ -4168,7 +4161,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
     );
   });
 
-  it('reports it on a route the walk never reaches, which leaves as a bare jump', async () => {
+  it('reports it on a route the walk never reaches, which has no place after the end', async () => {
     const ir = minimalProcess(
       [start('S'), user('A'), end('E')],
       [
@@ -4178,11 +4171,579 @@ describe('warnings: a condition the script has nowhere to write', () => {
     );
     const { source, warnings } = printDsl([ir]);
 
-    expect(source).toContain('goto A');
+    expect(source).not.toContain('goto A');
+    expect(source).toContain('(dropped edge into A)');
     expect(bodyOf(source)).not.toContain('approved');
-    expectReports(warnings, ['droppedFlowCondition', 'Detached']);
-    await printed(ir, 'orphanStep');
+    expectReports(
+      warnings,
+      ['droppedFlowCondition', 'Detached'],
+      ['droppedEdge', 'A'],
+    );
+    await printed(ir);
   });
+});
+
+describe('a route Operaton fails on when its condition is false', () => {
+  const shapes = (
+    process: BpmnProcess,
+  ): [string, (string | null)[], boolean][] =>
+    process.flowElements
+      .filter(isGateway)
+      .map((g) => [
+        g.kind,
+        process.sequenceFlows
+          .filter((f) => f.sourceRef === g.id)
+          .map((f) =>
+            typeof f.conditionExpression === 'string'
+              ? f.conditionExpression
+              : (f.conditionExpression?.code ?? null),
+          ),
+        'defaultFlowId' in g && g.defaultFlowId !== undefined,
+      ]);
+
+  // The guard compiles to an inclusive split with one route and a join.
+  const guard = (condition: string): ReturnType<typeof shapes> => [
+    ['inclusiveGateway', [condition], false],
+    ['exclusiveGateway', [null], false],
+  ];
+
+  type Row = [
+    title: string,
+    ir: BpmnProcess,
+    body: string[],
+    gateways: ReturnType<typeof shapes>,
+  ];
+
+  const rows: Row[] = [
+    [
+      'the only route out of a step prints as a guard after it',
+      minimalProcess(
+        [start('S'), user('A'), user('B'), end('E')],
+        [
+          edge('S', 'A'),
+          edge('A', 'B', { condition: '${ok}' }),
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user A',
+        '  if (ok) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      guard('${ok}'),
+    ],
+    [
+      'a do-while exit prints as a guard after the loop',
+      minimalProcess(
+        [start('S'), user('A'), gateway('G'), user('B'), end('E')],
+        [
+          edge('S', 'A'),
+          edge('A', 'G'),
+          edge('G', 'A', { condition: '${again}' }),
+          edge('G', 'B', { condition: '${done}' }),
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  do {',
+        '    user A',
+        '  } while (again)',
+        '  if (done) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      [['exclusiveGateway', ['${again}', null], true], ...guard('${done}')],
+    ],
+    [
+      'two nested loops whose exits are both conditioned print one guard after each loop',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          user('B'),
+          gateway('G2'),
+          gateway('G1'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'B'),
+          edge('B', 'G2'),
+          edge('G2', 'B', { condition: '${c2}' }),
+          edge('G2', 'G1', { condition: '${d2}' }),
+          edge('G1', 'A', { condition: '${c1}' }),
+          edge('G1', 'E', { condition: '${d1}' }),
+        ],
+      ),
+      [
+        '  start S',
+        '  do {',
+        '    user A',
+        '    do {',
+        '      user B',
+        '    } while (c2)',
+        '    if (d2) {',
+        '    } else fail',
+        '  } while (c1)',
+        '  if (d1) {',
+        '  } else fail',
+        '  end E',
+      ],
+      [
+        ['exclusiveGateway', ['${c2}', null], true],
+        ...guard('${d2}'),
+        ['exclusiveGateway', ['${c1}', null], true],
+        ...guard('${d1}'),
+      ],
+    ],
+    [
+      'a script condition prints as the guard fence',
+      minimalProcess(
+        [start('S'), user('A'), user('B'), end('E')],
+        [
+          edge('S', 'A'),
+          {
+            ...edge('A', 'B'),
+            conditionExpression: scriptValue('groovy', 'x > 1'),
+          },
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user A',
+        '  if (```groovy x > 1```) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      guard('x > 1'),
+    ],
+    [
+      'the only route out of a start event prints as a guard after it',
+      minimalProcess(
+        [start('S'), user('A'), end('E')],
+        [edge('S', 'A', { condition: '${ok}' }), edge('A', 'E')],
+      ),
+      ['  start S', '  if (ok) {', '  } else fail', '  user A', '  end E'],
+      guard('${ok}'),
+    ],
+    [
+      'the only route out of a catch event prints as a guard after it',
+      minimalProcess(
+        [
+          start('S'),
+          typedEvent('intermediateCatchEvent', 'W', messageDef('m')),
+          user('A'),
+          end('E'),
+        ],
+        [
+          edge('S', 'W'),
+          edge('W', 'A', { condition: '${ok}' }),
+          edge('A', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  await message W("m")',
+        '  if (ok) {',
+        '  } else fail',
+        '  user A',
+        '  end E',
+      ],
+      guard('${ok}'),
+    ],
+    [
+      'the only route out of a one-way exclusive gateway prints as a guard',
+      minimalProcess(
+        [start('S'), user('A'), gateway('G'), user('B'), end('E')],
+        [
+          edge('S', 'A'),
+          edge('A', 'G'),
+          edge('G', 'B', { condition: '${ok}' }),
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user A',
+        '  if (ok) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      guard('${ok}'),
+    ],
+    [
+      'a loop exit into a step already printed jumps from inside the guard',
+      minimalProcess(
+        [start('S'), user('X'), user('A'), gateway('G')],
+        [
+          edge('S', 'X'),
+          edge('X', 'A'),
+          edge('A', 'G'),
+          edge('G', 'A', { condition: '${again}' }),
+          edge('G', 'X', { condition: '${redo}' }),
+        ],
+      ),
+      [
+        '  start S',
+        '  user X',
+        '  do {',
+        '    user A',
+        '  } while (again)',
+        '  if (redo) {',
+        '    goto X',
+        '  } else fail',
+      ],
+      [
+        ['exclusiveGateway', ['${again}', null], true],
+        ['inclusiveGateway', ['${redo}'], false],
+      ],
+    ],
+    [
+      'a split naming a fallback it has no route for prints its only route as a guard',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          { kind: 'exclusiveGateway', id: 'G', defaultFlowId: 'Flow_absent' },
+          user('B'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'G'),
+          edge('G', 'B', { condition: '${ok}' }),
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user A',
+        '  if (ok) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      guard('${ok}'),
+    ],
+    [
+      'the only route out of a single-route inclusive gateway prints as a guard',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          { kind: 'inclusiveGateway', id: 'G' },
+          user('B'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'G'),
+          edge('G', 'B', { condition: '${ok}' }),
+          edge('B', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user A',
+        '  if (ok) {',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      guard('${ok}'),
+    ],
+  ];
+
+  it.each(rows)('%s', async (_title, ir, body, gateways) => {
+    const { source, warnings } = printDsl([ir]);
+
+    expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
+    expect(warnings).toEqual([]);
+    expect(shapes(await reDesugar(await printed(ir)))).toEqual(gateways);
+  });
+
+  it.each([
+    [
+      "a step's route with a take listener keeps the plain print and its warning",
+      user('A'),
+      [
+        '  start S',
+        '  user A {',
+        '    on take(class: "com.acme.Take")',
+        '  }',
+        '  user B',
+        '  end E',
+      ],
+      [['droppedFlowCondition', 'A']],
+    ],
+    [
+      "a gateway's route with a take listener carries it inside the guard",
+      gateway('A'),
+      [
+        '  start S',
+        '  if (ok) {',
+        '    on take(class: "com.acme.Take")',
+        '  } else fail',
+        '  user B',
+        '  end E',
+      ],
+      [],
+    ],
+  ] as const)('%s', async (_title, source, body, reports) => {
+    const ir = minimalProcess(
+      [start('S'), source, user('B'), end('E')],
+      [
+        edge('S', source.id),
+        {
+          ...edge(source.id, 'B', { condition: '${ok}' }),
+          takeListeners: [{ kind: 'class', className: 'com.acme.Take' }],
+        },
+        edge('B', 'E'),
+      ],
+    );
+    const { source: dsl, warnings } = printDsl([ir]);
+
+    expect(bodyOf(dsl)).toBe(['process p {', ...body, '}', ''].join('\n'));
+    expectReports(warnings, ...reports);
+    await printed(ir);
+  });
+
+  it.each(rows)(
+    '%s, and the guard prints back unchanged',
+    async (_title, ir) => {
+      const first = await printed(ir);
+      const compiled = await irToXml([await reDesugar(first)]);
+      const {
+        processes: [imported],
+      } = await xmlToIr(compiled);
+
+      expect(printDsl([imported!]).source).toBe(first);
+      expect(printDsl([imported!]).warnings).toEqual([]);
+    },
+  );
+});
+
+describe('a route the engine never takes', () => {
+  const droppedRoutes = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'droppedEdge',
+    message:
+      `routes after the unconditioned route of gateway '${id}' were not written\n` +
+      'note: Operaton takes the first route without a condition, so the routes after it never run',
+  });
+  const droppedFallback = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'defaultFlow',
+    message:
+      `the fallback of gateway '${id}' was not written\n` +
+      'note: a branch without a condition always runs, so the fallback never does',
+  });
+  // No branch carries a condition, so the rebuilt block joins as a parallel one.
+  const changedJoin = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'changedJoin',
+    message:
+      `inclusive gateway '${id}' was printed as the join of a 'parallel' block\n` +
+      `note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where '${id}' goes on`,
+  });
+  const plainWait = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'foldedGateway',
+    message:
+      `gateway '${id}' with one branch was written as a plain wait\n` +
+      'note: an instance waiting there shows the event as its current step, where the original shows the gateway',
+  });
+
+  // `A` runs before the gateway, so a route back to it is reached without that route.
+  const choice = (...routes: [target: string, condition?: string][]) => {
+    const targets = routes.map(([target]) => target);
+    const steps = ['B', 'C', 'D'].filter((id) => targets.includes(id));
+    return minimalProcess(
+      [
+        start('S'),
+        user('A'),
+        gateway('G'),
+        ...steps.map((id) => user(id)),
+        end('E1'),
+        end('E2'),
+      ],
+      [
+        ...chain('S', 'A', 'G'),
+        ...routes.map(([target, condition]) =>
+          edge('G', target, condition === undefined ? {} : { condition }),
+        ),
+        ...steps.map((id) => edge(id, id === 'B' ? 'E1' : 'E2')),
+      ],
+    );
+  };
+
+  const fork = (fallback: 'A' | 'D') =>
+    minimalProcess(
+      [
+        start('S'),
+        user('A'),
+        { kind: 'inclusiveGateway', id: 'G', defaultFlowId: 'Flow_default' },
+        { kind: 'inclusiveGateway', id: 'J' },
+        user('B'),
+        user('C'),
+        ...(fallback === 'D' ? [user('D')] : []),
+        end('E'),
+      ],
+      [
+        ...chain('S', 'A', 'G'),
+        edge('G', 'B'),
+        edge('G', 'C'),
+        edge('G', fallback, { id: 'Flow_default' }),
+        edge('B', 'J'),
+        edge('C', 'J'),
+        ...(fallback === 'D' ? [edge('D', 'J')] : []),
+        edge('J', 'E'),
+      ],
+    );
+
+  const wait = (definition: CatchEventDefinition) =>
+    minimalProcess(
+      [
+        start('S'),
+        { kind: 'eventBasedGateway', id: 'R' },
+        typedEvent('intermediateCatchEvent', 'W', definition),
+        end('E'),
+      ],
+      chain('S', 'R', 'W', 'E'),
+    );
+
+  type Row = [
+    title: string,
+    ir: BpmnProcess,
+    body: string[],
+    warnings: PrintWarning[],
+  ];
+
+  const rows: Row[] = [
+    [
+      'the routes after the first unconditioned route of an exclusive gateway are dropped when their steps are reached another way',
+      choice(['B', '${c}'], ['C'], ['A', '${again}']),
+      [
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  }',
+        '  user C',
+        '  end E2',
+      ],
+      [droppedRoutes('G')],
+    ],
+    [
+      'the routes after the first unconditioned route stay when a step is reached only through them',
+      choice(['B', '${c}'], ['C'], ['D', '${d}']),
+      [
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  } else if (true) {',
+        '    user C',
+        '  } else if (d) {',
+        '    user D',
+        '  }',
+        '  end E2',
+      ],
+      [],
+    ],
+    [
+      'the fallback of an inclusive gateway is dropped when its step is reached another way',
+      fork('A'),
+      [
+        '  start S',
+        '  user A',
+        '  parallel {',
+        '    {',
+        '      user B',
+        '    }',
+        '    {',
+        '      user C',
+        '    }',
+        '  }',
+        '  end E',
+      ],
+      [droppedFallback('G'), changedJoin('J')],
+    ],
+    [
+      'the fallback of an inclusive gateway stays, with a true condition on the branches beside it, when only it reaches a step',
+      fork('D'),
+      [
+        '  start S',
+        '  user A',
+        '  parallel {',
+        '    if (true) {',
+        '      user B',
+        '    }',
+        '    if (true) {',
+        '      user C',
+        '    }',
+        '    else {',
+        '      user D',
+        '    }',
+        '  }',
+        '  end E',
+      ],
+      [],
+    ],
+  ];
+
+  it.each(rows)('%s', async (_title, ir, body, warnings) => {
+    const { source, warnings: reported } = printDsl([ir]);
+
+    expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
+    expect(reported).toEqual(warnings);
+    await printed(ir);
+  });
+
+  it.each(rows)(
+    '%s, and the print reads back unchanged',
+    async (_title, ir) => {
+      const first = await printed(ir);
+      const compiled = await irToXml([await reDesugar(first)]);
+      const {
+        processes: [imported],
+      } = await xmlToIr(compiled);
+
+      expect(bodyOf(printDsl([imported!]).source)).toBe(bodyOf(first));
+    },
+  );
+
+  it.each<[title: string, definition: CatchEventDefinition, trigger: string]>([
+    ['a message wait', messageDef('Paid'), '  await message W("Paid")'],
+    ['a timer wait', timerDef('duration', 'PT1H'), '  await timer W("PT1H")'],
+    [
+      'a condition wait',
+      conditionDef('${x > 1}'),
+      '  await condition W(x > 1)',
+    ],
+  ])(
+    'an event-based gateway with one branch prints as a plain wait and says so: %s',
+    async (_title, definition, trigger) => {
+      const ir = wait(definition);
+      const { source, warnings } = printDsl([ir]);
+
+      expect(bodyOf(source)).toBe(
+        ['process p {', '  start S', trigger, '  end E', '}', ''].join('\n'),
+      );
+      expect(warnings).toEqual([plainWait('R')]);
+      await printed(ir);
+    },
+  );
 });
 
 const DEFAULT_FLOW_ID = 'Flow_Gateway_p_1_fork_default';
@@ -4240,6 +4801,561 @@ function inclusiveIr(
   );
 }
 
+// Where the token ends, the rebuild must not draw a flow on to a join or a loop head.
+describe('a step where the token ends prints last in its body', () => {
+  const sub = (id: string, elements: FlowElement[], flows: SequenceFlow[]) =>
+    ({
+      kind: 'subProcess',
+      id,
+      flowElements: elements,
+      sequenceFlows: flows,
+    }) as const;
+
+  /** What the compiled script draws out of `id`, minted ids unified. */
+  const flowsOut = (container: FlowContainer, id: string): string[] => [
+    ...container.sequenceFlows
+      .filter((f) => f.sourceRef === id)
+      .map((f) => normId(f.targetRef)),
+    ...container.flowElements.flatMap((el) =>
+      el.kind === 'subProcess' ? flowsOut(el, id) : [],
+    ),
+  ];
+
+  // `G` branches on `a`; the route through `A` ends at `X`, the rest meets at `C`.
+  const thenBlock = minimalProcess(
+    [
+      start('S'),
+      gateway('G', 'Flow_default'),
+      user('A'),
+      user('X'),
+      user('B'),
+      user('C'),
+      end('E'),
+    ],
+    [
+      edge('S', 'G'),
+      edge('G', 'A', { condition: '${a}' }),
+      edge('G', 'B', { id: 'Flow_default' }),
+      edge('A', 'X'),
+      edge('B', 'C'),
+      edge('C', 'E'),
+    ],
+  );
+  const twoDeadEnds = minimalProcess(
+    [
+      start('S'),
+      gateway('G', 'Flow_default'),
+      user('A'),
+      user('X1'),
+      user('B'),
+      user('X2'),
+      user('C'),
+      end('E'),
+    ],
+    [
+      edge('S', 'G'),
+      edge('G', 'A', { condition: '${a}' }),
+      edge('G', 'B', { condition: '${b}' }),
+      edge('G', 'C', { id: 'Flow_default' }),
+      edge('A', 'X1'),
+      edge('B', 'X2'),
+      edge('C', 'E'),
+    ],
+  );
+
+  it.each([
+    [
+      'a then-block ending in a step prints the step last and jumps to it',
+      thenBlock,
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    goto X',
+        '  }',
+        '  user B',
+        '  user C',
+        '  end E',
+        '  user X',
+      ],
+      { X: ['<END>'] },
+    ],
+    [
+      'only one of two such steps moves, the other keeps its block',
+      twoDeadEnds,
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    goto X1',
+        '  } else if (b) {',
+        '    user B',
+        '    user X2',
+        '  }',
+        '  user C',
+        '  end E',
+        '  user X1',
+      ],
+      { X1: ['<END>'] },
+    ],
+    [
+      'a step ending the whole body stays where it is',
+      minimalProcess(
+        [start('S'), user('A'), user('X')],
+        [edge('S', 'A'), edge('A', 'X')],
+      ),
+      ['  start S', '  user A', '  user X'],
+      { X: ['<END>'] },
+    ],
+    [
+      'a step ending a then-block moves to the end of its sub-process',
+      minimalProcess(
+        [
+          start('S'),
+          sub(
+            'Sub',
+            [
+              start('SubS'),
+              gateway('G', 'Flow_default'),
+              user('A'),
+              user('X'),
+              user('B'),
+              end('SubE'),
+            ],
+            [
+              edge('SubS', 'G'),
+              edge('G', 'A', { condition: '${a}' }),
+              edge('G', 'B', { id: 'Flow_default' }),
+              edge('A', 'X'),
+              edge('B', 'SubE'),
+            ],
+          ),
+          end('E'),
+        ],
+        [edge('S', 'Sub'), edge('Sub', 'E')],
+      ),
+      [
+        '  start S',
+        '  subprocess Sub {',
+        '    start SubS',
+        '    if (a) {',
+        '      user A',
+        '      goto X',
+        '    }',
+        '    user B',
+        '    end SubE',
+        '    user X',
+        '  }',
+        '  end E',
+      ],
+      { X: ['<END>'] },
+    ],
+    [
+      'two steps ending the token print inside their branches when the choice ends the body',
+      minimalProcess(
+        [
+          start('S'),
+          gateway('G', 'Flow_default'),
+          user('A'),
+          user('X1'),
+          user('B'),
+          user('X2'),
+        ],
+        [
+          edge('S', 'G'),
+          edge('G', 'A', { condition: '${a}' }),
+          edge('G', 'B', { id: 'Flow_default' }),
+          edge('A', 'X1'),
+          edge('B', 'X2'),
+        ],
+      ),
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    user X1',
+        '  } else {',
+        '    user B',
+        '    user X2',
+        '  }',
+      ],
+      {},
+    ],
+    [
+      'a step ending a block of a boundary handler stays in the handler',
+      minimalProcess(
+        [
+          start('S'),
+          user('U'),
+          boundaryEvent('BT', 'U', timerDef('duration', 'PT1H')),
+          gateway('G', 'Flow_default'),
+          user('H1'),
+          user('X'),
+          user('H2'),
+          end('E'),
+          end('E2'),
+        ],
+        [
+          edge('S', 'U'),
+          edge('U', 'E'),
+          edge('BT', 'G'),
+          edge('G', 'H1', { condition: '${a}' }),
+          edge('G', 'H2', { id: 'Flow_default' }),
+          edge('H1', 'X'),
+          edge('H2', 'E2'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user U',
+        '  end E',
+        '  on U: timer("PT1H") {',
+        '    if (a) {',
+        '      user H1',
+        '      user X',
+        '    }',
+        '    user H2',
+        '    end E2',
+        '  }',
+      ],
+      {},
+    ],
+    [
+      'a step that hosts the handler leading back to it is claimed by a jump, not printed inside that handler',
+      minimalProcess(
+        [
+          start('S'),
+          gateway('G0', 'Flow_default0'),
+          user('A'),
+          user('T'),
+          boundaryEvent('BT', 'T', timerDef('duration', 'PT1H')),
+          gateway('G1', 'Flow_default1'),
+          user('X'),
+          end('E'),
+        ],
+        [
+          edge('S', 'G0'),
+          edge('G0', 'A', { condition: '${c}' }),
+          edge('G0', 'X', { id: 'Flow_default0' }),
+          edge('A', 'T'),
+          edge('BT', 'G1'),
+          edge('G1', 'X', { condition: '${d}' }),
+          edge('G1', 'T', { id: 'Flow_default1' }),
+          edge('X', 'E'),
+        ],
+      ),
+      [
+        '  start S',
+        '  if (c) {',
+        '    user A',
+        '    goto T',
+        '  }',
+        '  user X',
+        '  end E',
+        '  user T',
+        '  on T: timer("PT1H") {',
+        '    if (d) {',
+        '      goto X',
+        '    }',
+        '    goto T',
+        '  }',
+      ],
+      {},
+    ],
+  ] satisfies [string, BpmnProcess, string[], Record<string, string[]>][])(
+    '%s',
+    async (_title, ir, body, dead) => {
+      const { source, warnings } = printDsl([ir]);
+      const declared = source
+        .split('\n')
+        .filter((line) => !line.startsWith('  var '));
+
+      expect(declared).toEqual(['process p {', ...body, '}', '']);
+      expect(warnings).toEqual([]);
+      const compiled = await reDesugar(await printed(ir));
+      for (const [id, targets] of Object.entries(dead)) {
+        expect(flowsOut(compiled, id), `flows out of ${id}`).toEqual(targets);
+      }
+    },
+  );
+});
+
+describe('no statement prints after one that never falls through', () => {
+  // Every route of the first split ends or returns, and the second split's
+  // exit is where the walk would resume.
+  const ir = minimalProcess(
+    [
+      start('S'),
+      user('A'),
+      gateway('G1'),
+      user('B'),
+      gateway('G2'),
+      end('E1'),
+      end('E2'),
+    ],
+    [
+      edge('S', 'A'),
+      edge('A', 'G1'),
+      edge('G1', 'E1', { condition: '${o == "r"}' }),
+      edge('G1', 'B', { condition: '${o == "f"}' }),
+      edge('B', 'G2'),
+      edge('G2', 'E2', { condition: '${f}' }),
+      edge('G2', 'A'),
+    ],
+  );
+
+  it('an if-chain whose branches all end or jump is followed by nothing', async () => {
+    const { source, warnings } = printDsl([ir]);
+
+    expect(source).toBe(
+      [
+        'process p {',
+        '  var f: any',
+        '  var o: any',
+        '  start S',
+        '  user A',
+        '  if (o == "r") {',
+        '    end E1',
+        '  } else if (o == "f") {',
+        '    user B',
+        '    if (f) {',
+        '      end E2',
+        '    }',
+        '    goto A',
+        '  } else fail',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    expect(warnings).toEqual([]);
+    await printed(ir);
+  });
+});
+
+describe('where the printed flow ends', () => {
+  it.each([
+    ['a step', ['user A'], false],
+    ['a jump', ['user A', 'goto B'], true],
+    ['an end event', ['user A', 'end E'], true],
+    ['a thrown error', ['user A', 'throw error Boom'], true],
+    ['a link throw', ['emit link("X")'], true],
+    ['a message throw', ['emit message("X")'], false],
+    ['an empty body', [], false],
+    ['a comment after a jump', ['goto A', '// note'], true],
+    ['a handler after a jump', ['goto A', 'on error {', '  end H', '}'], true],
+    ['an if without else', ['if (a) {', '  goto A', '}'], false],
+    [
+      'an if whose branches all jump',
+      ['if (a) {', '  goto A', '} else {', '  end E', '}'],
+      true,
+    ],
+    [
+      'an if whose else fails and whose branches end',
+      ['if (a) {', '  goto A', '} else if (b) {', '  end E', '} else fail'],
+      true,
+    ],
+    [
+      'an if with one branch that falls',
+      ['if (a) {', '  goto A', '} else {', '  user B', '}'],
+      false,
+    ],
+    ['an if with an empty branch', ['if (a) {', '} else fail'], false],
+    [
+      'an if whose branch ends in a nested chain',
+      ['if (a) {', '  if (b) {', '    goto A', '  } else fail', '} else fail'],
+      true,
+    ],
+    [
+      'an if carrying listeners ahead of its body',
+      ['if (a) {', '  on take(class: "X")', '} {', '  goto A', '} else fail'],
+      true,
+    ],
+    [
+      'a parallel block whose branches end',
+      [
+        'parallel {',
+        '  {',
+        '    goto A',
+        '  }',
+        '  {',
+        '    user B',
+        '    end E',
+        '  }',
+        '}',
+      ],
+      true,
+    ],
+    [
+      'a parallel block with one falling branch',
+      [
+        'parallel {',
+        '  {',
+        '    goto A',
+        '  }',
+        '  {',
+        '    user B',
+        '  }',
+        '}',
+      ],
+      false,
+    ],
+    [
+      'a parallel block with every branch conditioned',
+      [
+        'parallel {',
+        '  if (a) {',
+        '    goto A',
+        '  }',
+        '  if (b) {',
+        '    end E',
+        '  }',
+        '}',
+      ],
+      false,
+    ],
+    [
+      'a parallel block with every branch conditioned and an else fail',
+      [
+        'parallel {',
+        '  if (a) {',
+        '    goto A',
+        '  }',
+        '  if (b) {',
+        '    end E',
+        '  }',
+        '  else fail',
+        '}',
+      ],
+      true,
+    ],
+    [
+      'an await block whose branches end',
+      [
+        'await {',
+        '  timer("PT1H") {',
+        '    goto A',
+        '  }',
+        '  signal("go") {',
+        '    end E',
+        '  }',
+        '}',
+      ],
+      true,
+    ],
+    ['a do-while whose body ends', ['do {', '  goto A', '} while (a)'], true],
+    ['a while loop', ['while (a) {', '  goto A', '}'], false],
+  ] satisfies [string, string[], boolean][])(
+    '%s',
+    async (_title, lines, ends) => {
+      expect(endsTheFlow(lines)).toBe(ends);
+
+      // The validator reads the same shape from the syntax tree, and reports
+      // a step after it exactly when the flow cannot reach the step.
+      const source = [
+        'process p {',
+        '  var a: any',
+        '  var b: any',
+        '  start S',
+        ...lines.map((line) => `  ${line}`),
+        '  user Z',
+        '}',
+        '',
+      ].join('\n');
+      const checked = await validate(source);
+      expect(checked.document.parseResult.parserErrors).toEqual([]);
+      const unreachable = checked.diagnostics
+        .map((d) =>
+          typeof d.message === 'string' ? d.message : d.message.value,
+        )
+        .filter((message) => message.startsWith('this step can never run'));
+      expect(unreachable.length > 0).toBe(ends);
+    },
+  );
+});
+
+describe('a condition the validator would refuse as non-boolean prints as written', () => {
+  // `Pruefung` is declared by the form field, so the validator knows its type.
+  const typed = (type: FormField['type'], condition: string) =>
+    minimalProcess(
+      [
+        start('S'),
+        {
+          kind: 'userTask',
+          id: 'U',
+          formFields: [{ id: 'Pruefung', type }],
+          loop: { cardinality: '2', completionCondition: condition },
+        },
+        gateway('G', 'Flow_default'),
+        user('A'),
+        user('B'),
+        end('E'),
+      ],
+      [
+        edge('S', 'U'),
+        edge('U', 'G'),
+        edge('G', 'A', { condition }),
+        edge('G', 'B', { id: 'Flow_default' }),
+        edge('A', 'E'),
+        edge('B', 'E'),
+      ],
+    );
+
+  it.each([
+    [
+      'a text field read alone stays a raw template',
+      'string',
+      '#{Pruefung}',
+      '"#{Pruefung}"',
+    ],
+    [
+      'a number field read alone stays a raw template',
+      'number',
+      '#{Pruefung}',
+      '"#{Pruefung}"',
+    ],
+    [
+      'a date field read alone stays a raw template',
+      'date',
+      '${Pruefung}',
+      '"${Pruefung}"',
+    ],
+    [
+      'an arithmetic sum stays a raw template',
+      'boolean',
+      '${1 + 2}',
+      '"${1 + 2}"',
+    ],
+    [
+      'a ternary with no boolean arm stays a raw template',
+      'boolean',
+      '${Pruefung ? 1 : 2}',
+      '"${Pruefung ? 1 : 2}"',
+    ],
+    [
+      'a boolean field read alone prints as a bare variable',
+      'boolean',
+      '#{Pruefung}',
+      'Pruefung',
+    ],
+    [
+      'a text field compared with a literal prints as a bare comparison',
+      'string',
+      '#{Pruefung == "ja"}',
+      'Pruefung == "ja"',
+    ],
+  ] as const)('%s', async (_title, type, condition, written) => {
+    const dsl = await printed(typed(type, condition));
+
+    expect(dsl).toContain(`  if (${written}) {`);
+    expect(dsl).toContain(`user U for 2 until (${written})`);
+    const route = (await reDesugar(dsl)).sequenceFlows.find(
+      (f) => f.targetRef === 'A',
+    )!;
+    const body = (text: string) => text.replace(/^[$#]\{(.*)\}$/, '$1');
+    expect(body(route.conditionExpression as string)).toBe(body(condition));
+  });
+});
+
 describe('irToDsl: conditioned parallel branches', () => {
   const block = (declared: string, ...branches: string[]): string =>
     'process p {\n' +
@@ -4254,6 +5370,15 @@ describe('irToDsl: conditioned parallel branches', () => {
     '  end E\n' +
     '}\n';
   const plainRecord = '    {\n      user Record\n    }\n';
+  const trueRecord = '    if (true) {\n      user Record\n    }\n';
+  const withTrueRecord = (ir: BpmnProcess): BpmnProcess => ({
+    ...ir,
+    sequenceFlows: ir.sequenceFlows.map((f) =>
+      f.targetRef === 'Record' && f.sourceRef === 'Gateway_p_1_fork'
+        ? { ...f, conditionExpression: '${true}' }
+        : f,
+    ),
+  });
   const elseRecord = '    else {\n      user Record\n    }\n';
   const elseTriage = '    else {\n      user Triage\n    }\n';
   const AMOUNT = '  var amount: any\n';
@@ -4269,18 +5394,18 @@ describe('irToDsl: conditioned parallel branches', () => {
     ]
   >([
     [
-      'prints the conditioned branch, the plain one and the fallback, and reports the fallback as one that can never fire',
+      'heads the unconditioned branch beside a fallback only it can reach with a true condition, so the else is one the script accepts',
       inclusiveIr('branch'),
-      block(AMOUNT, plainRecord, elseTriage),
-      [['deadFallback', 'Gateway_p_1_fork']],
-      inclusiveIr('branch'),
-      ['deadElse'],
+      block(AMOUNT, trueRecord, elseTriage),
+      [],
+      withTrueRecord(inclusiveIr('branch')),
+      [],
     ],
     [
-      'leaves out the fallback branch when it runs straight into the merge, and reports nothing',
+      'leaves out the fallback that runs straight into the merge, being one a branch without a condition keeps from ever running, and says so',
       inclusiveIr('join'),
       block(AMOUNT, plainRecord),
-      [],
+      [['droppedFallback', 'Gateway_p_1_fork']],
       inclusiveIr('none'),
       [],
     ],
@@ -4320,23 +5445,20 @@ describe('irToDsl: conditioned parallel branches', () => {
       [],
     ],
     [
-      'leaves out a weighed fallback that runs straight into the merge, and reports the condition all the same',
+      'leaves out a weighed fallback that runs straight into the merge with the condition it carries, and says the fallback was not written',
       inclusiveIr('join', '${late}'),
       block('  var amount: any\n  var late: any\n', plainRecord),
-      [['forkFallbackCondition', 'Gateway_p_1_fork']],
+      [['droppedFallback', 'Gateway_p_1_fork']],
       inclusiveIr('none'),
       [],
     ],
     [
-      'reports a weighed fallback that nothing can reach as one that can never fire, beside the condition it leaves out',
+      'heads the unconditioned branch beside a weighed fallback with a true condition and reports the condition it leaves out',
       inclusiveIr('branch', '${late}'),
-      block('  var amount: any\n  var late: any\n', plainRecord, elseTriage),
-      [
-        ['forkFallbackCondition', 'Gateway_p_1_fork'],
-        ['deadFallback', 'Gateway_p_1_fork'],
-      ],
-      inclusiveIr('branch'),
-      ['deadElse'],
+      block('  var amount: any\n  var late: any\n', trueRecord, elseTriage),
+      [['forkFallbackCondition', 'Gateway_p_1_fork']],
+      withTrueRecord(inclusiveIr('branch')),
+      [],
     ],
   ])('%s', async (_title, ir, source, reports, lowersTo, refused) => {
     const print = printDsl([ir]);
@@ -4584,11 +5706,10 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
   });
 
   it('an empty condition body leaves two routes unconditioned, so none is resumed', async () => {
-    // The import refusal counts the empty body as a condition, as Operaton
-    // does, but the flow imports without one.
+    // Operaton counts an empty body as a condition and the import refuses it,
+    // so the flow's condition is removed from the imported process instead.
     const {
-      processes: [ir],
-      warnings: imported,
+      processes: [withCondition],
     } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="S" />
     <bpmn:exclusiveGateway id="G" />
@@ -4600,7 +5721,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     <bpmn:endEvent id="EC" />
     <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G" />
     <bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="A">
-      <bpmn:conditionExpression />
+      <bpmn:conditionExpression>${'${a}'}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="B" />
     <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="C">
@@ -4609,8 +5730,15 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     <bpmn:sequenceFlow id="FA" sourceRef="A" targetRef="EA" />
     <bpmn:sequenceFlow id="FB" sourceRef="B" targetRef="EB" />
     <bpmn:sequenceFlow id="FC" sourceRef="C" targetRef="EC" />`);
+    const ir = {
+      ...withCondition,
+      sequenceFlows: withCondition.sequenceFlows.map((flow) => {
+        const copy = { ...flow };
+        if (copy.id === 'F1') delete copy.conditionExpression;
+        return copy;
+      }),
+    };
 
-    expect(imported.map((w) => w.elementId)).toEqual(['F1']);
     const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(
       [
@@ -5149,9 +6277,11 @@ describe('irToDsl: splits whose routes reconverge on a step that is already prin
         '      goto C',
         '    } else fail',
         '  }',
+        '  if (!c) {',
+        '  } else fail',
         '  end E',
       ],
-      [['droppedFlowCondition', 'W']],
+      [],
     ],
     [
       'a loop branch that ends prints its end inline instead of jumping out to it',
@@ -5175,9 +6305,11 @@ describe('irToDsl: splits whose routes reconverge on a step that is already prin
         '      end E2',
         '    } else fail',
         '  }',
+        '  if (!c) {',
+        '  } else fail',
         '  end E1',
       ],
-      [['droppedFlowCondition', 'W']],
+      [],
     ],
     [
       // The rebuild puts a minted join between the test and `T`; the end must

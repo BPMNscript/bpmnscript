@@ -9,7 +9,9 @@
 import {
   eventIdentities,
   isGateway,
+  isConstantTrueBody,
   isSynthesizedTerminalId,
+  javaTrim,
   parseJuel,
 } from '@bpmn-script/transform';
 import type {
@@ -184,7 +186,7 @@ function reduce(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
-  const scripted = lowercaseScriptFormats(ir);
+  const scripted = lowercaseScriptFormats(trimDocumentation(ir));
   const expressions = off.has('expression-parse-trees')
     ? scripted
     : canonicalExpressions(scripted);
@@ -426,29 +428,78 @@ const EXPRESSION_KEYS =
   /^(conditionExpression|condition|expression|value|source|collection|cardinality|completionCondition|delegateExpression|code|stringValue)$/;
 const EXPRESSION_BODY = /^[$#]\{[\s\S]*\}$/;
 
+const INT_TEXT = /^-?\d+$/;
+
 // A body in the JUEL subset compares by parse tree, whichever opener it has,
 // since the engine evaluates `#{` and `${` the same way; a raw body stays
 // verbatim. The `$` prefix is part of the form that callers parse.
+//
+// The engine trims the text of a sequence flow condition and of a conditional
+// event condition (UEL and script alike) before it parses it, reads a
+// condition that is the constant `true` like no condition at all, and parses a
+// loop cardinality without a template as an integer. Other texts, such as
+// completion conditions and script task code, are read as written. The engine
+// trims by `String.trim`, which `javaTrim` mirrors; JavaScript's `trim()`
+// also strips U+00A0 and U+FEFF, which the engine keeps.
 function canonicalExpressions<T>(value: T): T {
   if (Array.isArray(value)) return value.map(canonicalExpressions) as T;
   if (value === null || typeof value !== 'object') return value;
   const o = value as Record<string, unknown>;
   return Object.fromEntries(
-    Object.keys(o).map((k) => {
-      const v = o[k];
+    Object.keys(o).flatMap((k): [string, unknown][] => {
+      const flowCondition = k === 'conditionExpression' && 'sourceRef' in o;
+      const trimmed =
+        flowCondition || (k === 'condition' && o.kind === 'conditional');
+      const v = trimmed ? trimCondition(o[k]) : o[k];
       // A property value and the code of another script language are
       // literals the engine passes on as written.
       const literal =
         (k === 'value' && typeof o.key === 'string') ||
         (k === 'code' && String(o.format).toLowerCase() !== 'juel');
       if (typeof v !== 'string' || !EXPRESSION_KEYS.test(k) || literal) {
-        return [k, canonicalExpressions(v)];
+        return [[k, canonicalExpressions(v)]];
       }
-      const body = v.trim();
-      if (!EXPRESSION_BODY.test(body)) return [k, v];
-      const parsed = parseJuel(body);
-      return [k, parsed.kind === 'structured' ? '$' + stable(parsed.expr) : v];
+      const text =
+        k === 'cardinality' && isIntCardinality(v) ? `\${${Number(v)}}` : v;
+      if (!EXPRESSION_BODY.test(text)) return [[k, text]];
+      const parsed = parseJuel(text);
+      if (flowCondition && isConstantTrueBody(text)) return [];
+      return [
+        [k, parsed.kind === 'structured' ? '$' + stable(parsed.expr) : text],
+      ];
     }),
+  ) as T;
+}
+
+function trimCondition(condition: unknown): unknown {
+  if (typeof condition === 'string') return javaTrim(condition);
+  if (condition !== null && typeof condition === 'object') {
+    const script = condition as { code?: unknown };
+    if (typeof script.code === 'string') {
+      return { ...script, code: javaTrim(script.code) };
+    }
+  }
+  return condition;
+}
+
+// `Integer.parseInt` reads the text as it stands, so no surrounding space.
+function isIntCardinality(text: string): boolean {
+  const n = Number(text);
+  return INT_TEXT.test(text) && n >= -(2 ** 31) && n < 2 ** 31;
+}
+
+// The engine trims each documentation text, so only its trimmed form is
+// content. A whitespace-only text stays present as `""`.
+function trimDocumentation<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(trimDocumentation) as T;
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k,
+      k === 'documentation' && typeof v === 'string'
+        ? javaTrim(v)
+        : trimDocumentation(v),
+    ]),
   ) as T;
 }
 
@@ -554,7 +605,7 @@ export function modelSignature(ir: BpmnProcess): string[] {
     ...new Set(
       containerSignature(
         canonicalizeCoordinateIds(
-          canonicalExpressions(lowercaseScriptFormats(ir)),
+          canonicalExpressions(lowercaseScriptFormats(trimDocumentation(ir))),
         ),
       ),
     ),

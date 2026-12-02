@@ -8,14 +8,19 @@
 
 import { ENGINE_KEYS } from '@bpmn-script/language';
 import {
+  changesAJoin,
   derivedName,
+  isAlwaysTaken,
+  isDisjointChoice,
   isGateway,
+  renderRawFallback,
   repeats,
   type BpmnProcess,
   type ConditionValue,
   type EventDefinition,
   type FlowContainer,
   type FlowElement,
+  type JuelNode,
   type Gateway,
   type SequenceFlow,
 } from '@bpmn-script/transform';
@@ -33,6 +38,7 @@ export const NORMALIZATIONS = [
   'nested-forks',
   'dangling-error-reference',
   'derived-name',
+  'unreachable',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
@@ -113,17 +119,30 @@ function normalizeContainer<T extends FlowContainer>(
   errorCaught: boolean,
 ): T {
   // Before re-keying, so both halves have the same element set.
-  const joined = inlinePassThroughJoins(container, off);
+  const read = withoutIgnoredConditions(container);
+  const described = off.has('gateway-names')
+    ? read
+    : withoutGatewayDocumentation(read);
+  const taken = off.has('unconditioned-last-route')
+    ? described
+    : withoutSoleDefaults(withoutShadowedRoutes(described));
+  // After the shadowed routes, so a step only they led to is dead too.
+  const reachable = off.has('unreachable') ? taken : withoutUnreachable(taken);
+  const joined = inlinePassThroughJoins(reachable, off);
   // Nested forks merge first, while the outer fork is still a gateway.
   const forks = off.has('nested-forks')
     ? joined
     : mergeNestedForks(joined, off);
-  const split = off.has('uncontrolled-flow')
+  // Last-route defaults come before the steps that read a gateway's default.
+  const defaulted = off.has('unconditioned-last-route')
     ? forks
-    : inlineImplicitSplits(forks, off, errorCaught);
-  const inlined = off.has('unconditioned-last-route')
-    ? split
-    : withLastRouteDefaults(split);
+    : withLastRouteDefaults(forks);
+  const cascaded = off.has('pass-through-gateways')
+    ? defaulted
+    : mergeExclusiveCascades(defaulted, off);
+  const inlined = off.has('uncontrolled-flow')
+    ? cascaded
+    : inlineImplicitSplits(cascaded, off, errorCaught);
 
   const keyed = (
     signatureOf: (fe: FlowElement) => string | undefined,
@@ -154,7 +173,12 @@ function normalizeContainer<T extends FlowContainer>(
     }
 
     if (fe.kind === 'boundaryEvent') {
-      return { ...fe, id: canonicalId(fe.id) };
+      return {
+        ...fe,
+        id: canonicalId(fe.id),
+        ...reKeyedDefault(fe),
+        ...routeOrder(fe),
+      };
     }
 
     if (!isGateway(fe))
@@ -316,7 +340,11 @@ function inlinePassThroughJoins(
 // other is taken, and refuses to continue when none is
 // (`BpmnActivityBehavior.performOutgoingBehavior`). That is what an inclusive
 // fork, or a parallel fork with unconditioned flows, does when it sits behind
-// the node's only flow. The fork stays where the node routes differently:
+// the node's only flow. So does an exclusive gateway with one conditioned
+// route and a default, which takes the route when it holds and the default
+// otherwise, and an inclusive gateway with one conditioned flow and no
+// default, which takes it or stops. The fork stays where the node routes
+// differently:
 // - `asyncAfter` makes each flow the node takes its own job: one job per
 //   branch, where the node in front of a fork makes one.
 // - a `class` or `delegateExpression` may be an `ActivityBehavior` that picks
@@ -331,7 +359,8 @@ function inlinePassThroughJoins(
 //   those hosts call `leave()` inside their error propagation, so a condition
 //   that throws reaches the catcher, which a gateway would not do.
 // Where no condition holds and there is no default, both refuse, though the
-// engine message then names the fork instead of the node.
+// engine message then names the fork instead of the node, and the history
+// records the fork as one more activity instance.
 function inlineImplicitSplits(
   ir: FlowContainer,
   off: ReadonlySet<NormalizationName>,
@@ -341,13 +370,12 @@ function inlineImplicitSplits(
   const hostOf = new Map<string, string>();
   const defaultOf = new Map<string, string>();
   for (const fork of ir.flowElements) {
-    if (fork.kind !== 'parallelGateway' && fork.kind !== 'inclusiveGateway')
-      continue;
+    if (!isGateway(fork) || fork.kind === 'eventBasedGateway') continue;
     if (!isInlinable(fork, off)) continue;
     const incoming = ir.sequenceFlows.filter((sf) => sf.targetRef === fork.id);
     const outgoing = ir.sequenceFlows.filter((sf) => sf.sourceRef === fork.id);
     if (incoming.length !== 1 || !isPlainFlow(incoming[0])) continue;
-    if (outgoing.length < 2) continue;
+    if (!isForkOrSingleRoute(fork, outgoing)) continue;
     if (
       fork.kind === 'parallelGateway' &&
       outgoing.some((sf) => sf.conditionExpression !== undefined)
@@ -366,7 +394,7 @@ function inlineImplicitSplits(
       continue;
     if ('loop' in host && host.loop !== undefined) {
       if (host.loop.asyncAfter === true) continue;
-      if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
+      if (fork.kind !== 'parallelGateway' && fork.defaultFlowId !== undefined)
         continue;
     }
     if (
@@ -376,7 +404,7 @@ function inlineImplicitSplits(
     )
       continue;
     hostOf.set(fork.id, host.id);
-    if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
+    if (fork.kind !== 'parallelGateway' && fork.defaultFlowId !== undefined)
       defaultOf.set(host.id, fork.defaultFlowId);
   }
   if (hostOf.size === 0) return ir;
@@ -395,6 +423,133 @@ function inlineImplicitSplits(
       sourceRef: hostOf.get(sf.sourceRef) ?? sf.sourceRef,
     }));
   return { ...ir, flowElements, sequenceFlows };
+}
+
+// The comparison canonicalizes a flow condition inside the subset to `$` and
+// the JSON of its parse tree; the disjointness check reads UEL text, so such a
+// condition is written back as `${...}` first.
+function readable(sf: SequenceFlow): SequenceFlow {
+  const text = sf.conditionExpression;
+  if (typeof text !== 'string' || !text.startsWith('${"')) return sf;
+  try {
+    const expr = JSON.parse(text.slice(1)) as JuelNode;
+    const body = renderRawFallback({ kind: 'structured', expr });
+    return { ...sf, conditionExpression: `\${${body}}` };
+  } catch {
+    return sf;
+  }
+}
+
+// A fork leaves through two or more flows. A single-route split is an
+// exclusive gateway with one conditioned route and a default, or an inclusive
+// one with a conditioned flow and no default. An exclusive gateway also folds
+// when its routes are conditioned and disjoint.
+function isForkOrSingleRoute(
+  gateway: Gateway,
+  outgoing: SequenceFlow[],
+): boolean {
+  switch (gateway.kind) {
+    case 'parallelGateway':
+      return outgoing.length >= 2;
+    case 'inclusiveGateway':
+      return (
+        outgoing.length >= 2 ||
+        (outgoing.length === 1 &&
+          gateway.defaultFlowId === undefined &&
+          outgoing[0].conditionExpression !== undefined)
+      );
+    case 'exclusiveGateway':
+      return (
+        (outgoing.length === 2 &&
+          gateway.defaultFlowId !== undefined &&
+          outgoing.some(
+            (sf) =>
+              sf.id !== gateway.defaultFlowId &&
+              sf.conditionExpression !== undefined,
+          )) ||
+        isDisjointChoice(outgoing.map(readable), gateway.defaultFlowId)
+      );
+    default:
+      return false;
+  }
+}
+
+// An exclusive gateway `G1` whose default is a plain flow into a second
+// exclusive gateway `G2` with that one flow in, or into an inclusive one with a
+// single conditioned flow and no default, selects like one exclusive gateway
+// with `G1`'s routes, then `G2`'s, then `G2`'s default
+// (`ExclusiveGatewayActivityBehavior.doLeave`, `InclusiveGatewayActivityBehavior`):
+// the same conditions run in the same order on the same execution, and with no
+// route holding both refuse. The history records `G2` as one more activity
+// instance, and the engine message names `G2`. A `G2` with several flows in
+// may hold several tokens and stays.
+function mergeExclusiveCascades(
+  ir: FlowContainer,
+  off: ReadonlySet<NormalizationName>,
+): FlowContainer {
+  let current = ir;
+  for (;;) {
+    const next = mergeOneCascade(current, off);
+    if (next === undefined) return current;
+    current = next;
+  }
+}
+
+function mergeOneCascade(
+  ir: FlowContainer,
+  off: ReadonlySet<NormalizationName>,
+): FlowContainer | undefined {
+  const byId = new Map(ir.flowElements.map((fe) => [fe.id, fe]));
+  for (const first of ir.flowElements) {
+    if (first.kind !== 'exclusiveGateway' || first.defaultFlowId === undefined)
+      continue;
+    if (!isInlinable(first, off)) continue;
+    const link = ir.sequenceFlows.find((sf) => sf.id === first.defaultFlowId);
+    if (link === undefined || !isPlainFlow(link)) continue;
+    const second = byId.get(link.targetRef);
+    if (second === undefined || second.id === first.id) continue;
+    if (!isGateway(second) || !isInlinable(second, off)) continue;
+    if (
+      ir.sequenceFlows.filter((sf) => sf.targetRef === second.id).length !== 1
+    )
+      continue;
+    const secondOut = ir.sequenceFlows.filter(
+      (sf) => sf.sourceRef === second.id,
+    );
+    if (second.kind === 'inclusiveGateway') {
+      if (
+        secondOut.length !== 1 ||
+        secondOut[0].conditionExpression === undefined ||
+        second.defaultFlowId !== undefined
+      )
+        continue;
+    } else if (second.kind !== 'exclusiveGateway') continue;
+
+    const rest = ir.sequenceFlows.filter(
+      (sf) => sf.id !== link.id && sf.sourceRef !== second.id,
+    );
+    const lastOfFirst = rest.map((sf) => sf.sourceRef).lastIndexOf(first.id);
+    const moved = secondOut.map((sf) => ({ ...sf, sourceRef: first.id }));
+    const merged = {
+      ...withoutDefault(first),
+      ...(second.kind === 'exclusiveGateway' &&
+        second.defaultFlowId !== undefined && {
+          defaultFlowId: second.defaultFlowId,
+        }),
+    } as FlowElement;
+    return {
+      ...ir,
+      flowElements: ir.flowElements
+        .filter((fe) => fe.id !== second.id)
+        .map((fe) => (fe.id === first.id ? merged : fe)),
+      sequenceFlows: [
+        ...rest.slice(0, lastOfFirst + 1),
+        ...moved,
+        ...rest.slice(lastOfFirst + 1),
+      ],
+    };
+  }
+  return undefined;
 }
 
 // Whether any container of the process has an error boundary or an error
@@ -523,12 +678,214 @@ function mergeNestedForks(
   return { ...ir, flowElements, sequenceFlows };
 }
 
+// A parallel or event-based gateway leaves through every flow, or starts the
+// race, without reading a condition
+// (`ParallelGatewayActivityBehavior`, `EventBasedGatewayActivityBehavior`).
+function withoutIgnoredConditions(ir: FlowContainer): FlowContainer {
+  const ignoring = new Set(
+    ir.flowElements
+      .filter(
+        (fe) =>
+          fe.kind === 'parallelGateway' || fe.kind === 'eventBasedGateway',
+      )
+      .map((fe) => fe.id),
+  );
+  if (!ir.sequenceFlows.some((sf) => ignoring.has(sf.sourceRef))) return ir;
+  return {
+    ...ir,
+    sequenceFlows: ir.sequenceFlows.map((sf) => {
+      if (!ignoring.has(sf.sourceRef)) return sf;
+      const { conditionExpression: _read, ...plain } = sf;
+      return plain;
+    }),
+  };
+}
+
+// Operaton starts an element of a container only from one of these: a start
+// event; an event sub-process, which listens while its container runs; a
+// boundary event of a started host; a link catch, since the flow into a link
+// throw is rewired onto the catch of the same name (`BpmnParse` link event
+// targets); a compensation handler, which its boundary's association makes
+// the host's handler (`BpmnParse.parseAssociation`); and the target of any
+// flow of a started element. A container without a start event is refused at
+// deployment (`BpmnParse`, "must define a startEvent element"), so one that
+// has none is left whole. Anything else never runs, as a flow it cannot reach
+// leaves it to a started element.
+// An exception, not bookkeeping: process instance modification starts any
+// activity directly (`ActivityBeforeInstantiationCmd`,
+// `ActivityAfterInstantiationCmd`), so the original can run what the
+// comparison leaves out. A removed sub-process takes its body with it.
+function withoutUnreachable(ir: FlowContainer): FlowContainer {
+  if (!ir.flowElements.some((fe) => fe.kind === 'startEvent')) return ir;
+  const linkName = (fe: FlowElement): string | undefined =>
+    'eventDefinition' in fe && fe.eventDefinition?.kind === 'link'
+      ? fe.eventDefinition.linkName
+      : undefined;
+  const live = new Set<string>();
+  const pending: string[] = ir.flowElements
+    .filter(
+      (fe) =>
+        fe.kind === 'startEvent' ||
+        (fe.kind === 'subProcess' && fe.triggeredByEvent === true),
+    )
+    .map((fe) => fe.id);
+  do {
+    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+      if (live.has(id)) continue;
+      live.add(id);
+      for (const sf of ir.sequenceFlows)
+        if (sf.sourceRef === id) pending.push(sf.targetRef);
+    }
+    const thrown = new Set(
+      ir.flowElements
+        .filter((fe) => fe.kind === 'intermediateThrowEvent' && live.has(fe.id))
+        .map(linkName),
+    );
+    for (const fe of ir.flowElements) {
+      if (fe.kind === 'boundaryEvent') {
+        if (live.has(fe.attachedToRef)) pending.push(fe.id);
+        if (live.has(fe.id) && fe.compensationHandler !== undefined)
+          pending.push(fe.compensationHandler);
+      } else if (fe.kind === 'intermediateCatchEvent') {
+        const name = linkName(fe);
+        if (name !== undefined && thrown.has(name)) pending.push(fe.id);
+      }
+    }
+  } while (pending.some((id) => !live.has(id)));
+  if (ir.flowElements.every((fe) => live.has(fe.id))) return ir;
+  // A parallel gateway waits for a token on every flow into it, so a dead step
+  // that flows into one is a source it waits for forever and stays, with the
+  // host of a boundary. A token never sits on a dead step, so an inclusive
+  // gateway, which waits only for tokens that can reach it, is unaffected
+  // (`changesAJoin`).
+  const joins = new Set(
+    ir.flowElements
+      .filter((fe) => fe.kind === 'parallelGateway')
+      .map((fe) => fe.id),
+  );
+  const joined = ir.sequenceFlows.filter(
+    (sf) =>
+      !live.has(sf.sourceRef) &&
+      live.has(sf.targetRef) &&
+      joins.has(sf.targetRef),
+  );
+  const kept = new Set(live);
+  for (const sf of joined) {
+    kept.add(sf.sourceRef);
+    const source = ir.flowElements.find((fe) => fe.id === sf.sourceRef);
+    if (source?.kind === 'boundaryEvent') kept.add(source.attachedToRef);
+  }
+  return {
+    ...ir,
+    flowElements: ir.flowElements.filter((fe) => kept.has(fe.id)),
+    sequenceFlows: ir.sequenceFlows.filter(
+      (sf) => kept.has(sf.sourceRef) && kept.has(sf.targetRef),
+    ),
+  };
+}
+
+// An exclusive gateway takes the first non-default flow in document order
+// whose condition holds or that has none, so a flow behind an always-taken
+// one (no condition, or the constant `true`), and the default, never run. A
+// gateway with such a route first and conditioned routes after it, or with a
+// default beside it, deploys, so the original can hold the dropped flows too.
+// Their targets stay.
+// An inclusive gateway takes the default only when no other flow is selected
+// (`InclusiveGatewayActivityBehavior`), and an always-taken flow is always
+// selected, so beside one the default never runs; every other flow of an
+// inclusive gateway is evaluated and stays.
+// A flow a parallel gateway counts on, or that is a step's only way to an
+// inclusive one, stays though nothing takes it (`changesAJoin`): dropping it
+// would let the join go on.
+function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
+  const dropped = new Set<string>();
+  const cleared = new Set<string>();
+  for (const fe of ir.flowElements) {
+    if (fe.kind !== 'exclusiveGateway' && fe.kind !== 'inclusiveGateway')
+      continue;
+    const routes = ir.sequenceFlows.filter(
+      (sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId,
+    );
+    const first = routes.findIndex((sf) =>
+      isAlwaysTaken(sf.conditionExpression),
+    );
+    if (first < 0) continue;
+    const shadowed =
+      fe.kind === 'exclusiveGateway'
+        ? routes.slice(first + 1).map((sf) => sf.id)
+        : [];
+    if (fe.defaultFlowId !== undefined) shadowed.push(fe.defaultFlowId);
+    const remaining = {
+      ...ir,
+      sequenceFlows: ir.sequenceFlows.filter((sf) => !dropped.has(sf.id)),
+    };
+    if (changesAJoin(remaining, new Set(shadowed))) continue;
+    if (fe.defaultFlowId !== undefined) cleared.add(fe.id);
+    for (const id of shadowed) dropped.add(id);
+  }
+  if (dropped.size === 0) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) =>
+      cleared.has(fe.id) ? withoutDefault(fe) : fe,
+    ),
+    sequenceFlows: ir.sequenceFlows.filter((sf) => !dropped.has(sf.id)),
+  };
+}
+
+// A default that is the node's only flow is taken like any plain flow, on
+// every kind of node (`BpmnActivityBehavior.performOutgoingBehavior`).
+function withoutSoleDefaults(ir: FlowContainer): FlowContainer {
+  const sole = (fe: FlowElement): boolean => {
+    if (!('defaultFlowId' in fe) || fe.defaultFlowId === undefined)
+      return false;
+    const out = ir.sequenceFlows.filter((sf) => sf.sourceRef === fe.id);
+    return (
+      out.length === 1 &&
+      out[0].id === fe.defaultFlowId &&
+      out[0].conditionExpression === undefined
+    );
+  };
+  if (!ir.flowElements.some(sole)) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) =>
+      sole(fe) ? withoutDefault(fe) : fe,
+    ),
+  };
+}
+
+// The engine stores a gateway's documentation as a property and never reads it
+// during a run. The script has no slot for it, so it is a difference only
+// while `gateway-names` is off.
+function withoutGatewayDocumentation(ir: FlowContainer): FlowContainer {
+  const documented = (fe: FlowElement): boolean =>
+    isGateway(fe) && fe.documentation !== undefined;
+  if (!ir.flowElements.some(documented)) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) => {
+      if (!documented(fe)) return fe;
+      const { documentation: _text, ...rest } = fe as Gateway;
+      return rest as FlowElement;
+    }),
+  };
+}
+
+function withoutDefault(fe: FlowElement): FlowElement {
+  const { defaultFlowId: _default, ...rest } = fe as FlowElement & {
+    defaultFlowId?: string;
+  };
+  return rest as FlowElement;
+}
+
 // Operaton's exclusive gateway skips its `default` and takes the first other
 // flow in document order that has no condition or one that holds
-// (`ExclusiveGatewayActivityBehavior`). An unconditioned last route behind
-// only conditioned ones is therefore taken exactly when a default would be.
-// An inclusive gateway always takes an unconditioned flow, so there it is no
-// default.
+// (`ExclusiveGatewayActivityBehavior`). The first unconditioned route wins, so
+// what follows it never runs (`withoutShadowedRoutes`), and an unconditioned
+// last route behind only conditioned ones is taken exactly when a default
+// would be. An inclusive gateway always takes an unconditioned flow, so there
+// it is no default.
 function withLastRouteDefaults(ir: FlowContainer): FlowContainer {
   const flowElements = ir.flowElements.map((fe): FlowElement => {
     if (fe.kind !== 'exclusiveGateway' || fe.defaultFlowId !== undefined)
@@ -543,10 +900,12 @@ function withLastRouteDefaults(ir: FlowContainer): FlowContainer {
   return { ...ir, flowElements };
 }
 
-// One carrying a job setting, a listener or documentation stays, or that would
-// vanish from both sides of the comparison. The script carries the label of
-// every gateway that stays, and none of one removed here, so a named one may be
-// removed only while `gateway-names` is on, its label going with it.
+// One carrying a job setting or a listener stays, or that would vanish from
+// both sides of the comparison. Documentation is gone from every gateway while
+// `gateway-names` is on (`withoutGatewayDocumentation`), so it bars inlining
+// only while that is off. The script carries the label of every gateway that
+// stays, and none of one removed here, so a named one may be removed only
+// while `gateway-names` is on, its label going with it.
 function isInlinable(
   gateway: Gateway,
   off: ReadonlySet<NormalizationName>,
@@ -578,8 +937,9 @@ function buildCanonicalIds(
 }
 
 // After join inlining, a hand-named gateway and its synthesized twin share
-// their adjacency. A neighbouring gateway is named by its kind, since its own
-// id differs between the two sides.
+// their adjacency. A neighbouring gateway is named by its kind and a
+// neighbouring boundary event by its trigger, since their own ids differ
+// between the two sides.
 function gatewaySignature(
   fe: FlowElement,
   ir: FlowContainer,
@@ -588,7 +948,9 @@ function gatewaySignature(
 
   const name = (id: string): string => {
     const el = ir.flowElements.find((e) => e.id === id);
-    return el !== undefined && isGateway(el) ? `gateway:${el.kind}` : id;
+    if (el !== undefined && isGateway(el)) return `gateway:${el.kind}`;
+    // A boundary's id is minted differently on each side.
+    return el === undefined ? id : (boundarySignature(el) ?? id);
   };
   const incoming = ir.sequenceFlows
     .filter((sf) => sf.targetRef === fe.id)

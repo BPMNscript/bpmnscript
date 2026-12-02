@@ -23,6 +23,7 @@ function boundary(
   attachedToRef: string,
   eventDefinition: EventDefinition,
   cancelActivity?: false,
+  compensationHandler?: string,
 ): FlowElement {
   return {
     kind: 'boundaryEvent',
@@ -30,6 +31,7 @@ function boundary(
     attachedToRef,
     eventDefinition,
     ...(cancelActivity === false ? { cancelActivity } : {}),
+    ...(compensationHandler === undefined ? {} : { compensationHandler }),
   } as FlowElement;
 }
 
@@ -365,6 +367,75 @@ const split = (
     ],
   );
 };
+// A task leaving to B on `${b}` through `kind` with a default to D, or through
+// a plain flow when `kind` is undefined, where the default then sits on the task.
+const oneRoute = (
+  kind: 'exclusiveGateway' | 'inclusiveGateway' | undefined,
+  hasDefault: boolean,
+  host: Record<string, unknown> = {},
+): BpmnProcess => {
+  const from = kind === undefined ? 'A' : 'G';
+  const defaultFlowId = hasDefault ? { defaultFlowId: 'f3' } : {};
+  return process(
+    [
+      {
+        kind: 'serviceTask',
+        id: 'A',
+        ...BUILTIN,
+        ...(kind === undefined ? defaultFlowId : {}),
+        ...host,
+      } as FlowElement,
+      ...tasks('B', 'D'),
+      ...(kind === undefined
+        ? []
+        : [{ kind, id: 'G', ...defaultFlowId } as FlowElement]),
+    ],
+    [
+      ...(kind === undefined ? [] : [flow('f0', 'A', 'G')]),
+      { ...flow('f1', from, 'B'), conditionExpression: '${b}' },
+      ...(hasDefault ? [flow('f3', from, 'D')] : []),
+    ],
+  );
+};
+// A task leaving to B and C on the two conditions, and to D by default when
+// `hasDefault`, through an exclusive gateway, or directly when `viaGateway` is
+// false, where the default then sits on the task.
+const twoRoutes = (
+  [forB, forC]: [string, string],
+  viaGateway: boolean,
+  hasDefault = false,
+  host: Record<string, unknown> = {},
+): BpmnProcess => {
+  const from = viaGateway ? 'G' : 'A';
+  const defaultFlowId = hasDefault ? { defaultFlowId: 'f3' } : {};
+  return process(
+    [
+      {
+        kind: 'serviceTask',
+        id: 'A',
+        ...BUILTIN,
+        ...(viaGateway ? {} : defaultFlowId),
+        ...host,
+      } as FlowElement,
+      ...tasks('B', 'C', 'D'),
+      ...(viaGateway
+        ? [
+            {
+              kind: 'exclusiveGateway',
+              id: 'G',
+              ...defaultFlowId,
+            } as FlowElement,
+          ]
+        : []),
+    ],
+    [
+      ...(viaGateway ? [flow('f0', 'A', 'G')] : []),
+      { ...flow('f1', from, 'B'), conditionExpression: forB },
+      { ...flow('f2', from, 'C'), conditionExpression: forC },
+      ...(hasDefault ? [flow('f3', from, 'D')] : []),
+    ],
+  );
+};
 const BUILTIN = { binding: { kind: 'expression', expression: '${run}' } };
 const CLASS_TASK = { binding: { kind: 'class', className: 'Route' } };
 const DELEGATE_TASK = {
@@ -431,12 +502,8 @@ describe('normalizeIr switches', () => {
     ],
     [
       'a hand-named and a synthesized split',
-      fork({ kind: 'exclusiveGateway', id: 'Decide' }, ['f1', 'f2', 'f3']),
-      fork({ kind: 'exclusiveGateway', id: 'Gateway_p_0_split' }, [
-        'f1',
-        'f2',
-        'f3',
-      ]),
+      split({ kind: 'exclusiveGateway', id: 'Decide' }),
+      split({ kind: 'exclusiveGateway', id: 'Gateway_p_0_split' }),
       ['synthesized-ids'],
     ],
     [
@@ -493,6 +560,103 @@ describe('normalizeIr switches', () => {
         flow('f3', 'A', 'C'),
       ]),
       ['gateway-names', 'uncontrolled-flow'],
+    ],
+    [
+      'a default flow into a second exclusive gateway against one gateway with both sets of routes',
+      process(
+        [
+          ...tasks('A', 'B', 'C', 'D'),
+          { kind: 'exclusiveGateway', id: 'G', defaultFlowId: 'fd' },
+          { kind: 'exclusiveGateway', id: 'H', defaultFlowId: 'f3' },
+        ],
+        [
+          flow('f0', 'A', 'G'),
+          { ...flow('f1', 'G', 'B'), conditionExpression: '${c1}' },
+          flow('fd', 'G', 'H'),
+          { ...flow('f2', 'H', 'C'), conditionExpression: '${c2}' },
+          flow('f3', 'H', 'D'),
+        ],
+      ),
+      process(
+        [
+          ...tasks('A', 'B', 'C', 'D'),
+          { kind: 'exclusiveGateway', id: 'G', defaultFlowId: 'f3' },
+        ],
+        [
+          flow('f0', 'A', 'G'),
+          { ...flow('f1', 'G', 'B'), conditionExpression: '${c1}' },
+          { ...flow('f2', 'G', 'C'), conditionExpression: '${c2}' },
+          flow('f3', 'G', 'D'),
+        ],
+      ),
+      ['pass-through-gateways'],
+    ],
+    [
+      'a loop exit whose default runs into a single-route inclusive guard against one loop gateway',
+      process(
+        [
+          ...tasks('A', 'E'),
+          { kind: 'exclusiveGateway', id: 'L', defaultFlowId: 'fd' },
+          { kind: 'inclusiveGateway', id: 'G' },
+        ],
+        [
+          flow('f0', 'A', 'L'),
+          { ...flow('f1', 'L', 'A'), conditionExpression: '${retry}' },
+          flow('fd', 'L', 'G'),
+          { ...flow('f2', 'G', 'E'), conditionExpression: '${!retry}' },
+        ],
+      ),
+      process(
+        [...tasks('A', 'E'), { kind: 'exclusiveGateway', id: 'L' }],
+        [
+          flow('f0', 'A', 'L'),
+          { ...flow('f1', 'L', 'A'), conditionExpression: '${retry}' },
+          { ...flow('f2', 'L', 'E'), conditionExpression: '${!retry}' },
+        ],
+      ),
+      ['pass-through-gateways'],
+    ],
+    [
+      'an exclusive gateway with one route and a default after a task against the task routing itself',
+      oneRoute('exclusiveGateway', true),
+      oneRoute(undefined, true),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'an inclusive gateway with one conditioned flow after a task against the task routing itself',
+      oneRoute('inclusiveGateway', false),
+      oneRoute(undefined, false),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'an exclusive gateway with disjoint conditioned routes after a task against the task routing itself',
+      twoRoutes(['${n == 1}', '${n == 2}'], true),
+      twoRoutes(['${n == 1}', '${n == 2}'], false),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'an exclusive gateway with disjoint conditioned routes and a default after a task against the task routing itself',
+      twoRoutes(['${n < 1}', '${n > 5}'], true, true),
+      twoRoutes(['${n < 1}', '${n > 5}'], false, true),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'a documented merge in front of a task against the task alone',
+      process(
+        [
+          ...tasks('A', 'B'),
+          { kind: 'exclusiveGateway', id: 'M', documentation: 'Joins' },
+        ],
+        [flow('f1', 'A', 'M'), flow('f2', 'M', 'B')],
+      ),
+      process(tasks('A', 'B'), [flow('f1', 'A', 'B')]),
+      ['gateway-names', 'pass-through-gateways'],
+    ],
+    [
+      'a documented choice that stays against the same choice without the text',
+      split({ kind: 'exclusiveGateway', id: 'G', documentation: 'Paid?' }),
+      split({ kind: 'exclusiveGateway', id: 'G' }),
+      ['gateway-names'],
     ],
   ])(
     '%s: only its own normalizations make the difference vanish',
@@ -769,7 +933,7 @@ describe('normalizeIr switches', () => {
     else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
   });
 
-  it('the normalizations end with the derived name', () => {
+  it('the normalizations end with unreachable', () => {
     expect(NORMALIZATIONS).toEqual([
       'synthesized-ids',
       'gateway-names',
@@ -782,6 +946,7 @@ describe('normalizeIr switches', () => {
       'nested-forks',
       'dangling-error-reference',
       'derived-name',
+      'unreachable',
     ]);
   });
 
@@ -800,12 +965,8 @@ describe('normalizeIr switches', () => {
     ],
     [
       'a label on a choice that stays against none',
-      fork({ kind: 'exclusiveGateway', id: 'G', name: 'Paid?' }, [
-        'f1',
-        'f2',
-        'f3',
-      ]),
-      fork({ kind: 'exclusiveGateway', id: 'G' }, ['f1', 'f2', 'f3']),
+      split({ kind: 'exclusiveGateway', id: 'G', name: 'Paid?' }),
+      split({ kind: 'exclusiveGateway', id: 'G' }),
     ],
     [
       'a merge with a listener in front of a task against the task alone',
@@ -856,4 +1017,995 @@ describe('normalizeIr switches', () => {
       expect(normalizeIr(build('${x}'))).not.toEqual(normalizeIr(build()));
     },
   );
+});
+
+describe('normalizeIr keys that survive a rebuild', () => {
+  const ERROR_SIGNATURE =
+    'Boundary_[host:Pack]_[trigger:error]_[code:A]_[interrupting]';
+  const GATEWAY = `Gateway_exclusiveGateway_[in:${ERROR_SIGNATURE}]_[out:Ship,Skip]`;
+  const routed = (
+    boundaryId: string,
+    gatewayId: string,
+    extra: Record<string, unknown>,
+    flows: SequenceFlow[],
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('Pack', 'Ship', 'Skip'),
+        ...(flows.some((sf) => sf.sourceRef === gatewayId)
+          ? [{ kind: 'exclusiveGateway', id: gatewayId } as FlowElement]
+          : []),
+        { ...boundary(boundaryId, 'Pack', ERROR_A), ...extra } as FlowElement,
+      ],
+      flows,
+    );
+  const guarded = (b: string, g: string): SequenceFlow[] => [
+    flow('Flow_1', b, g),
+    { ...flow('Flow_2', g, 'Ship'), conditionExpression: '${a}' },
+    { ...flow('Flow_3', g, 'Skip'), conditionExpression: '${b}' },
+  ];
+
+  // Revert: `name` in `gatewaySignature` returning the raw id for a boundary
+  // keys the gateway `[in:B1]` on one side and `[in:Boundary_Pack_error]` on
+  // the other. Revert: the boundary branch of the element map without
+  // `reKeyedDefault` and `routeOrder` leaves `Flow_2` as the default.
+  it.each([
+    {
+      title: 'a gateway fed by a boundary, whatever the boundary was named',
+      authored: routed(
+        'Boundary_Pack_error',
+        'Decide',
+        {},
+        guarded('Boundary_Pack_error', 'Decide'),
+      ),
+      rebuilt: routed(
+        'B1',
+        'Gateway_p_0_split',
+        {},
+        guarded('B1', 'Gateway_p_0_split'),
+      ),
+      elements: [ERROR_SIGNATURE, GATEWAY, 'Pack', 'Ship', 'Skip'],
+      flows: [
+        `Flow_${ERROR_SIGNATURE}_${GATEWAY}`,
+        `Flow_${GATEWAY}_Ship`,
+        `Flow_${GATEWAY}_Skip`,
+      ],
+      boundary: {},
+    },
+    {
+      title: 'a boundary default, whatever its flow was named',
+      authored: routed(
+        'Boundary_Pack_error',
+        'Decide',
+        { defaultFlowId: 'Flow_2' },
+        [
+          {
+            ...flow('Flow_1', 'Boundary_Pack_error', 'Ship'),
+            conditionExpression: '${a}',
+          },
+          flow('Flow_2', 'Boundary_Pack_error', 'Skip'),
+        ],
+      ),
+      rebuilt: routed('B1', 'Decide', { defaultFlowId: 'Flow_generated' }, [
+        { ...flow('Flow_1', 'B1', 'Ship'), conditionExpression: '${a}' },
+        flow('Flow_generated', 'B1', 'Skip'),
+      ]),
+      elements: [ERROR_SIGNATURE, 'Pack', 'Ship', 'Skip'],
+      flows: [`Flow_${ERROR_SIGNATURE}_Ship`, `Flow_${ERROR_SIGNATURE}_Skip`],
+      boundary: { defaultFlowId: `Flow_${ERROR_SIGNATURE}_Skip` },
+    },
+    {
+      title: 'the routes of a boundary without a default, in document order',
+      authored: routed('Boundary_Pack_error', 'Decide', {}, [
+        {
+          ...flow('Flow_1', 'Boundary_Pack_error', 'Ship'),
+          conditionExpression: '${a}',
+        },
+        {
+          ...flow('Flow_2', 'Boundary_Pack_error', 'Skip'),
+          conditionExpression: '${b}',
+        },
+      ]),
+      rebuilt: routed('B1', 'Decide', {}, [
+        { ...flow('Flow_1', 'B1', 'Ship'), conditionExpression: '${a}' },
+        { ...flow('Flow_2', 'B1', 'Skip'), conditionExpression: '${b}' },
+      ]),
+      elements: [ERROR_SIGNATURE, 'Pack', 'Ship', 'Skip'],
+      flows: [`Flow_${ERROR_SIGNATURE}_Ship`, `Flow_${ERROR_SIGNATURE}_Skip`],
+      boundary: { routeOrder: ['Ship ${a}', 'Skip ${b}'] },
+    },
+  ])(
+    '$title compares equal',
+    ({ authored, rebuilt, elements, flows, boundary: extra }) => {
+      const normalized = normalizeIr(authored);
+      expect(normalizeIr(rebuilt)).toEqual(normalized);
+      expect(normalized.flowElements.map((fe) => fe.id)).toEqual(elements);
+      expect(normalized.sequenceFlows.map((sf) => sf.id)).toEqual(flows);
+      expect(
+        normalized.flowElements.find((fe) => fe.id === ERROR_SIGNATURE),
+      ).toEqual({ ...boundary(ERROR_SIGNATURE, 'Pack', ERROR_A), ...extra });
+    },
+  );
+});
+
+describe('normalizeIr routes the engine never takes', () => {
+  const KEY = /Gateway_\w+_\[in:[^\]]*\]_\[out:[^\]]*\]/g;
+  const shown = (text: string): string => text.replace(KEY, 'G');
+  /** Flows as `from->to condition` and every default as `owner: flow`. */
+  const view = (ir: BpmnProcess) => ({
+    flows: ir.sequenceFlows.map((sf) =>
+      shown(
+        `${sf.sourceRef}->${sf.targetRef}${
+          sf.conditionExpression === undefined
+            ? ''
+            : ` ${String(sf.conditionExpression)}`
+        }`,
+      ),
+    ),
+    defaults: ir.flowElements.flatMap((fe) =>
+      'defaultFlowId' in fe && fe.defaultFlowId !== undefined
+        ? [shown(`${fe.id}: ${fe.defaultFlowId}`)]
+        : [],
+    ),
+  });
+  const cond = (f: SequenceFlow, c: string): SequenceFlow => ({
+    ...f,
+    conditionExpression: c,
+  });
+  /** A gateway `G` entered from `A`, leaving to B, C and D. */
+  const choice = (
+    kind: 'exclusiveGateway' | 'inclusiveGateway' | 'parallelGateway',
+    routes: SequenceFlow[],
+    gateway: Record<string, unknown> = {},
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('A', 'B', 'C', 'D'),
+        { kind, id: 'G', ...gateway } as FlowElement,
+      ],
+      [flow('f0', 'A', 'G'), ...routes],
+    );
+  const to = (id: string, target: string): SequenceFlow =>
+    flow(id, 'G', target);
+
+  const shadowed = [
+    {
+      title: 'a conditioned route behind an unconditioned middle one',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+        cond(to('f3', 'D'), '${c2}'),
+      ]),
+      expected: {
+        flows: ['A->B ${c1}', 'A->C'],
+        defaults: ['A: Flow_A_C'],
+      },
+      switchedOff: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C', 'G->D ${c2}'],
+        defaults: [],
+      },
+    },
+    {
+      title: 'a default beside an unconditioned route',
+      ir: choice(
+        'exclusiveGateway',
+        [cond(to('f1', 'B'), '${c1}'), to('f2', 'C'), to('f3', 'D')],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: {
+        flows: ['A->B ${c1}', 'A->C'],
+        defaults: ['A: Flow_A_C'],
+      },
+      switchedOff: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C', 'G->D'],
+        defaults: ['G: Flow_G_D'],
+      },
+    },
+    {
+      title: 'every route behind an unconditioned first one',
+      ir: choice('exclusiveGateway', [
+        to('f1', 'B'),
+        cond(to('f2', 'C'), '${c1}'),
+        cond(to('f3', 'D'), '${c2}'),
+      ]),
+      expected: { flows: ['A->B'], defaults: [] },
+      switchedOff: {
+        flows: ['A->G', 'G->B', 'G->C ${c1}', 'G->D ${c2}'],
+        defaults: [],
+      },
+    },
+    {
+      title: 'an inclusive default beside an unconditioned route',
+      ir: choice(
+        'inclusiveGateway',
+        [cond(to('f1', 'B'), '${c1}'), to('f2', 'C'), to('f3', 'D')],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: { flows: ['A->B ${c1}', 'A->C'], defaults: [] },
+      switchedOff: {
+        flows: ['A->B ${c1}', 'A->C', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+    },
+    {
+      title: 'an inclusive default beside only conditioned routes',
+      ir: choice(
+        'inclusiveGateway',
+        [
+          cond(to('f1', 'B'), '${c1}'),
+          cond(to('f2', 'C'), '${c2}'),
+          to('f3', 'D'),
+        ],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: {
+        flows: ['A->B ${c1}', 'A->C ${c2}', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+      switchedOff: {
+        flows: ['A->B ${c1}', 'A->C ${c2}', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+    },
+    {
+      title: 'a sole default flow on a task',
+      ir: process(
+        [{ kind: 'userTask', id: 'A', defaultFlowId: 'f1' }, ...tasks('B')],
+        [flow('f1', 'A', 'B')],
+      ),
+      expected: { flows: ['A->B'], defaults: [] },
+      switchedOff: { flows: ['A->B'], defaults: ['A: Flow_A_B'] },
+    },
+    {
+      title: 'a sole default flow on a gateway that stays',
+      ir: choice('exclusiveGateway', [to('f1', 'B')], {
+        asyncBefore: true,
+        defaultFlowId: 'f1',
+      }),
+      expected: { flows: ['A->G', 'G->B'], defaults: [] },
+      switchedOff: { flows: ['A->G', 'G->B'], defaults: ['G: Flow_G_B'] },
+    },
+  ];
+
+  // Revert: dropping the `unconditioned-last-route` guard around
+  // `withoutShadowedRoutes` or `withoutSoleDefaults` brings the routes and
+  // the default back with the switch on, and their removal with it off fails
+  // the second assertion.
+  it.each(shadowed)(
+    '$title compares as the engine runs it, and shows again with unconditioned-last-route off',
+    ({ ir, expected, switchedOff }) => {
+      expect(view(normalizeIr(ir))).toEqual(expected);
+      expect(
+        view(normalizeIr(ir, new Set(['unconditioned-last-route']))),
+      ).toEqual(switchedOff);
+    },
+  );
+
+  /** `G` routes to B unconditioned, then conditioned to `behind`; `rest` and a gateway `J` follow. */
+  const joinedAfter = (
+    join: 'parallelGateway' | 'inclusiveGateway' | 'exclusiveGateway',
+    behind: string,
+    rest: SequenceFlow[],
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('A', 'B', 'Y'),
+        { kind: 'exclusiveGateway', id: 'G' },
+        { kind: join, id: 'J' } as FlowElement,
+      ],
+      [
+        flow('f0', 'A', 'G'),
+        flow('f1', 'G', 'B'),
+        cond(flow('f2', 'G', behind), '${c}'),
+        ...rest,
+      ],
+    );
+
+  // A parallel gateway waits for a token on every flow into it, and an
+  // inclusive one while a token elsewhere can still reach it, so a route into
+  // a parallel join, or a node's only way to an inclusive one, stays though the
+  // gateway never takes it.
+  // Revert: removing the `changesAJoin` check in `withoutShadowedRoutes`
+  // drops the route in the first and third row.
+  it.each([
+    {
+      title: 'into a parallel join',
+      ir: joinedAfter('parallelGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f1', 'f2', 'f3'],
+    },
+    {
+      title: 'to a step that is the only way to an inclusive join',
+      ir: joinedAfter('inclusiveGateway', 'Y', [flow('f4', 'Y', 'J')]),
+      flows: ['f0', 'f1', 'f2', 'f4'],
+    },
+    {
+      title: 'into an inclusive join the gateway also reaches through B',
+      ir: joinedAfter('inclusiveGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+    {
+      title: 'into an exclusive merge',
+      ir: joinedAfter('exclusiveGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+    {
+      title: 'to a step an inclusive join is reached without',
+      ir: joinedAfter('inclusiveGateway', 'Y', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+  ])(
+    'a route behind an unconditioned one $title is kept only where a join counts on it',
+    ({ ir, flows }) => {
+      const kept = normalizeIr(ir, new Set(['synthesized-ids']));
+      expect(kept.sequenceFlows.map((sf) => sf.id)).toEqual(flows);
+    },
+  );
+
+  it.each([
+    {
+      title: 'an inclusive default beside a route that is the constant true',
+      ir: choice(
+        'inclusiveGateway',
+        [
+          cond(to('f1', 'B'), '${ true }'),
+          cond(to('f2', 'C'), '${c}'),
+          to('f3', 'D'),
+        ],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: { flows: ['A->B ${ true }', 'A->C ${c}'], defaults: [] },
+    },
+    {
+      title: 'the routes after one that is the constant true in parentheses',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '#{(true)}'),
+        cond(to('f2', 'C'), '${c1}'),
+        to('f3', 'D'),
+      ]),
+      expected: { flows: ['A->G', 'G->B #{(true)}'], defaults: [] },
+    },
+  ])('$title is dropped like one without a condition', ({ ir, expected }) => {
+    expect(view(normalizeIr(ir))).toEqual(expected);
+  });
+
+  it.each([
+    {
+      title:
+        'an inclusive gateway takes an unconditioned route and evaluates the rest',
+      ir: choice('inclusiveGateway', [
+        to('f1', 'B'),
+        cond(to('f2', 'C'), '${c1}'),
+      ]),
+      expected: { flows: ['A->B', 'A->C ${c1}'], defaults: [] },
+    },
+    {
+      title:
+        'an exclusive gateway whose unconditioned route is last keeps it as the default',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+      ]),
+      expected: {
+        flows: ['A->B ${c1}', 'A->C'],
+        defaults: ['A: Flow_A_C'],
+      },
+    },
+    {
+      title: 'a condition on a parallel branch is never read',
+      ir: choice('parallelGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+      ]),
+      expected: { flows: ['A->B', 'A->C'], defaults: [] },
+    },
+    {
+      title: 'a condition on an event-based branch is never read',
+      ir: process(
+        [
+          { kind: 'userTask', id: 'A' },
+          { kind: 'eventBasedGateway', id: 'G' },
+          ...['W1', 'W2'].map((id): FlowElement => ({
+            kind: 'intermediateCatchEvent',
+            id,
+            eventDefinition: { kind: 'message', messageName: id },
+          })),
+        ],
+        [flow('f0', 'A', 'G'), cond(to('f1', 'W1'), '${c1}'), to('f2', 'W2')],
+      ),
+      expected: { flows: ['A->G', 'G->W1', 'G->W2'], defaults: [] },
+    },
+  ])('$title', ({ ir, expected }) => {
+    expect(view(normalizeIr(ir))).toEqual(expected);
+  });
+});
+
+describe('normalizeIr gateways that stay where selection could differ', () => {
+  const KEYED = /Gateway_(\w+)_\[in:[^\]]*\]_\[out:[^\]]*\]/g;
+  /** Flows as `from->to condition` and every default as `owner: flow`, gateways by kind. */
+  const layout = (ir: BpmnProcess, off: NormalizationName[] = []) => {
+    const normalized = normalizeIr(ir, new Set(off));
+    return {
+      flows: normalized.sequenceFlows.map((sf) =>
+        `${sf.sourceRef}->${sf.targetRef}${
+          sf.conditionExpression === undefined
+            ? ''
+            : ` ${String(sf.conditionExpression)}`
+        }`.replace(KEYED, '$1'),
+      ),
+      defaults: normalized.flowElements.flatMap((fe) =>
+        'defaultFlowId' in fe && fe.defaultFlowId !== undefined
+          ? [`${fe.id}: ${fe.defaultFlowId}`.replace(KEYED, '$1')]
+          : [],
+      ),
+    };
+  };
+  const when = (sf: SequenceFlow, condition: string): SequenceFlow => ({
+    ...sf,
+    conditionExpression: condition,
+  });
+  const LISTENER = {
+    executionListeners: [
+      { event: 'start', binding: { kind: 'class', className: 'Audit' } },
+    ],
+  };
+
+  // `G` falls back to `H`, which routes to C and D on its own. A and X both
+  // enter `G`, so no host takes it over.
+  const cascade = (
+    opts: {
+      first?: Record<string, unknown>;
+      second?: Record<string, unknown>;
+      link?: Record<string, unknown>;
+      lastRoute?: string;
+      extra?: SequenceFlow[];
+    } = {},
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('A', 'B', 'C', 'D', 'X'),
+        {
+          kind: 'exclusiveGateway',
+          id: 'G',
+          defaultFlowId: 'fd',
+          ...opts.first,
+        } as FlowElement,
+        {
+          kind: 'exclusiveGateway',
+          id: 'H',
+          defaultFlowId: 'f3',
+          ...opts.second,
+        } as FlowElement,
+      ],
+      [
+        flow('f0', 'A', 'G'),
+        flow('fx', 'X', 'G'),
+        ...(opts.extra ?? []),
+        when(flow('f1', 'G', 'B'), '${c1}'),
+        { ...flow('fd', 'G', 'H'), ...opts.link },
+        when(flow('f2', 'H', 'C'), '${c2}'),
+        opts.lastRoute === undefined
+          ? flow('f3', 'H', 'D')
+          : when(flow('f3', 'H', 'D'), opts.lastRoute),
+      ],
+    );
+  const X = 'exclusiveGateway';
+  const merged = {
+    flows: [
+      `A->${X}`,
+      `${X}->B \${c1}`,
+      `${X}->C \${c2}`,
+      `${X}->D`,
+      `X->${X}`,
+    ],
+    defaults: [`${X}: Flow_${X}_D`],
+  };
+  // Both gateways stay, with the link flow between them.
+  const apart = (first = X, second = X) => ({
+    flows: [
+      `A->${first}`,
+      `${first}->B \${c1}`,
+      `${first}->${second}`,
+      `${second}->C \${c2}`,
+      `${second}->D`,
+      `X->${first}`,
+    ],
+    defaults: [`${first}: Flow_${first}_${second}`, `${second}: Flow_${X}_D`],
+  });
+
+  // Revert: dropping one condition of `mergeOneCascade` (the settings check on
+  // the second gateway, its single way in, the plain link flow, the exclusive
+  // kind of the first gateway, the single route of an inclusive second one)
+  // merges its row.
+  it.each<[string, BpmnProcess, ReturnType<typeof layout>]>([
+    ['two exclusive gateways in a row compare as one', cascade(), merged],
+    [
+      'a listener on the second gateway keeps both',
+      cascade({ second: LISTENER }),
+      apart(),
+    ],
+    [
+      'a job setting on the second gateway keeps both',
+      cascade({ second: { asyncBefore: true } }),
+      apart(),
+    ],
+    [
+      'a second gateway entered by two flows keeps both',
+      cascade({ extra: [flow('fy', 'X', 'H')] }),
+      { ...apart(), flows: [...apart().flows, `X->${X}`] },
+    ],
+    [
+      'an inclusive first gateway keeps both',
+      cascade({ first: { kind: 'inclusiveGateway' } }),
+      {
+        flows: [
+          'A->inclusiveGateway',
+          `${X}->C \${c2}`,
+          `${X}->D`,
+          'inclusiveGateway->B ${c1}',
+          `inclusiveGateway->${X}`,
+          'X->inclusiveGateway',
+        ],
+        defaults: [
+          `${X}: Flow_${X}_D`,
+          `inclusiveGateway: Flow_inclusiveGateway_${X}`,
+        ],
+      },
+    ],
+    [
+      'a take listener on the default flow keeps both',
+      cascade({
+        link: {
+          takeListeners: [{ binding: { kind: 'class', className: 'T' } }],
+        },
+      }),
+      apart(),
+    ],
+    [
+      'an inclusive second gateway with two conditioned flows keeps both',
+      cascade({
+        second: { kind: 'inclusiveGateway', defaultFlowId: undefined },
+        lastRoute: '${c3}',
+      }),
+      {
+        flows: [
+          `A->${X}`,
+          `${X}->B \${c1}`,
+          `${X}->inclusiveGateway`,
+          `inclusiveGateway->C \${c2}`,
+          `inclusiveGateway->D \${c3}`,
+          `X->${X}`,
+        ],
+        defaults: [`${X}: Flow_${X}_inclusiveGateway`],
+      },
+    ],
+  ])('%s', (_title, ir, expected) => {
+    expect(layout(ir)).toEqual(expected);
+  });
+
+  // A host that routes differently from a gateway behind it keeps the gateway:
+  // one job per flow, a scope of its own for the conditions, or a delegate that
+  // may pick its flow itself. Revert: dropping the matching host exclusion in
+  // `inlineImplicitSplits` folds the gateway into its row's host.
+  const hosts: [string, Record<string, unknown>][] = [
+    ['a task continuing after its job', { asyncAfter: true }],
+    ['a task with an input mapping', { inputParameters: [PARAM] }],
+    ['a delegate class', CLASS_TASK],
+  ];
+  it.each(
+    (
+      [
+        [
+          'an exclusive gateway with one route and a default',
+          'exclusiveGateway',
+        ],
+        ['an inclusive gateway with one conditioned flow', 'inclusiveGateway'],
+      ] as const
+    ).flatMap(([gateway, kind]) =>
+      hosts.map(([host, settings]) => ({
+        title: `${gateway} behind ${host}`,
+        ir: oneRoute(kind, kind === 'exclusiveGateway', settings),
+        kind,
+      })),
+    ),
+  )('$title stays a gateway', ({ ir, kind }) => {
+    expect(layout(ir)).toEqual({
+      flows: [
+        `A->${kind}`,
+        `${kind}->B \${b}`,
+        ...(kind === 'exclusiveGateway' ? [`${kind}->D`] : []),
+      ],
+      defaults: kind === 'exclusiveGateway' ? [`${kind}: Flow_${kind}_D`] : [],
+    });
+  });
+
+  it.each([
+    {
+      title: 'a loop host with a default',
+      ir: oneRoute('exclusiveGateway', true, {
+        loop: { completionCondition: '${done}' },
+      }),
+      flows: [
+        'A->exclusiveGateway',
+        'exclusiveGateway->B ${b}',
+        'exclusiveGateway->D',
+      ],
+    },
+    {
+      title: 'two routes and a default',
+      ir: split({ kind: 'exclusiveGateway', id: 'G', defaultFlowId: 'f3' }),
+      flows: [
+        'A->exclusiveGateway',
+        'exclusiveGateway->B ${b}',
+        'exclusiveGateway->C ${c}',
+        'exclusiveGateway->D',
+      ],
+    },
+  ])('an exclusive gateway with $title stays a gateway', ({ ir, flows }) => {
+    expect(layout(ir)).toEqual({
+      flows,
+      defaults: ['exclusiveGateway: Flow_exclusiveGateway_D'],
+    });
+  });
+
+  // The chain takes the first holding route where the task takes every one, so
+  // only conditions that cannot hold together fold. Revert: dropping the
+  // disjointness test from `isForkOrSingleRoute` folds the overlapping rows;
+  // dropping a host exclusion folds the last.
+  it.each([
+    {
+      title: 'routes that can hold together',
+      ir: twoRoutes(['${n > 1}', '${n > 2}'], true),
+    },
+    {
+      title: 'routes on different variables',
+      ir: twoRoutes(['${a == 1}', '${b == 2}'], true),
+    },
+    {
+      title: 'script routes',
+      ir: twoRoutes(
+        [{ kind: 'script', format: 'groovy', code: 'a' } as never, '${!a}'],
+        true,
+      ),
+    },
+    {
+      title: 'disjoint routes behind a task continuing after its job',
+      ir: twoRoutes(['${n == 1}', '${n == 2}'], true, false, {
+        asyncAfter: true,
+      }),
+    },
+    {
+      title: 'disjoint routes beside a default that carries a condition',
+      ir: {
+        ...twoRoutes(['${n == 1}', '${n == 2}'], true, true),
+        sequenceFlows: twoRoutes(
+          ['${n == 1}', '${n == 2}'],
+          true,
+          true,
+        ).sequenceFlows.map((sf) =>
+          sf.id === 'f3' ? { ...sf, conditionExpression: '${x}' } : sf,
+        ),
+      },
+    },
+  ])('an exclusive gateway with $title stays a gateway', ({ ir }) => {
+    expect(
+      normalizeIr(ir).flowElements.filter(
+        (fe) => fe.kind === 'exclusiveGateway',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('a gateway keeps its documentation while gateway-names is off', () => {
+    const documented = split({
+      kind: 'exclusiveGateway',
+      id: 'G',
+      documentation: 'Paid?',
+    });
+    const [gateway] = normalizeIr(
+      documented,
+      new Set(['gateway-names']),
+    ).flowElements.filter((fe) => fe.kind === 'exclusiveGateway');
+    expect([
+      gateway.documentation,
+      normalizeIr(documented).flowElements.find(
+        (fe) => fe.kind === 'exclusiveGateway',
+      )?.documentation,
+    ]).toEqual(['Paid?', undefined]);
+  });
+});
+
+describe('normalizeIr elements nothing can activate', () => {
+  const KEYED =
+    /Gateway_\w+_\[in:[^\]]*\]_\[out:[^\]]*\]|Boundary_\[host:(\w+)\].*?\]_\[(?:non-)?interrupting\]|EventSubProcess_.*?\]_\[(?:non-)?interrupting\]/g;
+  const shown = (text: string): string =>
+    text.replace(KEYED, (key, host?: string) =>
+      host !== undefined
+        ? `Boundary@${host}`
+        : key.startsWith('Gateway')
+          ? 'G'
+          : 'Handler',
+    );
+  const elementsOf = (ir: FlowElement | BpmnProcess): string[] =>
+    ('flowElements' in ir ? ir.flowElements : [])
+      .map((fe) =>
+        fe.kind === 'subProcess'
+          ? `${shown(fe.id)}(${elementsOf(fe).join(' ')})`
+          : shown(fe.id),
+      )
+      .sort();
+  const view = (ir: BpmnProcess) => ({
+    elements: elementsOf(ir),
+    flows: ir.sequenceFlows
+      .map((sf) => `${shown(sf.sourceRef)}->${shown(sf.targetRef)}`)
+      .sort(),
+  });
+
+  const start: FlowElement = { kind: 'startEvent', id: 'S0' };
+  // The key pattern above stops at the first `]`, which a boundary's key holds.
+  const JOIN_OF_A_AND_BOUNDARY =
+    'Gateway_parallelGateway_[in:A,Boundary@D]_[out:]';
+  const link = (
+    kind: 'intermediateThrowEvent' | 'intermediateCatchEvent',
+    id: string,
+    linkName: string,
+  ): FlowElement =>
+    ({ kind, id, eventDefinition: { kind: 'link', linkName } }) as FlowElement;
+  const compensation = (id: string, host: string, handler: string) =>
+    boundary(id, host, { kind: 'compensation' }, undefined, handler);
+  const body = (
+    id: string,
+    flowElements: FlowElement[],
+    sequenceFlows: SequenceFlow[],
+    triggeredByEvent?: true,
+  ): FlowElement =>
+    ({
+      kind: 'subProcess',
+      id,
+      flowElements,
+      sequenceFlows,
+      ...(triggeredByEvent === undefined ? {} : { triggeredByEvent }),
+    }) as FlowElement;
+
+  const MESSAGE_START: FlowElement = {
+    kind: 'startEvent',
+    id: 'HS',
+    eventDefinition: { kind: 'message', messageName: 'm' },
+  } as FlowElement;
+
+  // Revert: dropping the `unreachable` guard in `normalizeContainer`, or
+  // making `withoutUnreachable` keep everything, leaves the dead elements in
+  // the first assertion; deleting the start-event guard empties the last row.
+  it.each([
+    {
+      title: 'a step no flow reaches, and the flow it sends',
+      ir: process(
+        [start, ...tasks('A', 'D')],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'D', 'S0'],
+    },
+    {
+      title: 'a cycle whose steps only reach each other',
+      ir: process(
+        [start, ...tasks('A', 'D', 'E')],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'E'), flow('f3', 'E', 'D')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'D', 'E', 'S0'],
+    },
+    {
+      title: 'a step behind a route the gateway never takes',
+      ir: process(
+        [start, ...tasks('B', 'C'), { kind: 'exclusiveGateway', id: 'G' }],
+        [
+          flow('f1', 'S0', 'G'),
+          flow('f2', 'G', 'B'),
+          { ...flow('f3', 'G', 'C'), conditionExpression: '${c}' },
+        ],
+      ),
+      expected: { elements: ['B', 'S0'], flows: ['S0->B'] },
+      withoutIt: ['B', 'C', 'S0'],
+    },
+    {
+      title: 'a link catch whose name a live throw carries',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'x'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: {
+        elements: ['A', 'B', 'K', 'S0', 'T'],
+        flows: ['S0->A', 'A->T', 'K->B'],
+      },
+      withoutIt: ['A', 'B', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a link catch whose only throw has another name',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'y'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: { elements: ['A', 'S0', 'T'], flows: ['S0->A', 'A->T'] },
+      withoutIt: ['A', 'B', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a link catch whose only throw is itself dead',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B', 'D'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'x'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'B', 'D', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a compensation handler of a boundary on a live host',
+      ir: process(
+        [start, ...tasks('A', 'U'), compensation('Bc', 'A', 'U')],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'Boundary@A', 'S0', 'U'], flows: ['S0->A'] },
+      withoutIt: ['A', 'Boundary@A', 'S0', 'U'],
+    },
+    {
+      title: 'a compensation handler of a boundary on a dead host',
+      ir: process(
+        [start, ...tasks('A', 'D', 'U'), compensation('Bc', 'D', 'U')],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'Boundary@D', 'D', 'S0', 'U'],
+    },
+    {
+      title: 'a boundary of a live host that nothing else reaches',
+      ir: process(
+        [start, ...tasks('A', 'B'), boundary('Bt', 'A', TIMER_PT2H)],
+        [flow('f1', 'S0', 'A'), flow('f2', 'Bt', 'B')],
+      ),
+      expected: {
+        elements: ['A', 'B', 'Boundary@A', 'S0'],
+        flows: ['S0->A', 'Boundary@A->B'],
+      },
+      withoutIt: ['A', 'B', 'Boundary@A', 'S0'],
+    },
+    {
+      title: 'a dead sub-process with its body',
+      ir: process(
+        [
+          start,
+          ...tasks('A'),
+          body(
+            'P',
+            [{ kind: 'startEvent', id: 'PS' }, ...tasks('PA')],
+            [flow('g1', 'PS', 'PA')],
+          ),
+        ],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'P(PA PS)', 'S0'],
+    },
+    {
+      title:
+        'an event sub-process in a live sub-process, and a dead step in it',
+      ir: process(
+        [
+          start,
+          body(
+            'P',
+            [
+              { kind: 'startEvent', id: 'PS' },
+              ...tasks('PA', 'PD'),
+              body(
+                'H',
+                [MESSAGE_START, ...tasks('HT')],
+                [flow('h1', 'HS', 'HT')],
+                true,
+              ),
+            ],
+            [flow('g1', 'PS', 'PA')],
+          ),
+        ],
+        [flow('f1', 'S0', 'P')],
+      ),
+      expected: {
+        elements: ['P(Handler(HS HT) PA PS)', 'S0'],
+        flows: ['S0->P'],
+      },
+      withoutIt: ['P(Handler(HS HT) PA PD PS)', 'S0'],
+    },
+    {
+      title: 'a step no flow reaches that flows into a parallel join',
+      ir: process(
+        [start, ...tasks('A', 'D'), { kind: 'parallelGateway', id: 'J' }],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'D', 'J')],
+      ),
+      expected: {
+        elements: ['A', 'D', 'G', 'S0'],
+        flows: ['A->G', 'D->G', 'S0->A'],
+      },
+      withoutIt: ['A', 'D', 'G', 'S0'],
+    },
+    {
+      title:
+        'a step no flow reaches that flows into an inclusive join, which only waits for tokens',
+      ir: process(
+        [start, ...tasks('A', 'D'), { kind: 'inclusiveGateway', id: 'J' }],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'D', 'J')],
+      ),
+      expected: { elements: ['A', 'G', 'S0'], flows: ['A->G', 'S0->A'] },
+      withoutIt: ['A', 'D', 'G', 'S0'],
+    },
+    {
+      title: 'a step no flow reaches that flows into an exclusive merge',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'D'),
+          { kind: 'exclusiveGateway', id: 'J' },
+          { kind: 'endEvent', id: 'E0' },
+        ],
+        [
+          flow('f1', 'S0', 'A'),
+          flow('f2', 'A', 'J'),
+          flow('f3', 'D', 'J'),
+          flow('f4', 'J', 'E0'),
+        ],
+      ),
+      expected: { elements: ['A', 'E0', 'S0'], flows: ['A->E0', 'S0->A'] },
+      withoutIt: ['A', 'D', 'E0', 'S0'],
+    },
+    {
+      title:
+        'a boundary event of a step no flow reaches that flows into a parallel join',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'D'),
+          boundary('Bt', 'D', TIMER_PT2H),
+          { kind: 'parallelGateway', id: 'J' },
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'Bt', 'J')],
+      ),
+      expected: {
+        elements: ['A', 'Boundary@D', 'D', JOIN_OF_A_AND_BOUNDARY, 'S0'],
+        flows: [
+          `A->${JOIN_OF_A_AND_BOUNDARY}`,
+          `Boundary@D->${JOIN_OF_A_AND_BOUNDARY}`,
+          'S0->A',
+        ],
+      },
+      withoutIt: ['A', 'Boundary@D', 'D', JOIN_OF_A_AND_BOUNDARY, 'S0'],
+    },
+    {
+      title:
+        'a model without a start event, which the engine refuses to deploy',
+      ir: process(tasks('A', 'D'), [flow('f1', 'D', 'A')]),
+      expected: { elements: ['A', 'D'], flows: ['D->A'] },
+      withoutIt: ['A', 'D'],
+    },
+  ])('$title', ({ ir, expected, withoutIt }) => {
+    expect(view(normalizeIr(ir))).toEqual({
+      ...expected,
+      flows: [...expected.flows].sort(),
+    });
+    expect(
+      elementsOf(
+        normalizeIr(ir, new Set(['unreachable' as NormalizationName])),
+      ),
+    ).toEqual(withoutIt);
+  });
 });
