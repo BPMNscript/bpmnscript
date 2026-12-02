@@ -100,10 +100,16 @@ ReceiveTask:
 BusinessRuleTask:
     'decide' name=Name RepeatClause? SettingsParens? AttributeBlock?;
 
-// The fence is one token; the language tag and the script text are split
-// downstream.
 ScriptTask:
-    'script' name=Name RepeatClause? SettingsParens? AttributeBlock? body=FENCED_SCRIPT;
+    'script' name=Name RepeatClause? SettingsParens? AttributeBlock? ScriptSource;
+
+// The fence is one token; the language tag and the script text are split
+// downstream. A fence followed by `from "<path>"` loads the script from that
+// file. `from` is soft, checked by the validator, and costs no reserved word:
+// the token after it decides, since a member line's second token is a name and
+// never a string.
+fragment ScriptSource:
+    body=FENCED_SCRIPT (from=ID resource=(STRING | RAW_TEMPLATE))?;
 
 // The member block holds what an element is built from; the settings it runs
 // under go in the parens. Which members each kind takes is the validator's
@@ -211,7 +217,7 @@ MapKey returns string:
     ID | STRING;
 
 ScriptLiteral:
-    body=FENCED_SCRIPT;
+    ScriptSource;
 
 // `on` at statement position catches a BPMN event; inside a member block it
 // registers a lifecycle callback, `on <event>(class: "...")`, a `timeout` one
@@ -224,7 +230,7 @@ Listener:
 fragment ListenerTail:
     (particle=ID time=(STRING | RAW_TEMPLATE))?
     SettingsParens?
-    script=FENCED_SCRIPT?
+    ScriptSource?
     ('{' params+=IoParameter* '}')?;
 
 // `start` and `end` are keyword tokens that never lex as `ID`, so they are

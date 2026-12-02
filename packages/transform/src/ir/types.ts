@@ -468,11 +468,14 @@ export type IoValue =
       entries: { key: string; value: IoValue }[];
     };
 
-export type ScriptValue = {
-  kind: 'script';
+/** Operaton runs the file at `resource` in place of `code` whenever it is set. */
+export interface ScriptSource {
   format: string;
   code: string;
-};
+  resource?: string;
+}
+
+export type ScriptValue = { kind: 'script' } & ScriptSource;
 
 /**
  * A `value` opening with `${` is written as an `operaton:expression` child,
@@ -676,12 +679,11 @@ export interface ServiceTask
 }
 
 export interface ScriptTask
-  extends EngineAttributes, IoMapped, Activity, Named {
+  extends EngineAttributes, IoMapped, Activity, Named, ScriptSource {
   kind: 'scriptTask';
   id: string;
   /** Canonical Operaton `scriptFormat`. */
   format: string;
-  code: string;
   resultVariable?: string;
 }
 

@@ -520,7 +520,7 @@ const writtenKeysOf = (owner: AstNode): ReadonlySet<string> =>
   new Set(settingsOf(itemsOf(owner)).map((setting) => setting.key));
 
 function bindsAField(owner: AstNode): boolean {
-  if (isListener(owner) && owner.script !== undefined) return false;
+  if (isListener(owner) && owner.body !== undefined) return false;
   const keys = writtenKeysOf(owner);
   return FIELD_BINDING_KEYS.some((key) => keys.has(key));
 }

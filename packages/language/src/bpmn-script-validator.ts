@@ -4307,7 +4307,7 @@ export class BpmnScriptValidator {
     const settings = settingsOf(listener.items);
     // A fenced body binds the listener in place of its settings.
     const refusal =
-      listener.script !== undefined
+      listener.body !== undefined
         ? scriptListenerFieldMessage(subject)
         : namesFieldBinding(settings)
           ? undefined
@@ -4353,7 +4353,7 @@ export class BpmnScriptValidator {
       true,
     );
     this.checkFlags(listener.items, [], 'a listener', accept);
-    if (listener.script === undefined) {
+    if (listener.body === undefined) {
       this.checkExactlyOneBinding(
         settings,
         LISTENER_BINDING_KEYS,
@@ -4366,9 +4366,9 @@ export class BpmnScriptValidator {
     }
 
     checkFencedScript(
-      listener.script,
+      listener.body,
       subject,
-      { node: listener, property: 'script' },
+      { node: listener, property: 'body' },
       accept,
     );
     // The script is the binding, so a setting beside it would be dropped.

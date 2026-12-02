@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { EmptyFileSystem } from 'langium';
+import { AstUtils, EmptyFileSystem } from 'langium';
 import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
 import { formatParseFailure } from './helpers/parse-failure.js';
@@ -22,9 +22,12 @@ import type {
 import {
   attributeBlockRuleOf,
   createBpmnScriptServices,
+  isDynamicScriptPath,
   parameterDirectionsFor,
   printName,
   renderExpression,
+  reservedWordsOf,
+  scriptResourceScheme,
   settingsOf,
 } from '@bpmn-script/language';
 
@@ -473,6 +476,7 @@ describe('Parsing - soft words stay plain identifiers', () => {
         'timer',
         'condition',
         'external',
+        'from',
       ] as const
     ).map((word): Row => [
       `\`${word}\` names a variable`,
@@ -722,8 +726,8 @@ ${FENCE}
         'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ScriptLiteral(body="```groovy\\n1 + 1\\n```"))])',
         'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="A"))]), Listener(event="end", items=[Setting(key="expression", value=RawExpr(raw="${b.m()}"))])])',
         'UserTask(name="T", listeners=[Listener(event="timeout", particle="after", time="PT1H", items=[Setting(key="class", value=LiteralString(value="X"))])])',
-        'UserTask(name="T", listeners=[Listener(event="end", script="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
-        'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))], params=[IoParameter(direction="field", name="greeting", value=LiteralString(value="hello"))]), Listener(event="end", script="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
+        'UserTask(name="T", listeners=[Listener(event="end", body="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
+        'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))], params=[IoParameter(direction="field", name="greeting", value=LiteralString(value="hello"))]), Listener(event="end", body="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
         'SubProcess(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="X"))])], body=Block(statements=[UserTask(name="U")]))',
         'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="q"))], listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="X"))])]), EndEvent(name="E", listeners=[Listener(event="end", items=[Setting(key="delegate", value=RawExpr(raw="${bean}"))])])',
       ],
@@ -1362,5 +1366,229 @@ describe('Parsing - the member block of an event', () => {
       ['ThrowStatement', ['input']],
       ['EndEvent', ['input']],
     ]);
+  });
+});
+
+describe('Parsing - a script loaded from a file', () => {
+  /** Every node carrying a script, as the three properties a loaded script fills. */
+  async function scriptSources(source: string) {
+    const model = await parseModel(source);
+    return AstUtils.streamAst(model)
+      .filter(
+        (node) =>
+          ['ScriptTask', 'Listener', 'ScriptLiteral'].includes(node.$type) &&
+          'body' in node &&
+          node.body !== undefined,
+      )
+      .map((node) => {
+        const { $type, body, from, resource } = node as unknown as Record<
+          string,
+          unknown
+        >;
+        return { $type, body, from, resource };
+      })
+      .toArray();
+  }
+
+  const LOADED = `${FENCE}groovy${FENCE}`;
+  const loaded = (
+    $type: string,
+    resource: string,
+    body = LOADED,
+  ): Record<string, unknown> => ({ $type, body, from: 'from', resource });
+
+  test.each<
+    readonly [
+      title: string,
+      source: string,
+      expected: Record<string, unknown>[],
+    ]
+  >([
+    [
+      'a script task',
+      `process p { script Quote(resultVariable: "price") ${LOADED} from "classpath://scripts/quote.groovy" }`,
+      [loaded('ScriptTask', 'classpath://scripts/quote.groovy')],
+    ],
+    [
+      'a script task with a member block before the fence',
+      `process p { script Quote { input total = 1 } ${LOADED} from "deployment://quote.groovy" user U }`,
+      [loaded('ScriptTask', 'deployment://quote.groovy')],
+    ],
+    [
+      'an execution listener',
+      `process p { user U { on start ${LOADED} from "deployment://audit.groovy" } }`,
+      [loaded('Listener', 'deployment://audit.groovy')],
+    ],
+    [
+      'a timeout listener, its timer clause first',
+      `process p { user U { on timeout after "PT8H" ${LOADED} from "x" } }`,
+      [loaded('Listener', 'x')],
+    ],
+    [
+      'a task listener followed by a parameter line',
+      `process p { user U {
+  on create ${LOADED} from "scripts/assign.groovy"
+  input x = 1
+} }`,
+      [loaded('Listener', 'scripts/assign.groovy')],
+    ],
+    [
+      'an input value whose path is a raw template',
+      `process p { user U { input total = ${FENCE}python${FENCE} from "\${scriptPath}" } }`,
+      [loaded('ScriptLiteral', '${scriptPath}', `${FENCE}python${FENCE}`)],
+    ],
+    [
+      'an output value',
+      `process p { user U { output total = ${LOADED} from "deployment://total.groovy" } }`,
+      [loaded('ScriptLiteral', 'deployment://total.groovy')],
+    ],
+    [
+      'a list item beside a loaded and an inline one',
+      `process p { user U { input xs = [${LOADED} from "a.groovy", ${FENCE}groovy 1${FENCE}] } }`,
+      [
+        loaded('ScriptLiteral', 'a.groovy'),
+        {
+          $type: 'ScriptLiteral',
+          body: `${FENCE}groovy 1${FENCE}`,
+          from: undefined,
+          resource: undefined,
+        },
+      ],
+    ],
+    [
+      'a map value',
+      `process p { user U { input m = { k: ${LOADED} from "#{p}" } } }`,
+      [loaded('ScriptLiteral', '#{p}')],
+    ],
+    [
+      'a connector request value',
+      `process p { service S(connector: "http-connector") { request url = ${LOADED} from "classpath://url.groovy" } }`,
+      [loaded('ScriptLiteral', 'classpath://url.groovy')],
+    ],
+    [
+      'an inline fence followed by a parameter line stays fence plus parameter',
+      `process p { user U {
+  on start ${FENCE}groovy x = 1${FENCE}
+  input x = 1
+} }`,
+      [
+        {
+          $type: 'Listener',
+          body: `${FENCE}groovy x = 1${FENCE}`,
+          from: undefined,
+          resource: undefined,
+        },
+      ],
+    ],
+  ])('%s parses its fence, word and path', async (_title, source, expected) => {
+    expect(await scriptSources(source)).toEqual(expected);
+  });
+
+  test('the clause adds no reserved word', async () => {
+    expect([...reservedWordsOf(services.BpmnScript.Grammar)].sort()).toEqual([
+      'alongside',
+      'any',
+      'attempt',
+      'await',
+      'boolean',
+      'call',
+      'date',
+      'decide',
+      'do',
+      'each',
+      'else',
+      'emit',
+      'end',
+      'false',
+      'for',
+      'form',
+      'goto',
+      'if',
+      'in',
+      'json',
+      'local',
+      'null',
+      'number',
+      'on',
+      'out',
+      'parallel',
+      'process',
+      'receive',
+      'script',
+      'send',
+      'sequentially',
+      'service',
+      'start',
+      'step',
+      'string',
+      'subprocess',
+      'throw',
+      'true',
+      'until',
+      'user',
+      'var',
+      'while',
+    ]);
+  });
+
+  test.each<
+    readonly [
+      title: string,
+      format: string,
+      path: string,
+      scheme: string | undefined,
+      dynamic: boolean,
+    ]
+  >([
+    [
+      'a plain path has no scheme',
+      'groovy',
+      'scripts/a.groovy',
+      undefined,
+      false,
+    ],
+    ['a classpath path', 'groovy', 'classpath://a.groovy', 'classpath', false],
+    [
+      'a deployment path',
+      'groovy',
+      'deployment://a.groovy',
+      'deployment',
+      false,
+    ],
+    [
+      'the scheme keeps its case',
+      'groovy',
+      'Deployment://a.groovy',
+      'Deployment',
+      false,
+    ],
+    ['an unknown scheme', 'groovy', 'http://host/a.groovy', 'http', false],
+    [
+      'a dollar template in groovy is dynamic',
+      'groovy',
+      '${p}',
+      undefined,
+      true,
+    ],
+    ['a hash template in python is dynamic', 'python', '#{p}', undefined, true],
+    [
+      'a template in juel, any case, is a file name',
+      'JUEL',
+      '${p}',
+      undefined,
+      false,
+    ],
+    [
+      'a template after a leading space is dynamic',
+      'groovy',
+      ' ${p}',
+      undefined,
+      true,
+    ],
+  ])('%s', (_title, format, path, scheme, dynamic) => {
+    expect([
+      scriptResourceScheme(path),
+      isDynamicScriptPath(format, path),
+    ]).toEqual([scheme, dynamic]);
   });
 });

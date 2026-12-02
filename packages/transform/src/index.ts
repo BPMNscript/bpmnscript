@@ -8,6 +8,7 @@ export type {
   UserTask,
   ServiceTask,
   ScriptTask,
+  ScriptSource,
   Task,
   ReceiveTask,
   ExclusiveGateway,

@@ -1815,8 +1815,8 @@ function listenersFor<E extends string>(
 }
 
 function listenerBinding(listener: AstListener): ListenerBinding {
-  if (listener.script !== undefined) {
-    const { tag, code } = splitFencedScript(listener.script);
+  if (listener.body !== undefined) {
+    const { tag, code } = splitFencedScript(listener.body);
     return { kind: 'script', format: scriptFormatOf(tag) ?? tag, code };
   }
   return withDeclaredFields(

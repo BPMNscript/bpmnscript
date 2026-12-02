@@ -14,9 +14,11 @@ import type {
   EndEvent,
   GenericTask,
   IntermediateCatchEvent,
+  Listener,
   OnHandler,
   RaceBranch,
   ReceiveTask,
+  ScriptLiteral,
   ScriptTask,
   SendTask,
   ServiceTask,
@@ -954,6 +956,26 @@ export function splitFencedScript(raw: string): { tag: string; code: string } {
       : rest;
   return { tag, code: afterOpeningLine.replace(/\r\n/g, '\n') };
 }
+
+/** The soft word between an empty fence and the path of the file it loads. */
+export const SCRIPT_RESOURCE_WORD = 'from';
+
+/** `ResourceUtil.loadResourceContent` reads these two and throws for any other scheme. */
+export const SCRIPT_RESOURCE_SCHEMES = ['classpath', 'deployment'] as const;
+
+/** The text before the first `://`; Operaton reads a path without one as `classpath`. */
+export function scriptResourceScheme(path: string): string | undefined {
+  const end = path.indexOf('://');
+  return end === -1 ? undefined : path.slice(0, end);
+}
+
+/** Operaton evaluates a path opening with `${` or `#{` at run time, except in a `juel` script. */
+export function isDynamicScriptPath(format: string, path: string): boolean {
+  return EXPRESSION_OPEN.test(path) && format.toLowerCase() !== 'juel';
+}
+
+/** The nodes that hold a script: a fence, optionally followed by the path it loads. */
+export type ScriptSourceNode = ScriptTask | Listener | ScriptLiteral;
 
 export type AttributeOwner =
   | StartEvent
