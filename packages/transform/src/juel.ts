@@ -11,7 +11,6 @@
  */
 
 import {
-  ID_TERMINAL,
   decimalLiteralText,
   isPlainName,
   singleTemplateBody,
@@ -161,7 +160,9 @@ const MULTI_CHAR_OPS = ['||', '&&', '==', '!=', '<=', '>='];
 const SINGLE_CHAR_OPS = ['<', '>', '+', '-', '*', '/', '%', '!', '?', ':'];
 const PUNCT = ['(', ')', '[', ']', '.'];
 
-const ID_REGEX = new RegExp(`^${ID_TERMINAL.source}`, ID_TERMINAL.flags);
+// A JUEL identifier is a Java identifier, so `a-b` is a subtraction. The
+// DSL's own ID terminal admits an inner hyphen and would read one variable.
+const ID_REGEX = /^[_a-zA-Z]\w*/;
 const DECIMAL_REGEX = /^[0-9]+\.[0-9]+/;
 const INT_REGEX = /^[0-9]+/;
 

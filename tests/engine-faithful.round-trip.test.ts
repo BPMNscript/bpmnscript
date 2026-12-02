@@ -989,6 +989,42 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
   });
 });
 
+describe('a hyphen between JUEL names is a subtraction and round-trips as one', () => {
+  it.each([
+    [
+      'a subtraction without spaces',
+      '${productValue-clientCredit &lt; 10}',
+      'if (productValue - clientCredit < 10) {',
+      ['  var clientCredit: any', '  var productValue: any'],
+    ],
+    [
+      'a subtraction with spaces',
+      '${a - b &gt; 0}',
+      'if (a - b > 0) {',
+      ['  var a: any', '  var b: any'],
+    ],
+    [
+      'a number subtracted without spaces',
+      '${a-1 &gt; 0}',
+      'if (a - 1 > 0) {',
+      ['  var a: any'],
+    ],
+    [
+      'a hyphenated variable read through the execution',
+      "${execution.getVariable('a-b') &gt; 0}",
+      `if ("\${execution.getVariable('a-b') > 0}") {`,
+      [],
+    ],
+  ] as const)('%s', async (_title, condition, head, vars) => {
+    const run = await carried(branching('<bpmn:userTask id="A" />', condition));
+    const lines = run.dsl.split('\n');
+    expect(lines.map((l) => l.trim())).toContain(head);
+    expect(lines.filter((l) => l.trim().startsWith('var '))).toEqual(vars);
+    expect(run.diagnostics).toEqual([]);
+    expect(run.comparison.differences).toEqual([]);
+  });
+});
+
 describe('a flow named after its #{...} condition keeps its name through the round trip', () => {
   it.each([
     ['a #{...} body named after it', '#{v == true}', 'v == true'],
