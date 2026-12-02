@@ -266,8 +266,8 @@ export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
 }
 
 /**
- * Compensation refuses earlier. Cancel is named apart since the trigger table
- * does not record that it needs a cancellable host.
+ * Cancel is named apart since the trigger table does not record that it needs
+ * a cancellable host.
  */
 const BOUNDARY_TRIGGERS_BUT_CANCEL = BOUNDARY_TRIGGERS.filter(
   (word) => word !== 'cancel',
@@ -281,7 +281,7 @@ const END_EVENT_TRIGGERS = [
 export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${quotedList(HANDLER_START_TRIGGERS, 'or')} trigger on its single start event`;
 
 export const THROW_CODE_NOTE =
-  'note: throws and emits carry the code or name their kind requires, and compensation carries neither';
+  'note: throws and emits carry the code or name their kind requires, and compensation at most the step it undoes';
 
 export class UnsupportedEventFeatureError extends UnsupportedConstructError {
   declare readonly elementId: string;

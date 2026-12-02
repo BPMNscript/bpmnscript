@@ -200,12 +200,6 @@ const COMPENSATED_ROOM =
 const association = (target: string) =>
   `\n    <bpmn:association id="Assoc1" sourceRef="CompensationBoundary" targetRef="${target}" />`;
 
-// Notes several refusals share.
-const COMPENSATION_BOUNDARY_REFUSAL = [
-  "element 'CompensationBoundary' cannot be imported: a compensation boundary event is not imported",
-  "note: BPMN attaches compensation through 'isForCompensation' and a 'bpmn:association' on the activity being compensated, not a boundary event",
-  "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-].join('\n');
 const SUPPORTED_ELEMENTS_NOTE =
   'note: BPMNscript imports start and end events, throws, emits, boundary events, event handlers, plain tasks, user tasks, service tasks, send tasks, receive tasks, business rule tasks, script tasks, exclusive gateways, parallel gateways, inclusive gateways, event-based gateways, embedded subprocesses, attempt blocks, call activities and sequence flows';
 
@@ -268,85 +262,30 @@ describe('every construct the import refuses names itself in its own message', (
       ].join('\n'),
     ],
     [
-      'an unpaired isForCompensation activity falls back to the general wording',
-      oneStep(
-        'CancelReservation',
-        '<bpmn:serviceTask id="CancelReservation" operaton:class="com.example.Cancel" isForCompensation="true" />',
-      ),
-      UnsupportedEventFeatureError,
-      [
-        "element 'CancelReservation' cannot be imported: 'isForCompensation=\"true\"' marks this activity as excluded from normal flow",
-        "note: that is BPMN's boundary-event compensation-handler pattern, which BPMNscript cannot import",
-        "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-      ].join('\n'),
-    ],
-    [
-      'an unpaired compensation boundary event falls back to the general wording',
-      oneStep('ReserveRoom', COMPENSATED_ROOM),
-      UnsupportedEventFeatureError,
-      COMPENSATION_BOUNDARY_REFUSAL,
-    ],
-    [
-      'a paired compensation triple names the compensated activity, the boundary, and the handler',
+      'a compensation handler without a boundary event names the handler',
       oneStep(
         'ReserveRoom',
-        COMPENSATED_ROOM +
-          '\n    <bpmn:userTask id="CancelReservation" isForCompensation="true" />',
-        association('CancelReservation'),
+        '<bpmn:serviceTask id="ReserveRoom" operaton:class="com.example.Reserve" />\n' +
+          '    <bpmn:serviceTask id="CancelReservation" operaton:class="com.example.Cancel" isForCompensation="true" />',
       ),
       UnsupportedEventFeatureError,
       [
-        "element 'CompensationBoundary' cannot be imported: boundary event 'CompensationBoundary' compensates 'ReserveRoom' through the handler 'CancelReservation' its 'bpmn:association' targets",
-        'note: a compensation boundary event is not imported',
-        'help: write it by hand instead',
-        '    subprocess Compensated_ReserveRoom {',
-        '      service ReserveRoom(class: "com.example.Reserve")',
-        '      on compensation {',
-        '        user CancelReservation',
-        '      }',
-        '    }',
+        "element 'CancelReservation' cannot be imported: the compensation handler has no boundary event",
+        'note: Operaton never runs it',
+        "help: attach it with 'on <step>: compensation { ... }'",
       ].join('\n'),
     ],
     [
-      'a compensation association pointing at a non-handler falls back to the general wording',
+      'a compensation association pointing at a non-handler names the boundary and the target',
       oneStep(
         'ReserveRoom',
         COMPENSATED_ROOM + '\n    <bpmn:task id="NotAHandler" />',
         association('NotAHandler'),
       ),
       UnsupportedEventFeatureError,
-      COMPENSATION_BOUNDARY_REFUSAL,
-    ],
-    [
-      'an activityRef on a compensation definition names the attribute',
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          '    <bpmn:userTask id="T" />\n' +
-          '    <bpmn:endEvent id="ThrowUndo">\n' +
-          '      <bpmn:compensateEventDefinition id="d" activityRef="T" />\n' +
-          '    </bpmn:endEvent>\n' +
-          '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T" />\n' +
-          '    <bpmn:sequenceFlow id="Flow_T_ThrowUndo" sourceRef="T" targetRef="ThrowUndo" />',
-      ),
-      UnsupportedEventFeatureError,
       [
-        "element 'ThrowUndo' cannot be imported: a compensation definition targets one activity by reference ('activityRef=\"T\"')",
-        'note: BPMNscript always addresses the enclosing scope and cannot target a single activity',
-      ].join('\n'),
-    ],
-    [
-      'waitForCompletion="false" names the attribute',
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          '    <bpmn:endEvent id="ThrowUndo">\n' +
-          '      <bpmn:compensateEventDefinition id="d" waitForCompletion="false" />\n' +
-          '    </bpmn:endEvent>\n' +
-          '    <bpmn:sequenceFlow id="Flow_S_ThrowUndo" sourceRef="S" targetRef="ThrowUndo" />',
-      ),
-      UnsupportedEventFeatureError,
-      [
-        "element 'ThrowUndo' cannot be imported: a compensation definition sets 'waitForCompletion=\"false\"'",
-        'note: BPMNscript only imports the default behaviour, which waits for the compensation to complete',
+        "element 'CompensationBoundary' cannot be imported: its association targets 'NotAHandler', which lacks 'isForCompensation=\"true\"'",
+        'note: Operaton refuses to deploy it ("compensation boundary catch must be connected to element with isForCompensation=true")',
       ].join('\n'),
     ],
     [
