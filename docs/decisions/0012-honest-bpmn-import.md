@@ -31,7 +31,7 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 ## Considered Options
 
 - Two tiers drawn where `BpmnParse` draws them: refuse what the engine fails the deployment on, warn on what it deploys and this surface cannot spell.
-- Refuse everything the IR cannot express, with no warning tier: nothing the engine runs is ever dropped and a listener on a gateway could not slip through, but it refuses every file a real modeler exports over content that costs the reader a warning rather than a run.
+- Refuse everything the IR cannot express, with no warning tier: nothing the engine runs is ever dropped and a listener on a sequence flow could not slip through, but it refuses every file a real modeler exports over content that costs the reader a warning rather than a run.
 - Drop what the IR cannot carry in silence and document that the importer does so.
 - Draw the tiers from the surface's own reading of the IR and correct the wording of the drops alone.
 - Refuse every setting the engine reads that this surface cannot spell.
@@ -115,7 +115,7 @@ A documented element variable is written as a named `bpmn:inputDataItem` instead
 
 The contract covers two hops.
 `irToDsl` reports in the same shape, returning `{ source, warnings }` for the reason `xmlToIr` returns `{ processes, warnings }`: a channel a caller can skip is a silent drop.
-Some of what its warnings name merely drops, such as a gateway label no statement form can hold.
+Some of what its warnings name merely drops, such as a gateway's documentation, which no statement form can hold.
 Some changes what a recompiled document runs, such as an inclusive split degraded to jumps, whose recompiled form takes one route where the model takes every route whose condition holds.
 And some is printed as the model spells it and draws an error when the source is read back, such as an `else` beside a branch that runs whatever the conditions do.
 Every one of them is warned rather than refused, because a refusal has no meaning on this hop: the restructurer is total and always produces source.

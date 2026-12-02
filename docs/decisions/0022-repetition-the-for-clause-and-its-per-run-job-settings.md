@@ -89,5 +89,5 @@ The frozen pair `tests/golden/repetition.{bpmnscript,bpmn}` carries every form o
 
 ## More Information
 
-The clause's fields and the four job settings are declared beside `LoopCharacteristics` in `packages/transform/src/ir/types.ts`, `runSettingKey` and `RUN_ENGINE_KEYS` beside `JOIN_KEY_BY_ENGINE_KEY` in `packages/language/src/vocabulary.ts`, and the moddle declaration in `packages/transform/src/operaton-moddle.json`.
+The clause's fields and the four job settings are declared beside `LoopCharacteristics` in `packages/transform/src/ir/types.ts`, `runSettingKey` and `RUN_ENGINE_KEYS` beside `joinSettingKey` and `GATEWAY_JOIN_KEYS` in `packages/language/src/vocabulary.ts`, and the moddle declaration in `packages/transform/src/operaton-moddle.json`.
 ADR-0021 carries the per-carrier prefixing this decision reuses with a different prefix.

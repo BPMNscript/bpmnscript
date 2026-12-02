@@ -14,7 +14,7 @@ None of these settings changes control flow: an async continuation decides where
 Carrying them needs no change to gateway synthesis, only somewhere to put roughly twenty values and a mapping on each of the four transforms.
 
 Two carriers make the placement question harder than one field per node.
-A gateway is the one flow node in this surface with no keyword and no name of its own, since `if`, `while`, `do...while`, `parallel`, and a multi-branch `await` each synthesize one or two from block structure and the restructurer elides every one it matches back to a statement.
+A gateway is the one flow node in this surface with no keyword and no statement of its own, since `if`, `while`, `do...while`, `parallel`, and a multi-branch `await` each synthesize one or two from block structure and the restructurer elides every one it matches back to a statement.
 Operaton still reads five execution settings off every gateway it deploys, and a file a real deployment produced can set any of the five on any of its gateways.
 A timer's job settings are not all read off the node that carries the timer either: `BpmnParse.parseTimer` builds the job a timer creates from `operaton:exclusive` on the `bpmn:timerEventDefinition` element and from the priority stored on the activity that carries the definition.
 
@@ -49,14 +49,14 @@ Chosen options: named vendor-neutral fields on the IR node, a gateway's settings
 The IR already carries `assignee`, `formKey`, and the service-task and call-activity bindings under plain names, so the naming extends a precedent rather than amending one.
 
 Each setting becomes an optional field on the IR node that owns it, named for what it means rather than how it serializes, so the retry cycle is `retryCycle`, not `failedJobRetryTimeCycle`.
-Flow-node settings group into one mixin and input/output into a second, `IoMapped`, and the values inside them are tagged unions, so an illegal combination is unrepresentable: `JobSettings` carries the five job settings alone, and `EngineAttributes` is the wider mixin that adds listeners, for everything that keeps a textual identity to attach one to.
+Flow-node settings group into one mixin and input/output into a second, `IoMapped`, and the values inside them are tagged unions, so an illegal combination is unrepresentable: `JobSettings` carries the five job settings alone, and `EngineAttributes` is the wider mixin that adds listeners, carried by every flow node, gateways included.
 The naming rule holds at the boundary: values are stored under plain names, and `irToXml` adds the `operaton:` prefix at the one point where it builds the moddle element.
 
 The engine reads the five off a gateway as it does off an activity.
 `BpmnParse.parseExclusiveGateway`, `parseInclusiveGateway`, `parseParallelGateway`, and `parseEventBasedGateway` each call `parseAsynchronousContinuationForActivity` for `asyncBefore`, `asyncAfter`, and `exclusive`, and `createActivityOnScope` for `jobPriority` through `parsePriority`, while `DefaultFailedJobParseListener.parseActivity` reads the retry cycle the same way.
 A gateway has no textual identity to hang an attribute on, so its five settings are authored in a parens on the head of the statement that synthesizes it, the split's under their plain spelling and the join's under `join` plus the spelling.
 One parens rather than two, because a statement already reads as one construct, and a second parens would ask an author to place a setting on a gateway they cannot see or name.
-Execution listeners stay off every gateway kind, since there is nothing there to attach one to.
+A gateway's label and execution listeners follow the same split and `join` spelling ([ADR-0040](0040-what-a-synthesized-gateway-carries.md)).
 
 `parseEventBasedGateway` refuses `asyncAfter` on the gateway it deploys, so a multi-branch `await` head refuses the same setting and an import carrying it throws `UnsupportedEventFeatureError` rather than importing a document that never deployed.
 `joinAsyncAfter` is unaffected, since the join a race falls through to is an ordinary exclusive gateway.
@@ -72,8 +72,8 @@ The printer lifts the three back into the `on timer` head as long as the start p
 Every other host-less handler writes its settings on the event sub-process.
 
 The process header's settings follow the same naming rule, and `historyTimeToLive` is the one with a default.
-`HistoryTimeToLiveParser.parseAndValidate` refuses a process without one under the engine's default `enforceHistoryTimeToLive`, so a script without one lowers to `P30D`, `irToXml` writes `P30D` for an imported process that names none, and the printer leaves exactly that value out of the script.
-An imported document that sets none is warned about, since its rebuilt process deploys where the source did not.
+Operaton refuses a process without one under its default `enforceHistoryTimeToLive`, so a script without the setting lowers to `P30D` and the printer leaves exactly that value out of the script.
+`historyTimeToLive: none` leaves the attribute out, the IR holds an absent one as absent, and `irToXml` writes it only when the IR holds it ([ADR-0039](0039-a-process-without-a-history-time-to-live.md)).
 `isStartableInTasklist` is the one that takes a boolean, and the importer reads it as `BpmnParse.isStartable` does, so any value but a case-insensitive `true` imports as `false`.
 `jobPriority` and `taskPriority` follow it in the header, with the value rule a step's priority has, an integer or an expression: `BpmnParse.parseProcess` reads them off the process as the default priority of every job and every external task that sets none of its own.
 The importer reads each verbatim, and a value that is neither an integer nor an expression is refused as it is on a step.
@@ -112,6 +112,6 @@ The validator table in `packages/language/test/validating.test.ts` also pins the
 ## More Information
 
 Each field's serialized form is documented beside its declaration in `packages/transform/src/ir/types.ts`, where the five job settings sit beside `JobSettings`, and the prefix is applied only in `packages/transform/src/ir-to-xml.ts`.
-The join spellings are derived at `JOIN_KEY_BY_ENGINE_KEY` and the statements that take them are listed at `GATEWAY_STATEMENT_RULES`, both in `packages/language/src/vocabulary.ts`.
+The join spellings are derived by `joinSettingKey` into `GATEWAY_JOIN_KEYS` and the statements that take them are listed at `GATEWAY_STATEMENT_RULES`, both in `packages/language/src/vocabulary.ts`.
 The timer behaviour was read from `BpmnParse.parseTimer`, `BpmnParse.parseAsynchronousContinuation`, `BpmnParse.createActivityOnScope` and `DefaultFailedJobParseListener.parseStartEvent`.
 ADR-0007 sets the IR shape and the naming rule this decision applies.
