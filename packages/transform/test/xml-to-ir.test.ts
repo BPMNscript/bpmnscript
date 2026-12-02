@@ -10198,6 +10198,76 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
     ${kind === 'endEvent' ? '' : '<bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />'}
   </bpmn:process>`;
 
+  const conditionDef = (body: string): string =>
+    `<bpmn:conditionalEventDefinition><bpmn:condition>${esc(body)}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+  // `S -> B -> E`; after a gateway, `S -> X` with `B` and a timer `A` as its branches.
+  const conditionalCatch = (body: string, afterGateway = false): string =>
+    afterGateway
+      ? operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:eventBasedGateway id="X" />
+    <bpmn:intermediateCatchEvent id="B">${conditionDef(body)}</bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="A"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />
+    <bpmn:sequenceFlow id="F2" sourceRef="X" targetRef="B" />
+    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="B" targetRef="E" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="E" />`
+      : oneNodeDoc('intermediateCatchEvent', {
+          id: 'B',
+          children: conditionDef(body),
+        });
+  const conditionalBoundary = (body: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">${conditionDef(body)}</bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`;
+  const conditionalHandlerStart = (body: string): string =>
+    handlerDoc(conditionDef(body), { id: 'B' });
+  const conditionalProcessStart = (body: string): string =>
+    operatonDoc`    <bpmn:startEvent id="B">${conditionDef(body)}</bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="B" targetRef="E" />`;
+  // A service task repeated `cardinality` times, or over `collection`.
+  const repetition = (
+    body: string,
+    {
+      cardinality,
+      collection,
+      sequential = false,
+    }: { cardinality?: string; collection?: string; sequential?: boolean },
+  ): string =>
+    task(
+      'serviceTask',
+      'operaton:expression="${true}"',
+      `<bpmn:multiInstanceLoopCharacteristics${sequential ? ' isSequential="true"' : ''}${collection === undefined ? '' : ` operaton:collection="${collection}"`}>${cardinality === undefined ? '' : `<bpmn:loopCardinality>${cardinality}</bpmn:loopCardinality>`}<bpmn:completionCondition>${esc(body)}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics>`,
+    );
+  const TIMEOUT_TIMER =
+    '<bpmn:timerEventDefinition><bpmn:timeDuration>PT8H</bpmn:timeDuration></bpmn:timerEventDefinition>';
+  // A user task with one task listener per `[event, attributes]` pair.
+  const listenersOn = (
+    pairs: [event: string, attrs: string][],
+    taskAttrs = '',
+  ): string =>
+    task(
+      'userTask',
+      taskAttrs,
+      extensionElements(
+        pairs
+          .map(
+            ([event, attrs]) =>
+              `        <operaton:taskListener event="${event}" ${attrs}>${event === 'timeout' ? TIMEOUT_TIMER : ''}</operaton:taskListener>`,
+          )
+          .join('\n'),
+      ),
+    );
+  const listenerOn = (event: string, attrs: string, taskAttrs = ''): string =>
+    listenersOn([[event, attrs]], taskAttrs);
+
   type TextShape = 'without-opener' | 'text-around-template' | 'empty';
   const TEXT_TAIL = 'so the engine reads it as a string';
   const conditionNote = (what: string, shape: TextShape, body: string) =>
@@ -10247,37 +10317,36 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
     <bpmn:sequenceFlow id="F4" sourceRef="T" targetRef="E" />`,
     },
     {
-      name: 'a conditional event',
+      name: 'an intermediate conditional catch',
       kind: 'conditional-event',
       elementId: 'B',
       subject: "conditional event 'B'",
       what: 'condition',
-      xml: (body) =>
-        operatonDoc`    <bpmn:startEvent id="S" />
-    <bpmn:userTask id="T" />
-    <bpmn:boundaryEvent id="B" attachedToRef="T">
-      <bpmn:conditionalEventDefinition>
-        <bpmn:condition>${esc(body)}</bpmn:condition>
-      </bpmn:conditionalEventDefinition>
-    </bpmn:boundaryEvent>
-    <bpmn:endEvent id="E" />
-    <bpmn:endEvent id="E2" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
-    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
-    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
+      xml: (body) => conditionalCatch(body),
     },
     {
-      name: 'a completion condition',
+      name: 'a conditional boundary event',
+      kind: 'conditional-event',
+      elementId: 'B',
+      subject: "conditional event 'B'",
+      what: 'condition',
+      xml: (body) => conditionalBoundary(body),
+    },
+    {
+      name: 'the conditional start of an event sub-process',
+      kind: 'conditional-event',
+      elementId: 'HStart',
+      subject: "conditional event 'HStart'",
+      what: 'condition',
+      xml: (body) => conditionalHandlerStart(body),
+    },
+    {
+      name: 'a completion condition on two sequential runs',
       kind: 'completion',
       elementId: 'T',
       subject: "the repetition of 'T'",
       what: 'completion condition',
-      xml: (body) =>
-        task(
-          'userTask',
-          '',
-          `<bpmn:multiInstanceLoopCharacteristics operaton:collection="lines"><bpmn:completionCondition>${esc(body)}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics>`,
-        ),
+      xml: (body) => repetition(body, { cardinality: '2', sequential: true }),
     },
   ];
 
@@ -10450,6 +10519,28 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       subject: "the task listener on 'T'",
       note: 'note: its class is blank, so the engine cannot load it',
     })),
+    ...(
+      [
+        ['complete', ''],
+        ['assignment', 'operaton:assignee="kermit"'],
+      ] as const
+    ).map(([event, taskAttrs]): Row => ({
+      title: `a task listener with a blank class on '${event}'${taskAttrs === '' ? '' : ' of a task with a fixed assignee'}`,
+      xml: listenerOn(event, 'class=" "', taskAttrs),
+      shape: 'task-listener-blank-class',
+      elementId: 'T',
+      subject: "the task listener on 'T'",
+      note: 'note: its class is blank, so the engine cannot load it',
+    })),
+    {
+      title:
+        'a completion condition that is text on a parallel repetition of one run',
+      xml: repetition('ok', { cardinality: '1' }),
+      shape: 'completion-condition-without-opener',
+      elementId: 'T',
+      subject: "the repetition of 'T'",
+      note: conditionNote('completion condition', 'without-opener', 'ok'),
+    },
     {
       title: 'a property with a starting value and no dst',
       xml: withProperty('<bpmn:property name="n" operaton:src="a" />'),
@@ -10491,6 +10582,14 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       elementId: 'T',
       subject: "user task 'T'",
       note: 'note: \'operaton:priority="high"\' is not a whole number or an expression, so the engine cannot read it when it creates the task',
+    },
+    {
+      title: 'a task priority with a letter before its template',
+      xml: task('userTask', 'operaton:priority="n${a}"'),
+      shape: 'task-priority-not-a-number',
+      elementId: 'T',
+      subject: "user task 'T'",
+      note: 'note: \'operaton:priority="n${a}"\' has text around a template, so the engine reads it as a string that is not a whole number',
     },
     ...[' ${n} ', '#{n}\n', '${n} runs'].map((body): Row => ({
       title: `a loop count with text around its template (${shown(body)})`,
@@ -10705,6 +10804,154 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       );
     },
   );
+
+  // Positions where the engine reads the text only on some runs, or never:
+  // the refusal stays the ordinary one.
+  const TEXT_BODY = '${a} == 1';
+  const AROUND = "its body '${a} == 1' has text around a template";
+  const unevaluatedEvent = (id: string): string =>
+    `element '${id}' cannot be imported: ${AROUND}\n` +
+    'note: the engine evaluates it to a string, and Operaton fails with "condition expression returns non-Boolean" whenever it runs';
+  const unevaluatedCompletion =
+    `repetition on 'T' cannot be imported: ${AROUND}\n` +
+    'note: the engine evaluates it to a string, and Operaton fails whenever it evaluates it';
+  const unevaluatedListener = (detail: string, note: string): string =>
+    `the Operaton extension content on 'T' cannot be imported: an 'operaton:taskListener' has ${detail}\nnote: ${note}`;
+  const BLANK_CLASS = unevaluatedListener(
+    `'class=" "', a blank class name`,
+    'Operaton loads the class by name every time it runs and fails on a blank one',
+  );
+  const TEXT_DELEGATE = unevaluatedListener(
+    `'delegateExpression="bean"', which is not one expression`,
+    'the engine evaluates it to text every time it runs and refuses text as a delegate',
+  );
+  const ordinaryRows: [
+    title: string,
+    xml: string,
+    errorClass: abstract new (...args: never[]) => UnsupportedConstructError,
+    message: string,
+  ][] = [
+    [
+      'a completion condition on a sequential repetition of one run, which never reads it',
+      repetition(TEXT_BODY, { cardinality: '1', sequential: true }),
+      UnsupportedLoopCharacteristicsError,
+      unevaluatedCompletion,
+    ],
+    [
+      'a completion condition on a sequential repetition over a collection, whose size is unknown',
+      repetition(TEXT_BODY, { collection: 'lines', sequential: true }),
+      UnsupportedLoopCharacteristicsError,
+      unevaluatedCompletion,
+    ],
+    [
+      'a completion condition on a parallel repetition over a collection',
+      repetition(TEXT_BODY, { collection: 'lines' }),
+      UnsupportedLoopCharacteristicsError,
+      unevaluatedCompletion,
+    ],
+    [
+      'a completion condition on a sequential repetition counted by an expression, which may give one',
+      repetition(TEXT_BODY, { cardinality: '${n}', sequential: true }),
+      UnsupportedLoopCharacteristicsError,
+      unevaluatedCompletion,
+    ],
+    [
+      'a conditional start of the process, which the engine never evaluates when the process starts by key',
+      conditionalProcessStart(TEXT_BODY),
+      UnsupportedEventFeatureError,
+      unevaluatedEvent('B'),
+    ],
+    [
+      'a conditional catch after an event-based gateway, whose branches the engine evaluates in an order the document does not fix',
+      conditionalCatch(TEXT_BODY, true),
+      UnsupportedEventFeatureError,
+      unevaluatedEvent('B'),
+    ],
+    [
+      "a blank class on an 'update' listener",
+      listenerOn('update', 'class=" "'),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a blank class on a 'delete' listener",
+      listenerOn('delete', 'class=" "'),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a blank class on a 'timeout' listener",
+      listenerOn('timeout', 'class=" "'),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a blank class on an 'assignment' listener of a task with no assignee",
+      listenerOn('assignment', 'class=" "'),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a blank class on an 'assignment' listener of a task assigned by an expression",
+      listenerOn('assignment', 'class=" "', 'operaton:assignee="${who}"'),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a blank class on an 'assignment' listener beside a 'create' listener that may clear the assignee",
+      listenersOn(
+        [
+          ['create', 'class="com.example.Clear"'],
+          ['assignment', 'class=" "'],
+        ],
+        'operaton:assignee="kermit"',
+      ),
+      UnsupportedExtensionFormError,
+      BLANK_CLASS,
+    ],
+    [
+      "a delegate expression that is text on an 'update' listener",
+      listenerOn('update', 'delegateExpression="bean"'),
+      UnsupportedExtensionFormError,
+      TEXT_DELEGATE,
+    ],
+  ];
+
+  it.each(ordinaryRows)(
+    '%s keeps its ordinary refusal',
+    async (_title, xml, errorClass, message) => {
+      const err = await expectRefusal(xmlToIr(xml), errorClass);
+      expect(err.message).toBe(message);
+    },
+  );
+
+  it('a text condition the engine may never read is imported with the warning it drew before, where the script can write it', async () => {
+    const warningOn = (xml: string) =>
+      xmlToIr(xml).then(({ warnings }) => warnings);
+    expect([
+      await warningOn(conditionalProcessStart('ok')),
+      await warningOn(repetition('ok', { cardinality: '1', sequential: true })),
+    ]).toEqual([
+      [
+        {
+          elementId: 'B',
+          category: 'behaviourChanged',
+          message:
+            "'bpmn:condition' on 'B' is the bare text 'ok' and is rewritten as an expression\n" +
+            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs, while the script writes it inside '${...}', which evaluates it",
+        },
+      ],
+      [
+        {
+          elementId: 'T',
+          category: 'behaviourChanged',
+          message:
+            "'bpmn:completionCondition' on 'T' is the bare text 'ok' and is rewritten as an expression\n" +
+            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails whenever it evaluates it, while the script writes it inside '${...}', which evaluates it",
+        },
+      ],
+    ]);
+  });
 
   it('a task listener class that is a template, and an empty variable mapping class, keep their earlier classes', async () => {
     await expectRefusal(
@@ -11745,14 +11992,14 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
     },
   );
 
-  it('a priority holding a template after other text is refused as before, since the engine may still read it', async () => {
+  it('a priority holding a template after digits is refused only because the script cannot write it, since the engine may read it', async () => {
     const error = await expectRefusal(
       xmlToIr(oneNodeDoc('userTask', { attrs: 'operaton:priority="1${x}"' })),
       UnsupportedExtensionFormError,
     );
     expect(error.message).toBe(
       "the Operaton extension content on 'T' cannot be imported: 'operaton:priority=\"1${x}\"' is not a whole number or an expression\n" +
-        'note: Operaton deploys it and fails to create the task every time the process reaches it',
+        'note: the engine may read it as a whole number, but the script writes a priority only as a whole number or as an expression that opens with a template',
     );
   });
 

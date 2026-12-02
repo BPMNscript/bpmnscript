@@ -293,7 +293,10 @@ One conditioned flow beside one plain flow with no default imports, since the en
 
 `UnsupportedLoopCharacteristicsError` covers a multi-instance repetition on an event handler, which its trigger enters rather than repeats, and a multi-instance repetition anywhere in a shape this surface cannot write back.
 That is an `operaton:outputParameter` beside it, which `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on, a `bpmn:loopCardinality` body or an element name it cannot spell, or a combination Operaton refuses to deploy.
-An empty `bpmn:completionCondition` refuses too, since the engine reads the empty text as a string and fails when a run ends.
+A `bpmn:completionCondition` that is empty or not one template refuses too, since the engine reads it as a string and fails whenever it evaluates it.
+That is `ElementFailsEveryRunError` only on a repetition whose count is a constant whole number the engine evaluates the condition after: two or more when sequential, one or more when parallel.
+A sequential repetition of one instance never reads it, and a count that is an expression or a collection may give no instance.
+Those keep this refusal, and a bare body there imports with a `behaviourChanged` warning.
 A `bpmn:loopCardinality` template with a space or a line break before or after it refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
@@ -312,7 +315,8 @@ A script task with an empty `scriptFormat` or with neither a body nor a resource
 A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses as `ElementFailsEveryRunError`, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
 A `link` with no `src` refuses as well, since `initialize` copies the variable `src` refers to and finds none.
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
-A task listener with a blank `class` refuses as `ElementFailsEveryRunError`.
+A task listener with a blank `class`, or a `delegateExpression` that is not one template, refuses as `ElementFailsEveryRunError` where the engine runs it for every task: on `create` and `complete`, and on `assignment` when the task has a fixed `operaton:assignee` and no `create` listener, since the engine fires `assignment` right after `create` only when the assignee was set and a `create` listener may clear it again.
+On `update`, `delete`, `timeout` and any other `assignment` the listener runs only on an API call, a cancel or a timer, so it keeps the refusal as `UnsupportedExtensionFormError`.
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.
 A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses as `ElementFailsEveryRunError`, empty included, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
@@ -341,21 +345,28 @@ It extends `UnsupportedConstructError`, so the CLI refuses it as any other const
 A shape is listed only where the engine source shows the failure on every run of the element, whatever the variables hold, so a failure that depends on data, the classpath, an installed script engine or a form API call is refused under its own class.
 Refusals fire in document order, and a model refused earlier for another construct keeps that refusal.
 
-| Shape key                                                                                                                             | The element                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `flow-condition-without-opener`, `flow-condition-text-around-template`, `flow-condition-empty`                                        | a sequence flow condition, where the engine evaluates the flow                                        |
-| `conditional-event-condition-without-opener`, `conditional-event-condition-text-around-template`, `conditional-event-condition-empty` | a conditional event's condition                                                                       |
-| `completion-condition-without-opener`, `completion-condition-text-around-template`, `completion-condition-empty`                      | a repetition's completion condition                                                                   |
-| `delegate-expression-not-one-template`                                                                                                | a delegate expression the engine runs that is not one template                                        |
-| `task-listener-blank-class`                                                                                                           | a task listener with a blank `class`                                                                  |
-| `task-property-without-dst`, `task-property-link-without-src`                                                                         | a user task's `bpmn:property` that reads a source with nowhere to write it, or a `link` with no `src` |
-| `task-date-unreadable`                                                                                                                | a user task's due or follow-up date that neither engine parser reads                                  |
-| `task-priority-not-a-number`                                                                                                          | a user task's priority that is neither a whole number nor an expression                               |
-| `loop-cardinality-text-around-template`                                                                                               | a repetition count with text around a template that no whole number holds                             |
-| `transaction-without-start`                                                                                                           | a `bpmn:transaction` with no start event                                                              |
+| Shape key                                                                                                                             | The element                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `flow-condition-without-opener`, `flow-condition-text-around-template`, `flow-condition-empty`                                        | a sequence flow condition, where the engine evaluates the flow                                                      |
+| `conditional-event-condition-without-opener`, `conditional-event-condition-text-around-template`, `conditional-event-condition-empty` | a condition on an intermediate catch outside an event-based gateway, a boundary event or an event sub-process start |
+| `completion-condition-without-opener`, `completion-condition-text-around-template`, `completion-condition-empty`                      | a completion condition on a repetition with a constant count the engine asks it after                               |
+| `delegate-expression-not-one-template`                                                                                                | a delegate expression the engine runs that is not one template                                                      |
+| `task-listener-blank-class`                                                                                                           | a task listener with a blank `class` on `create`, `complete`, or `assignment` of a task with a fixed assignee       |
+| `task-property-without-dst`, `task-property-link-without-src`                                                                         | a user task's `bpmn:property` that reads a source with nowhere to write it, or a `link` with no `src`               |
+| `task-date-unreadable`                                                                                                                | a user task's due or follow-up date that neither engine parser reads                                                |
+| `task-priority-not-a-number`                                                                                                          | a user task's priority that is no whole number, or has text around a template that no whole number holds            |
+| `loop-cardinality-text-around-template`                                                                                               | a repetition count with text around a template that no whole number holds                                           |
+| `transaction-without-start`                                                                                                           | a `bpmn:transaction` with no start event                                                                            |
 
 A flow condition counts only where the engine evaluates the flow.
 A flow out of a parallel or event-based gateway, a default flow and a flow behind an unconditioned route of an exclusive gateway are never read, and a body without an opener on one of them is wrapped and reported as a `behaviourChanged` warning instead.
+
+A conditional event's condition counts where the engine evaluates it with no variable change: an intermediate catch, a boundary event and an event sub-process start, each when its element or scope is entered.
+A conditional start of the process is never evaluated when the process starts by key.
+The branches of an event-based gateway are evaluated in an order the document does not fix and stop at the first that holds.
+Text on either is refused as an unsupported event feature.
+A user task's priority holding a template after other text counts when the text outside the templates has a character no whole number has, as `n${a}` does.
+`1${n}` may still read as a whole number, so it refuses as `UnsupportedExtensionFormError` only because the script writes a priority as a whole number or an expression that opens with a template.
 
 ### Import warnings
 
@@ -516,7 +527,8 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
 A `bpmn:conditionExpression` body with no `${` or `#{` opener at all, or an empty one, on a flow the engine never evaluates is written inside `${...}`, or dropped when empty.
 Such a flow leaves a parallel or event-based gateway, is a default, or follows an unconditioned route of an exclusive gateway.
-The engine reads the bare text as a string, which `UelExpressionCondition.evaluate` refuses whenever the flow is evaluated, so on every other flow, and on every conditional event and repetition completion condition, the body is refused as `ElementFailsEveryRunError` ([Refusals](#refusals)).
+The engine reads the bare text as a string, which `UelExpressionCondition.evaluate` refuses whenever the condition is evaluated, so on every other flow, and on every conditional event and repetition completion condition the engine evaluates on every run, the body is refused as `ElementFailsEveryRunError` ([Refusals](#refusals)).
+A bare body on a conditional event or completion condition the engine may never evaluate imports with the same warning.
 An error mapping `expression` with no opener is not rewrapped: it stays the literal string the engine reads.
 An empty condition body that is dropped is reported with `engineReads`: the flow imports with no condition and the rebuild routes along it.
 

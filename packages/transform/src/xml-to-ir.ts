@@ -3329,6 +3329,7 @@ function mapEventSubProcessStart(
     id,
     warnings,
     'start',
+    true,
   );
 
   // The engine's compensation-handler lookup ignores the tag, so a transaction
@@ -3436,6 +3437,7 @@ function mapBoundaryEvent(
     id,
     warnings,
     'boundary',
+    true,
   );
   warnNamedDrop(el, id, 'a boundary event', warnings);
 
@@ -3512,13 +3514,16 @@ function refuseIoMapping(el: ModdleElement, id: string): void {
 
 /**
  * An error or escalation with no ref, or a codeless root, is catch-all; a
- * dangling ref is not.
+ * dangling ref is not. `conditionRunsOnEntry` is set where the engine
+ * evaluates a conditional definition as soon as its element or scope is
+ * entered; see {@link readConditionalBody}.
  */
 function readCatchEventDefinition(
   defEl: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
   position: 'start' | 'boundary' | 'intermediate catch',
+  conditionRunsOnEntry = false,
 ): EventDefinition {
   sweepEventDefinition(defEl, ownerId, warnings);
   warnCatchSideImplementationAttrs(defEl, ownerId, warnings);
@@ -3598,7 +3603,12 @@ function readCatchEventDefinition(
   if (defEl.$type === 'bpmn:ConditionalEventDefinition') {
     return {
       kind: 'conditional',
-      ...readConditionalDefinition(defEl, ownerId, warnings),
+      ...readConditionalDefinition(
+        defEl,
+        ownerId,
+        warnings,
+        conditionRunsOnEntry,
+      ),
     };
   }
 
@@ -3925,9 +3935,13 @@ function readConditionalDefinition(
   defEl: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
+  runsOnEntry: boolean,
 ): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
   const narrowing = readConditionalNarrowing(defEl, ownerId, warnings);
-  return { ...readConditionalBody(defEl, ownerId, warnings), ...narrowing };
+  return {
+    ...readConditionalBody(defEl, ownerId, warnings, runsOnEntry),
+    ...narrowing,
+  };
 }
 
 /**
@@ -3976,10 +3990,19 @@ function readConditionalNarrowing(
   return defined({ variableName, variableEvents });
 }
 
+/**
+ * An intermediate catch, a boundary event and an event sub-process start are
+ * evaluated with no variable event when the engine enters their element or
+ * scope, so a text condition there fails every run. The branches of an
+ * event-based gateway are evaluated in an order the document does not fix and
+ * stop at the first that holds, and a start event of the process is never
+ * evaluated when the process starts by key, so text there may not fail.
+ */
 function readConditionalBody(
   defEl: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
+  runsOnEntry: boolean,
 ): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
   const conditionEl = getEl(defEl, 'condition');
   if (conditionEl !== undefined) {
@@ -4012,12 +4035,29 @@ function readConditionalBody(
     );
   }
   const condition = readText(conditionEl, 'body') ?? '';
-  refuseConditionText(
-    'conditional-event',
-    condition,
-    ownerId,
-    `conditional event '${ownerId}'`,
-  );
+  const refuse: Refusal = (detail, ...notes) =>
+    new UnsupportedEventFeatureError(ownerId, detail, ...notes);
+  if (runsOnEntry) {
+    refuseConditionText(
+      'conditional-event',
+      condition,
+      ownerId,
+      `conditional event '${ownerId}'`,
+    );
+  } else if (condition === '') {
+    throw refuse(
+      'a conditional definition must carry a condition with a non-empty body',
+    );
+  } else {
+    carryUnreadConditionText(
+      condition.trim(),
+      'uel',
+      `'bpmn:condition' on '${ownerId}'`,
+      ownerId,
+      refuse,
+      warnings,
+    );
+  }
   const rewritten = openerRewriteWarning(condition, ownerId);
   if (rewritten !== undefined) warnings.push(rewritten);
   const conditionDocumentation = readDocumentation(
@@ -5799,6 +5839,20 @@ function readThrownMessageBinding(
 
 const AWAITABLE_TRIGGERS = formatWordList(CATCH_TRIGGERS);
 
+/**
+ * The engine takes the sequence flows, not the `incoming` children, which
+ * hand-written documents leave out.
+ */
+function isEventBasedGatewayBranch(el: ModdleElement): boolean {
+  const siblings = (el.$parent?.get('flowElements') ?? []) as ModdleElement[];
+  return siblings.some(
+    (flow) =>
+      flow.$type === 'bpmn:SequenceFlow' &&
+      getEl(flow, 'targetRef') === el &&
+      getEl(flow, 'sourceRef')?.$type === 'bpmn:EventBasedGateway',
+  );
+}
+
 function mapIntermediateCatchEvent(
   el: ModdleElement,
   warnings: ImportWarning[],
@@ -5846,6 +5900,7 @@ function mapIntermediateCatchEvent(
     id,
     warnings,
     'intermediate catch',
+    !isEventBasedGatewayBranch(el),
   ) as IntermediateCatchEvent['eventDefinition'];
   if (eventDefinition.kind === 'link') {
     warnNamedDrop(el, id, 'an await link', warnings, eventDefinition.linkName);
@@ -5954,12 +6009,36 @@ function readLoopCharacteristics(
       ? undefined
       : (readText(conditionEl, 'body') ?? '');
   if (completionCondition !== undefined) {
-    refuseConditionText(
-      'completion',
-      completionCondition,
-      id,
-      `the repetition of '${id}'`,
-    );
+    if (readsCompletionConditionEveryRun(loopEl, cardinality)) {
+      refuseConditionText(
+        'completion',
+        completionCondition,
+        id,
+        `the repetition of '${id}'`,
+      );
+    } else {
+      const refuse: Refusal = (detail, ...notes) =>
+        new UnsupportedLoopCharacteristicsError(
+          id,
+          MULTI_INSTANCE,
+          detail,
+          ...notes,
+        );
+      if (completionCondition === '') {
+        throw refuse(
+          "its 'bpmn:completionCondition' is empty",
+          'note: Operaton reads the empty text as a string, not a boolean, and fails whenever it evaluates it',
+        );
+      }
+      carryUnreadConditionText(
+        completionCondition,
+        'completion',
+        `'bpmn:completionCondition' on '${id}'`,
+        id,
+        refuse,
+        warnings,
+      );
+    }
   }
   const rewritten =
     completionCondition === undefined
@@ -6018,6 +6097,18 @@ function readLoopCharacteristics(
   };
 }
 
+/**
+ * A body holding a template and a character that no whole number has outside
+ * it: the engine joins the parts into a string that `Integer.parseInt` refuses.
+ * `${a}${b}` and `1${n}` may still give digits.
+ */
+function hasNoNumberAroundTemplate(text: string): boolean {
+  return (
+    EXPRESSION_ANYWHERE.test(text) &&
+    /[^\p{Nd}+-]/u.test(text.replace(TEMPLATE_BODIES, ''))
+  );
+}
+
 function readCardinality(
   loopEl: ModdleElement,
   id: string,
@@ -6038,10 +6129,7 @@ function readCardinality(
   // template makes the engine read a string that it parses as a whole number.
   // Only text that no whole number holds fails every run: `${a}${b}` may still
   // give digits.
-  if (
-    EXPRESSION_ANYWHERE.test(cardinality) &&
-    /[^\p{Nd}+-]/u.test(cardinality.replace(TEMPLATE_BODIES, ''))
-  ) {
+  if (hasNoNumberAroundTemplate(cardinality)) {
     throw new ElementFailsEveryRunError(
       id,
       'loop-cardinality-text-around-template',
@@ -6265,7 +6353,12 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const formRef = readFormRef(el, id, USER_TASK_FORM_OWNER, warnings);
   const formFields = readFormFields(el, id, warnings);
   const formProperties = readFormProperties(el, id, warnings);
-  const taskListeners = readTaskListeners(el, id, warnings);
+  const taskListeners = readTaskListeners(
+    el,
+    id,
+    warnings,
+    assignment.assignee,
+  );
   const dueDate = readTaskDate(el, id, 'dueDate');
   const followUpDate = readTaskDate(el, id, 'followUpDate');
   const priority = readTaskPriority(el, id);
@@ -6406,10 +6499,18 @@ function readTaskPriority(el: ModdleElement, id: string): string | undefined {
       `note: 'operaton:priority="${oneLine(value)}"' is not a whole number or an expression, so the engine cannot read it when it creates the task`,
     );
   }
+  if (hasNoNumberAroundTemplate(value)) {
+    throw new ElementFailsEveryRunError(
+      id,
+      'task-priority-not-a-number',
+      `user task '${id}'`,
+      `note: 'operaton:priority="${oneLine(value)}"' has text around a template, so the engine reads it as a string that is not a whole number`,
+    );
+  }
   throw new UnsupportedExtensionFormError(
     id,
     `'operaton:priority="${oneLine(value)}"' is not a whole number or an expression`,
-    'note: Operaton deploys it and fails to create the task every time the process reaches it',
+    'note: the engine may read it as a whole number, but the script writes a priority only as a whole number or as an expression that opens with a template',
   );
 }
 
@@ -7277,9 +7378,18 @@ function unrunnableCodeBinding(
   ];
 }
 
+/** A delegate expression that is not one template evaluates to text. */
+function textDelegateOf(binding: {
+  kind: string;
+  expression?: string;
+}): string | undefined {
+  if (binding.kind !== 'delegateExpression') return undefined;
+  const text = binding.expression ?? '';
+  return singleTemplateBody(text) === undefined ? text : undefined;
+}
+
 /**
- * A delegate expression that is not one template evaluates to text, and the
- * engine refuses text as a delegate whenever the element runs.
+ * The engine refuses text as a delegate whenever the element runs.
  */
 function refuseTextDelegate(
   binding: { kind: string; expression?: string },
@@ -7287,9 +7397,8 @@ function refuseTextDelegate(
   subject: string,
   what = 'delegate expression',
 ): void {
-  if (binding.kind !== 'delegateExpression') return;
-  const text = binding.expression ?? '';
-  if (singleTemplateBody(text) !== undefined) return;
+  const text = textDelegateOf(binding);
+  if (text === undefined) return;
   throw new ElementFailsEveryRunError(
     elementId,
     'delegate-expression-not-one-template',
@@ -7814,6 +7923,7 @@ function readUelFlowCondition(
 /** What the engine does with a condition that is a string, per slot. */
 const CONDITION_AS_TEXT = {
   uel: 'Operaton fails with "condition expression returns non-Boolean" whenever it runs',
+  completion: 'Operaton fails whenever it evaluates it',
 } as const;
 
 type ConditionSlot = keyof typeof CONDITION_AS_TEXT | 'errorMapping';
@@ -7855,6 +7965,43 @@ function refuseConditionText(
     subject,
     `note: its ${what} ${cause}, so the engine reads it as a string, and a condition must give true or false`,
   );
+}
+
+/**
+ * Where the engine may never evaluate the condition, text there does not fail
+ * every run: the script refuses a body it cannot write back as one template
+ * and reports the rewrap of a bare one. `text` is the body as the engine reads
+ * it.
+ */
+function carryUnreadConditionText(
+  text: string,
+  slot: Exclude<ConditionSlot, 'errorMapping'>,
+  subject: string,
+  elementId: string,
+  refuse: Refusal,
+  warnings: ImportWarning[],
+): void {
+  const refused = textCondition(text, slot);
+  if (refused !== undefined) throw refuse(...refused);
+  const bare = bareConditionWarning(text, slot, subject, elementId);
+  if (bare !== undefined) warnings.push(bare);
+}
+
+/**
+ * A sequential repetition asks its completion condition after every instance
+ * but the last, so a count of one never reads it. A parallel one asks after
+ * each instance. Only a constant count says how many instances run: a count
+ * that is an expression or a collection may give none, and none leaves at once.
+ * The count wins over a collection when both are written.
+ */
+function readsCompletionConditionEveryRun(
+  loopEl: ModdleElement,
+  cardinality: string | undefined,
+): boolean {
+  if (cardinality === undefined || !BARE_CARDINALITY.test(cardinality)) {
+    return false;
+  }
+  return Number(cardinality) >= (loopEl.get('isSequential') === true ? 2 : 1);
 }
 
 /**
@@ -9303,6 +9450,11 @@ interface ListenerSpec<E extends string> {
   events: readonly E[];
   ownerId: string;
   warnings: ImportWarning[];
+  /**
+   * Whether a listener on this event runs on every run of its owner. Absent
+   * means it does, as for an execution listener.
+   */
+  runsEveryTime?: (event: string) => boolean;
 }
 
 /**
@@ -9379,10 +9531,35 @@ function readTakeListeners(
   return bindings;
 }
 
+/**
+ * `create` and `complete` listeners run for every task that is created and
+ * completed. An `assignment` listener runs after `create` only when a fixed
+ * assignee was set at creation and no `create` listener may have cleared it
+ * again. An `update`, `delete` or `timeout` listener runs only on a change
+ * through the API, a cancel or a timer.
+ */
+function taskListenerRunsEveryTime(
+  el: ModdleElement,
+  assignee: string | undefined,
+): (event: string) => boolean {
+  const fixedAssignee =
+    assignee !== undefined &&
+    assignee !== '' &&
+    !EXPRESSION_ANYWHERE.test(assignee);
+  const createListeners = extensionsOf(el, 'operaton:TaskListener').some(
+    (listener) => readString(listener, 'event') === 'create',
+  );
+  return (event) =>
+    event === 'create' ||
+    event === 'complete' ||
+    (event === 'assignment' && fixedAssignee && !createListeners);
+}
+
 function readTaskListeners(
   el: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
+  assignee: string | undefined,
 ): TaskListener[] | undefined {
   return readListeners(
     el,
@@ -9392,6 +9569,7 @@ function readTaskListeners(
       events: TASK_LISTENER_EVENTS,
       ownerId,
       warnings,
+      runsEveryTime: taskListenerRunsEveryTime(el, assignee),
     },
     (listener, event) => {
       const timer = readListenerTimer(listener, ownerId, event, warnings);
@@ -9467,7 +9645,17 @@ function resolveListenerBinding(
       "note: it runs one of 'class', 'expression', 'delegateExpression', or an 'operaton:script' child",
     );
   }
+  const runsEveryTime =
+    spec.runsEveryTime?.(readString(listener, 'event') ?? '') ?? true;
   const refuseUnrunnableListener = (binding: ListenerBinding) => {
+    const text = textDelegateOf(binding);
+    if (text !== undefined && !runsEveryTime) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `an ${tag} has 'delegateExpression="${oneLine(text)}"', which is not one expression`,
+        'note: the engine evaluates it to text every time it runs and refuses text as a delegate',
+      );
+    }
     refuseTextDelegate(
       binding,
       ownerId,
@@ -9507,11 +9695,19 @@ function resolveListenerBinding(
         );
       }
       if (!isExecutionListener && javaTrim(className!) === '') {
-        throw new ElementFailsEveryRunError(
+        if (runsEveryTime) {
+          throw new ElementFailsEveryRunError(
+            ownerId,
+            'task-listener-blank-class',
+            `the task listener on '${ownerId}'`,
+            'note: its class is blank, so the engine cannot load it',
+          );
+        }
+        const blank = className === '' ? 'an empty' : 'a blank';
+        throw new UnsupportedExtensionFormError(
           ownerId,
-          'task-listener-blank-class',
-          `the task listener on '${ownerId}'`,
-          'note: its class is blank, so the engine cannot load it',
+          `an ${tag} has 'class="${oneLine(className!)}"', ${blank} class name`,
+          `note: Operaton loads the class by name every time it runs and fails on ${blank} one`,
         );
       }
       return refuseUnrunnableListener({ kind: 'class', className: className! });

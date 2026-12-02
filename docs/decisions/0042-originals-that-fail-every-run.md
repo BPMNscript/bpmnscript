@@ -47,7 +47,11 @@ The message reads "the model deploys, but `<element>` fails every time it runs" 
 It says nothing about the rest of the model, which may run.
 
 The shapes are the ones where the engine source shows the failure on every run of the element: a flow condition, a conditional event's condition or a repetition's completion condition with no opener, with text around a template or empty, a delegate expression that is not one template, a task listener with a blank `class`, a task property with no `dst` or with `link` and no `src`, a user task date neither engine parser reads, a task priority that is not a number, a loop cardinality with text around a template, and a transaction without a start event.
-Only a condition the engine evaluates counts: a flow out of a parallel or event-based gateway, a default flow and a flow behind an unconditioned route of an exclusive gateway are never read.
+Only a condition the engine evaluates on every run counts: a flow out of a parallel or event-based gateway, a default flow and a flow behind an unconditioned route of an exclusive gateway are never read.
+A conditional event's condition counts on an intermediate catch outside an event-based gateway, on a boundary event and on an event sub-process start, which the engine evaluates when it enters them, and not on the start of the process or on a branch of an event-based gateway, whose conditional branches are evaluated in an order the document does not fix.
+A completion condition counts on a repetition whose count is a constant whole number of two or more when sequential and of one or more when parallel, since a sequential repetition of one instance never reads it and a count from an expression or a collection may give no instance.
+A task listener counts on `create` and `complete`, and on `assignment` when the task has a fixed assignee and no `create` listener, and not on `update`, `delete` or `timeout`, which fire only on an API call, a cancel or a timer.
+A task priority with a template counts when the text around the templates has a character no whole number holds, and `1${n}` may read as one.
 A shape whose failure depends on data, the classpath, an installed script engine or a form API call is left to the refusals ADR-0012 describes, each under its own class.
 
 Refusals keep firing in document order.

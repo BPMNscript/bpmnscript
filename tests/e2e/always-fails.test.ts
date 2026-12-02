@@ -92,6 +92,67 @@ const completion = (body: string): string =>
       </bpmn:multiInstanceLoopCharacteristics>`,
   );
 
+// A service task repeated `count` times; the completion condition is read
+// after an instance only when the count is above one, or the repetition is
+// parallel.
+const repeated = (
+  count: number,
+  sequential: boolean,
+  completionBody: string,
+): string =>
+  step(
+    'serviceTask',
+    'operaton:expression="${true}"',
+    `<bpmn:multiInstanceLoopCharacteristics${sequential ? ' isSequential="true"' : ''}>
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+        <bpmn:completionCondition xsi:type="bpmn:tFormalExpression">${completionBody}</bpmn:completionCondition>
+      </bpmn:multiInstanceLoopCharacteristics>`,
+  );
+
+// A process whose only start event waits for a condition; starting it by key
+// still runs.
+const conditionalStart = (body: string): string =>
+  `    <bpmn:startEvent id="Start">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${body}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:userTask id="T" />
+    <bpmn:endEvent id="End" />
+${flow('F1', 'Start', 'T')}
+${flow('F2', 'T', 'End')}`;
+
+// An event sub-process starts on a condition the engine evaluates when the
+// process starts.
+const conditionalHandler = (body: string): string =>
+  `${START_END}
+    <bpmn:userTask id="T" />
+    <bpmn:subProcess id="H" triggeredByEvent="true">
+      <bpmn:startEvent id="HStart">
+        <bpmn:conditionalEventDefinition>
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${body}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:endEvent id="HEnd" />
+      <bpmn:sequenceFlow id="HF" sourceRef="HStart" targetRef="HEnd" />
+    </bpmn:subProcess>
+${flow('F1', 'Start', 'T')}
+${flow('F2', 'T', 'End')}`;
+
+// A user task with a conditional boundary event, evaluated when the task starts.
+const conditionalBoundary = (body: string): string =>
+  `${START_END}
+    <bpmn:endEvent id="Escaped" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${body}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+${flow('F1', 'Start', 'T')}
+${flow('F2', 'T', 'End')}
+${flow('F3', 'B', 'Escaped')}`;
+
 const cardinality = (body: string): string =>
   step(
     'serviceTask',
@@ -164,6 +225,20 @@ const rows: Row[] = [
     twinStops: 'finished',
   },
   {
+    title: 'a conditional boundary event condition with no opener',
+    shape: 'conditional-event-condition-without-opener',
+    original: conditionalBoundary('ok'),
+    twin: conditionalBoundary('${ok}'),
+    twinStops: 'finished',
+  },
+  {
+    title: 'an event sub-process start condition with no opener',
+    shape: 'conditional-event-condition-without-opener',
+    original: conditionalHandler('ok'),
+    twin: conditionalHandler('${ok}'),
+    twinStops: 'finished',
+  },
+  {
     title: 'a completion condition with no opener',
     shape: 'completion-condition-without-opener',
     original: completion('ok'),
@@ -207,6 +282,25 @@ const rows: Row[] = [
     ),
     twin: userTask(''),
     twinStops: 'T',
+  },
+  {
+    title:
+      'a task listener with a blank class on assignment, on a task with a fixed assignee',
+    shape: 'task-listener-blank-class',
+    original: userTask(
+      'operaton:assignee="kermit"',
+      '<bpmn:extensionElements><operaton:taskListener event="assignment" class="  " /></bpmn:extensionElements>',
+    ),
+    twin: userTask('operaton:assignee="kermit"'),
+    twinStops: 'T',
+  },
+  {
+    title:
+      'a completion condition with no opener on a parallel repetition of one run',
+    shape: 'completion-condition-without-opener',
+    original: repeated(1, false, 'ok'),
+    twin: repeated(1, false, '${nrOfCompletedInstances >= 1}'),
+    twinStops: 'finished',
   },
   {
     title: 'a task property with a starting value and no dst',
@@ -260,6 +354,41 @@ const rows: Row[] = [
     twinStops: 'In',
   },
 ];
+
+// The same text where the engine does not read it on every run: these start
+// and run to their rest, so the importer keeps its ordinary refusal for them
+// instead of claiming they fail every run.
+const NEVER_READ: { title: string; model: string; stops: 'finished' | 'T' }[] =
+  [
+    {
+      title:
+        'a text completion condition on a sequential repetition of one run',
+      model: repeated(1, true, 'ok'),
+      stops: 'finished',
+    },
+    {
+      title: 'a text condition on the only start event of a process',
+      model: conditionalStart('ok'),
+      stops: 'T',
+    },
+    {
+      title: "a blank class on an 'update' task listener",
+      model: userTask(
+        '',
+        '<bpmn:extensionElements><operaton:taskListener event="update" class="  " /></bpmn:extensionElements>',
+      ),
+      stops: 'T',
+    },
+    {
+      title:
+        "a blank class on an 'assignment' listener of a task with no assignee",
+      model: userTask(
+        '',
+        '<bpmn:extensionElements><operaton:taskListener event="assignment" class="  " /></bpmn:extensionElements>',
+      ),
+      stops: 'T',
+    },
+  ];
 
 // What the engine answers to every start of an original with the shape.
 const ENGINE_SAYS: Record<AlwaysFailingShape, RegExp> = {
@@ -349,6 +478,26 @@ describe.skipIf(SKIP)(
         );
         expect(refusal).toBeInstanceOf(ElementFailsEveryRunError);
         expect((refusal as ElementFailsEveryRunError).shape).toBe(shape);
+      },
+      DEPLOY_TIMEOUT_MS,
+    );
+
+    it.each(NEVER_READ.map((row, index) => ({ ...row, key: `nr-${index}` })))(
+      '$title deploys and runs when no variable is set',
+      async ({ model: elements, stops, key }) => {
+        await deployFiles(fixture, key, {
+          [`${key}.bpmn`]: model(key, elements),
+        });
+        const started = await attemptStart(fixture, key, {});
+        expect(started.status).toBe(200);
+        const { id } = JSON.parse(started.body) as { id: string };
+        if (stops === 'finished') {
+          expect(await waitUntilFinished(fixture, id)).toBe(true);
+        } else {
+          expect(
+            await waitForTaskKeys(fixture, id, (keys) => keys.length > 0),
+          ).toEqual([stops]);
+        }
       },
       DEPLOY_TIMEOUT_MS,
     );

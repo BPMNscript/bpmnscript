@@ -80,6 +80,8 @@ It reserves by prefix `Gateway_*_(split|join|fork|loop|race)`, `Throw_*`, `Event
 Single-segment names such as `Flow_Control` stay legal, because synthesized flow ids occupy only `SequenceFlow.id` and never node names, so they cannot collide.
 For a start and an end it reserves, for each statement, the exact `StartEvent_<c>` and `EndEvent_<c>` of the container `c` whose body holds it: the process, or the nearest `subprocess` or `attempt` block.
 The message says the compiler generates that id for the container's implicit start or end.
+The validator reports the clash only where the compiler mints that terminal, so a start name is free when the body opens with an authored start, and an end name is free when the last flow statement of the body ends the flow.
+An empty body, or one of only handlers, mints both.
 `StartEvent_1` is an ordinary name.
 A handler body's own implicit start and end, and a boundary escape's end, are minted off an id no author writes, so the validator reserves those three forms by prefix instead: `StartEvent_EventSubProcess_`, `EndEvent_EventSubProcess_` and `EndEvent_Boundary_`.
 
