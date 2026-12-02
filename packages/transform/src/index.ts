@@ -106,10 +106,13 @@ export {
   UnsupportedFormFieldConstraintError,
   UnsupportedErrorMappingError,
   UnsupportedAssignmentError,
+  ElementFailsEveryRunError,
+  ALWAYS_FAILING_SHAPES,
   LayoutError,
   MalformedDocumentError,
   SERVICE_TASK_FORM_ATTRIBUTES,
 } from './errors.js';
+export type { AlwaysFailingShape } from './errors.js';
 
 export { astToIr } from './ast-to-ir.js';
 export {

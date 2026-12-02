@@ -4920,11 +4920,10 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
   });
 
   it('an empty condition body leaves two routes unconditioned, so none is resumed', async () => {
-    // The import refusal counts the empty body as a condition, as Operaton
-    // does, but the flow imports without one.
+    // Operaton counts an empty body as a condition and the import refuses it,
+    // so the flow's condition is removed from the imported process instead.
     const {
-      processes: [ir],
-      warnings: imported,
+      processes: [withCondition],
     } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="S" />
     <bpmn:exclusiveGateway id="G" />
@@ -4936,7 +4935,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     <bpmn:endEvent id="EC" />
     <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G" />
     <bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="A">
-      <bpmn:conditionExpression />
+      <bpmn:conditionExpression>${'${a}'}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="B" />
     <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="C">
@@ -4945,8 +4944,15 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     <bpmn:sequenceFlow id="FA" sourceRef="A" targetRef="EA" />
     <bpmn:sequenceFlow id="FB" sourceRef="B" targetRef="EB" />
     <bpmn:sequenceFlow id="FC" sourceRef="C" targetRef="EC" />`);
+    const ir = {
+      ...withCondition,
+      sequenceFlows: withCondition.sequenceFlows.map((flow) => {
+        const copy = { ...flow };
+        if (copy.id === 'F1') delete copy.conditionExpression;
+        return copy;
+      }),
+    };
 
-    expect(imported.map((w) => w.elementId)).toEqual(['F1']);
     const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(
       [

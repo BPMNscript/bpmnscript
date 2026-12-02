@@ -14,6 +14,8 @@ import type { ImportWarning } from '../src/xml-to-ir.js';
 import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
 import { irToDsl } from '../src/ir-to-dsl.js';
 import {
+  ALWAYS_FAILING_SHAPES,
+  ElementFailsEveryRunError,
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
   UnsupportedConditionExpressionError,
@@ -32,6 +34,7 @@ import {
   SUPPORTED_KINDS_MESSAGE,
   UnsupportedServiceTaskFormError,
 } from '../src/errors.js';
+import type { AlwaysFailingShape } from '../src/errors.js';
 import type {
   BpmnProcess,
   ConditionValue,
@@ -1591,33 +1594,6 @@ ${content}
     await expectEventRefusal(xml, elementId, detail, notes);
   });
 
-  it('a bpmn:transaction with no start event imports and warns that the engine fails it on entry', async () => {
-    const {
-      processes: [ir],
-      warnings,
-    } = await xmlToIr(
-      subWith(
-        'bpmn:transaction',
-        `      <bpmn:userTask id="In" />
-      <bpmn:endEvent id="SubEnd" />
-      <bpmn:sequenceFlow id="SF1" sourceRef="In" targetRef="SubEnd" />`,
-      ),
-    );
-    expect(subProcess(ir, 'Sub').flowElements.map((fe) => fe.id)).toEqual([
-      'In',
-      'SubEnd',
-    ]);
-    expect(warnings).toEqual([
-      {
-        elementId: 'Sub',
-        category: 'behaviourChanged',
-        message:
-          "transaction 'Sub' has no start event\n" +
-          'note: Operaton deploys it and fails on entering it ("No initial activity found"), and the printed script adds a start, so the imported block runs',
-      },
-    ]);
-  });
-
   const EVENT_PROPERTIES = `<bpmn:extensionElements>
         <operaton:properties>
           <operaton:property name="k" value="v" />
@@ -1891,19 +1867,14 @@ describe('xmlToIr: imports a repetition', () => {
       ],
     ],
     [
-      'a bare bpmn:completionCondition carrying a language imports the text, warning about each thing the engine does with it',
+      'a bpmn:completionCondition carrying a language imports the template, warning that the engine reads no language',
       'operaton:collection="lines"',
-      '<bpmn:completionCondition language="groovy">nrOfCompletedInstances &gt; 1</bpmn:completionCondition>',
+      '<bpmn:completionCondition language="groovy">${nrOfCompletedInstances &gt; 1}</bpmn:completionCondition>',
       {
         collection: 'lines',
-        completionCondition: 'nrOfCompletedInstances > 1',
+        completionCondition: '${nrOfCompletedInstances > 1}',
       },
       [
-        on(
-          'behaviourChanged',
-          "'bpmn:completionCondition' on 'T' is the bare text 'nrOfCompletedInstances > 1' and is rewritten as an expression\n" +
-            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails when the first run completes, while the script writes it inside '${...}', which evaluates it",
-        ),
         on(
           'unmappedConstruct',
           "'language=\"groovy\"' on the 'bpmn:completionCondition' of 'T' was not imported\n" +
@@ -1989,18 +1960,6 @@ describe('xmlToIr: imports a repetition', () => {
       "its 'bpmn:loopCardinality' is '3.5', which BPMNscript cannot write back unchanged",
       'BPMNscript writes a count as a plain whole number or as an expression, and this body is neither',
     ],
-    ...[
-      [' ${n} ', "' ${n} '"],
-      ['#{n}\n', "'#{n}\\n'"],
-    ].map(([body, shown]) => [
-      `a template loop count padded with whitespace, which the engine evaluates to text (${shown})`,
-      repeatedTaskDoc(
-        '',
-        `<bpmn:loopCardinality>${body}</bpmn:loopCardinality>`,
-      ),
-      `its 'bpmn:loopCardinality' body ${shown} has text around a template`,
-      'the engine evaluates it to a string and fails to read it as a whole number whenever the step starts',
-    ]),
     [
       'an element variable with no collection',
       repeatedTaskDoc(
@@ -2180,16 +2139,10 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     ]);
   });
 
-  const EMPTY_BODY =
-    "condition on 'F2' has an empty body and was dropped\n" +
-    'note: Operaton reads it as a string and fails the flow on every run ("condition expression returns non-Boolean"), and the flow was imported with no condition';
-
   it.each([
     [
       'an unprefixed xsi:type="tFormalExpression" in a bpmn:-prefixed document, which moddle drops and parseConditionExpression resolves against BPMN20_NS, imports as the formal expression the engine reads',
       flowDoc(`xsi:type="tFormalExpression" ${XSI}`),
-      '${amount > 1000}',
-      undefined,
     ],
     [
       'an unprefixed xsi:type="tFormalExpression" in a default-namespace document imports as the formal expression the engine reads',
@@ -2208,47 +2161,14 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     <sequenceFlow id="F4" sourceRef="T" targetRef="E" />
   </process>
 </definitions>`,
-      '${amount > 1000}',
-      undefined,
     ],
-    [
-      'a body with no "${" or "#{" opener is rewrapped, since the engine fails the flow on every run',
-      flowDoc(`xsi:type="bpmn:tFormalExpression" ${XSI}`, 'amount &gt; 1000'),
-      'amount > 1000',
-      "condition on 'F2' is the bare text 'amount > 1000' and is rewritten as an expression\n" +
-        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs, while the script writes it inside '${...}', which evaluates it",
-    ],
-    [
-      'an empty body is dropped, since the engine fails the flow on every run',
-      flowDoc(`xsi:type="bpmn:tFormalExpression" ${XSI}`, ''),
-      undefined,
-      EMPTY_BODY,
-    ],
-    [
-      'a whitespace-only body recovered past moddle, as moddle imports one, is dropped the same',
-      flowDoc(`xsi:type="tFormalExpression" ${XSI}`, '   '),
-      undefined,
-      EMPTY_BODY,
-    ],
-  ])('%s', async (_title, xml, imported, message) => {
+  ])('%s', async (_title, xml) => {
     const {
       processes: [ir],
       warnings,
     } = await xmlToIr(xml);
-    expect(conditionOf(ir)).toBe(imported);
-    expect(warnings).toEqual(
-      message === undefined
-        ? []
-        : [
-            {
-              elementId: 'F2',
-              category: 'behaviourChanged',
-              message,
-              // A rewrapped body runs; an empty one failed and now does not.
-              ...(imported === undefined ? { engineReads: true } : {}),
-            },
-          ],
-    );
+    expect(conditionOf(ir)).toBe('${amount > 1000}');
+    expect(warnings).toEqual([]);
   });
 
   it.each([
@@ -6915,15 +6835,19 @@ describe('xmlToIr: user task property declarations', () => {
     ['linkExpr', 'operaton:linkExpr="${a}"'],
   ])(
     "a property whose '%s' gives a starting value with no dst to write it to is refused, a dstExpr not standing in",
-    async (key, attrs) => {
+    async (_key, attrs) => {
       const refusal = await xmlToIr(
         taskWith(`<bpmn:property name="n" ${attrs} />`),
       ).catch((error: unknown) => error);
-      expect(refusal).toBeInstanceOf(UnsupportedExtensionFormError);
-      expect((refusal as Error).message).toBe(
-        `the Operaton extension content on 'T' cannot be imported: property 'n' has '${key}' and no 'dst'\n` +
+      expect(refusal).toBeInstanceOf(ElementFailsEveryRunError);
+      expect([
+        (refusal as ElementFailsEveryRunError).shape,
+        (refusal as Error).message,
+      ]).toEqual([
+        'task-property-without-dst',
+        `the model deploys, but property 'n' on 'T' fails every time it runs\n` +
           "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts",
-      );
+      ]);
     },
   );
 
@@ -6931,11 +6855,15 @@ describe('xmlToIr: user task property declarations', () => {
     const refusal = await xmlToIr(
       taskWith('<bpmn:property name="n" operaton:link="a" operaton:dst="d" />'),
     ).catch((error: unknown) => error);
-    expect(refusal).toBeInstanceOf(UnsupportedExtensionFormError);
-    expect((refusal as Error).message).toBe(
-      "the Operaton extension content on 'T' cannot be imported: property 'n' has 'link' and no 'src'\n" +
+    expect(refusal).toBeInstanceOf(ElementFailsEveryRunError);
+    expect([
+      (refusal as ElementFailsEveryRunError).shape,
+      (refusal as Error).message,
+    ]).toEqual([
+      'task-property-link-without-src',
+      "the model deploys, but property 'n' on 'T' fails every time it runs\n" +
         "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts",
-    );
+    ]);
     expect(
       (
         await declarationsOf(
@@ -9643,11 +9571,11 @@ ${routes}
         'default flow but has a condition too.',
     ],
     [
-      'an empty condition body beside an unconditioned route, which the engine counts as conditioned',
-      '<bpmn:exclusiveGateway id="G" />',
-      [route('fA', 'A', ''), route('fB', 'B'), route('fC', 'C')].join('\n'),
-      "Exclusive Gateway 'G' has outgoing sequence flow 'fB' without " +
-        'condition which is not the default flow.',
+      'a default carrying an empty condition body, which the engine counts as a condition',
+      '<bpmn:exclusiveGateway id="G" default="fA" />',
+      [route('fA', 'A', ''), route('fB', 'B')].join('\n'),
+      "Exclusive Gateway 'G' has outgoing sequence flow 'fA' which is the " +
+        'default flow but has a condition too.',
     ],
   ])(
     'an exclusive gateway with %s refuses with the sentence Operaton fails the deployment with',
@@ -10008,16 +9936,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
     );
   const formField = (fieldXml: string): string =>
     task('userTask', '', extensionElements(formOn(fieldXml)));
-  const thrownMessage = (attrs: string): string =>
-    operatonDefs`  <bpmn:message id="M" name="m" />
-  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
-    <bpmn:startEvent id="S" />
-    <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition messageRef="M" ${attrs} /></bpmn:intermediateThrowEvent>
-    <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
-    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
-  </bpmn:process>`;
-
   const extension = (detail: string, ...notes: string[]) =>
     [
       `the Operaton extension content on 'T' cannot be imported: ${detail}`,
@@ -10034,9 +9952,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
     "help: name a 'calledElement', and map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'";
   const CLASS_HOLDS_EXPRESSION =
     "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'";
-  const DELEGATE_TEXT =
-    'note: the engine evaluates it to text every time it runs and refuses text as a delegate';
-
   type RefusalRow = [
     title: string,
     xml: string,
@@ -10045,27 +9960,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
   ];
 
   it.each<RefusalRow>([
-    [
-      'a delegate expression on a service task that is plain text',
-      task('serviceTask', 'operaton:delegateExpression="myBean"'),
-      UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which is not one expression\n" +
-        DELEGATE_TEXT,
-    ],
-    [
-      'a delegate expression on a send task with text before its template',
-      task('sendTask', 'operaton:delegateExpression="a${b}"'),
-      UnsupportedServiceTaskFormError,
-      "send task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"a${b}\"', which is not one expression\n" +
-        DELEGATE_TEXT,
-    ],
-    [
-      'a delegate expression on a thrown message that is plain text',
-      thrownMessage('operaton:delegateExpression="bean"'),
-      UnsupportedEventFeatureError,
-      "element 'T' cannot be imported: its message definition binds 'operaton:delegateExpression=\"bean\"', which is not one expression\n" +
-        DELEGATE_TEXT,
-    ],
     [
       'a class on a service task that starts with a template',
       task('serviceTask', 'operaton:class="${pkg}.Worker"'),
@@ -10090,42 +9984,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       ),
     ],
     [
-      'a delegate expression on an execution listener that is plain text',
-      listener('task', 'executionListener', 'delegateExpression="bean"'),
-      UnsupportedExtensionFormError,
-      extension(
-        "an 'operaton:executionListener' has 'delegateExpression=\"bean\"', which is not one expression",
-        DELEGATE_TEXT,
-      ),
-    ],
-    [
-      'an empty class on a task listener',
-      listener('userTask', 'taskListener', 'class=""'),
-      UnsupportedExtensionFormError,
-      extension(
-        "an 'operaton:taskListener' has 'class=\"\"', an empty class name",
-        'note: Operaton loads the class by name every time it runs and fails on an empty one',
-      ),
-    ],
-    [
-      'an empty delegate expression on a task listener',
-      listener('userTask', 'taskListener', 'delegateExpression=""'),
-      UnsupportedExtensionFormError,
-      extension(
-        "an 'operaton:taskListener' has 'delegateExpression=\"\"', which is not one expression",
-        DELEGATE_TEXT,
-      ),
-    ],
-    [
-      'a delegate expression on a task listener that is plain text',
-      listener('userTask', 'taskListener', 'delegateExpression="bean"'),
-      UnsupportedExtensionFormError,
-      extension(
-        "an 'operaton:taskListener' has 'delegateExpression=\"bean\"', which is not one expression",
-        DELEGATE_TEXT,
-      ),
-    ],
-    [
       'a variable mapping class that is a template',
       task(
         'callActivity',
@@ -10134,16 +9992,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       UnsupportedCallActivityError,
       "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"${bean}\"', a class name holding an expression\n" +
         `${CLASS_HOLDS_EXPRESSION}\n${CALL_FORMS}`,
-    ],
-    [
-      'a variable mapping delegate expression that is plain text',
-      task(
-        'callActivity',
-        'calledElement="x" operaton:variableMappingDelegateExpression="bean"',
-      ),
-      UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which is not one expression\n" +
-        `${DELEGATE_TEXT}\n${CALL_FORMS}`,
     ],
     ...[
       ['an empty variable mapping class', 'operaton:variableMappingClass=""'],
@@ -10159,16 +10007,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
         'note: Operaton loads the class by name every time it runs and fails on an empty one\n' +
         CALL_FORMS,
     ]),
-    [
-      'an empty variable mapping delegate expression',
-      task(
-        'callActivity',
-        'calledElement="x" operaton:variableMappingDelegateExpression=""',
-      ),
-      UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"\"', which is not one expression\n" +
-        `${DELEGATE_TEXT}\n${CALL_FORMS}`,
-    ],
     [
       "a 'min' constraint on a string field",
       formField(`          <operaton:formField id="note" type="string">
@@ -10239,33 +10077,6 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       extension(
         "form field 'due' has the default '2026-01-01', which the engine cannot use",
         "note: Operaton parses it under its own 'dd/MM/yyyy' on every render of the form, since the field has no pattern, and an ISO date does not fit it",
-      ),
-    ],
-    [
-      'a due date that is a word',
-      task('userTask', 'operaton:dueDate="soon"'),
-      UnsupportedExtensionFormError,
-      extension(
-        '\'operaton:dueDate="soon"\' is not a period, an ISO date-time, or an expression',
-        'note: Operaton fails to read it every time the task is created',
-      ),
-    ],
-    ...['dueDate', 'followUpDate'].map((attr): RefusalRow => [
-      `an empty ${attr}, which the engine still evaluates`,
-      task('userTask', `operaton:${attr}=""`),
-      UnsupportedExtensionFormError,
-      extension(
-        `'operaton:${attr}=""' is not a period, an ISO date-time, or an expression`,
-        'note: Operaton fails to read it every time the task is created',
-      ),
-    ]),
-    [
-      'a follow-up date with a space before its period',
-      task('userTask', 'operaton:followUpDate=" P3D"'),
-      UnsupportedExtensionFormError,
-      extension(
-        '\'operaton:followUpDate=" P3D"\' is not a period, an ISO date-time, or an expression',
-        'note: Operaton fails to read it every time the task is created',
       ),
     ],
   ])('%s is refused', async (_title, xml, errorClass, message) => {
@@ -10361,7 +10172,573 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
   );
 });
 
-describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () => {
+describe('xmlToIr: an element that fails every time it runs is refused with its own class', () => {
+  const esc = (text: string): string =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const shown = (text: string): string => text.replace(/\n/g, '\\n');
+  const task = (tag: string, attrs: string, children = ''): string =>
+    oneNodeDoc(tag, { attrs, children });
+  const listener = (tag: string, kind: string, attrs: string): string =>
+    task(
+      tag,
+      '',
+      extensionElements(
+        `        <operaton:${kind} event="${kind === 'taskListener' ? 'create' : 'start'}" ${attrs} />`,
+      ),
+    );
+  const messageThrow = (
+    kind: 'intermediateThrowEvent' | 'endEvent',
+    attrs: string,
+  ): string =>
+    operatonDefs`  <bpmn:message id="M" name="m" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:${kind} id="T"><bpmn:messageEventDefinition messageRef="M" ${attrs} /></bpmn:${kind}>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    ${kind === 'endEvent' ? '' : '<bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />'}
+  </bpmn:process>`;
+
+  type TextShape = 'without-opener' | 'text-around-template' | 'empty';
+  const TEXT_TAIL = 'so the engine reads it as a string';
+  const conditionNote = (what: string, shape: TextShape, body: string) =>
+    `note: its ${what} ` +
+    {
+      'without-opener': `'${shown(body)}' has no '\${' or '#{' opener`,
+      'text-around-template': `'${shown(body)}' has text around a template`,
+      empty: 'is empty',
+    }[shape] +
+    `, ${TEXT_TAIL}, and a condition must give true or false`;
+
+  interface Row {
+    title: string;
+    xml: string;
+    shape: AlwaysFailingShape;
+    elementId: string;
+    subject: string;
+    note: string;
+  }
+
+  // The element that carries the condition, per slot, in a model that runs it.
+  interface Slot {
+    name: string;
+    kind: 'flow' | 'conditional-event' | 'completion';
+    elementId: string;
+    subject: string;
+    what: string;
+    xml: (body: string) => string;
+  }
+  const SLOTS: Slot[] = [
+    {
+      name: 'a flow out of an exclusive gateway',
+      kind: 'flow',
+      elementId: 'F2',
+      subject: "flow 'F2'",
+      what: 'condition',
+      xml: (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:exclusiveGateway id="X" />
+    <bpmn:userTask id="T" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />
+    <bpmn:sequenceFlow id="F2" sourceRef="X" targetRef="T">
+      <bpmn:conditionExpression>${esc(body)}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" />
+    <bpmn:sequenceFlow id="F4" sourceRef="T" targetRef="E" />`,
+    },
+    {
+      name: 'a conditional event',
+      kind: 'conditional-event',
+      elementId: 'B',
+      subject: "conditional event 'B'",
+      what: 'condition',
+      xml: (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition>${esc(body)}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
+    },
+    {
+      name: 'a completion condition',
+      kind: 'completion',
+      elementId: 'T',
+      subject: "the repetition of 'T'",
+      what: 'completion condition',
+      xml: (body) =>
+        task(
+          'userTask',
+          '',
+          `<bpmn:multiInstanceLoopCharacteristics operaton:collection="lines"><bpmn:completionCondition>${esc(body)}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics>`,
+        ),
+    },
+  ];
+
+  type Outcome = TextShape | 'carried' | 'rewritten';
+  const BODIES: [title: string, body: string, outcome: Outcome][] = [
+    ['a comparison after a template', '${a} == "true"', 'text-around-template'],
+    [
+      'two templates joined by an operator',
+      '${a}&&${b}',
+      'text-around-template',
+    ],
+    ['a composite opening with `#{`', '#{a} && ${b}', 'text-around-template'],
+    ['text before a template', 'LastAction=${x}', 'text-around-template'],
+    ['an escaped opener', '\\${x}', 'text-around-template'],
+    ['braces without an opener', '{a < 4}', 'without-opener'],
+    ['a space between the hash and the brace', '# {x}', 'without-opener'],
+    ['a comparison without an opener', 'a > 1', 'without-opener'],
+    ['an empty body', '', 'empty'],
+    ['one `${...}` template', '${a > 1}', 'carried'],
+    ['one `#{...}` template', '#{a > 1}', 'rewritten'],
+  ];
+  // The engine trims a flow or event condition by Java's rule (up to U+0020)
+  // and reads a completion condition as written.
+  const PADDED: Record<Slot['kind'], [string, string, Outcome][]> = {
+    flow: [
+      ['a template padded with whitespace', ' ${a > 1}\n', 'carried'],
+      ['whitespace alone', '  ', 'empty'],
+      [
+        'a no-break space before a template',
+        ' ${a > 1}',
+        'text-around-template',
+      ],
+    ],
+    'conditional-event': [
+      ['a template padded with whitespace', ' ${a > 1}\n', 'carried'],
+      ['whitespace alone', '  ', 'empty'],
+      [
+        'a no-break space before a template',
+        ' ${a > 1}',
+        'text-around-template',
+      ],
+    ],
+    completion: [
+      [
+        'a template padded with whitespace',
+        ' ${a > 1}\n',
+        'text-around-template',
+      ],
+      // moddle hands over no text for a whitespace-only body.
+      ['whitespace alone', '  ', 'empty'],
+    ],
+  };
+
+  const conditionRows = SLOTS.flatMap((slot) =>
+    [...BODIES, ...PADDED[slot.kind]].flatMap(([title, body, outcome]) =>
+      outcome === 'carried' || outcome === 'rewritten'
+        ? []
+        : [
+            {
+              title: `${title} in ${slot.name}`,
+              xml: slot.xml(body),
+              shape: `${slot.kind}-condition-${outcome}` as const,
+              elementId: slot.elementId,
+              subject: slot.subject,
+              note: conditionNote(slot.what, outcome, body),
+            } satisfies Row,
+          ],
+    ),
+  );
+
+  const DELEGATE = 'delegate-expression-not-one-template' as const;
+  const delegateNote = (what: string, text: string) =>
+    `note: its ${what} '${text}' is not one template, so the engine evaluates it to text, and text cannot run as a delegate`;
+  const withProperty = (property: string): string =>
+    task('userTask', '', property);
+  const dateNote = (attr: string, text: string) =>
+    `note: 'operaton:${attr}="${text}"' is not a period, an ISO date-time, or an expression, so the engine cannot read it when it creates the task`;
+
+  const rows: Row[] = [
+    ...conditionRows,
+    {
+      title: 'a delegate expression on a service task that is plain text',
+      xml: task('serviceTask', 'operaton:delegateExpression="myBean"'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "service task 'T'",
+      note: delegateNote('delegate expression', 'myBean'),
+    },
+    {
+      title:
+        'a delegate expression on a send task with text before its template',
+      xml: task('sendTask', 'operaton:delegateExpression="a${b}"'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "send task 'T'",
+      note: delegateNote('delegate expression', 'a${b}'),
+    },
+    {
+      title:
+        'an empty delegate expression on a send task, which the engine runs as an empty expression',
+      xml: task('sendTask', 'operaton:delegateExpression=""'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "send task 'T'",
+      note: delegateNote('delegate expression', ''),
+    },
+    {
+      title:
+        'an empty delegate expression on a business rule task with no decision',
+      xml: task('businessRuleTask', 'operaton:delegateExpression=""'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "business rule task 'T'",
+      note: delegateNote('delegate expression', ''),
+    },
+    {
+      title:
+        'a delegate expression on an intermediate message throw that is plain text',
+      xml: messageThrow(
+        'intermediateThrowEvent',
+        'operaton:delegateExpression="bean"',
+      ),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "thrown message 'T'",
+      note: delegateNote('delegate expression', 'bean'),
+    },
+    {
+      title: 'an empty delegate expression on a message end event',
+      xml: messageThrow('endEvent', 'operaton:delegateExpression=""'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "thrown message 'T'",
+      note: delegateNote('delegate expression', ''),
+    },
+    {
+      title:
+        'a delegate expression on an execution listener that is plain text',
+      xml: listener('task', 'executionListener', 'delegateExpression="bean"'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "the execution listener on 'T'",
+      note: delegateNote('delegate expression', 'bean'),
+    },
+    {
+      title: 'an empty delegate expression on a task listener',
+      xml: listener('userTask', 'taskListener', 'delegateExpression=""'),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "the task listener on 'T'",
+      note: delegateNote('delegate expression', ''),
+    },
+    {
+      title:
+        'a variable mapping delegate expression on a call activity that is plain text',
+      xml: task(
+        'callActivity',
+        'calledElement="x" operaton:variableMappingDelegateExpression="bean"',
+      ),
+      shape: DELEGATE,
+      elementId: 'T',
+      subject: "call activity 'T'",
+      note: delegateNote('variable mapping delegate expression', 'bean'),
+    },
+    ...['', '  '].map((name): Row => ({
+      title: `a task listener class of "${name}", which the engine cannot load`,
+      xml: listener('userTask', 'taskListener', `class="${name}"`),
+      shape: 'task-listener-blank-class',
+      elementId: 'T',
+      subject: "the task listener on 'T'",
+      note: 'note: its class is blank, so the engine cannot load it',
+    })),
+    {
+      title: 'a property with a starting value and no dst',
+      xml: withProperty('<bpmn:property name="n" operaton:src="a" />'),
+      shape: 'task-property-without-dst',
+      elementId: 'T',
+      subject: "property 'n' on 'T'",
+      note: "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts",
+    },
+    {
+      title: 'a property that links a variable and names no src',
+      xml: withProperty(
+        '<bpmn:property name="n" operaton:link="a" operaton:dst="d" />',
+      ),
+      shape: 'task-property-link-without-src',
+      elementId: 'T',
+      subject: "property 'n' on 'T'",
+      note: "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts",
+    },
+    ...[
+      ['a due date that is a word', 'dueDate', 'soon'],
+      ['an empty due date, which the engine still evaluates', 'dueDate', ''],
+      [
+        'a follow-up date with a space before its period',
+        'followUpDate',
+        ' P3D',
+      ],
+    ].map(([title, attr, text]): Row => ({
+      title,
+      xml: task('userTask', `operaton:${attr}="${text}"`),
+      shape: 'task-date-unreadable',
+      elementId: 'T',
+      subject: "user task 'T'",
+      note: dateNote(attr, text),
+    })),
+    {
+      title: 'a task priority that is a word',
+      xml: task('userTask', 'operaton:priority="high"'),
+      shape: 'task-priority-not-a-number',
+      elementId: 'T',
+      subject: "user task 'T'",
+      note: 'note: \'operaton:priority="high"\' is not a whole number or an expression, so the engine cannot read it when it creates the task',
+    },
+    ...[' ${n} ', '#{n}\n', '${n} runs'].map((body): Row => ({
+      title: `a loop count with text around its template (${shown(body)})`,
+      xml: task(
+        'userTask',
+        '',
+        `<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>${body}</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>`,
+      ),
+      shape: 'loop-cardinality-text-around-template',
+      elementId: 'T',
+      subject: "the repetition of 'T'",
+      note: `note: its number of runs '${shown(body)}' has text around a template, so the engine reads it as a string that is not a whole number`,
+    })),
+    {
+      title: 'a transaction with no start event',
+      xml: bpmnDoc`    <bpmn:startEvent id="S" />
+    <bpmn:transaction id="Sub">
+      <bpmn:userTask id="In" />
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="In" targetRef="SubEnd" />
+    </bpmn:transaction>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />`,
+      shape: 'transaction-without-start',
+      elementId: 'Sub',
+      subject: "transaction 'Sub'",
+      note: 'note: it has no start event, so the engine finds no first step to run on entering it',
+    },
+  ];
+
+  it.each(rows)(
+    '$title is refused as an element that fails every time it runs',
+    async ({ xml, shape, elementId, subject, note }) => {
+      const err = await expectRefusal<ElementFailsEveryRunError>(
+        xmlToIr(xml),
+        ElementFailsEveryRunError,
+      );
+      expect([err.shape, err.elementId, err.message]).toEqual([
+        shape,
+        elementId,
+        `the model deploys, but ${subject} fails every time it runs\n${note}`,
+      ]);
+      expect(err).toBeInstanceOf(UnsupportedConstructError);
+    },
+  );
+
+  it('every shape the list names is refused by some row, and no row names another', async () => {
+    const shapes = await Promise.all(
+      rows.map((row) =>
+        xmlToIr(row.xml).then(
+          () => undefined,
+          (err: unknown) =>
+            err instanceof ElementFailsEveryRunError ? err.shape : undefined,
+        ),
+      ),
+    );
+    expect([...new Set(shapes)].sort()).toEqual(
+      [...ALWAYS_FAILING_SHAPES].sort(),
+    );
+  });
+
+  const printedErrors = async (ir: BpmnProcess) =>
+    (await validate(irToDsl([ir]).source)).diagnostics
+      .filter((d) => d.severity === 1)
+      .map((d) => d.message);
+
+  it.each(
+    SLOTS.flatMap((slot) =>
+      [...BODIES, ...PADDED[slot.kind]].flatMap(([title, body, outcome]) =>
+        outcome === 'carried' || outcome === 'rewritten'
+          ? [{ slot, title: `${title} in ${slot.name}`, body, outcome }]
+          : [],
+      ),
+    ),
+  )(
+    '$title is carried, and the printed script draws no error',
+    async ({ slot, body, outcome }) => {
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(slot.xml(body));
+      expect(warnings).toEqual(
+        outcome === 'rewritten'
+          ? [
+              {
+                elementId: slot.elementId,
+                category: 'rewritten',
+                message: `'#{' on '${slot.elementId}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+              },
+            ]
+          : [],
+      );
+      expect(await printedErrors(ir)).toEqual([]);
+    },
+  );
+
+  // Positions where the engine never reads the flow's condition, so a bad one
+  // there is imported as before.
+  const FORK_TAIL = `    <bpmn:userTask id="A" />
+    <bpmn:userTask id="B" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />`;
+  const cond = (id: string, target: string, body?: string): string =>
+    body === undefined
+      ? `<bpmn:sequenceFlow id="${id}" sourceRef="X" targetRef="${target}" />`
+      : `<bpmn:sequenceFlow id="${id}" sourceRef="X" targetRef="${target}"><bpmn:conditionExpression>${esc(body)}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+  const waits = `<bpmn:intermediateCatchEvent id="A"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="B"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />`;
+  const ENDS = `<bpmn:sequenceFlow id="F4" sourceRef="A" targetRef="E" />
+    <bpmn:sequenceFlow id="F5" sourceRef="B" targetRef="E" />`;
+  const UNREAD: [title: string, xml: (body: string) => string][] = [
+    [
+      'a flow out of a parallel gateway',
+      (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:parallelGateway id="X" />
+    ${FORK_TAIL}
+    ${cond('F2', 'A', body)}
+    ${cond('F3', 'B')}
+    ${ENDS}`,
+    ],
+    [
+      'a flow out of an event-based gateway',
+      (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:eventBasedGateway id="X" />
+    ${waits}
+    ${cond('F2', 'A', body)}
+    ${cond('F3', 'B')}
+    ${ENDS}`,
+    ],
+    [
+      'the default flow of a step',
+      (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="X" default="F2" />
+    ${FORK_TAIL}
+    ${cond('F2', 'A', body)}
+    ${cond('F3', 'B', '${go}')}
+    ${ENDS}`,
+    ],
+    [
+      'a flow after an unconditioned route of an exclusive gateway',
+      (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:exclusiveGateway id="X" />
+    ${FORK_TAIL}
+    ${cond('F3', 'B')}
+    ${cond('F2', 'A', body)}
+    ${ENDS}`,
+    ],
+    [
+      'a flow after a route of an exclusive gateway that always holds',
+      (body) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:exclusiveGateway id="X" />
+    ${FORK_TAIL}
+    ${cond('F3', 'B', ' ${ true } ')}
+    ${cond('F2', 'A', body)}
+    ${ENDS}`,
+    ],
+  ];
+  const BARE_WARNING = {
+    elementId: 'F2',
+    category: 'behaviourChanged',
+    message:
+      "condition on 'F2' is the bare text 'ok' and is rewritten as an expression\n" +
+      "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs, while the script writes it inside '${...}', which evaluates it",
+  };
+  const EMPTY_WARNING = {
+    elementId: 'F2',
+    category: 'behaviourChanged',
+    message:
+      "condition on 'F2' has an empty body and was dropped\n" +
+      'note: Operaton reads it as a string and fails the flow on every run ("condition expression returns non-Boolean"), and the flow was imported with no condition',
+    engineReads: true,
+  };
+
+  it.each(
+    UNREAD.flatMap(([title, xml]) => [
+      {
+        title: `${title}, a body without an opener`,
+        xml: xml('ok'),
+        warnings: [BARE_WARNING],
+      },
+      {
+        title: `${title}, an empty body`,
+        xml: xml(''),
+        warnings: [EMPTY_WARNING],
+      },
+    ]),
+  )(
+    '$title is imported with the warning it drew before',
+    async ({ xml, warnings }) => {
+      expect((await xmlToIr(xml)).warnings).toEqual(warnings);
+    },
+  );
+
+  it.each(UNREAD)(
+    '%s keeps its earlier refusal for text around a template',
+    async (_title, xml) => {
+      const err = await expectRefusal(
+        xmlToIr(xml('${a} == 1')),
+        UnsupportedConditionExpressionError,
+      );
+      expect(err.message).toBe(
+        "condition on 'F2' cannot be imported: its body '${a} == 1' has text around a template\n" +
+          'note: the engine evaluates it to a string, and Operaton fails with "condition expression returns non-Boolean" whenever it runs',
+      );
+    },
+  );
+
+  it('a task listener class that is a template, and an empty variable mapping class, keep their earlier classes', async () => {
+    await expectRefusal(
+      xmlToIr(listener('userTask', 'taskListener', 'class="${x}"')),
+      UnsupportedExtensionFormError,
+    );
+    await expectRefusal(
+      xmlToIr(
+        task(
+          'callActivity',
+          'calledElement="x" operaton:variableMappingClass=""',
+        ),
+      ),
+      UnsupportedCallActivityError,
+    );
+  });
+
+  it('a loop count that may still read as a number is imported', async () => {
+    for (const body of ['${a}${b}', '1${n}', '${n}', '-${n}']) {
+      const {
+        processes: [ir],
+      } = await xmlToIr(
+        task(
+          'userTask',
+          '',
+          `<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>${body}</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>`,
+        ),
+      );
+      expect(byId(ir, 'T')).toMatchObject({ loop: { cardinality: body } });
+    }
+  });
+});
+
+describe('xmlToIr: an error mapping that evaluates to text or cannot be wrapped', () => {
   const esc = (text: string): string =>
     text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -10369,11 +10746,6 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     `<bpmn:startEvent id="S" />${userTask}<bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
     <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />`;
-
-  const TEXT_NOTE =
-    'note: the engine evaluates it to a string, and Operaton fails with "condition expression returns non-Boolean" whenever it runs';
-  const COMPLETION_NOTE =
-    'note: the engine evaluates it to a string, and Operaton fails when the first run completes';
 
   interface Slot {
     xml: (body: string) => string;
@@ -10390,56 +10762,6 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   }
 
   const SLOTS: Record<string, Slot> = {
-    'a sequence flow': {
-      xml: (body) =>
-        operatonDoc`    <bpmn:startEvent id="S" />
-    <bpmn:exclusiveGateway id="X" />
-    <bpmn:userTask id="T" />
-    <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />
-    <bpmn:sequenceFlow id="F2" sourceRef="X" targetRef="T">
-      <bpmn:conditionExpression>${esc(body)}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" />
-    <bpmn:sequenceFlow id="F4" sourceRef="T" targetRef="E" />`,
-      errorClass: UnsupportedConditionExpressionError,
-      head: (detail) => `condition on 'F2' cannot be imported: ${detail}`,
-      effect: TEXT_NOTE,
-      keepsOpeningComposite: false,
-      bareIsLiteral: false,
-      warnedAt: ['F2', "condition on 'F2'"],
-    },
-    'a conditional event': {
-      xml: (body) =>
-        operatonDoc`    <bpmn:startEvent id="S" />
-    <bpmn:userTask id="T" />
-    <bpmn:boundaryEvent id="B" attachedToRef="T">
-      <bpmn:conditionalEventDefinition>
-        <bpmn:condition>${esc(body)}</bpmn:condition>
-      </bpmn:conditionalEventDefinition>
-    </bpmn:boundaryEvent>
-    <bpmn:endEvent id="E" />
-    <bpmn:endEvent id="E2" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
-    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
-    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
-      errorClass: UnsupportedEventFeatureError,
-      head: (detail) => `element 'B' cannot be imported: ${detail}`,
-      effect: TEXT_NOTE,
-      keepsOpeningComposite: false,
-      bareIsLiteral: false,
-      warnedAt: ['B', "'bpmn:condition' on 'B'"],
-    },
-    'a completion condition': {
-      xml: (body) =>
-        operatonDoc`${GRAPH(`<bpmn:userTask id="T"><bpmn:multiInstanceLoopCharacteristics operaton:collection="lines"><bpmn:completionCondition>${esc(body)}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>`)}`,
-      errorClass: UnsupportedLoopCharacteristicsError,
-      head: (detail) => `repetition on 'T' cannot be imported: ${detail}`,
-      effect: COMPLETION_NOTE,
-      keepsOpeningComposite: false,
-      bareIsLiteral: false,
-      warnedAt: ['T', "'bpmn:completionCondition' on 'T'"],
-    },
     'an external task error mapping': {
       xml: (body) =>
         operatonDefs`  <bpmn:error id="Err" errorCode="DECLINED" />
@@ -10575,12 +10897,6 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   });
 
   it.each([
-    [
-      'a completion condition padded with whitespace, which the engine does not trim',
-      SLOTS['a completion condition']!,
-      ' ${a > 1}\n',
-      "its body ' ${a > 1}\\n' has text around a template",
-    ],
     [
       'an error mapping that opens with a template holding another template',
       SLOTS['an external task error mapping']!,
@@ -11411,25 +11727,34 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
     },
   );
 
-  it.each(['', 'high', '2147483648', '-2147483649'])(
+  it.each(['', 'high', '2147483648', '-2147483649', ' 7'])(
     'the priority "%s" on a user task is refused, since Operaton fails to create the task',
     async (value) => {
-      const error = await expectRefusal(
+      const error = await expectRefusal<ElementFailsEveryRunError>(
         xmlToIr(
           oneNodeDoc('userTask', { attrs: `operaton:priority="${value}"` }),
         ),
-        UnsupportedExtensionFormError,
+        ElementFailsEveryRunError,
       );
-      expect([
-        (error as { elementId?: string }).elementId,
-        error.message,
-      ]).toEqual([
+      expect([error.elementId, error.shape, error.message]).toEqual([
         'T',
-        `the Operaton extension content on 'T' cannot be imported: 'operaton:priority="${value}"' is not a whole number or an expression\n` +
-          'note: Operaton deploys it and fails to create the task every time the process reaches it',
+        'task-priority-not-a-number',
+        "the model deploys, but user task 'T' fails every time it runs\n" +
+          `note: 'operaton:priority="${value}"' is not a whole number or an expression, so the engine cannot read it when it creates the task`,
       ]);
     },
   );
+
+  it('a priority holding a template after other text is refused as before, since the engine may still read it', async () => {
+    const error = await expectRefusal(
+      xmlToIr(oneNodeDoc('userTask', { attrs: 'operaton:priority="1${x}"' })),
+      UnsupportedExtensionFormError,
+    );
+    expect(error.message).toBe(
+      "the Operaton extension content on 'T' cannot be imported: 'operaton:priority=\"1${x}\"' is not a whole number or an expression\n" +
+        'note: Operaton deploys it and fails to create the task every time the process reaches it',
+    );
+  });
 
   it('priorities at the bounds of the integer range import as written', async () => {
     const {

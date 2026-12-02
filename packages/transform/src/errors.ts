@@ -354,6 +354,55 @@ export class UnsupportedConditionExpressionError extends UnsupportedConstructErr
   }
 }
 
+/**
+ * The shapes the engine source shows failing on every run of an element
+ * (never on some data, a classpath or an API call). A harness groups on this
+ * key, so a key never changes its meaning and a new one needs a refusal site.
+ */
+export const ALWAYS_FAILING_SHAPES = [
+  'flow-condition-without-opener',
+  'flow-condition-text-around-template',
+  'flow-condition-empty',
+  'conditional-event-condition-without-opener',
+  'conditional-event-condition-text-around-template',
+  'conditional-event-condition-empty',
+  'completion-condition-without-opener',
+  'completion-condition-text-around-template',
+  'completion-condition-empty',
+  'delegate-expression-not-one-template',
+  'task-listener-blank-class',
+  'task-property-without-dst',
+  'task-property-link-without-src',
+  'task-date-unreadable',
+  'task-priority-not-a-number',
+  'loop-cardinality-text-around-template',
+  'transaction-without-start',
+] as const;
+
+export type AlwaysFailingShape = (typeof ALWAYS_FAILING_SHAPES)[number];
+
+/**
+ * A model Operaton deploys, with an element that fails every time it runs. A
+ * host tells it from every other refusal by this class and its `shape`; the
+ * message names the element and, in its note, the cause.
+ */
+export class ElementFailsEveryRunError extends UnsupportedConstructError {
+  declare readonly elementId: string;
+  declare readonly shape: AlwaysFailingShape;
+
+  constructor(
+    elementId: string,
+    shape: AlwaysFailingShape,
+    subject: string,
+    ...notes: string[]
+  ) {
+    super(`the model deploys, but ${subject} fails every time it runs`, notes, {
+      elementId,
+      shape,
+    });
+  }
+}
+
 /** `detail` is the engine's own wording, so the refusal reads as the deployment error would. */
 export class UnsupportedGatewayShapeError extends UnsupportedConstructError {
   declare readonly elementId: string;

@@ -25,6 +25,7 @@ import {
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
   isJavaInt,
+  javaTrim,
   FORM_CONSTRAINT_TYPES,
   formatPlainWordList,
   formatWordList,
@@ -54,6 +55,7 @@ import {
   singleTemplateBody,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
+  TEMPLATE_BODIES,
   TEMPLATE_START,
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
@@ -127,6 +129,7 @@ import {
 } from './ir/types.js';
 
 import {
+  ElementFailsEveryRunError,
   FORM_CONSTRAINT_NAME_LINES,
   HANDLER_TRIGGER_NOTE,
   MalformedDocumentError,
@@ -1904,7 +1907,7 @@ function mapContainer(
   warnings: ImportWarning[],
   hostKind: ContainerHostKind,
 ): { flowElements: FlowElement[]; sequenceFlows: SequenceFlow[] } {
-  checkStartEventCount(el, hostKind, warnings);
+  checkStartEventCount(el, hostKind);
   return mapContainerChildren(
     el,
     warnings,
@@ -1984,17 +1987,24 @@ const ANONYMOUS_BOUNDARY_FAILURES: ReadonlyMap<string, string> = new Map([
 
 /**
  * `selectInitial` refuses a second plain or timer start in a process. A
- * transaction with no start deploys and fails on entry, so the script adds one.
+ * transaction with no start deploys and fails on entry.
  */
 function checkStartEventCount(
   el: ModdleElement,
   hostKind: ContainerHostKind,
-  warnings: ImportWarning[],
 ): void {
   const id = requireId(el);
   const children = el.get('flowElements') as ModdleElement[];
   const starts = children.filter((c) => c.$type === 'bpmn:StartEvent');
-  if (starts.length === 0 && hostKind !== 'transaction') {
+  if (starts.length === 0 && hostKind === 'transaction') {
+    throw new ElementFailsEveryRunError(
+      id,
+      'transaction-without-start',
+      `transaction '${id}'`,
+      'note: it has no start event, so the engine finds no first step to run on entering it',
+    );
+  }
+  if (starts.length === 0) {
     throw new UnsupportedEventFeatureError(
       id,
       'it has no start event',
@@ -2024,16 +2034,6 @@ function checkStartEventCount(
       'note: BPMNscript writes one entry point per subprocess or transaction, so a second start has nowhere to go',
       'help: leave one start and connect the steps that followed the others onto it',
     );
-  }
-  if (starts.length === 0) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `transaction '${id}' has no start event\n` +
-        'note: Operaton deploys it and fails on entering it ("No initial ' +
-        'activity found"), and the printed script adds a start, so the imported block runs',
-    });
   }
 }
 
@@ -2535,9 +2535,12 @@ function mapContainerChildren(
   refuseAnonymousEvents(el);
 
   const children = el.get('flowElements') as ModdleElement[];
+  const unevaluated = unevaluatedFlows(children);
   for (const child of children) {
     if (child.$type === 'bpmn:SequenceFlow') {
-      sequenceFlows.push(mapSequenceFlow(child, warnings));
+      sequenceFlows.push(
+        mapSequenceFlow(child, warnings, !unevaluated.has(child)),
+      );
     } else if (DATA_CONSTRUCT_TAGS.has(child.$type)) {
       // Skips the sweeps below, which would warn again for `bpmn:dataState`.
       warnDataConstructDrop(child, el.id, warnings);
@@ -2694,6 +2697,62 @@ function repeatedDefaultWarning(
         ? `while the rebuilt process takes '${defaultFlowId}' as the fallback of a split after the step`
         : 'while the imported step names no fallback and completes'),
   };
+}
+
+/** Gateways whose outgoing flows the engine takes without reading a condition. */
+const CONDITIONS_NEVER_READ: ReadonlySet<string> = new Set([
+  'bpmn:ParallelGateway',
+  'bpmn:EventBasedGateway',
+]);
+
+/** Every flow node type that carries a `default` attribute. */
+const CARRIES_DEFAULT: ReadonlySet<string> = new Set([
+  ...ACTIVITY_TAGS,
+  'bpmn:ExclusiveGateway',
+  'bpmn:InclusiveGateway',
+]);
+
+const CONSTANT_TRUE = /^[$#]\{\s*true\s*\}$/;
+
+/** A route that is taken whenever the engine gets to it. */
+function alwaysTaken(flow: ModdleElement): boolean {
+  const condition = getEl(flow, 'conditionExpression');
+  if (condition === undefined) return !DROPPED_CONDITIONS.has(flow);
+  return (
+    readText(condition, 'language') === undefined &&
+    CONSTANT_TRUE.test(javaTrim(readText(condition, 'body') ?? ''))
+  );
+}
+
+/**
+ * The flows whose condition the engine never evaluates: out of a parallel or
+ * event-based gateway, a default, and a route of an exclusive gateway after one
+ * that is always taken, since the gateway stops at the first route that holds.
+ * Flows are read in document order, which is the order the engine tries them.
+ */
+function unevaluatedFlows(
+  children: readonly ModdleElement[],
+): ReadonlySet<ModdleElement> {
+  const unevaluated = new Set<ModdleElement>();
+  const settled = new Set<ModdleElement>();
+  for (const flow of children) {
+    if (flow.$type !== 'bpmn:SequenceFlow') continue;
+    const source = getEl(flow, 'sourceRef');
+    if (source === undefined) continue;
+    const defaultId = CARRIES_DEFAULT.has(source.$type)
+      ? (getEl(source, 'default')?.id ?? unresolvedRef(source, 'default'))
+      : undefined;
+    if (
+      CONDITIONS_NEVER_READ.has(source.$type) ||
+      (defaultId !== undefined && flow.id === defaultId)
+    ) {
+      unevaluated.add(flow);
+    } else if (source.$type === 'bpmn:ExclusiveGateway') {
+      if (settled.has(source)) unevaluated.add(flow);
+      else if (alwaysTaken(flow)) settled.add(source);
+    }
+  }
+  return unevaluated;
 }
 
 /**
@@ -3947,24 +4006,19 @@ function readConditionalBody(
     }
     warnLoneConditionResource(resource, ownerId, warnings);
   }
-  const condition = conditionEl ? readString(conditionEl, 'body') : undefined;
-  if (condition === undefined) {
+  if (conditionEl === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
       'a conditional definition must carry a condition with a non-empty body',
     );
   }
-  const refused = textCondition(condition.trim(), 'uel');
-  if (refused !== undefined) {
-    throw new UnsupportedEventFeatureError(ownerId, ...refused);
-  }
-  const bare = bareConditionWarning(
-    condition.trim(),
-    'uel',
-    `'bpmn:condition' on '${ownerId}'`,
+  const condition = readText(conditionEl, 'body') ?? '';
+  refuseConditionText(
+    'conditional-event',
+    condition,
     ownerId,
+    `conditional event '${ownerId}'`,
   );
-  if (bare !== undefined) warnings.push(bare);
   const rewritten = openerRewriteWarning(condition, ownerId);
   if (rewritten !== undefined) warnings.push(rewritten);
   const conditionDocumentation = readDocumentation(
@@ -4355,6 +4409,12 @@ function readCallVariableMapper(
         ? { kind: 'delegateExpression', expression }
         : undefined;
   if (mapper === undefined) return undefined;
+  refuseTextDelegate(
+    mapper,
+    id,
+    `call activity '${id}'`,
+    'variable mapping delegate expression',
+  );
   const unrunnable = unrunnableCodeBinding(
     mapper,
     `operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[mapper.kind]}`,
@@ -5676,6 +5736,7 @@ function readThrownMessageBinding(
     );
   if (binding !== undefined) {
     refuseResultVariableBeside(binding, defEl, elementName, refusal);
+    refuseTextDelegate(binding, id, `thrown message '${id}'`);
     const unrunnable = unrunnableCodeBinding(
       binding,
       `operaton:${binding.kind}`,
@@ -5890,37 +5951,17 @@ function readLoopCharacteristics(
 
   const conditionEl = getEl(loopEl, 'completionCondition');
   const completionCondition =
-    conditionEl === undefined ? undefined : readString(conditionEl, 'body');
-  if (conditionEl !== undefined && completionCondition === undefined) {
-    throw new UnsupportedLoopCharacteristicsError(
+    conditionEl === undefined
+      ? undefined
+      : (readText(conditionEl, 'body') ?? '');
+  if (completionCondition !== undefined) {
+    refuseConditionText(
+      'completion',
+      completionCondition,
       id,
-      MULTI_INSTANCE,
-      "its 'bpmn:completionCondition' is empty",
-      'note: Operaton reads the empty text as a string, not a boolean, and fails when a run ends',
+      `the repetition of '${id}'`,
     );
   }
-  // The engine does not trim this body, so padding makes a string of a template.
-  const refused =
-    completionCondition === undefined
-      ? undefined
-      : textCondition(completionCondition, 'completion');
-  if (refused !== undefined) {
-    throw new UnsupportedLoopCharacteristicsError(
-      id,
-      MULTI_INSTANCE,
-      ...refused,
-    );
-  }
-  const bare =
-    completionCondition === undefined
-      ? undefined
-      : bareConditionWarning(
-          completionCondition,
-          'completion',
-          `'bpmn:completionCondition' on '${id}'`,
-          id,
-        );
-  if (bare !== undefined) warnings.push(bare);
   const rewritten =
     completionCondition === undefined
       ? undefined
@@ -5994,18 +6035,19 @@ function readCardinality(
       'note: Operaton has no number of runs to read',
     );
   }
-  // Unlike a flow condition, `parseMultiInstanceLoopCharacteristics` does not
-  // trim this body, so padding around a template makes the result a string
-  // that 'Integer.parseInt' refuses.
+  // Unlike a flow condition this body is not trimmed, and text around a
+  // template makes the engine read a string that it parses as a whole number.
+  // Only text that no whole number holds fails every run: `${a}${b}` may still
+  // give digits.
   if (
     EXPRESSION_ANYWHERE.test(cardinality) &&
-    cardinality !== cardinality.trim()
+    /[^\p{Nd}+-]/u.test(cardinality.replace(TEMPLATE_BODIES, ''))
   ) {
-    throw new UnsupportedLoopCharacteristicsError(
+    throw new ElementFailsEveryRunError(
       id,
-      MULTI_INSTANCE,
-      `its 'bpmn:loopCardinality' body '${oneLine(cardinality)}' has text around a template`,
-      'note: the engine evaluates it to a string and fails to read it as a whole number whenever the step starts',
+      'loop-cardinality-text-around-template',
+      `the repetition of '${id}'`,
+      `note: its number of runs '${oneLine(cardinality)}' has text around a template, so the engine reads it as a string that is not a whole number`,
     );
   }
   // The printer has no bare form for this literal; it would come back as an
@@ -6302,18 +6344,19 @@ function readVariableDeclarations(
         return value === undefined ? [] : [[key, value]];
       }),
     );
-    const source = declarationSourceWithoutDst((key) => key in settings);
-    if (source !== undefined) {
-      throw new UnsupportedExtensionFormError(
+    if (declarationSourceWithoutDst((key) => key in settings) !== undefined) {
+      throw new ElementFailsEveryRunError(
         ownerId,
-        `property '${name}' has '${source}' and no 'dst'`,
+        'task-property-without-dst',
+        `property '${name}' on '${ownerId}'`,
         DECLARATION_WITHOUT_DST_NOTE,
       );
     }
     if (declarationLinkWithoutSrc((key) => key in settings)) {
-      throw new UnsupportedExtensionFormError(
+      throw new ElementFailsEveryRunError(
         ownerId,
-        `property '${name}' has 'link' and no 'src'`,
+        'task-property-link-without-src',
+        `property '${name}' on '${ownerId}'`,
         DECLARATION_LINK_WITHOUT_SRC_NOTE,
       );
     }
@@ -6356,6 +6399,14 @@ function readTaskPriority(el: ModdleElement, id: string): string | undefined {
   if (value === undefined || isJavaInt(value) || EXPRESSION_OPEN.test(value)) {
     return value;
   }
+  if (!EXPRESSION_ANYWHERE.test(value)) {
+    throw new ElementFailsEveryRunError(
+      id,
+      'task-priority-not-a-number',
+      `user task '${id}'`,
+      `note: 'operaton:priority="${oneLine(value)}"' is not a whole number or an expression, so the engine cannot read it when it creates the task`,
+    );
+  }
   throw new UnsupportedExtensionFormError(
     id,
     `'operaton:priority="${oneLine(value)}"' is not a whole number or an expression`,
@@ -6374,10 +6425,11 @@ function readTaskDate(
   if (value === undefined || DUE_DATE_TEXT.test(value)) {
     return value;
   }
-  throw new UnsupportedExtensionFormError(
+  throw new ElementFailsEveryRunError(
     id,
-    `'operaton:${attr}="${oneLine(value)}"' is not a period, an ISO date-time, or an expression`,
-    'note: Operaton fails to read it every time the task is created',
+    'task-date-unreadable',
+    `user task '${id}'`,
+    `note: 'operaton:${attr}="${oneLine(value)}"' is not a period, an ISO date-time, or an expression, so the engine cannot read it when it creates the task`,
   );
 }
 
@@ -6832,6 +6884,7 @@ function readServiceTaskBinding(
     `${element ?? 'service'}Task`,
     refusal,
   );
+  refuseTextDelegate(binding, id, `${subject.toLowerCase()} '${id}'`);
   const unrunnable = unrunnableCodeBinding(binding, `operaton:${binding.kind}`);
   if (unrunnable !== undefined) throw refusal(...unrunnable);
 
@@ -7203,36 +7256,47 @@ function readErrorMapping(
 type BindingHost = 'task' | 'thrownMessage';
 
 /**
- * A class or delegate binding the engine deploys and fails on whenever it
- * runs: it loads a class by the name as written, and a delegate expression
- * that is not one template evaluates to text. Returns the refusal's
- * detail and note.
+ * A class binding the engine deploys and fails on whenever it runs: it loads
+ * the class by the name as written. Returns the refusal's detail and note.
  */
 function unrunnableCodeBinding(
-  binding: { kind: string; className?: string; expression?: string },
+  binding: { kind: string; className?: string },
   attr: string,
 ): [string, string] | undefined {
-  if (binding.kind === 'class') {
-    const name = binding.className ?? '';
-    if (name === '') {
-      return [
-        `'${attr}=""', an empty class name`,
-        'note: Operaton loads the class by name every time it runs and fails on an empty one',
-      ];
-    }
-    if (!EXPRESSION_ANYWHERE.test(name)) return undefined;
+  if (binding.kind !== 'class') return undefined;
+  const name = binding.className ?? '';
+  if (name === '') {
     return [
-      `'${attr}="${oneLine(name)}"', a class name holding an expression`,
-      "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'",
+      `'${attr}=""', an empty class name`,
+      'note: Operaton loads the class by name every time it runs and fails on an empty one',
     ];
   }
-  if (binding.kind !== 'delegateExpression') return undefined;
-  const text = binding.expression ?? '';
-  if (singleTemplateBody(text) !== undefined) return undefined;
+  if (!EXPRESSION_ANYWHERE.test(name)) return undefined;
   return [
-    `'${attr}="${oneLine(text)}"', which is not one expression`,
-    'note: the engine evaluates it to text every time it runs and refuses text as a delegate',
+    `'${attr}="${oneLine(name)}"', a class name holding an expression`,
+    "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'",
   ];
+}
+
+/**
+ * A delegate expression that is not one template evaluates to text, and the
+ * engine refuses text as a delegate whenever the element runs.
+ */
+function refuseTextDelegate(
+  binding: { kind: string; expression?: string },
+  elementId: string,
+  subject: string,
+  what = 'delegate expression',
+): void {
+  if (binding.kind !== 'delegateExpression') return;
+  const text = binding.expression ?? '';
+  if (singleTemplateBody(text) !== undefined) return;
+  throw new ElementFailsEveryRunError(
+    elementId,
+    'delegate-expression-not-one-template',
+    subject,
+    `note: its ${what} '${oneLine(text)}' is not one template, so the engine evaluates it to text, and text cannot run as a delegate`,
+  );
 }
 
 /**
@@ -7596,9 +7660,11 @@ function warnIgnoredWaitAttrs(
   }
 }
 
+/** `evaluated` is false where the engine never reads the flow's condition. */
 function mapSequenceFlow(
   el: ModdleElement,
   warnings: ImportWarning[],
+  evaluated: boolean,
 ): SequenceFlow {
   const id = requireId(el);
   warnDocumentationDrop(el, id, 'a sequence flow', warnings);
@@ -7635,7 +7701,14 @@ function mapSequenceFlow(
             new UnsupportedConditionExpressionError(id, detail, ...notes),
           warnings,
         )
-      : readUelFlowCondition(expressionEl, dropped, resource, id, warnings);
+      : readUelFlowCondition(
+          expressionEl,
+          dropped,
+          resource,
+          id,
+          warnings,
+          evaluated,
+        );
 
   // The exporter names a conditioned flow by the label of the text it writes
   // back, so a name equal to that label is regenerated and any other is lost.
@@ -7681,8 +7754,10 @@ function mapSequenceFlow(
 }
 
 /**
- * The engine treats a body without `${`/`#{` as a literal and throws evaluating
- * it; the script can only spell it wrapped, so the rewrap is reported.
+ * Where the engine evaluates the flow, a body that is not one template fails
+ * every run and is refused. Elsewhere the engine never reads it: a body
+ * without `${`/`#{` is imported wrapped, as the script can only spell it so,
+ * and the rewrap is reported.
  */
 function readUelFlowCondition(
   expressionEl: ModdleElement | undefined,
@@ -7690,8 +7765,16 @@ function readUelFlowCondition(
   resource: string | undefined,
   id: string,
   warnings: ImportWarning[],
+  evaluated: boolean,
 ): string | undefined {
   warnLoneConditionResource(resource, id, warnings);
+  if (evaluated && (expressionEl !== undefined || dropped !== undefined)) {
+    const body =
+      expressionEl !== undefined
+        ? (readText(expressionEl, 'body') ?? '')
+        : dropped!.body;
+    refuseConditionText('flow', body, id, `flow '${id}'`);
+  }
   const conditionExpression =
     expressionEl !== undefined
       ? readString(expressionEl, 'body')
@@ -7732,10 +7815,48 @@ function readUelFlowCondition(
 /** What the engine does with a condition that is a string, per slot. */
 const CONDITION_AS_TEXT = {
   uel: 'Operaton fails with "condition expression returns non-Boolean" whenever it runs',
-  completion: 'Operaton fails when the first run completes',
 } as const;
 
 type ConditionSlot = keyof typeof CONDITION_AS_TEXT | 'errorMapping';
+
+type TextShape = 'without-opener' | 'text-around-template' | 'empty';
+
+/** How the engine reads a body it evaluates to text; `undefined` for one template. */
+function textShapeOf(text: string): TextShape | undefined {
+  if (text === '') return 'empty';
+  if (!EXPRESSION_ANYWHERE.test(text)) return 'without-opener';
+  return singleTemplateBody(text) === undefined
+    ? 'text-around-template'
+    : undefined;
+}
+
+/**
+ * Refuses a condition body that is not one template where the engine
+ * evaluates it: it reads the body as text, and a condition must give true or
+ * false. The engine trims a flow or event condition the way Java does (up to
+ * U+0020) and reads a completion condition as written.
+ */
+function refuseConditionText(
+  kind: 'flow' | 'conditional-event' | 'completion',
+  body: string,
+  elementId: string,
+  subject: string,
+): void {
+  const shape = textShapeOf(kind === 'completion' ? body : javaTrim(body));
+  if (shape === undefined) return;
+  const what = kind === 'completion' ? 'completion condition' : 'condition';
+  const cause = {
+    'without-opener': `'${oneLine(body)}' has no '\${' or '#{' opener`,
+    'text-around-template': `'${oneLine(body)}' has text around a template`,
+    empty: 'is empty',
+  }[shape];
+  throw new ElementFailsEveryRunError(
+    elementId,
+    `${kind}-condition-${shape}`,
+    subject,
+    `note: its ${what} ${cause}, so the engine reads it as a string, and a condition must give true or false`,
+  );
+}
 
 /**
  * Refuses a condition body the engine evaluates to text, or the script cannot
@@ -9348,6 +9469,11 @@ function resolveListenerBinding(
     );
   }
   const refuseUnrunnableListener = (binding: ListenerBinding) => {
+    refuseTextDelegate(
+      binding,
+      ownerId,
+      `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
+    );
     const unrunnable = unrunnableCodeBinding(binding, binding.kind);
     if (unrunnable === undefined) return binding;
     const [detail, note] = unrunnable;
@@ -9373,15 +9499,21 @@ function resolveListenerBinding(
 
   switch (winner) {
     case 'class':
-      if (className === '') {
-        if (isExecutionListener) {
-          throw new UnsupportedExtensionFormError(
-            ownerId,
-            `an ${tag} has an empty class ('class=""')`,
-            'note: Operaton refuses to deploy it ' +
-              `("Attribute 'class' cannot be empty")`,
-          );
-        }
+      if (isExecutionListener && className === '') {
+        throw new UnsupportedExtensionFormError(
+          ownerId,
+          `an ${tag} has an empty class ('class=""')`,
+          'note: Operaton refuses to deploy it ' +
+            `("Attribute 'class' cannot be empty")`,
+        );
+      }
+      if (!isExecutionListener && javaTrim(className!) === '') {
+        throw new ElementFailsEveryRunError(
+          ownerId,
+          'task-listener-blank-class',
+          `the task listener on '${ownerId}'`,
+          'note: its class is blank, so the engine cannot load it',
+        );
       }
       return refuseUnrunnableListener({ kind: 'class', className: className! });
     case 'expression':
