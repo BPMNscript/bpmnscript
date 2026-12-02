@@ -74,7 +74,7 @@ interface SequenceFlow {
   id: string;
   sourceRef: string; // id of source FlowElement
   targetRef: string; // id of target FlowElement
-  conditionExpression?: string; // e.g. "${amount > 1000}"
+  conditionExpression?: ConditionValue; // "${amount > 1000}", or a ScriptValue
   conditionDocumentation?: string; // the bpmn:documentation inside the condition
 }
 ```
@@ -93,6 +93,8 @@ An `IoParameter` is a name and one `IoValue`, tagged `text`, `script`, `list`, o
 The same seven carry an optional `loop`, a `LoopCharacteristics` holding the `cardinality`, the `collection` and the `elementVariable` each run binds from it, a `completionCondition`, and `sequential`, which is `true` or absent because the engine runs the instances at once by default.
 The count, the element variable and the completion condition each carry an optional `...Documentation` beside them, as a timer definition does for its `expression` and a conditional one for its `condition`: the `bpmn:documentation` inside that value's own element, with a documented element variable written as a named `bpmn:inputDataItem`.
 `LoopCharacteristics` also extends `JobSettings` minus `jobPriority`: the four settings a repeated statement writes onto the `multiInstanceLoopCharacteristics` element itself, read by the engine onto each run rather than around the whole repetition ([ADR-0022](../../docs/decisions/0022-repetition-the-for-clause-and-its-per-run-job-settings.md)).
+A flow's `conditionExpression` and a conditional definition's `condition` are a `ConditionValue`: the UEL body with its wrapper, or, for a condition with a `language`, the `ScriptValue` a listener or a parameter carries, its code trimmed as the engine trims it and its `format` as the source spells it ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
+`conditionSource` returns the text either form holds.
 A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle; `timeout` is the one that carries a timer.
 An `ExecutionListener` and a `TaskListener` carry exactly one binding, tagged `class`, `expression`, `delegateExpression`, or `script`, the first three being three of the forms a service task binds by and the fourth an inline script, which no service task takes.
 
@@ -142,7 +144,8 @@ const { source, warnings: printWarnings } = irToDsl(processes); // sync; warns f
 `irToXml` of one process lays it out as before and writes no pool.
 Two or more processes get a `bpmn:collaboration` with one participant per process, laid out one pool at a time and stacked top to bottom in one diagram (`src/pool-layout.ts`, [ADR-0009](../../docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 `irToDsl` prints each process as a block and joins the blocks with one blank line.
-`src/index.ts` also exports the IR types, `isGateway` and `gatewayDefaultFlowId` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
+It writes every fence tag as the language the compiler writes for it (`JavaScript` as `javascript`, `py` as `python`), and a one-line script condition inline after its tag.
+`src/index.ts` also exports the IR types, `isGateway`, `gatewayDefaultFlowId` and `conditionSource` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
 
 ## The import contract
 
@@ -175,7 +178,7 @@ One is an attribute in a foreign namespace written directly on a mapped BPMN ele
 The same attribute on an Operaton extension element the IR reads is reported, a whole foreign-namespace extension element is reported too, and an attribute written in no namespace at all that BPMN does not declare is reported as well, since no editor writes there.
 The other is a BPMN attribute neither Operaton nor this surface reads, such as a process's `processType` or `isClosed`, or a send task's `messageRef`.
 Each of those is content left out.
-A lone `operaton:resource` on a sequence flow's condition expression or a conditional event definition's condition is the one exception that is reported rather than dropped: Operaton reads it only alongside a `language`, so on its own it reaches nothing, and the condition still imports as the expression its body writes.
+A lone `operaton:resource` on a sequence flow's condition expression or a conditional event definition's condition is the one exception that is reported rather than dropped: Operaton reads it only alongside a `language`, so on its own it reaches nothing, and the condition imports as the expression its body writes.
 
 ### Several processes
 
@@ -289,10 +292,13 @@ A padded body or one nesting a second template is refused, since the printer wou
 
 `UnsupportedAssignmentError` covers a user task carrying a `bpmn:humanPerformer` beside `operaton:assignee`, which `parseUserTaskCustomExtensions` refuses as a duplicate assignee, and more than one `bpmn:humanPerformer`, which `parseHumanPerformer` refuses.
 
-`UnsupportedConditionExpressionError` covers a sequence flow's condition or a conditional event definition's condition carrying a `language`, which Operaton evaluates in a script engine rather than as the UEL expression this tool writes, and one typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
+`UnsupportedConditionExpressionError` covers a sequence flow's condition typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
+A condition with a `language` imports as a script condition ([ADR-0038](../../docs/decisions/0038-script-conditions.md)), and the error covers the shapes of it the engine cannot run.
+That is an empty `language`, which `ScriptUtil.getScript` refuses to deploy, a language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, and an empty script without an `operaton:resource`, which `ScriptCondition.evaluate` fails on whenever it evaluates the condition.
+A script path with a scheme the engine cannot load and a body containing three consecutive backticks refuse as in every other script slot.
 It also covers a condition the engine evaluates to text, which `UelExpressionCondition.evaluate` refuses with "condition expression returns non-Boolean" whenever the flow is reached: a body with text around a template (`${a} == "true"`, `${a}&&${b}`, `LastAction=${x}`), and a body with no opener that cannot be wrapped as one template (`{a < 4}`).
 A conditional event's condition (`UnsupportedEventFeatureError`) and a repetition's `bpmn:completionCondition` (`UnsupportedLoopCharacteristicsError`, which refuses a padded body too, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed) refuse on the same grounds.
-The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it.
+The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it, and a script condition keeps its code trimmed.
 A composite loop count prints quoted and is carried.
 
 ### Import warnings
@@ -371,7 +377,8 @@ The flat IR has no lane concept, so every step lands in one process and the assi
 `label` covers a `name` on an event handler, a throw end event, an intermediate throw, an intermediate catch, or a boundary event.
 Those read from their trigger and code, so a label has nowhere to render.
 A link event's `name` is written from its link name on export, so a `name` equal to the link name is derived and a differing one alone is reported.
-A sequence flow's `name` is reported here when it differs from the label the rebuilt document derives, which is the condition's body inside its `${...}` on a conditioned flow and nothing on a plain one; `name=""`, which the Modeler writes on every unconditioned flow, is not a label.
+A sequence flow's `name` is reported here when it differs from the label the rebuilt document derives, which is the condition's body inside its `${...}` on a UEL condition, the trimmed code on a script condition (or its path, for a loaded one), and nothing on a plain flow.
+`name=""`, which the Modeler writes on every unconditioned flow, counts as no label.
 It also covers a label on a start whose id is the one the compiler mints for its container (`StartEvent_<container>`), since a script cannot spell that id back and the statement that would have carried the label is left out whole; a label on an end under such an id (`EndEvent_<container>`, or `EndEvent_<boundary>` for a boundary escape) makes the end print under its reserved id, and the print reports it.
 Any other id prints as written, in backticks where the `ID` terminal cannot spell it ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
@@ -406,6 +413,9 @@ The category also covers an attribute written without a namespace that BPMN does
 `rewritten` covers content imported in a changed form that the engine reads as the source, where nothing is dropped.
 A `#{...}` body in a flow condition, a conditional event, a completion condition, a cardinality or an error mapping that prints as DSL is written back as `${...}`, with one warning per body (`'#{' on 'Flow_1' is written back as '${'`, with the note that Operaton evaluates both openers the same way).
 A raw-template slot keeps either opener verbatim, and a body that does not print as DSL stays a quoted raw template with its opener ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
+A script language in any slot (a condition, a script task, a listener, a parameter value) whose canonical tag is another lowercased name, `py` as `python`, `rb` as `ruby`, `js` and `ecmascript` as `javascript`, is written back under that tag, with one warning per script (`language 'py' on 'F1' is written back as 'python'`, with the note that Operaton looks the script engine up by this exact name).
+Jython and JRuby register `py` and `rb` as file extensions only, so the rebuild may resolve another engine than the source.
+A difference in case alone draws no warning, since Operaton lowercases the language before the lookup ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 The `camunda` namespace, when the document declares it, is reported once against the process: it was read as the `operaton` namespace and the document written back carries `operaton:` alone.
 A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualTaskActivityBehavior` and `TaskActivityBehavior` differ in nothing Operaton reads, so token flow, waiting, listeners, async, and job configuration are unchanged, but `HistoricActivityInstance.getActivityType()` reports `task` where the source wrote `manualTask`, and the warning names that rewrite.
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
@@ -434,7 +444,7 @@ A shape that fails whenever it is evaluated and that the printed script draws an
 On a form field, it covers a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
 A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case but lowercase, such as `wait="TRUE"`, deploys, and `ShellActivityBehavior.readFields` compares it with `"true"` case-sensitively, so the engine reads it as false.
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.
-A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag, and the printed script warns that the engine resolves the language when the script first runs.
+A script whose language lies outside the fence tags this surface knows imports under that tag, in a script task, a listener, a parameter value and a condition alike, and the printed script warns that the engine resolves the language when the script first runs.
 An execution listener or a task listener with `expression=""` carries the empty text: `ExpressionExecutionListener` and `ExpressionTaskListener` evaluate it to the empty string.
 A script body beside a path to load it from is carried, since `ScriptUtil.getScript` runs the file and ignores the body, and the printed script warns that the body never runs.
 A `${...}` or `#{...}` path in a `juel` script is carried as well, since `ScriptUtil.getScript` evaluates a path as an expression in other languages alone and the engine loads a file named exactly that text.

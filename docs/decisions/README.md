@@ -45,3 +45,4 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0035](0035-connector-bindings.md)                                     | Connector bindings on service, send and decide steps                                   | accepted |
 | [0036](0036-several-processes-in-one-file.md)                          | Several processes in one file                                                          | accepted |
 | [0037](0037-scripts-loaded-from-a-file.md)                             | Scripts loaded from a file                                                             | accepted |
+| [0038](0038-script-conditions.md)                                      | Conditions that run a script                                                           | accepted |

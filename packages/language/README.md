@@ -121,6 +121,7 @@ Anything outside that subset is written as a quoted raw template, `"${...}"` or 
 A raw template uses the escapes of a string literal, so `"${fn(\"a\")}"` is the expression `${fn("a")}` ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A condition whose static type is not boolean is an error, and so is a template with two `${...}` parts, such as `"${a} ${b}"`, used as an operand.
 `on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`.
+A condition can also be a fenced script ([Conditions that run a script](#conditions-that-run-a-script)).
 
 ## Statements
 
@@ -443,6 +444,7 @@ process tally {
 
 The tags are `juel`, `freemarker`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
 The tag runs to the first whitespace, so on a one-line fence a space separates it from the code.
+A decompiled script prints its tag as the language the compiler writes for it, so `JavaScript` prints as `javascript` and `py` as `python`.
 `juel` ships inside the engine.
 Every other tag needs a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs and not at deployment.
 For `freemarker` that engine is Operaton's template-engine module, which the Tomcat and WildFly distributions bundle and Operaton Run leaves out.
@@ -703,6 +705,38 @@ These combinations are errors:
 - an `else` branch beside a branch with no condition, since that branch always runs and the `else` never would,
 - a second `else` branch, or an `else` on a statement with no conditioned branch,
 - `else fail` on a statement with no conditioned branch, beside an unconditioned branch, or beside an `else` branch.
+
+### Conditions that run a script
+
+Where a condition stands, a fenced script can take the place of the expression, and the engine runs it in the script engine of its tag.
+That holds for `if`, `else if`, `while`, `do ... while`, a `parallel` branch's `if`, and the payload of `condition(...)` after `await`, `on` and `start`.
+A one-line script sits inline after its tag, and a longer one is a block fence:
+
+````bpmnscript
+process order-routing {
+  var amount: number
+
+  if (```groovy amount > 100```) {
+    user Review
+  } else {
+    user Approve
+  }
+  while (```groovy
+  def open = execution.getVariable("open")
+  open > 0
+  ```) {
+    service Close(topic: "close")
+  }
+  await condition(```groovy ready == true```)
+}
+````
+
+The engine trims the code and fails the run when the script returns anything but a boolean, so an empty script is an error.
+The tags, the aliases and the unknown-tag warning are those of [script tasks](#script-tasks), and the loaded form works here too: `if (```groovy``` from "deployment://route.groovy")`.
+A fence takes no operator, so a script is always the whole condition, and the boolean and variable checks of an expression skip it.
+Two conditional starts with the same script code collide whatever their languages, as two with the same expression do.
+`until (...)` and an error mapping's `when` take an expression alone, since Operaton reads both as UEL, and a fence there is a parse error.
+A fence in any other parentheses, such as a step's settings or a message payload, is an error ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 
 ### What `goto` can reach
 
@@ -1223,21 +1257,21 @@ Most rules mirror a check Operaton makes when it deploys or runs a process, so t
 
 Each rule is described with the construct it governs:
 
-| Area                                       | Where                                                           |
-| ------------------------------------------ | --------------------------------------------------------------- |
-| names and labels                           | [Names and labels](#names-and-labels)                           |
-| variables, JUEL words, and condition types | [Variables](#variables), [Expressions](#expressions)            |
-| empty bodies, unreachable steps            | [Statements](#statements)                                       |
-| header values                              | [The process header](#the-process-header)                       |
-| tasks, bindings, and forms                 | [Tasks](#tasks)                                                 |
-| keys, engine settings, and unkeyed values  | [Engine settings](#engine-settings)                             |
-| parameters, fields, properties, listeners  | [What an element carries](#what-an-element-carries)             |
-| `else fail`, parallel branches, `goto`     | [Control flow](#control-flow)                                   |
-| gateway settings                           | [Job settings on a gateway](#job-settings-on-a-gateway)         |
-| calls and repetition                       | [Call activities](#call-activities), [Repetition](#repetition)  |
-| names, links, and starts across processes  | [Several processes in one file](#several-processes-in-one-file) |
-| triggers, handlers, timers, starts, links  | [Events](#events)                                               |
-| reserved words                             | [Reserved words](#reserved-words)                               |
+| Area                                                      | Where                                                           |
+| --------------------------------------------------------- | --------------------------------------------------------------- |
+| names and labels                                          | [Names and labels](#names-and-labels)                           |
+| variables, JUEL words, and condition types                | [Variables](#variables), [Expressions](#expressions)            |
+| empty bodies, unreachable steps                           | [Statements](#statements)                                       |
+| header values                                             | [The process header](#the-process-header)                       |
+| tasks, bindings, and forms                                | [Tasks](#tasks)                                                 |
+| keys, engine settings, and unkeyed values                 | [Engine settings](#engine-settings)                             |
+| parameters, fields, properties, listeners                 | [What an element carries](#what-an-element-carries)             |
+| `else fail`, parallel branches, script conditions, `goto` | [Control flow](#control-flow)                                   |
+| gateway settings                                          | [Job settings on a gateway](#job-settings-on-a-gateway)         |
+| calls and repetition                                      | [Call activities](#call-activities), [Repetition](#repetition)  |
+| names, links, and starts across processes                 | [Several processes in one file](#several-processes-in-one-file) |
+| triggers, handlers, timers, starts, links                 | [Events](#events)                                               |
+| reserved words                                            | [Reserved words](#reserved-words)                               |
 
 A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error naming the legal choices.
 

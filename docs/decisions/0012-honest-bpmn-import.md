@@ -9,7 +9,8 @@ decision-makers: Marlon Kranz
 ## Context and Problem Statement
 
 An importer that promises no silent semantic loss has to say what happens to every piece of content the IR cannot carry: event definitions on start and end events, loop characteristics on tasks, whole collaborations, Operaton and camunda extension content, and lanes among them.
-Some of those drops change what the imported process executes; others do not.
+Some of those drops change what the imported process executes.
+Others do not.
 What should happen when `xmlToIr` meets content the IR cannot carry, and should every such case be treated the same way?
 
 A surface that answers from its own reading of the IR disagrees with `BpmnParse` in both directions, refusing files the engine deploys while carrying files it refuses, and it says nothing about what the engine does with what it drops.
@@ -50,7 +51,7 @@ A shape `BpmnParse` fails the deployment on refuses, and the message names the m
 A shape the engine deploys and then fails on whenever it is evaluated refuses when the printed script would draw an error, and is carried with a warning when it would draw a warning.
 A shape the engine deploys and this surface can spell is carried, with a warning where the spelling changes.
 A shape the engine deploys and this surface cannot spell either drops with a warning that names the method that reads it and says the document written back runs without it, or is refused with its reason.
-`packages/transform/README.md` lists the refused ones, among them a `bpmn:complexGateway`, a compensation handler without a boundary event, two input parameters sharing a name, a script body no fence can enclose, a script path with a scheme the engine cannot load, a code binding the engine loads by its literal name or evaluates to text, a condition that evaluates to text, and a thrown message's result variable beside an `expression` binding, where the engine stores a value the throw has no slot for.
+`packages/transform/README.md` lists the refused ones, among them a `bpmn:complexGateway`, a compensation handler without a boundary event, two input parameters sharing a name, a script body no fence can enclose, a script path with a scheme the engine cannot load, a code binding the engine loads by its literal name or evaluates to text, a condition that evaluates to text, a script condition with an empty language or an empty script and no path, and a thrown message's result variable beside an `expression` binding, where the engine stores a value the throw has no slot for.
 
 A refusal throws a subclass of `UnsupportedConstructError` before any IR is produced, so there is never a partial IR, and a consumer classifies the whole family with a single `instanceof` check while each subclass still carries construct-specific metadata for a tailored message.
 A warning is returned in a `warnings: ImportWarning[]` array alongside the IR, each holding the `elementId`, a `category`, a `message` and, when the drop is of content the engine reads, an `engineReads` flag that is present and true whatever the category.
@@ -61,18 +62,23 @@ A form field default the engine cannot convert, a bound on a type its validator 
 A due date outside a period, an ISO date-time or an expression refuses in the same way, since the engine fails when the task is created.
 A condition on a sequence flow, a conditional event or a repetition's completion condition refuses when the engine evaluates it to a string: text around a template, or a body with no opener that `${` and `}` cannot wrap as one template.
 A body with no opener that can be wrapped is written inside `${...}` as the single template the engine then evaluates, with a `behaviourChanged` warning, since the rebuild evaluates what the source only read as text.
+A condition with a `language` runs as a script and imports as one ([ADR-0038](0038-script-conditions.md)).
+It refuses on an empty language, which the engine refuses to deploy, and on a language outside the shape of a fence tag, such as `${day<3}`, or an empty script without a path, which the engine fails on whenever it evaluates the condition.
+A path with a scheme the engine cannot load refuses as in every script slot.
 An external task's error mapping refuses on text around a template as well.
 An error mapping body with no opener is carried as the literal string it is and printed quoted, and the validator warns that it never matches, since the engine compares the mapping's result with true alone.
 An error mapping that opens with a template and holds no other template is carried as written, and the printer rebuilds it unchanged.
 A `#{` body that prints as DSL is rebuilt with `${`, which the engine reads the same way, and a `rewritten` warning says so.
-What the printed script warns on is carried with a `carriedAsWritten` warning: a boolean default outside `true` and `false`, a shell flag field outside `true` and `false`, a default on an enum field with no values, an empty listener `expression`, a script language outside the known tags, a script body beside a path to load it from, and a `${...}` path in a `juel` script ([ADR-0037](0037-scripts-loaded-from-a-file.md)).
+A script language the printer spells in its canonical form with another lowercased name, `py` as `python`, `rb` as `ruby`, `js` and `ecmascript` as `javascript`, draws a `rewritten` warning in every script slot, since Operaton looks the script engine up by that exact name ([ADR-0038](0038-script-conditions.md)).
+What the printed script warns on is carried with a `carriedAsWritten` warning: a boolean default outside `true` and `false`, a shell flag field outside `true` and `false`, a default on an enum field with no values, an empty listener `expression`, a script language outside the known tags in any script slot, a condition included, a script body beside a path to load it from, and a `${...}` path in a `juel` script ([ADR-0037](0037-scripts-loaded-from-a-file.md)).
 The exception is an event without an id that the engine deploys and cannot run, which is an error, escalation, cancel or conditional boundary event.
 The IR names every node, so such an event cannot be carried as written, and an id minted for it would make the handler run where the source fails, so the import refuses it ([ADR-0010](0010-deterministic-synthesized-ids.md)).
 The import contract is therefore that a document the engine deploys imports, unless it holds an event without an id that the engine deploys but cannot run, or uses a construct this surface cannot spell.
 A shape the engine fails on whenever it is evaluated and the printed script flags as an error is refused too, each with its reason, and nothing the engine runs is dropped without a warning.
 
 No element leaves the transform unreported: whatever it cannot carry is named by the tag the document spells and by its own id, and attributed to the element it sat on, a construct being reported whole so that a dropped `bpmn:ioSpecification` names itself rather than each data input inside it.
-What is dropped without a warning is the diagram interchange data ADR-0009 settles, a BPMN attribute the transform neither reads nor reports, such as a process's `processType` or `isClosed`, and an attribute in a foreign namespace written directly on a mapped BPMN element, which is where an editor parks its own bookkeeping; the same foreign attribute on an extension child the IR reads is reported.
+What is dropped without a warning is the diagram interchange data ADR-0009 settles, a BPMN attribute the transform neither reads nor reports, such as a process's `processType` or `isClosed`, and an attribute in a foreign namespace written directly on a mapped BPMN element, which is where an editor parks its own bookkeeping.
+The same foreign attribute on an extension child the IR reads is reported.
 `packages/transform/README.md` names every refusal class and every warning category with the conditions that reach it, and `docs/bpmn-coverage.md` places each BPMN element on one side of the boundary or the other.
 
 Three document-level shapes follow from the same rule rather than from any one element.
@@ -102,7 +108,9 @@ A documented element variable is written as a named `bpmn:inputDataItem` instead
 
 The contract covers two hops.
 `irToDsl` reports in the same shape, returning `{ source, warnings }` for the reason `xmlToIr` returns `{ processes, warnings }`: a channel a caller can skip is a silent drop.
-Some of what its warnings name merely drops, such as a gateway label no statement form can hold; some changes what a recompiled document runs, such as an inclusive split degraded to jumps, whose recompiled form takes one route where the model takes every route whose condition holds; and some is printed as the model spells it and draws an error when the source is read back, such as an `else` beside a branch that runs whatever the conditions do.
+Some of what its warnings name merely drops, such as a gateway label no statement form can hold.
+Some changes what a recompiled document runs, such as an inclusive split degraded to jumps, whose recompiled form takes one route where the model takes every route whose condition holds.
+And some is printed as the model spells it and draws an error when the source is read back, such as an `else` beside a branch that runs whatever the conditions do.
 Every one of them is warned rather than refused, because a refusal has no meaning on this hop: the restructurer is total and always produces source.
 
 ### Consequences
@@ -121,7 +129,7 @@ Every one of them is warned rather than refused, because a refusal has no meanin
 
 ### Confirmation
 
-The refusal and warning tables in `packages/transform/test/xml-to-ir.test.ts` pin every documented row with the whole warning list or the refusal class and detail, including the table of shapes the engine deploys and fails on whenever they are evaluated, the table of conditions that evaluate to text across the four slots, and the document level, the `camunda:` file and the setting spelled under both prefixes, the resource-role merge, and the quantity warning.
+The refusal and warning tables in `packages/transform/test/xml-to-ir.test.ts` pin every documented row with the whole warning list or the refusal class and detail, including the table of shapes the engine deploys and fails on whenever they are evaluated, the table of conditions that evaluate to text across the four slots, the tables of script conditions per slot, refusal and alias, and the document level, the `camunda:` file and the setting spelled under both prefixes, the resource-role merge, and the quantity warning.
 `tests/invoice-receipt.import.test.ts` pins the Modeler-shaped Operaton invoice example end to end and `tests/review-loop.round-trip.test.ts` its approve and review loop, and `tests/e2e/forms-and-external-tasks.test.ts` deploys the re-export of a task assigned in BPMN's own words to a real engine and reads the identity links back.
 The frozen `documentation` golden pair and a parameterized sweep per hop name every position that carries documentation and every position that reports it instead, so a position wired to neither branch fails the sweep rather than passing in silence.
 `tests/value-documentation.round-trip.test.ts` takes every value position through one table, from script to XML and back and from that XML to a rebuild with no model difference.
@@ -129,6 +137,7 @@ The frozen `documentation` golden pair and a parameterized sweep per hop name ev
 
 ## More Information
 
-The refuse and warn boundary and the `ImportWarning` shape (`elementId`, `category`, `message`, `engineReads`) live in `packages/transform/src/errors.ts` and `packages/transform/src/xml-to-ir.ts`, where the checks are `refuseDocumentShapes`, `refuseDroppedIds`, `refuseImports`, `selectProcesses`, `warnCollaborationDrops`, `checkExclusiveGateways`, `checkStartEventCount`, `checkHandlerFlows`, `attachDefaultFlows`, `refuseIoMapping`, `onlyExtensionElement`, `resolveListenerBinding`, `readThrownMessageBinding`, and the `ENGINE_READS_ELSEWHERE` table behind `warnUnimportedSetting`; the namespace swap sits at the top of `importDocument`, which `xmlToIr` calls.
+The refuse and warn boundary and the `ImportWarning` shape (`elementId`, `category`, `message`, `engineReads`) live in `packages/transform/src/errors.ts` and `packages/transform/src/xml-to-ir.ts`, where the checks are `refuseDocumentShapes`, `refuseDroppedIds`, `refuseImports`, `selectProcesses`, `warnCollaborationDrops`, `checkExclusiveGateways`, `checkStartEventCount`, `checkHandlerFlows`, `attachDefaultFlows`, `refuseIoMapping`, `onlyExtensionElement`, `resolveListenerBinding`, `readThrownMessageBinding`, and the `ENGINE_READS_ELSEWHERE` table behind `warnUnimportedSetting`.
+The namespace swap sits at the top of `importDocument`, which `xmlToIr` calls.
 `PrintWarningCategory` and the warnings built beside it in `packages/transform/src/ir-to-dsl.ts` settle which reports the print hop makes and what each one costs.
 The consumer-facing summary is the import contract section of `packages/transform/README.md`.

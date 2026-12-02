@@ -35,10 +35,12 @@ Chosen option: read a raw template with the string escapes, accept either opener
 `BpmnScriptValueConverter` converts a `RAW_TEMPLATE` token with `ValueConverter.convertString`, the routine `STRING` goes through, so `RawExpr.raw` holds the unquoted body with `\"`, `\\`, `\n`, `\r` and `\t` resolved.
 One escaper in `packages/transform/src/juel.ts` maps those five back, and both `quote()` and `renderRawFallback` print through it.
 Moving a slot from `quote()` to `quoteLiteral()` is a behaviour change rather than a refactor, and needs a decision of its own: settings still on `quote()`, such as a topic or a decision reference, can legitimately hold an expression in Operaton, so reclassifying one changes what a recompiled document runs.
-The terminal opens on `${` or `#{`; `renderExpression` returns a top-level raw template verbatim, and `renderRawFallback` prints a raw body with the opener it was read with.
+The terminal opens on `${` or `#{`.
+`renderExpression` returns a top-level raw template verbatim, and `renderRawFallback` prints a raw body with the opener it was read with.
 A raw template nested under an operator splices its body in parentheses, `!"${x}"` rendering `${!(x)}`, since JUEL has no `${` token inside an expression and `JuelExpressionManager.createValueExpression` rejects `${${x}}` at deployment.
 A composite raw template such as `"${a} and ${b}"` has no one body to splice, and the validator refuses it under an operator.
 A structured slot (a flow or event condition, a loop count or completion condition, an error mapping) prints bare when its body is one `${...}` or `#{...}` template inside the JUEL subset.
+A flow condition and a conditional event's condition take a fence in place of the expression as well, which the engine runs in the script engine of its tag and never reads as EL ([ADR-0038](0038-script-conditions.md)).
 The import rebuilds a `#{` body with `${` and says so with a `rewritten` warning, since the engine reads both openers the same way.
 A raw-template slot keeps either opener verbatim.
 A body with an opener anywhere else prints as a quoted raw template, so the rebuilt document holds the text the source held.
@@ -46,14 +48,16 @@ A composite condition such as `${a}=="ok"` prints verbatim for the same reason, 
 Only a body with no opener at all is wrapped in `${...}`.
 A variable read only inside a quoted body is not declared, since the printer does not parse it.
 A prose value that happens to open with either opener, a label, a map key, a form value, goes through `quoteLiteral()`, which puts a backslash before it, `"\${..."`, so the value lexes as `STRING` and reads back byte for byte.
-The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys; a message start keeps its refusal, since the engine rejects an expression there.
+The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys.
+A message start keeps its refusal, since the engine rejects an expression there.
 
 ### Consequences
 
 - Good, because printing and re-parsing a raw template gives back the same text, with a quote, a backslash or a line break inside.
 - Good, because a Camunda-authored `#{...}` expression imports, compiles and deploys in every position the surface has, and in a structured slot it reads as DSL with type checks and hover.
 - Good, because an expression name on a message end, emit, handler start or signal imports instead of refusing a document the engine deploys.
-- Bad, because a backslash inside a raw template is an escape, so `\"` reaches the engine as one character; an author who wants the engine to see a backslash writes two.
+- Bad, because a backslash inside a raw template is an escape, so `\"` reaches the engine as one character.
+  An author who wants the engine to see a backslash writes two.
 - Bad, because a `#{...}` body in a structured slot is rebuilt with `${`, so the rebuilt document differs from the source in the opener, which the `rewritten` warning reports.
 - Bad, because a composite body or one outside the JUEL subset still prints as a quoted raw template, which the editor gives no type checks and no hover, and the validator reads as an opaque string.
 
