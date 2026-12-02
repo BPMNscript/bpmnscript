@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_order-intake" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+  <bpmn:process id="order-intake" name="Order Intake" isExecutable="true" operaton:historyTimeToLive="P30D" operaton:jobPriority="20" operaton:taskPriority="${intakePriority}">
+    <bpmn:extensionElements>
+      <operaton:executionListener event="start" class="com.example.intake.OpenAudit">
+        <operaton:field name="category" stringValue="intake" />
+      </operaton:executionListener>
+      <operaton:executionListener event="end">
+        <operaton:script scriptFormat="groovy">println "intake closed"
+</operaton:script>
+      </operaton:executionListener>
+    </bpmn:extensionElements>
+    <bpmn:startEvent id="OrderReceived" operaton:formKey="embedded:app:forms/intake.html">
+      <bpmn:extensionElements>
+        <operaton:formData businessKey="customerNumber">
+          <operaton:formField id="customerNumber" label="Customer number" type="string">
+            <operaton:validation>
+              <operaton:constraint name="required" />
+            </operaton:validation>
+          </operaton:formField>
+          <operaton:formField id="note" label="Note for the clerk" type="string" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_OrderReceived_CheckOrder</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="CheckOrder" name="Check the order" operaton:assignee="demo">
+      <bpmn:extensionElements>
+        <operaton:formData businessKey="orderNumber">
+          <operaton:formField id="orderNumber" label="Order number" type="string" />
+          <operaton:formField id="approved" label="Order is in order" type="boolean" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_OrderReceived_CheckOrder</bpmn:incoming>
+      <bpmn:outgoing>Flow_CheckOrder_OrderChecked</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:intermediateThrowEvent id="OrderChecked">
+      <bpmn:extensionElements>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="orderRef">${orderNumber}</operaton:inputParameter>
+          <operaton:outputParameter name="notified">true</operaton:outputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_CheckOrder_OrderChecked</bpmn:incoming>
+      <bpmn:outgoing>Flow_OrderChecked_Catch_order-intake_3</bpmn:outgoing>
+      <bpmn:signalEventDefinition signalRef="Signal_OrderChecked" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="Catch_order-intake_3">
+      <bpmn:extensionElements>
+        <operaton:inputOutput>
+          <operaton:outputParameter name="paymentId">${paymentReference}</operaton:outputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_OrderChecked_Catch_order-intake_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_Catch_order-intake_3_Gateway_order-intake_4_race</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="Message_PaymentReceived" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:eventBasedGateway id="Gateway_order-intake_4_race">
+      <bpmn:incoming>Flow_Catch_order-intake_3_Gateway_order-intake_4_race</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b0</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b1</bpmn:outgoing>
+    </bpmn:eventBasedGateway>
+    <bpmn:exclusiveGateway id="Gateway_order-intake_4_join">
+      <bpmn:incoming>Flow_ReleaseOrder_Gateway_order-intake_4_join</bpmn:incoming>
+      <bpmn:incoming>Flow_ChaseOrder_Gateway_order-intake_4_join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_order-intake_4_join_OrderClosed</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:intermediateCatchEvent id="Catch_order-intake_4_b0">
+      <bpmn:extensionElements>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="seed">1</operaton:inputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b0</bpmn:incoming>
+      <bpmn:outgoing>Flow_Catch_order-intake_4_b0_ReleaseOrder</bpmn:outgoing>
+      <bpmn:signalEventDefinition signalRef="Signal_StockArrived" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="ReleaseOrder" name="Release the order" operaton:class="com.example.intake.ReleaseDelegate">
+      <bpmn:incoming>Flow_Catch_order-intake_4_b0_ReleaseOrder</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReleaseOrder_Gateway_order-intake_4_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:intermediateCatchEvent id="Catch_order-intake_4_b1">
+      <bpmn:incoming>Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b1</bpmn:incoming>
+      <bpmn:outgoing>Flow_Catch_order-intake_4_b1_ChaseOrder</bpmn:outgoing>
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">P3D</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="ChaseOrder" name="Chase the order" operaton:assignee="demo">
+      <bpmn:incoming>Flow_Catch_order-intake_4_b1_ChaseOrder</bpmn:incoming>
+      <bpmn:outgoing>Flow_ChaseOrder_Gateway_order-intake_4_join</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="OrderClosed">
+      <bpmn:extensionElements>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="outcome">${approved}</operaton:inputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Gateway_order-intake_4_join_OrderClosed</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_OrderReceived_CheckOrder" sourceRef="OrderReceived" targetRef="CheckOrder" />
+    <bpmn:sequenceFlow id="Flow_CheckOrder_OrderChecked" sourceRef="CheckOrder" targetRef="OrderChecked" />
+    <bpmn:sequenceFlow id="Flow_OrderChecked_Catch_order-intake_3" sourceRef="OrderChecked" targetRef="Catch_order-intake_3" />
+    <bpmn:sequenceFlow id="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b0" sourceRef="Gateway_order-intake_4_race" targetRef="Catch_order-intake_4_b0" />
+    <bpmn:sequenceFlow id="Flow_Catch_order-intake_4_b0_ReleaseOrder" sourceRef="Catch_order-intake_4_b0" targetRef="ReleaseOrder" />
+    <bpmn:sequenceFlow id="Flow_ReleaseOrder_Gateway_order-intake_4_join" sourceRef="ReleaseOrder" targetRef="Gateway_order-intake_4_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b1" sourceRef="Gateway_order-intake_4_race" targetRef="Catch_order-intake_4_b1" />
+    <bpmn:sequenceFlow id="Flow_Catch_order-intake_4_b1_ChaseOrder" sourceRef="Catch_order-intake_4_b1" targetRef="ChaseOrder" />
+    <bpmn:sequenceFlow id="Flow_ChaseOrder_Gateway_order-intake_4_join" sourceRef="ChaseOrder" targetRef="Gateway_order-intake_4_join" />
+    <bpmn:sequenceFlow id="Flow_Catch_order-intake_3_Gateway_order-intake_4_race" sourceRef="Catch_order-intake_3" targetRef="Gateway_order-intake_4_race" />
+    <bpmn:sequenceFlow id="Flow_Gateway_order-intake_4_join_OrderClosed" sourceRef="Gateway_order-intake_4_join" targetRef="OrderClosed" />
+  </bpmn:process>
+  <bpmn:message id="Message_PaymentReceived" name="PaymentReceived" />
+  <bpmn:signal id="Signal_OrderChecked" name="OrderChecked" />
+  <bpmn:signal id="Signal_StockArrived" name="StockArrived" />
+  <bpmndi:BPMNDiagram id="BPMNDiagram_order-intake">
+    <bpmndi:BPMNPlane id="BPMNPlane_order-intake" bpmnElement="order-intake">
+      <bpmndi:BPMNShape id="OrderReceived_di" bpmnElement="OrderReceived">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="CheckOrder_di" bpmnElement="CheckOrder">
+        <dc:Bounds x="175" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="OrderChecked_di" bpmnElement="OrderChecked">
+        <dc:Bounds x="357" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Catch_order-intake_3_di" bpmnElement="Catch_order-intake_3">
+        <dc:Bounds x="507" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_order-intake_4_race_di" bpmnElement="Gateway_order-intake_4_race">
+        <dc:Bounds x="650" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Catch_order-intake_4_b0_di" bpmnElement="Catch_order-intake_4_b0">
+        <dc:Bounds x="807" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReleaseOrder_di" bpmnElement="ReleaseOrder">
+        <dc:Bounds x="925" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_order-intake_4_join_di" bpmnElement="Gateway_order-intake_4_join" isMarkerVisible="true">
+        <dc:Bounds x="1100" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="OrderClosed_di" bpmnElement="OrderClosed">
+        <dc:Bounds x="1257" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Catch_order-intake_4_b1_di" bpmnElement="Catch_order-intake_4_b1">
+        <dc:Bounds x="807" y="192" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ChaseOrder_di" bpmnElement="ChaseOrder">
+        <dc:Bounds x="925" y="170" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_OrderReceived_CheckOrder_di" bpmnElement="Flow_OrderReceived_CheckOrder">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="175" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_CheckOrder_OrderChecked_di" bpmnElement="Flow_CheckOrder_OrderChecked">
+        <di:waypoint x="275" y="70" />
+        <di:waypoint x="357" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_OrderChecked_Catch_order-intake_3_di" bpmnElement="Flow_OrderChecked_Catch_order-intake_3">
+        <di:waypoint x="393" y="70" />
+        <di:waypoint x="507" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Catch_order-intake_3_Gateway_order-intake_4_race_di" bpmnElement="Flow_Catch_order-intake_3_Gateway_order-intake_4_race">
+        <di:waypoint x="543" y="70" />
+        <di:waypoint x="650" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b0_di" bpmnElement="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b0">
+        <di:waypoint x="700" y="70" />
+        <di:waypoint x="807" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b1_di" bpmnElement="Flow_Gateway_order-intake_4_race_Catch_order-intake_4_b1">
+        <di:waypoint x="675" y="95" />
+        <di:waypoint x="675" y="210" />
+        <di:waypoint x="807" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Catch_order-intake_4_b0_ReleaseOrder_di" bpmnElement="Flow_Catch_order-intake_4_b0_ReleaseOrder">
+        <di:waypoint x="843" y="70" />
+        <di:waypoint x="925" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReleaseOrder_Gateway_order-intake_4_join_di" bpmnElement="Flow_ReleaseOrder_Gateway_order-intake_4_join">
+        <di:waypoint x="1025" y="70" />
+        <di:waypoint x="1100" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_order-intake_4_join_OrderClosed_di" bpmnElement="Flow_Gateway_order-intake_4_join_OrderClosed">
+        <di:waypoint x="1150" y="70" />
+        <di:waypoint x="1257" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Catch_order-intake_4_b1_ChaseOrder_di" bpmnElement="Flow_Catch_order-intake_4_b1_ChaseOrder">
+        <di:waypoint x="843" y="210" />
+        <di:waypoint x="925" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ChaseOrder_Gateway_order-intake_4_join_di" bpmnElement="Flow_ChaseOrder_Gateway_order-intake_4_join">
+        <di:waypoint x="1025" y="210" />
+        <di:waypoint x="1125" y="210" />
+        <di:waypoint x="1125" y="95" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
