@@ -72,6 +72,42 @@ const errorHandler = (id: string, definition: string) =>
   `      <bpmn:sequenceFlow id="${id}Flow" sourceRef="${id}Start" targetRef="${id}End" />\n` +
   '    </bpmn:subProcess>\n';
 
+/** `S -> E`, with the start's attributes and children and the process's leading children. */
+const startToEnd = (startAttrs = '', startChildren = '', leading = '') =>
+  bpmnDoc(
+    leading +
+      `    <bpmn:startEvent id="S" ${startAttrs}>${startChildren}</bpmn:startEvent>\n` +
+      '    <bpmn:endEvent id="E" />\n' +
+      '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />',
+  );
+
+const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
+const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
+
+const io = (params: string) =>
+  extension(`<operaton:inputOutput>${params}</operaton:inputOutput>`);
+const inputParam = (name: string, value: string) =>
+  `<operaton:inputParameter name="${name}">${value}</operaton:inputParameter>`;
+const outputParam = (name: string, value: string) =>
+  `<operaton:outputParameter name="${name}">${value}</operaton:outputParameter>`;
+
+/** `S -> Ev -> E`, where `Ev` is the given intermediate event. */
+const intermediate = (element: string, roots: string) =>
+  bpmnDoc(
+    '    <bpmn:startEvent id="S" />\n' +
+      `    ${element}\n` +
+      '    <bpmn:endEvent id="E" />\n' +
+      START_END_FLOWS('Ev'),
+    roots,
+  );
+
+const keyForm = extension(
+  '<operaton:formData businessKey="key">' +
+    field('key', 'string') +
+    field('note', 'string') +
+    '</operaton:formData>',
+);
+
 /** Imports, prints, validates, rebuilds through the XML writer and compares. */
 async function carried(xml: string) {
   const { ir, warnings } = await xmlToIr(xml);
@@ -257,11 +293,118 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ),
       [],
     ],
+    [
+      'process listeners: a class with an injected field, an expression and a script',
+      startToEnd(
+        '',
+        '',
+        `    ${extension(
+          '<operaton:executionListener event="start" class="com.example.Audit"><operaton:field name="level" stringValue="info" /></operaton:executionListener>' +
+            '<operaton:executionListener event="end" expression="${audit.done(execution)}" />' +
+            '<operaton:executionListener event="start"><operaton:script scriptFormat="groovy">println 1</operaton:script></operaton:executionListener>',
+        )}\n`,
+      ),
+      [],
+    ],
+    [
+      'process priorities, a number and an expression',
+      withProcessAttrs(
+        startToEnd(),
+        'operaton:jobPriority="10" operaton:taskPriority="${priority}"',
+      ),
+      [],
+    ],
+    [
+      'a form key on the start',
+      startToEnd('operaton:formKey="embedded:app:forms/start.html"'),
+      [],
+    ],
+    [
+      'a form reference pinned to a version on the start',
+      startToEnd(
+        'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="3"',
+      ),
+      [],
+    ],
+    [
+      'a form key on a message start beside a plain start, which never shows it',
+      bpmnDoc(
+        '    <bpmn:startEvent id="S" />\n' +
+          '    <bpmn:startEvent id="MS" operaton:formKey="app:never-shown"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>\n' +
+          '    <bpmn:endEvent id="E" />\n' +
+          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />\n' +
+          '    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />',
+        MESSAGE_ROOT,
+      ),
+      [['warning', 'this start form is never shown']],
+    ],
+    [
+      'a business key field on the start form and on a user task form',
+      bpmnDoc(
+        `    <bpmn:startEvent id="S">${keyForm}</bpmn:startEvent>\n` +
+          `    <bpmn:userTask id="T">${keyForm}</bpmn:userTask>\n` +
+          '    <bpmn:endEvent id="E" />\n' +
+          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />\n' +
+          '    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />',
+      ),
+      [],
+    ],
+    [
+      'an end event input',
+      bpmnDoc(
+        '    <bpmn:startEvent id="S" />\n' +
+          `    <bpmn:endEvent id="E">${io(inputParam('a', '1'))}</bpmn:endEvent>\n` +
+          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />',
+      ),
+      [],
+    ],
+    [
+      'an intermediate signal throw input and output',
+      intermediate(
+        `<bpmn:intermediateThrowEvent id="Ev">${io(inputParam('a', '1') + outputParam('b', '2'))}<bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateThrowEvent>`,
+        SIGNAL_ROOT,
+      ),
+      [],
+    ],
+    [
+      'an intermediate message catch output',
+      intermediate(
+        `<bpmn:intermediateCatchEvent id="Ev">${io(outputParam('b', '2'))}<bpmn:messageEventDefinition messageRef="M" /></bpmn:intermediateCatchEvent>`,
+        MESSAGE_ROOT,
+      ),
+      [],
+    ],
   ] as const)('%s', async (_title, xml, expectedWarnings) => {
     const run = await carried(xml);
+    expect(run.warnings.filter((w) => w.engineReads === true)).toEqual([]);
     expect(run.diagnostics).toEqual(expectedWarnings);
     expect(run.comparison.differences).toEqual([]);
     expect(run.comparison.level).toBe('same');
+  });
+
+  it('a race-branch catch input rebuilds the same model up to the ids a race mints', async () => {
+    const run = await carried(
+      bpmnDoc(
+        '    <bpmn:startEvent id="S" />\n' +
+          '    <bpmn:eventBasedGateway id="G" />\n' +
+          `    <bpmn:intermediateCatchEvent id="Left">${io(inputParam('seed', '1'))}<bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateCatchEvent>\n` +
+          '    <bpmn:intermediateCatchEvent id="Right"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>\n' +
+          '    <bpmn:endEvent id="E1" />\n' +
+          '    <bpmn:endEvent id="E2" />\n' +
+          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />\n' +
+          '    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="Left" />\n' +
+          '    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="Right" />\n' +
+          '    <bpmn:sequenceFlow id="F4" sourceRef="Left" targetRef="E1" />\n' +
+          '    <bpmn:sequenceFlow id="F5" sourceRef="Right" targetRef="E2" />',
+        SIGNAL_ROOT,
+      ),
+    );
+    expect([run.warnings, run.diagnostics]).toEqual([[], []]);
+    expect([
+      run.comparison.level,
+      run.comparison.normalizations.map((n) => n.names),
+      run.comparison.differences,
+    ]).toEqual(['canonical', [['synthesized-ids'], ['element-order']], []]);
   });
 });
 

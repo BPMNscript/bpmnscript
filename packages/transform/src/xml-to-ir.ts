@@ -62,6 +62,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormReference,
   InclusiveGateway,
   IntermediateCatchEvent,
   IntermediateThrowEvent,
@@ -263,12 +264,25 @@ const DECISION_MODIFIER_ATTRS = [
 
 const FORM_REF_MODIFIER_ATTRS = ['formRefBinding', 'formRefVersion'] as const;
 
+const FORM_REFERENCE_ATTRS = [
+  'formKey',
+  'formRef',
+  ...FORM_REF_MODIFIER_ATTRS,
+] as const;
+
 type ConsumptionRow = readonly [string, readonly string[]];
 
+/** Rows naming the same attribute add up their owners. */
 function consumptionTable(
   entries: readonly ConsumptionRow[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
-  return new Map(entries.map(([name, owners]) => [name, new Set(owners)]));
+  const table = new Map<string, Set<string>>();
+  for (const [name, owners] of entries) {
+    const set = table.get(name) ?? new Set<string>();
+    owners.forEach((owner) => set.add(owner));
+    table.set(name, set);
+  }
+  return table;
 }
 
 function ownedRows(
@@ -292,6 +306,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
     [...USER_TASK_VERBATIM_KEYS, 'formRef', ...FORM_REF_MODIFIER_ATTRS],
     ['bpmn:UserTask'],
   ),
+  ...ownedRows(FORM_REFERENCE_ATTRS, ['bpmn:StartEvent']),
   ...ownedRows(IMPLEMENTATION_ATTRS, IMPLEMENTATION_OWNERS),
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
@@ -316,6 +331,8 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
       'candidateStarterUsers',
       'candidateStarterGroups',
       'isStartableInTasklist',
+      'jobPriority',
+      'taskPriority',
     ],
     ['bpmn:Process'],
   ),
@@ -331,10 +348,17 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:FailedJobRetryTimeCycle', JOB_SETTING_OWNERS],
   ['operaton:In', ['bpmn:CallActivity']],
   ['operaton:Out', ['bpmn:CallActivity']],
-  // The none throw carries it as a step; a throw with a definition reports it
-  // by hand.
-  ['operaton:InputOutput', [...ACTIVITY_TAGS, 'bpmn:IntermediateThrowEvent']],
-  ['operaton:ExecutionListener', ENGINE_ATTRIBUTE_OWNERS],
+  // A link throw and a link catch report theirs by hand.
+  [
+    'operaton:InputOutput',
+    [
+      ...ACTIVITY_TAGS,
+      'bpmn:IntermediateThrowEvent',
+      'bpmn:IntermediateCatchEvent',
+      'bpmn:EndEvent',
+    ],
+  ],
+  ['operaton:ExecutionListener', [...ENGINE_ATTRIBUTE_OWNERS, 'bpmn:Process']],
   ['operaton:TaskListener', ['bpmn:UserTask']],
   ['operaton:Field', IMPLEMENTATION_OWNERS],
   ['operaton:Properties', [...SERVICE_TASK_LIKE_OWNERS, ...THROW_EVENT_TAGS]],
@@ -348,7 +372,8 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
  * `operaton:property` is keyed by `name`, a form field's by `id`).
  */
 const CONSUMED_CHILD_ATTRS = consumptionTable([
-  ['operaton:FormData', []],
+  // Read when it names a field; a dangling one is reported by hand.
+  ['operaton:FormData', ['businessKey']],
   ['operaton:PotentialStarter', []],
   [
     'operaton:FormField',
@@ -469,24 +494,9 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'reads it on a thrown signal as its payload ' +
       "('BpmnParse.parseSignalEventDefinition' through 'parseInputParameter')",
   ],
-  ...[
-    'formKey',
-    'formRef',
-    'formRefBinding',
-    'formRefVersion',
-    'formHandlerClass',
-  ].map((name): [string, string] => [
-    `initial:bpmn:StartEvent/${name}`,
-    "reads it on the process's own start ('BpmnParse.parseStartFormHandlers')",
-  ]),
-  ...['jobPriority', 'taskPriority'].map((name): [string, string] => [
-    `bpmn:Process/${name}`,
-    "reads it ('BpmnParse.parseProcess' through 'parsePriority')",
-  ]),
   [
-    'bpmn:Process/operaton:ExecutionListener',
-    'runs it on the process instance ' +
-      "('BpmnParse.parseExecutionListenersOnScope')",
+    'initial:bpmn:StartEvent/formHandlerClass',
+    "reads it on the process's own start ('BpmnParse.parseStartFormHandlers')",
   ],
   [
     'bpmn:SequenceFlow/operaton:ExecutionListener',
@@ -497,18 +507,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     `${tag}/operaton:ExecutionListener`,
     "runs it ('BpmnParse.parseExecutionListenersOnScope')",
   ]),
-  [
-    'bpmn:IntermediateThrowEvent/operaton:InputOutput',
-    "reads it on every throw but a link ('BpmnParse.parseActivityInputOutput')",
-  ],
-  [
-    'bpmn:IntermediateCatchEvent/operaton:InputOutput',
-    "reads it ('BpmnParse.parseActivityInputOutput')",
-  ],
-  [
-    'bpmn:EndEvent/operaton:InputOutput',
-    "reads its input parameters ('BpmnParse.parseActivityInputOutput')",
-  ],
   [
     'initial:bpmn:StartEvent/operaton:FormProperty',
     'reads it as a field of the start form',
@@ -1633,6 +1631,7 @@ function mapProcess(
   collectExtensionDrops(processEl, id, warnings);
   collectUnmappedBpmnDrops(processEl, id, warnings);
   const starters = readPotentialStarters(processEl, id, warnings);
+  const executionListeners = readExecutionListeners(processEl, id, warnings);
 
   const { flowElements, sequenceFlows } = mapContainer(
     processEl,
@@ -1665,6 +1664,11 @@ function mapProcess(
     starters.groups,
     readNamespacedAttr(processEl, 'candidateStarterGroups'),
   );
+  const [jobPriority, taskPriority] = (
+    ['jobPriority', 'taskPriority'] as const
+  ).map((attr) =>
+    requireIntegerOrExpression(readNamespacedAttr(processEl, attr), id, attr),
+  );
 
   return {
     id,
@@ -1676,6 +1680,9 @@ function mapProcess(
       candidateStarterUsers,
       candidateStarterGroups,
       isStartableInTasklist,
+      jobPriority,
+      taskPriority,
+      executionListeners,
     }),
     flowElements,
     sequenceFlows,
@@ -1844,11 +1851,7 @@ function checkStartEventCount(
     );
   }
   if (hostKind === 'process') {
-    const initialCandidates = starts.filter((start) =>
-      eventDefinitionsOf(start).every(
-        (def) => def.$type === 'bpmn:TimerEventDefinition',
-      ),
-    );
+    const initialCandidates = starts.filter(isPlainOrTimerStart);
     if (initialCandidates.length > 1) {
       throw new UnsupportedEventFeatureError(
         requireId(initialCandidates[1]),
@@ -1880,6 +1883,27 @@ function checkStartEventCount(
         'note: the printed script adds a start, so the imported block runs',
     });
   }
+}
+
+function isPlainOrTimerStart(start: ModdleElement): boolean {
+  return eventDefinitionsOf(start).every(
+    (def) => def.$type === 'bpmn:TimerEventDefinition',
+  );
+}
+
+/**
+ * The start `BpmnParse.selectInitial` picks, the only one whose form
+ * `parseStartFormHandlers` parses: the plain or timer start, otherwise the
+ * process's only start.
+ */
+function isInitialStart(start: ModdleElement): boolean {
+  const siblings = (start.$parent?.get('flowElements') ??
+    []) as ModdleElement[];
+  const starts = siblings.filter((el) => el.$type === 'bpmn:StartEvent');
+  const plainOrTimer = starts.find(isPlainOrTimerStart);
+  return plainOrTimer === undefined
+    ? starts.length === 1
+    : plainOrTimer === start;
 }
 
 const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
@@ -4539,13 +4563,22 @@ function readStartAttributes(
   id: string,
   hostKind: ContainerHostKind,
   warnings: ImportWarning[],
-): Pick<StartEvent, 'initiator' | 'formFields'> {
+): Pick<StartEvent, 'initiator' | 'formFields' | keyof FormReference> {
   const initiator = readNamespacedAttr(el, 'initiator');
   if (hostKind === 'process') {
+    const formReference = readStartFormReference(el, id, warnings);
     const formFields = readFormFields(el, id, warnings);
     return {
+      ...formReference,
       ...defined({ formFields, initiator }),
     };
+  }
+  if (
+    FORM_REFERENCE_ATTRS.some(
+      (attr) => readNamespacedAttr(el, attr) !== undefined,
+    )
+  ) {
+    warnStartFormReferenceDrop(id, warnings);
   }
   if (initiator !== undefined) {
     warnings.push({
@@ -4559,7 +4592,8 @@ function readStartAttributes(
         'note: the rebuilt document runs the same',
     });
   }
-  if (extensionsOf(el, 'operaton:FormData').length > 0) {
+  const [formData] = extensionsOf(el, 'operaton:FormData');
+  if (formData !== undefined) {
     warnings.push({
       elementId: id,
       category: 'extensionAttribute',
@@ -4569,8 +4603,48 @@ function readStartAttributes(
         "start alone, and 'parseScopeStartEvent' reads no form\n" +
         'note: the rebuilt document runs the same',
     });
+    if (readText(formData, 'businessKey') !== undefined) {
+      warnBusinessKeyDrop(el, id, warnings);
+    }
   }
   return {};
+}
+
+/**
+ * Carried on every start of the process, and refused only where the engine
+ * refuses it: on the initial start, whose form alone it parses.
+ */
+function readStartFormReference(
+  el: ModdleElement,
+  id: string,
+  warnings: ImportWarning[],
+): FormReference {
+  const read = (): FormReference =>
+    defined({
+      formKey: readNamespacedAttr(el, 'formKey'),
+      formRef: readFormRef(el, id, START_FORM_OWNER, warnings),
+    });
+  if (isInitialStart(el)) return read();
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof UnsupportedFormReferenceError)) throw error;
+    warnStartFormReferenceDrop(id, warnings);
+    return {};
+  }
+}
+
+function warnStartFormReferenceDrop(
+  id: string,
+  warnings: ImportWarning[],
+): void {
+  warnings.push({
+    elementId: id,
+    category: 'extensionAttribute',
+    message:
+      `form reference on start '${id}' was not imported\n` +
+      "note: Operaton opens a start form only on the process's default start",
+  });
 }
 
 const IGNORED_START_SUBJECTS: ReadonlyMap<
@@ -4687,7 +4761,7 @@ function mapEndEvent(
   hostKind: ContainerHostKind,
 ): EndEvent {
   const id = requireId(el);
-  refuseEndOutputParameters(el, id);
+  const io = readEndInputParameters(el, id, warnings);
   const defs = eventDefinitionsOf(el);
 
   if (defs.length === 0) {
@@ -4697,6 +4771,7 @@ function mapEndEvent(
       id,
       ...named,
       ...readThrowEventAttributes(el, id, undefined, warnings),
+      ...io,
     };
   }
   refuseMultipleEventDefinitions(
@@ -4728,6 +4803,7 @@ function mapEndEvent(
       ...named,
       eventDefinition: { kind: carried },
       ...readThrowEventAttributes(el, id, undefined, warnings),
+      ...io,
     };
   }
   if (!THROW_CARRIED_TAGS.includes(defEl.$type)) {
@@ -4754,22 +4830,29 @@ function mapEndEvent(
     eventDefinition,
     ...defined({ binding }),
     ...readThrowEventAttributes(el, id, binding, warnings),
+    ...io,
   };
 }
 
 /** `parseEndEvents` refuses an output mapping here. */
-function refuseEndOutputParameters(el: ModdleElement, id: string): void {
+function readEndInputParameters(
+  el: ModdleElement,
+  id: string,
+  warnings: ImportWarning[],
+): Pick<EndEvent, 'inputParameters'> {
   const io = onlyIoMapping(el, id);
-  const outputs =
-    (io?.get('outputParameters') as ModdleElement[] | undefined) ?? [];
-  if (outputs.length === 0) return;
-  throw new UnsupportedExtensionFormError(
-    id,
-    "an 'operaton:outputParameter' on a 'bpmn:endEvent'",
-    "note: 'BpmnParse.checkActivityOutputParameterSupported' fails the deployment " +
-      'on it ("operaton:outputParameter not allowed for element type ' +
-      "'endEvent'\")",
-  );
+  if (io === undefined) return {};
+  if ((io.get('outputParameters') as ModdleElement[]).length > 0) {
+    throw new UnsupportedExtensionFormError(
+      id,
+      "an 'operaton:outputParameter' on a 'bpmn:endEvent'",
+      "note: 'BpmnParse.checkActivityOutputParameterSupported' fails the deployment " +
+        'on it ("operaton:outputParameter not allowed for element type ' +
+        "'endEvent'\")",
+    );
+  }
+  const inputParameters = readIoParameters(io, 'input', id, warnings);
+  return inputParameters.length > 0 ? { inputParameters } : {};
 }
 
 /**
@@ -4840,11 +4923,6 @@ function mapIntermediateThrowEvent(
     return { kind: 'intermediateThrowEvent', id, eventDefinition };
   }
   warnNamedDrop(el, id, 'an emit', warnings);
-  // Marked read on the tag for the none throw; this node has no slot for it.
-  const io = onlyIoMapping(el, id);
-  if (io !== undefined) {
-    warnUnimportedSetting(warnings, id, childSubject(io), el.$type, io.$type);
-  }
 
   const binding = readThrownMessageBinding(
     defEl,
@@ -4858,6 +4936,7 @@ function mapIntermediateThrowEvent(
     eventDefinition,
     ...defined({ binding }),
     ...readThrowEventAttributes(el, id, binding, warnings),
+    ...readIoMapping(el, id, warnings),
   };
 }
 
@@ -5047,8 +5126,7 @@ function mapIntermediateCatchEvent(
   warnings: ImportWarning[],
 ): IntermediateCatchEvent {
   const id = requireId(el);
-  // The single-block drop is reported by the owner sweep.
-  onlyIoMapping(el, id);
+  const io = onlyIoMapping(el, id);
 
   if (el.get('parallelMultiple') === true) {
     throw new UnsupportedEventFeatureError(
@@ -5095,6 +5173,18 @@ function mapIntermediateCatchEvent(
   ) as IntermediateCatchEvent['eventDefinition'];
   if (eventDefinition.kind === 'link') {
     warnNamedDrop(el, id, 'an await link', warnings, eventDefinition.linkName);
+    // A link catch is an activity, so the engine runs its mapping; an await
+    // link has no member block to carry it.
+    if (io !== undefined) {
+      warnings.push({
+        elementId: id,
+        category: 'extensionAttribute',
+        message:
+          `mapping on link catch '${id}' was not imported\n` +
+          'note: Operaton runs it, so the rebuilt process runs without it',
+        ...ENGINE_READS,
+      });
+    }
   } else {
     warnNamedDrop(el, id, 'an await', warnings);
   }
@@ -5104,6 +5194,7 @@ function mapIntermediateCatchEvent(
     id,
     eventDefinition,
     ...readEngineAttributes(el, id, warnings),
+    ...(eventDefinition.kind === 'link' ? {} : readIoMapping(el, id, warnings)),
   };
 }
 
@@ -5488,7 +5579,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const named = readNamed(el, id, warnings);
   const assignment = readAssignment(el, id, warnings);
   const formKey = readNamespacedAttr(el, 'formKey');
-  const formRef = readFormRef(el, id, warnings);
+  const formRef = readFormRef(el, id, USER_TASK_FORM_OWNER, warnings);
   const formFields = readFormFields(el, id, warnings);
   const taskListeners = readTaskListeners(el, id, warnings);
   const dueDate = readTaskDate(el, id, 'dueDate');
@@ -5726,6 +5817,16 @@ function readAssignment(
   };
 }
 
+interface FormOwner {
+  /** The owner in a sentence about the form it renders. */
+  short: string;
+  /** The element Operaton refuses to deploy. */
+  element: string;
+}
+
+const USER_TASK_FORM_OWNER: FormOwner = { short: 'task', element: 'user task' };
+const START_FORM_OWNER: FormOwner = { short: 'start', element: 'start event' };
+
 /**
  * `parseFormDefinition` refuses a key beside a reference, and a reference with
  * no resolvable binding.
@@ -5733,8 +5834,9 @@ function readAssignment(
 function readFormRef(
   el: ModdleElement,
   id: string,
+  owner: FormOwner,
   warnings: ImportWarning[],
-): UserTask['formRef'] {
+): FormReference['formRef'] {
   const key = readNamespacedAttr(el, 'formRef');
   if (key === undefined) {
     warnDanglingModifiers(
@@ -5752,8 +5854,8 @@ function readFormRef(
   if (readNamespacedAttr(el, 'formKey') !== undefined) {
     throw refusal(
       "it names an 'operaton:formKey' beside the 'operaton:formRef'",
-      'note: a task renders one form',
-      'note: Operaton refuses to deploy a user task that names both a form ' +
+      `note: a ${owner.short} renders one form`,
+      `note: Operaton refuses to deploy a ${owner.element} that names both a form ` +
         'key and a form reference',
     );
   }
@@ -5763,7 +5865,7 @@ function readFormRef(
     throw refusal(
       "its 'operaton:formRef' carries no 'operaton:formRefBinding'",
       'note: the engine cannot resolve which deployed form to render',
-      'note: Operaton refuses to deploy a user task whose form reference has no binding',
+      `note: Operaton refuses to deploy a ${owner.element} whose form reference has no binding`,
     );
   }
   return { key, binding };
@@ -7233,11 +7335,46 @@ function readFormFields(
   if (formData === undefined) {
     return undefined;
   }
-  const fields = formData.get('fields') as ModdleElement[];
+  const fields = (formData.get('fields') as ModdleElement[]).map((field) =>
+    readFormField(field, ownerId, warnings),
+  );
+  const businessKey = readText(formData, 'businessKey');
+  if (
+    businessKey !== undefined &&
+    !fields.some((field) => field.id === businessKey)
+  ) {
+    // Only a start of the process and a user task read a form.
+    warnBusinessKeyDrop(
+      el,
+      ownerId,
+      warnings,
+      el.$type === 'bpmn:StartEvent' ? 'initial' : undefined,
+    );
+  }
   if (fields.length === 0) {
     return undefined;
   }
-  return fields.map((field) => readFormField(field, ownerId, warnings));
+  return fields.map((field) =>
+    field.id === businessKey ? { ...field, businessKey: true } : field,
+  );
+}
+
+/** The engine stores a business key naming no field, so the IR has no slot. */
+function warnBusinessKeyDrop(
+  el: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+  qualifier?: 'initial',
+): void {
+  warnUnimportedSetting(
+    warnings,
+    ownerId,
+    "'businessKey' on an 'operaton:formData'",
+    'operaton:FormData',
+    'businessKey',
+    qualifier,
+    `${el.$type}/operaton:FormData`,
+  );
 }
 
 type Report = (

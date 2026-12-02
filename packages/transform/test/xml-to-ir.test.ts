@@ -2254,20 +2254,14 @@ ${children}
     },
     {
       title:
-        'the job priority and task priority on the process name parseProcess',
-      xml: headerDoc('operaton:jobPriority="3" operaton:taskPriority="4"'),
+        "a form handler class on the process's own start names parseStartFormHandlers",
+      xml: headerDoc('', 'operaton:formHandlerClass="com.example.Forms"'),
       warnings: [
         unread(
-          "setting 'operaton:jobPriority'",
-          'p',
-          "a 'bpmn:process'",
-          "reads it ('BpmnParse.parseProcess' through 'parsePriority')",
-        ),
-        unread(
-          "setting 'operaton:taskPriority'",
-          'p',
-          "a 'bpmn:process'",
-          "reads it ('BpmnParse.parseProcess' through 'parsePriority')",
+          "setting 'operaton:formHandlerClass'",
+          'S',
+          "a 'bpmn:startEvent'",
+          "reads it on the process's own start ('BpmnParse.parseStartFormHandlers')",
         ),
       ],
     },
@@ -4633,7 +4627,7 @@ const ioBlock = (params: string): string =>
   `        <operaton:inputOutput>\n${params}\n        </operaton:inputOutput>`;
 
 describe('xmlToIr: input/output parameters', () => {
-  it('every activity kind reads its own io block, and an event that runs one reports it naming parseActivityInputOutput', async () => {
+  it('every activity kind and every event Operaton maps reads its own io block', async () => {
     const xml = operatonDefs`  <bpmn:signal id="Sig" name="sig" />
   <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="Start" />
@@ -4669,27 +4663,16 @@ describe('xmlToIr: input/output parameters', () => {
         (fe) => 'inputParameters' in fe && fe.inputParameters !== undefined,
       )
       .map((fe) => fe.id);
-    expect(carried).toEqual(['Review', 'Calc', 'Booking', 'Sub']);
-    expect(warnings).toEqual([
-      unread(
-        "'operaton:inputOutput'",
-        'Throw',
-        "a 'bpmn:intermediateThrowEvent'",
-        "reads it on every throw but a link ('BpmnParse.parseActivityInputOutput')",
-      ),
-      unread(
-        "'operaton:inputOutput'",
-        'Wait',
-        "a 'bpmn:intermediateCatchEvent'",
-        "reads it ('BpmnParse.parseActivityInputOutput')",
-      ),
-      unread(
-        "'operaton:inputOutput'",
-        'End',
-        "a 'bpmn:endEvent'",
-        "reads its input parameters ('BpmnParse.parseActivityInputOutput')",
-      ),
+    expect(carried).toEqual([
+      'Review',
+      'Calc',
+      'Booking',
+      'Sub',
+      'Throw',
+      'Wait',
+      'End',
     ]);
+    expect(warnings).toEqual([]);
   });
 
   const svcWarning = (message: string): ImportWarning => ({
@@ -4849,12 +4832,12 @@ describe('xmlToIr: input/output parameters', () => {
 });
 
 describe('xmlToIr: execution listeners', () => {
-  it('a listener on the process, a flow or a gateway is dropped naming the parser that runs it', async () => {
+  it('a listener on a flow or a gateway is dropped naming the parser that runs it, and one on the process is carried', async () => {
     const listener = (event: string): string =>
       extensionElements(
         `        <operaton:executionListener event="${event}" class="com.example.L" />`,
       );
-    const { warnings } = await xmlToIr(
+    const { ir, warnings } = await xmlToIr(
       operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>${listener('start')}
     <bpmn:startEvent id="S" />
     <bpmn:exclusiveGateway id="G">${listener('end')}</bpmn:exclusiveGateway>
@@ -4863,13 +4846,10 @@ describe('xmlToIr: execution listeners', () => {
     <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="E">${listener('take')}</bpmn:sequenceFlow>
   </bpmn:process>`,
     );
+    expect(ir.executionListeners).toEqual([
+      { event: 'start', binding: classBinding('com.example.L') },
+    ]);
     expect(warnings).toEqual([
-      unread(
-        "'operaton:executionListener' named 'start'",
-        'p',
-        "a 'bpmn:process'",
-        "runs it on the process instance ('BpmnParse.parseExecutionListenersOnScope')",
-      ),
       unread(
         "'operaton:executionListener' named 'end'",
         'G',
@@ -7602,14 +7582,36 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
   const formData = extensionElements(
     '        <operaton:formData businessKey="key"><operaton:formField id="key" type="string" /></operaton:formData>',
   );
+  const danglingKey = extensionElements(
+    '        <operaton:formData businessKey="missing"><operaton:formField id="key" type="string" /></operaton:formData>',
+  );
+  const mapping = extensionElements(
+    '<operaton:inputOutput><operaton:inputParameter name="a">1</operaton:inputParameter></operaton:inputOutput>',
+  );
+  const linkDoc = (throwChildren: string, catchChildren: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:intermediateThrowEvent id="ToL" name="L">${throwChildren}<bpmn:linkEventDefinition name="L" /></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="AtL" name="L">${catchChildren}<bpmn:linkEventDefinition name="L" /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="ToL" />
+    <bpmn:sequenceFlow id="F2" sourceRef="AtL" targetRef="E" />`;
+  const nestedStartDoc = (attrs: string, children: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SubStart" ${attrs}>${children}</bpmn:startEvent>
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="SubStart" targetRef="SubEnd" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />`;
 
   const READ = true;
   it.each<[string, string, [string, string, true?][]]>([
     [
-      'a process execution listener',
-      operatonDoc`${listener}    <bpmn:startEvent id="S" />
-${endOnly}`,
-      [['p', 'extensionAttribute', READ]],
+      'a mapping on a link catch',
+      linkDoc('', mapping),
+      [['AtL', 'extensionAttribute', READ]],
     ],
     [
       'a take listener on a flow',
@@ -7624,13 +7626,9 @@ ${endOnly}`,
       [['T', 'extensionAttribute', READ]],
     ],
     [
-      'an end event input',
-      operatonDoc`    <bpmn:startEvent id="S" />
-    <bpmn:endEvent id="E">${extensionElements(
-      '<operaton:inputOutput><operaton:inputParameter name="a">1</operaton:inputParameter></operaton:inputOutput>',
-    )}</bpmn:endEvent>
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
-      [['E', 'extensionAttribute', READ]],
+      'a mapping on a link throw, which Operaton never runs',
+      linkDoc(mapping, ''),
+      [['ToL', 'extensionAttribute']],
     ],
     [
       'a thrown signal payload and async delivery',
@@ -7644,17 +7642,14 @@ ${endOnly}`,
       ],
     ],
     [
-      'a form key on the start',
-      startDoc('operaton:formKey="app:form"'),
+      'a form handler class on the start',
+      startDoc('operaton:formHandlerClass="com.example.Forms"'),
       [['S', 'extensionAttribute', READ]],
     ],
     [
-      'a job priority on the process',
-      operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} operaton:jobPriority="3">
-    <bpmn:startEvent id="S" />
-${endOnly}
-  </bpmn:process>`,
-      [['p', 'extensionAttribute', READ]],
+      'a form key on a nested start, which Operaton never opens',
+      nestedStartDoc('operaton:formKey="app:form"', ''),
+      [['SubStart', 'extensionAttribute']],
     ],
     [
       'a form property on the start',
@@ -7667,13 +7662,13 @@ ${endOnly}
       [['T', 'extensionAttribute', READ]],
     ],
     [
-      'a business key on the start form',
-      startDoc('', formData),
+      'a business key naming no field of the start form',
+      startDoc('', danglingKey),
       [['S', 'extensionAttribute', READ]],
     ],
     [
-      'a business key on a user task form',
-      oneNodeDoc('userTask', { children: formData }),
+      'a business key naming no field of a user task form',
+      oneNodeDoc('userTask', { children: danglingKey }),
       [['T', 'extensionAttribute', READ]],
     ],
     [
@@ -7882,8 +7877,8 @@ ${endOnly}
       ],
     ],
     [
-      "a business key on the process's own start form is labelled as the key field",
-      startDoc('', formData),
+      "a business key naming no field of the process's own start form is labelled as the key field",
+      startDoc('', danglingKey),
       [
         reads(
           "'businessKey' on an 'operaton:formData'",
@@ -7894,8 +7889,8 @@ ${endOnly}
       ],
     ],
     [
-      'a business key on a user task form is labelled as the key field',
-      oneNodeDoc('userTask', { children: formData }),
+      'a business key naming no field of a user task form is labelled as the key field',
+      oneNodeDoc('userTask', { children: danglingKey }),
       [
         reads(
           "'businessKey' on an 'operaton:formData'",
@@ -7951,6 +7946,363 @@ ${endOnly}
             "note: the rebuild adds a bpmn:error with code 'Declined'",
         },
       ]);
+    },
+  );
+});
+
+describe('xmlToIr: process settings, start form references, business key fields and event mappings', () => {
+  const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
+  const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
+  const io = (params: string): string =>
+    extensionElements(`<operaton:inputOutput>${params}</operaton:inputOutput>`);
+  const input = (name: string, value: string): string =>
+    `<operaton:inputParameter name="${name}">${value}</operaton:inputParameter>`;
+  const output = (name: string, value: string): string =>
+    `<operaton:outputParameter name="${name}">${value}</operaton:outputParameter>`;
+  const keyForm = (businessKey: string): string =>
+    extensionElements(
+      `<operaton:formData businessKey="${businessKey}"><operaton:formField id="key" type="string" /><operaton:formField id="note" type="string" /></operaton:formData>`,
+    );
+
+  /** `S -> E` in a process whose opening tag and leading children are given. */
+  const processDoc = (
+    attrs: string,
+    children = '',
+    defs: XmlTag = operatonDefs,
+    roots = '',
+  ): string =>
+    defs`${roots}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} ${attrs}>${children}
+    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+  </bpmn:process>`;
+
+  /** `S -> E` where the start carries the given attributes and children. */
+  const startDoc = (attrs: string, children = ''): string =>
+    operatonDoc`    <bpmn:startEvent id="S" ${attrs}>${children}</bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
+
+  /** A plain start `S` and a message start `MS` that both lead to `E`. */
+  const twoStartDoc = (messageStartAttrs: string): string =>
+    operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS" ${messageStartAttrs}><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`;
+
+  /** `S -> Ev -> E` with one intermediate event and the roots it refers to. */
+  const eventDoc = (tag: string, children: string, roots: string): string =>
+    operatonDefs`${roots}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:${tag} id="Ev">${children}</bpmn:${tag}>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Ev" targetRef="E" />
+  </bpmn:process>`;
+
+  /** `S -> G` racing a signal catch `Left` against a timer catch `Right`. */
+  const raceDoc = (leftChildren: string): string =>
+    operatonDefs`${SIGNAL_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:eventBasedGateway id="G" />
+    <bpmn:intermediateCatchEvent id="Left">${leftChildren}<bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="Right"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E1" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />
+    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="Left" />
+    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="Right" />
+    <bpmn:sequenceFlow id="F4" sourceRef="Left" targetRef="E1" />
+    <bpmn:sequenceFlow id="F5" sourceRef="Right" targetRef="E2" />
+  </bpmn:process>`;
+
+  const pick = (value: object, keys: readonly string[]): object =>
+    Object.fromEntries(
+      keys.map((key) => [key, (value as Record<string, unknown>)[key]]),
+    );
+
+  it.each<[string, string, string, Record<string, unknown>, ImportWarning[]?]>([
+    [
+      'process listeners: a class with an injected field, an expression and a script',
+      processDoc(
+        '',
+        extensionElements(
+          '<operaton:executionListener event="start" class="com.example.Audit"><operaton:field name="level" stringValue="info" /></operaton:executionListener>' +
+            '<operaton:executionListener event="end" expression="${audit.done(execution)}" />' +
+            '<operaton:executionListener event="start"><operaton:script scriptFormat="groovy">println 1</operaton:script></operaton:executionListener>',
+        ),
+      ),
+      'p',
+      {
+        executionListeners: [
+          {
+            event: 'start',
+            binding: {
+              ...classBinding('com.example.Audit'),
+              fields: [{ name: 'level', value: 'info' }],
+            },
+          },
+          { event: 'end', binding: exprBinding('${audit.done(execution)}') },
+          {
+            event: 'start',
+            binding: { kind: 'script', format: 'groovy', code: 'println 1' },
+          },
+        ],
+      },
+    ],
+    [
+      'process priorities, a number and an expression',
+      processDoc('operaton:jobPriority="10" operaton:taskPriority="${p}"'),
+      'p',
+      { jobPriority: '10', taskPriority: '${p}' },
+    ],
+    [
+      'process priorities in the camunda spelling',
+      processDoc(
+        'camunda:jobPriority="10" camunda:taskPriority="5"',
+        '',
+        dualDefs,
+      ),
+      'p',
+      { jobPriority: '10', taskPriority: '5' },
+      [warning('p', CAMUNDA_ALIAS_MESSAGE, 'rewritten')],
+    ],
+    [
+      'a form key on the start',
+      startDoc('operaton:formKey="embedded:app:forms/start.html"'),
+      'S',
+      { formKey: 'embedded:app:forms/start.html' },
+    ],
+    [
+      'a form reference pinned to a version on the start',
+      startDoc(
+        'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="3"',
+      ),
+      'S',
+      {
+        formRef: {
+          key: 'start-form',
+          binding: { kind: 'version', version: '3' },
+        },
+      },
+    ],
+    [
+      'a form key on a message start beside a plain start, which never shows it',
+      twoStartDoc('operaton:formKey="app:never-shown"'),
+      'MS',
+      { formKey: 'app:never-shown' },
+    ],
+    [
+      'a business key field on the start form',
+      startDoc('', keyForm('key')),
+      'S',
+      {
+        formFields: [
+          { id: 'key', type: 'string', businessKey: true },
+          { id: 'note', type: 'string' },
+        ],
+      },
+    ],
+    [
+      'a business key field on a user task form',
+      oneNodeDoc('userTask', { children: keyForm('key') }),
+      'T',
+      {
+        formFields: [
+          { id: 'key', type: 'string', businessKey: true },
+          { id: 'note', type: 'string' },
+        ],
+      },
+    ],
+    [
+      'an end event input',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E">${io(input('a', '1'))}</bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      'E',
+      { inputParameters: [ioParam('a', textValue('1'))] },
+    ],
+    [
+      'an intermediate signal throw input and output',
+      eventDoc(
+        'intermediateThrowEvent',
+        `${io(input('a', '1') + output('b', '2'))}<bpmn:signalEventDefinition signalRef="Sig" />`,
+        SIGNAL_ROOT,
+      ),
+      'Ev',
+      {
+        inputParameters: [ioParam('a', textValue('1'))],
+        outputParameters: [ioParam('b', textValue('2'))],
+      },
+    ],
+    [
+      'an intermediate message catch output',
+      eventDoc(
+        'intermediateCatchEvent',
+        `${io(output('b', '2'))}<bpmn:messageEventDefinition messageRef="M" />`,
+        MESSAGE_ROOT,
+      ),
+      'Ev',
+      { outputParameters: [ioParam('b', textValue('2'))] },
+    ],
+    [
+      'a race-branch catch input',
+      raceDoc(io(input('seed', '1'))),
+      'Left',
+      { inputParameters: [ioParam('seed', textValue('1'))] },
+    ],
+  ])('%s', async (_title, xml, ownerId, expected, expectedWarnings = []) => {
+    const { ir, warnings } = await xmlToIr(xml);
+    const owner = ownerId === ir.id ? ir : byId(ir, ownerId);
+    expect(pick(owner, Object.keys(expected))).toEqual(expected);
+    expect(warnings).toEqual(expectedWarnings);
+  });
+});
+
+describe('xmlToIr: start form references and event mappings the rebuild cannot carry', () => {
+  const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
+  const NOT_SHOWN =
+    "note: Operaton opens a start form only on the process's default start";
+
+  it.each<[string, string, ImportWarning]>([
+    [
+      'a form key on a nested start is dropped, since Operaton never opens it',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SubStart" operaton:formKey="app:form" />
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="SubStart" targetRef="SubEnd" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />`,
+      warning(
+        'SubStart',
+        `form reference on start 'SubStart' was not imported\n${NOT_SHOWN}`,
+      ),
+    ],
+    [
+      'a form key beside a form reference on a message start beside a plain start is dropped whole, since Operaton deploys and ignores it',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      warning(
+        'MS',
+        `form reference on start 'MS' was not imported\n${NOT_SHOWN}`,
+      ),
+    ],
+    [
+      'a mapping on a link catch is dropped and flagged, since Operaton runs it',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:intermediateThrowEvent id="ToL" name="L"><bpmn:linkEventDefinition name="L" /></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="AtL" name="L">${extensionElements(
+      '<operaton:inputOutput><operaton:outputParameter name="a">1</operaton:outputParameter></operaton:inputOutput>',
+    )}<bpmn:linkEventDefinition name="L" /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="ToL" />
+    <bpmn:sequenceFlow id="F2" sourceRef="AtL" targetRef="E" />`,
+      warning(
+        'AtL',
+        "mapping on link catch 'AtL' was not imported\n" +
+          'note: Operaton runs it, so the rebuilt process runs without it',
+        'extensionAttribute',
+        true,
+      ),
+    ],
+  ])('%s', async (_title, xml, expected) => {
+    const { ir, warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([expected]);
+    const node = byId(
+      expected.elementId === 'SubStart' ? subProcess(ir, 'Sub') : ir,
+      expected.elementId,
+    );
+    expect(
+      ['formKey', 'formRef', 'inputParameters', 'outputParameters'].filter(
+        (key) => key in node,
+      ),
+    ).toEqual([]);
+  });
+
+  const processWith = (attrs: string, children = ''): string =>
+    operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} ${attrs}>${children}
+    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+  </bpmn:process>`;
+  const loneMessageStart = (attrs: string): string =>
+    operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" ${attrs}><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+  </bpmn:process>`;
+  const plainStart = (attrs: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" ${attrs} />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
+
+  it.each<
+    [
+      string,
+      string,
+      abstract new (...args: never[]) => UnsupportedConstructError,
+      string,
+      string,
+    ]
+  >([
+    [
+      'a form key beside a form reference on the process start',
+      plainStart('operaton:formKey="app:a" operaton:formRef="b"'),
+      UnsupportedFormReferenceError,
+      'S',
+      "form reference on 'S' cannot be imported: it names an 'operaton:formKey' beside the 'operaton:formRef'\n" +
+        'note: a start renders one form\n' +
+        'note: Operaton refuses to deploy a start event that names both a form key and a form reference',
+    ],
+    [
+      "a form reference without a binding on a lone message start, the process's initial start",
+      loneMessageStart('operaton:formRef="b"'),
+      UnsupportedFormReferenceError,
+      'S',
+      "form reference on 'S' cannot be imported: its 'operaton:formRef' carries no 'operaton:formRefBinding'\n" +
+        'note: the engine cannot resolve which deployed form to render\n' +
+        'note: Operaton refuses to deploy a start event whose form reference has no binding',
+    ],
+    [
+      'a job priority on the process that is no number',
+      processWith('operaton:jobPriority="high"'),
+      UnsupportedExtensionFormError,
+      'p',
+      "the Operaton extension content on 'p' cannot be imported: 'operaton:jobPriority=\"high\"' is not a whole number or an expression\n" +
+        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value 'high' for attribute 'jobPriority' is not a valid number\")",
+    ],
+    [
+      'a process listener on the take event',
+      processWith(
+        '',
+        extensionElements(
+          '<operaton:executionListener event="take" class="com.example.L" />',
+        ),
+      ),
+      UnsupportedExtensionFormError,
+      'p',
+      "the Operaton extension content on 'p' cannot be imported: an 'operaton:executionListener' has an event its position does not accept ('event=\"take\"')\n" +
+        "note: the events it accepts are 'start' or 'end'",
+    ],
+  ])(
+    '%s is refused, since Operaton refuses to deploy it',
+    async (_title, xml, errorClass, elementId, message) => {
+      const error = await expectRefusal(xmlToIr(xml), errorClass);
+      expect([
+        (error as { elementId?: string }).elementId,
+        error.message,
+      ]).toEqual([elementId, message]);
     },
   );
 });
