@@ -60,8 +60,8 @@ The tuple makes "at least one process" a compile-time fact, and the transforms t
 Import selects every process marked executable and warns once for each that is not.
 The error and escalation roots are read once, and each process receives the declarations of the codes it uses.
 Unused declarations go to the first process, since nothing says which process owned them.
-Error roots of one code that disagree on their message are refused, unless no event refers to the one without a message.
-Two processes that start on one message name, and a link name caught twice in the file, are refused, since the engine fails such a deployment.
+Error roots of one code that disagree on their message are refused, unless no error end event throws the one without a message, since an error end event is the one place the engine reads a root's message.
+Two message starts of one name, in one process or in two, and a link name caught twice in the file, are refused, since the engine fails such a deployment.
 An unreferenced message or signal root is reported against the whole document, with the first process as the fallback element.
 
 Export merges the roots of all processes.
@@ -89,10 +89,12 @@ A step name is unique across the file, since the compiled file holds one `xs:ID`
 A step name that equals the generated implicit start or end of another process is refused, as it is in its own process.
 A link catch name occurs once per file.
 A message start name occurs once per file.
-An error code carries the same message, or no message, in every process that declares it.
-This is a BPMNscript limit: the engine gives each event the message of the root it refers to, and BPMNscript writes one error root per code.
+An error code carries one message in every process that declares it, and a declaration without a message is refused beside one with a message when its process throws the code.
+This is a BPMNscript limit: the engine gives each error end event the message of the root it refers to, and BPMNscript writes one error root per code.
+A process that only catches the code may leave the message out, since a catch reads the code alone, and export then writes the thrown message on the shared root.
 A process name shaped like an id generated inside another process (`order_2` beside `order`, whose structural coordinates would give both processes the same gateway ids) is refused.
-A process name in a reserved id shape (`Flow_S_E`), or equal to the implicit start or end of another process, is refused, as it is for a step.
+Beside another process, a process name in a reserved id shape (`Flow_S_E`), or equal to the implicit start or end of another process, is refused, as it is for a step.
+A lone process keeps any name but a diagram shape id (`Pay_di`), since lowering claims every generated id around the process name.
 The validator does not check a call key against the processes of the file.
 
 A call activity refers to its callee by key, as BPMN does.

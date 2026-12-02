@@ -1325,6 +1325,23 @@ ${process('b', '', messageStart('b'))}`,
       "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
     ],
     [
+      'two message starts of one name in one process',
+      bpmnDefs`  <bpmn:message id="M_go" name="Go" />
+${process(
+  'a',
+  '',
+  messageStart('a').replace(
+    '<bpmn:endEvent id="a_E" />',
+    `<bpmn:endEvent id="a_E" />
+    <bpmn:startEvent id="a_S2"><bpmn:messageEventDefinition messageRef="M_go" /></bpmn:startEvent>
+    <bpmn:sequenceFlow id="a_F3" sourceRef="a_S2" targetRef="a_A" />`,
+  ),
+)}`,
+      'a_S2',
+      "starts 'a_S' and 'a_S2' of process 'a' both start on message 'Go'",
+      "note: 'BpmnParse.addEventSubscriptionDeclaration' fails the deployment on a second message subscription of one name in one scope",
+    ],
+    [
       'one link name caught in two processes',
       bpmnDefs`${process('a', '', linked('a'))}
 ${process('b', '', linked('b'))}`,
@@ -7802,6 +7819,35 @@ describe('xmlToIr: error and message roots', () => {
       expect(warnings).toEqual([]);
     },
   );
+
+  // Only an error end event reads its root's message; a catch keeps the code.
+  it('a root without a message that only a boundary catch refers to merges with the thrown root carrying one', async () => {
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
+      operatonDefs`  <bpmn:error id="ErrThrown" errorCode="E1" operaton:errorMessage="boom" />
+  <bpmn:error id="ErrCaught" errorCode="E1" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SS" />
+      <bpmn:endEvent id="SE"><bpmn:errorEventDefinition errorRef="ErrThrown" /></bpmn:endEvent>
+      <bpmn:sequenceFlow id="SF" sourceRef="SS" targetRef="SE" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="B" attachedToRef="Sub"><bpmn:errorEventDefinition errorRef="ErrCaught" /></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="EB" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="EB" />
+  </bpmn:process>`,
+    );
+    expect([ir.errorDecls, warnings]).toEqual([
+      [{ name: 'E1', code: 'E1', message: 'boom' }],
+      [],
+    ]);
+  });
 
   it.each([
     [

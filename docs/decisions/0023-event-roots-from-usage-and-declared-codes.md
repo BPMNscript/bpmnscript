@@ -65,7 +65,7 @@ In a file of several processes the roots are shared, as they are in the engine, 
 A declaration stays per process, since the scope provider resolves a code against the enclosing process, so a process that uses a code declares it itself.
 Export merges the declarations by code and the messages and signals by name, so a code two processes use is one root and a message name two processes use is one root.
 Import hands each process the declarations of the codes it uses, and an unused declaration goes to the first.
-One code declared with two messages, or with a message in one process and without one in another, is refused by the validator and throws on export, for the reason an import refuses two roots that disagree.
+One code declared with two messages, or with a message in one process and without one in another process that throws it, is refused by the validator and throws on export, for the reason an import refuses two roots that disagree.
 
 The name and the code both reach BPMN, `@name` holding the declared name and `errorCode` or `escalationCode` holding the code, and they are the same text wherever the code is identifier-shaped.
 `operaton:errorMessage` lives on the root rather than at the throw site, because two throws sharing a code share one root and a message at the throw site would need a mechanism to reconcile disagreeing copies.

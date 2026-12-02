@@ -740,6 +740,35 @@ describe('irToXml: several processes', () => {
       );
     },
   );
+
+  // A catch reads only the code, so the message of the root changes nothing there.
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])(
+    'keeps the thrown message when a process that only catches the code declares it without one, %s the thrower',
+    async (_title, catcherFirst) => {
+      const audit = `process audit {
+        error DECLINED
+        start A
+        service Check(class: "com.example.Check") on error(DECLINED) {
+          service Recover(class: "com.example.Recover")
+        }
+      }`;
+      const [catcher, thrower] = [await parseIr(audit), await parseIr(billing)];
+      const xml = await irToXml(
+        catcherFirst ? [catcher, thrower] : [thrower, catcher],
+      );
+      expect(
+        rootsOfType(await parseDefs(xml), 'bpmn:Error').map((r) =>
+          pick(r, ['errorCode', 'errorMessage']),
+        ),
+      ).toEqual([
+        { errorCode: 'DECLINED', errorMessage: 'declined' },
+        { errorCode: 'UNUSED', errorMessage: 'unused' },
+      ]);
+    },
+  );
 });
 
 describe('irToXml: intermediate and boundary events', () => {

@@ -183,7 +183,7 @@ The engine parses the error, escalation, message and signal roots once per file,
 Each process receives the error and escalation declarations of the codes it uses, and an unused declaration goes to the first process.
 Warnings about the document as a whole, such as the `camunda` namespace, fall back to the first process as their element.
 `irToXml` merges the roots again: errors and escalations by code, messages and signals by name, and every id is unique across the file.
-One error code declared with two messages, or with a message in one process and without one in another, makes `irToXml` throw, since BPMNscript writes one error root per code.
+One error code declared with two messages, or with a message in one process and without one in another process that throws it, makes `irToXml` throw, since BPMNscript writes one error root per code.
 A pool of the original and a message flow are diagram data to the engine and stay dropped with a warning each, and the rebuild of several processes draws one pool per process, named after the process.
 
 ### Refusals
@@ -240,11 +240,12 @@ A branch of a wait with several branches that leads to anything other than anoth
 A compensation boundary event or an `isForCompensation` activity refuses, with the `subprocess`/`on compensation` rewrite named when the two pair up through a `bpmn:association`.
 A cancel boundary carrying `cancelActivity="false"` refuses.
 An error root carrying an `operaton:errorMessage` and no code refuses, since nothing can key the message, and so do two error roots declaring one code with two different messages, since usage cannot recover which text was meant.
-Two roots of one code where only one carries a message refuse too, when an event refers to the one without it, since the engine throws that event without the message and one declaration holds one.
+Two roots of one code where only one carries a message refuse too, when an error end event throws the one without it, since the engine throws that end event without the message and one declaration holds one.
+A catch reads the code alone, so a root without a message merges into the declaration when only catches refer to it.
 A `messageRef` or `signalRef` naming no root refuses, as one written with a prefix does, since `BpmnParse.resolveName` maps a prefix through the xmlns table and this tool matches the id as written.
 On the engine's side, each naming the method: two or more plain or timer starts on the process (`selectInitial`), and a process or a sub-process with no start (`parseStartEvents`).
 A sequence flow into or out of an event handler refuses (`parseSequenceFlow`), and so does a thrown message's `resultVariable` beside `operaton:class` or `operaton:delegateExpression` (`parseServiceTaskLike`).
-A second catch of one link name anywhere in the file refuses (`parseIntermediateLinkEventCatchBehavior`), and so do two processes of the file that start on one message name (`BpmnDeployer.addMessageStartEventSubscription`).
+A second catch of one link name anywhere in the file refuses (`parseIntermediateLinkEventCatchBehavior`), and so do two message starts of one name, in one process (`addEventSubscriptionDeclaration`) or in two (`BpmnDeployer.addMessageStartEventSubscription`).
 An error end with no `errorRef` refuses, and so does an error or escalation throw whose root carries no code (`parseEndEvents`, `parseIntermediateThrowEvent`).
 An escalation throw with no `escalationRef` or one naming no root refuses, and so does an escalation catch naming no root (`findEscalationForEscalationEventDefinition`, `createEscalationEventDefinitionForEscalationHandler`).
 Two `bpmn:signal` roots sharing a name refuse (`parseSignals`).

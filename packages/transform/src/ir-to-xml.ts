@@ -54,6 +54,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  eachElement,
   eventIdentities,
   isGateway,
   repeats,
@@ -328,8 +329,8 @@ function synthesizeRootElements(
   const escalationCodes = new Set<string>();
   const messageNames = new Set<string>();
   const signalNames = new Set<string>();
-  const errorDecls = new Map<string, CodeDeclaration>();
-  const escalationDecls = new Map<string, CodeDeclaration>();
+  const errorDecls = new Map<string, MergedDeclaration>();
+  const escalationDecls = new Map<string, MergedDeclaration>();
   const taken = new Set<string>();
   for (const process of document) {
     const identities = eventIdentities(process);
@@ -337,20 +338,21 @@ function synthesizeRootElements(
     for (const code of identities.escalationCodes) escalationCodes.add(code);
     for (const name of identities.messageNames) messageNames.add(name);
     for (const name of identities.signalNames) signalNames.add(name);
+    const thrown = thrownErrorCodes(process);
     for (const decl of process.errorDecls ?? []) {
       errorCodes.add(decl.code);
-      mergeDeclaration(errorDecls, decl);
+      mergeDeclaration(errorDecls, decl, thrown.has(decl.code));
     }
     for (const decl of process.escalationDecls ?? []) {
       escalationCodes.add(decl.code);
-      mergeDeclaration(escalationDecls, decl);
+      mergeDeclaration(escalationDecls, decl, false);
     }
     collectElementIds(process, taken);
   }
 
   const errorByCode = new Map<string, ModdleElement>();
   for (const code of errorCodes) {
-    const decl = errorDecls.get(code);
+    const decl = errorDecls.get(code)?.decl;
     const attrs: Record<string, unknown> = {
       id: claimRootId('Error_', code, taken),
       name: decl?.name ?? code,
@@ -368,7 +370,7 @@ function synthesizeRootElements(
       code,
       moddle.create('bpmn:Escalation', {
         id: claimRootId('Escalation_', code, taken),
-        name: escalationDecls.get(code)?.name ?? code,
+        name: escalationDecls.get(code)?.decl.name ?? code,
         escalationCode: code,
       }),
     );
@@ -409,26 +411,60 @@ function synthesizeNamedRoots(
   return byName;
 }
 
+interface MergedDeclaration {
+  decl: CodeDeclaration;
+  /** A declaration without a message whose process throws the code. */
+  thrownWithout: boolean;
+}
+
+/** Only an error end event carries its root's message; a catch reads the code alone. */
+function thrownErrorCodes(process: BpmnProcess): Set<string> {
+  const codes = new Set<string>();
+  for (const el of eachElement(process)) {
+    if (
+      el.kind === 'endEvent' &&
+      el.eventDefinition?.kind === 'error' &&
+      el.eventDefinition.errorCode !== undefined
+    ) {
+      codes.add(el.eventDefinition.errorCode);
+    }
+  }
+  return codes;
+}
+
 /**
  * One root per code, named by the first declaration. Its message is what every
- * throw of the code carries, so declarations that differ in it are refused.
+ * error end event of the code throws, so declarations that differ in it are
+ * refused, except a declaration without one whose process never throws it.
  */
 function mergeDeclaration(
-  byCode: Map<string, CodeDeclaration>,
+  byCode: Map<string, MergedDeclaration>,
   decl: CodeDeclaration,
+  throws: boolean,
 ): void {
+  const thrownWithout = decl.message === undefined && throws;
   const known = byCode.get(decl.code);
   if (known === undefined) {
-    byCode.set(decl.code, decl);
+    byCode.set(decl.code, { decl, thrownWithout });
     return;
   }
-  if (decl.message !== known.message) {
-    const shown = (message: string | undefined): string =>
-      message === undefined ? 'no message' : `"${message}"`;
+  const message = known.decl.message ?? decl.message;
+  if (
+    (known.decl.message !== undefined &&
+      decl.message !== undefined &&
+      known.decl.message !== decl.message) ||
+    (message !== undefined && (known.thrownWithout || thrownWithout))
+  ) {
+    const shown = (text: string | undefined): string =>
+      text === undefined ? 'no message' : `"${text}"`;
     throw new Error(
-      `Error code "${decl.code}" is declared with different messages: ${shown(known.message)} and ${shown(decl.message)}.`,
+      `Error code "${decl.code}" is declared with different messages: ${shown(known.decl.message)} and ${shown(decl.message)}.`,
     );
   }
+  byCode.set(decl.code, {
+    decl: message === undefined ? known.decl : { ...known.decl, message },
+    thrownWithout: known.thrownWithout || thrownWithout,
+  });
 }
 
 function claimRootId(prefix: string, code: string, taken: Set<string>): string {

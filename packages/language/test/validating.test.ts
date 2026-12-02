@@ -1653,6 +1653,11 @@ process Billing {
     [],
   ],
   [
+    'a process that only catches an error code may declare it without the message another process throws, in either order',
+    `process a { error X start S service A(class: "x.A") on error(X) { service R(class: "x.R") } }\nprocess b { error X(message: "m") start T throw error(X) }\nprocess c { error X start U service B(class: "x.B") on error(X) { service Q(class: "x.Q") } }`,
+    [],
+  ],
+  [
     'two processes declare one error with one message, or both without',
     `process a { error X(message: "m") error Y start S end E }\nprocess b { error X(message: "m") error Y start T end F }`,
     [],
@@ -1707,19 +1712,29 @@ describe('Validation - what the processes of one file share', () => {
       [errorMessageClash('another message')],
     ],
     [
-      'one error code with a message and without one is refused on the second declaration',
-      `process a { error X(message: "one") start S end E }\nprocess b { error X start T end F }`,
+      'one error code with a message, and without one in a process that throws it, is refused on the second declaration',
+      `process a { error X(message: "one") start S end E }\nprocess b { error X start T throw error(X) }`,
       [errorMessageClash('a message')],
     ],
     [
-      'one error code without a message and with one is refused on the second declaration',
-      `process a { error X start S end E }\nprocess b { error X(message: "two") start T end F }`,
+      'one error code without a message in a process that throws it, and with one, is refused on the second declaration',
+      `process a { error X start S throw error(X) }\nprocess b { error X(message: "two") start T end F }`,
       [errorMessageClash('no message')],
     ],
     [
-      'a process named in a reserved id shape is refused, even alone in its file',
-      `process Flow_S_E { start S end E }`,
+      'a process named in a reserved id shape is refused beside another process',
+      `process Flow_S_E { start S end E }\nprocess q { start T end F }`,
       [reservedName('Flow_S_E', 'process')],
+    ],
+    ...['Catch_up', 'Flow_Model_Empty', 'BPMNPlane_x'].map((name): Case => [
+      `a lone process may take the reserved shape of ${name}, since the lowering claims every id around its name`,
+      `process ${name} { start S end E }`,
+      [],
+    ]),
+    [
+      'a lone process named like a diagram id is refused',
+      `process Pay_di { start S end E }`,
+      [reservedName('Pay_di', 'process')],
     ],
     [
       'a process named like the implicit start of another is refused, in either order',

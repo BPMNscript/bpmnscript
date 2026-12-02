@@ -900,19 +900,19 @@ async function importDocument(
 
   // An error and an escalation declaration share one name scope.
   const declaredNames = new Set<string>();
-  const thrownOrCaught = referencedErrorRoots(parsed.references);
+  const thrown = thrownErrorRoots(parsed.references);
   const errorDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Error'),
     'error',
     declaredNames,
-    thrownOrCaught,
+    thrown,
     warnings,
   );
   const escalationDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Escalation'),
     'escalation',
     declaredNames,
-    thrownOrCaught,
+    thrown,
     warnings,
   );
   const processes = withCodeDecls(mapped, errorDecls, escalationDecls);
@@ -1168,16 +1168,27 @@ function refuseDuplicateSignalNames(signalRoots: ModdleElement[]): void {
 /**
  * Each process deploys its message starts as subscriptions, and
  * `BpmnDeployer.addMessageStartEventSubscription` fails on one whose name an
- * earlier definition of the same deployment holds.
+ * earlier definition of the same deployment holds. Inside one process the
+ * parse already fails on the second.
  */
 function refuseSharedMessageStarts(processes: BpmnDocument): void {
   const starters = new Map<string, string>();
   for (const process of processes) {
     const names = new Map<string, string>();
     for (const el of process.flowElements) {
-      if (el.kind === 'startEvent' && el.eventDefinition?.kind === 'message') {
-        names.set(el.eventDefinition.messageName, el.id);
+      if (el.kind !== 'startEvent' || el.eventDefinition?.kind !== 'message') {
+        continue;
       }
+      const name = el.eventDefinition.messageName;
+      const prior = names.get(name);
+      if (prior !== undefined) {
+        throw new UnsupportedEventFeatureError(
+          el.id,
+          `starts '${prior}' and '${el.id}' of process '${process.id}' both start on message '${name}'`,
+          "note: 'BpmnParse.addEventSubscriptionDeclaration' fails the deployment on a second message subscription of one name in one scope",
+        );
+      }
+      names.set(name, el.id);
     }
     for (const [name, startId] of names) {
       const prior = starters.get(name);
@@ -1219,28 +1230,39 @@ function refuseDuplicateLinkCatches(processes: BpmnDocument): void {
 type CodeDecl = NonNullable<BpmnProcess['errorDecls']>[number];
 
 /**
- * The ids of the error roots an event or an external-task error mapping refers
- * to, as moddle records every `errorRef` it resolves.
+ * The ids of the error roots an error end event refers to, the one place the
+ * engine reads a root's message (`ErrorEndEventActivityBehavior`); a catch
+ * keeps the code alone. moddle records every `errorRef` it resolves.
  */
-function referencedErrorRoots(references: readonly unknown[]): Set<string> {
+function thrownErrorRoots(references: readonly unknown[]): Set<string> {
   return new Set(
-    (references as ReadonlyArray<{ property: string; id: string }>)
-      .filter((ref) => ref.property === 'bpmn:errorRef')
+    (
+      references as ReadonlyArray<{
+        element: ModdleElement;
+        property: string;
+        id: string;
+      }>
+    )
+      .filter(
+        (ref) =>
+          ref.property === 'bpmn:errorRef' &&
+          ref.element.$type === 'bpmn:ErrorEventDefinition' &&
+          ref.element.$parent?.$type === 'bpmn:EndEvent',
+      )
       .map((ref) => ref.id),
   );
 }
 
 /**
- * Deduped by code. The engine gives each referring event its own root's
+ * Deduped by code. The engine gives each error end event its own root's
  * `operaton:errorMessage`, and one declaration holds one, so roots that
- * disagree refuse, unless the only one without a message has no event
- * referring to it.
+ * disagree refuse, unless no end event throws the one without a message.
  */
 function readCodeDecls(
   roots: ModdleElement[],
   label: 'error' | 'escalation',
   takenNames: Set<string>,
-  referenced: ReadonlySet<string>,
+  thrown: ReadonlySet<string>,
   warnings: ImportWarning[],
 ): CodeDecl[] {
   const seen = new Map<
@@ -1287,7 +1309,7 @@ function readCodeDecls(
       else if (prior.decl.message !== message) disagree();
       if (
         prior.decl.message !== undefined &&
-        prior.messageless.some((id) => referenced.has(id))
+        prior.messageless.some((id) => thrown.has(id))
       ) {
         disagree();
       }

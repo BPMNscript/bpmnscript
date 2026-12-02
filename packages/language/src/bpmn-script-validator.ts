@@ -1814,6 +1814,8 @@ function isSignalSubscriptionJobCarrier(owner: AttributeOwner): boolean {
  * `StartEvent_<id>`/`EndEvent_<id>` are matched exactly by
  * {@link mintedTerminalRole} so the Modeler's `StartEvent_1` stays legal.
  */
+const DIAGRAM_ID_PATTERN = /_di$/;
+
 const RESERVED_ID_PATTERNS: ReadonlyArray<RegExp> = [
   /^Gateway_.+_(split|join|fork|loop|race)$/,
   /^Flow_.+_.+$/,
@@ -1824,7 +1826,7 @@ const RESERVED_ID_PATTERNS: ReadonlyArray<RegExp> = [
   /^EndEvent_Boundary_/,
   /^StartEvent_EventSubProcess_/,
   /^EndEvent_EventSubProcess_/,
-  /_di$/,
+  DIAGRAM_ID_PATTERN,
   /^BPMNDiagram_/,
   /^BPMNPlane_/,
 ];
@@ -2158,7 +2160,7 @@ export class BpmnScriptValidator {
     this.checkStepNamesAcrossProcesses(processes, nodesOf, accept);
     this.checkLinkCatchesAcrossProcesses(processes, nodesOf, accept);
     this.checkMessageStartsAcrossProcesses(processes, accept);
-    this.checkErrorMessagesAcrossProcesses(processes, accept);
+    this.checkErrorMessagesAcrossProcesses(processes, nodesOf, accept);
   };
 
   /** A process name becomes the process id, so it must miss every id the compiler generates. */
@@ -2180,7 +2182,13 @@ export class BpmnScriptValidator {
       const root = others.find((other) =>
         generatedIdShape(other.name!).test(name),
       );
-      const message = isReservedName(name)
+      // Alone in its file, the lowering claims every id around the process
+      // name, and only a diagram shape id can still meet it.
+      const reserved =
+        processes.length > 1
+          ? isReservedName(name)
+          : DIAGRAM_ID_PATTERN.test(name);
+      const message = reserved
         ? reservedNameMessage(name, 'process')
         : minted !== undefined
           ? mintedTerminalMessage(
@@ -2280,16 +2288,35 @@ export class BpmnScriptValidator {
     }
   }
 
+  /**
+   * Only an error end event carries the root's message, so a declaration
+   * without one clashes when its process throws the code; a catch reads the
+   * code alone.
+   */
   private checkErrorMessagesAcrossProcesses(
     processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
     accept: ValidationAcceptor,
   ): void {
-    const owners = new Map<
-      string,
-      { message: string | undefined; process: string }
-    >();
+    type Declared = {
+      code: string;
+      message: string | undefined;
+      throws: boolean;
+      process: string;
+    };
+    const earlier: Declared[] = [];
     for (const process of processes) {
-      const declared: Array<[string, string | undefined]> = [];
+      const thrown = new Set(
+        nodesOf
+          .get(process)!
+          .filter(isThrowStatement)
+          .filter((t) => t.trigger === 'error')
+          .flatMap((t) => t.items.filter(isParenValue))
+          .map((item) => item.value)
+          .filter(isVarRef)
+          .map((ref) => ref.ref.ref),
+      );
+      const declared: Declared[] = [];
       for (const decl of process.decls.filter(isCodeDecl)) {
         if (decl.kind !== 'error') continue;
         const code = declaredCodeOf(decl);
@@ -2302,28 +2329,38 @@ export class BpmnScriptValidator {
           if (!isLiteralString(setting.value)) continue;
           message = setting.value.value;
         }
-        const owner = owners.get(code);
-        if (owner !== undefined && owner.message !== message) {
-          const other =
-            owner.message === undefined
-              ? 'no message'
+        const current: Declared = {
+          code,
+          message,
+          throws: thrown.has(decl),
+          process: process.name!,
+        };
+        const clash = earlier.find(
+          (prior) =>
+            prior.code === code &&
+            prior.message !== message &&
+            (prior.message === undefined
+              ? prior.throws
               : message === undefined
-                ? 'a message'
-                : 'another message';
-          const text = errorCodeMessageClashMessage(code, owner.process, other);
-          if (setting === undefined) {
-            accept('error', text, { node: decl, property: 'name' });
-          } else {
-            accept('error', text, { node: setting, property: 'value' });
-          }
+                ? current.throws
+                : true),
+        );
+        declared.push(current);
+        if (clash === undefined) continue;
+        const other =
+          clash.message === undefined
+            ? 'no message'
+            : message === undefined
+              ? 'a message'
+              : 'another message';
+        const text = errorCodeMessageClashMessage(code, clash.process, other);
+        if (setting === undefined) {
+          accept('error', text, { node: decl, property: 'name' });
+        } else {
+          accept('error', text, { node: setting, property: 'value' });
         }
-        declared.push([code, message]);
       }
-      for (const [code, message] of declared) {
-        if (!owners.has(code)) {
-          owners.set(code, { message, process: process.name! });
-        }
-      }
+      earlier.push(...declared);
     }
   }
 

@@ -64,11 +64,12 @@ The validator refuses what the engine or the schema refuses across the file:
 - a process name used twice,
 - a step name used in two processes, or equal to a process name, because the compiled file holds one element per id,
 - a step or a process named like the generated start or end of another process,
-- a process named like an id generated inside another, such as `order_2` beside `order`, or in a reserved id shape, such as `Flow_S_E`,
+- a process named like an id generated inside another, such as `order_2` beside `order`, or in a reserved id shape, such as `Flow_S_E`, beside another process,
 - an `await link` name used twice anywhere in the file,
 - two processes that start on one message name.
 
-It also refuses one error code declared with two messages in two processes, or with a message in one and without one in another, since BPMNscript writes one error root per code.
+It also refuses one error code declared with two messages in two processes, or with a message in one and without one in another that throws it, since BPMNscript writes one error root per code.
+A process that only catches the code may leave the message out.
 
 ## Names and labels
 
