@@ -1661,6 +1661,19 @@ function attachIncomingOutgoing(
     requireById(flowNodeById, flow.sourceRef).outgoing.push(flowModdle);
     requireById(flowNodeById, flow.targetRef).incoming.push(flowModdle);
   }
+
+  // `bpmn-auto-layout` places each branch of a split below the target of the
+  // `outgoing` entry before it, and leaves a target with several incoming
+  // flows unplaced until its last one is. A branch listed after an empty
+  // branch to the join therefore lands in the start column or crashes the
+  // layout, so such targets go last. The engine ignores the order of this list.
+  const merges = (flow: ModdleElement): number =>
+    flow.targetRef.incoming.length > 1 ? 1 : 0;
+  for (const node of flowNodeById.values()) {
+    node.outgoing.sort(
+      (a: ModdleElement, b: ModdleElement) => merges(a) - merges(b),
+    );
+  }
 }
 
 /** `bpmn:default` holds a moddle reference, not the raw id. */

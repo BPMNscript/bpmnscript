@@ -81,8 +81,8 @@
       </bpmn:userTask>
       <bpmn:exclusiveGateway id="Gateway_loan-application_4_0_loop" default="Flow_Gateway_loan-application_4_0_loop_default" operaton:asyncBefore="true" operaton:exclusive="false" operaton:jobPriority="10">
         <bpmn:incoming>Flow_ChaseReference_Gateway_loan-application_4_0_loop</bpmn:incoming>
-        <bpmn:outgoing>Flow_Gateway_loan-application_4_0_loop_ChaseReference</bpmn:outgoing>
         <bpmn:outgoing>Flow_Gateway_loan-application_4_0_loop_default</bpmn:outgoing>
+        <bpmn:outgoing>Flow_Gateway_loan-application_4_0_loop_ChaseReference</bpmn:outgoing>
       </bpmn:exclusiveGateway>
       <bpmn:endEvent id="EndEvent_CollectReferences">
         <bpmn:incoming>Flow_Gateway_loan-application_4_0_loop_default</bpmn:incoming>
@@ -481,15 +481,15 @@
         <di:waypoint x="1250" y="280" />
         <di:waypoint x="1325" y="280" />
       </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_loan-application_4_0_loop_default_di" bpmnElement="Flow_Gateway_loan-application_4_0_loop_default">
+        <di:waypoint x="1375" y="280" />
+        <di:waypoint x="1482" y="280" />
+      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Gateway_loan-application_4_0_loop_ChaseReference_di" bpmnElement="Flow_Gateway_loan-application_4_0_loop_ChaseReference">
         <di:waypoint x="1350" y="305" />
         <di:waypoint x="1350" y="140" />
         <di:waypoint x="1200" y="140" />
         <di:waypoint x="1200" y="320" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Gateway_loan-application_4_0_loop_default_di" bpmnElement="Flow_Gateway_loan-application_4_0_loop_default">
-        <di:waypoint x="1375" y="280" />
-        <di:waypoint x="1482" y="280" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

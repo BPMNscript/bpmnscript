@@ -2094,6 +2094,32 @@ describe('irToXml: sub-process layout', () => {
   );
 });
 
+describe('irToXml: branch layout', () => {
+  it('lays out the branch after an empty one below the branch before it', async () => {
+    const source = `process P {
+      var x: any
+      start S
+      if (x == 1) {
+        user A
+      } else if (x == 2) {
+      } else {
+        user B
+        user C
+      }
+      end E
+    }`;
+    const shapes = await diShapes(await irToXml([await parseIr(source)]));
+    const a = requireShape(shapes, 'A');
+    const b = requireShape(shapes, 'B');
+    const c = requireShape(shapes, 'C');
+    expect({ bx: b.x, below: b.y > a.y, cy: c.y }).toEqual({
+      bx: a.x,
+      below: true,
+      cy: b.y,
+    });
+  });
+});
+
 async function expectNoModdleWarnings(xml: string): Promise<void> {
   const { warnings } = await createModdle().fromXML(xml);
   expect(warnings).toEqual([]);

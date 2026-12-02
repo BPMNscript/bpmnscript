@@ -30,8 +30,8 @@
     </bpmn:callActivity>
     <bpmn:exclusiveGateway id="Gateway_invoice-review_1_loop" default="Flow_Gateway_invoice-review_1_loop_default">
       <bpmn:incoming>Flow_Gateway_invoice-review_1_1_join_Gateway_invoice-review_1_loop</bpmn:incoming>
-      <bpmn:outgoing>Flow_Gateway_invoice-review_1_loop_ApproveInvoice</bpmn:outgoing>
       <bpmn:outgoing>Flow_Gateway_invoice-review_1_loop_default</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_invoice-review_1_loop_ApproveInvoice</bpmn:outgoing>
     </bpmn:exclusiveGateway>
     <bpmn:endEvent id="InvoiceNotProcessed" name="Invoice not processed">
       <bpmn:incoming>Flow_Gateway_invoice-review_1_loop_default</bpmn:incoming>
@@ -138,15 +138,15 @@
         <di:waypoint x="700" y="210" />
         <di:waypoint x="800" y="210" />
       </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_invoice-review_1_loop_default_di" bpmnElement="Flow_Gateway_invoice-review_1_loop_default">
+        <di:waypoint x="850" y="210" />
+        <di:waypoint x="957" y="210" />
+      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Gateway_invoice-review_1_loop_ApproveInvoice_di" bpmnElement="Flow_Gateway_invoice-review_1_loop_ApproveInvoice">
         <di:waypoint x="825" y="235" />
         <di:waypoint x="825" y="280" />
         <di:waypoint x="225" y="280" />
         <di:waypoint x="225" y="110" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Gateway_invoice-review_1_loop_default_di" bpmnElement="Flow_Gateway_invoice-review_1_loop_default">
-        <di:waypoint x="850" y="210" />
-        <di:waypoint x="957" y="210" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>
