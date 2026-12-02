@@ -95,12 +95,14 @@ An imported document that carries an output parameter on an end event is refused
 - Bad, because a setting Operaton supports and the IR does not name is dropped with a warning rather than carried.
 - Bad, because ten keys sit in one parens on three statement kinds, so a reader has to know which five are the join's before knowing which gateway a value tunes.
 - Good, because a process's two priorities and the input and output of an event are carried by the same typed-field rule as every other setting, with the engine's own exclusions written into the types and the validator rather than found at deployment.
-- Bad, because a gateway that never reaches a statement loses its settings on print; `droppedSetting` reports the loss rather than preventing it.
+- Bad, because a gateway that never reaches a statement loses its settings on print.
+  `droppedSetting` reports the loss rather than preventing it.
 - Bad, because a timer carrier with an async flag writes `operaton:exclusive` twice, and a document that sets the two apart imports with one of them changed and a warning.
 
 ### Confirmation
 
-The `gateway-settings` golden pair under `tests/golden` carries all five plain and all five join-prefixed keys, both `parallel` element kinds included, and its suite asserts the settings survive DSL to XML to DSL and back; the frozen pair `tests/golden/engine-attributes.{bpmnscript,bpmn}` carries the lock on the hosted timer's definition.
+The `gateway-settings` golden pair under `tests/golden` carries all five plain and all five join-prefixed keys, both `parallel` element kinds included, and its suite asserts the settings survive DSL to XML to DSL and back.
+The frozen pair `tests/golden/engine-attributes.{bpmnscript,bpmn}` carries the lock on the hosted timer's definition.
 The validator table in `packages/language/test/validating.test.ts` pins the loop and `await` refusals and the pruned-join warning.
 `packages/transform/test/operaton-moddle.test.ts` pins the typed attribute on the definition and its omission at the default, and `packages/transform/test/ir-to-xml.test.ts` pins the definition and the tag both carrying the lock on a boundary timer and an await, and neither when none is written.
 `packages/transform/test/xml-to-ir.test.ts` pins the gateway carry, the `asyncAfter` refusal, the definition's value on a boundary and an event sub-process start, the tag's as the fallback, the one warning when the two differ, and the warning under which a timer-started event sub-process's own timer job key is dropped.

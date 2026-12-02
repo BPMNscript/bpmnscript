@@ -43,7 +43,8 @@ Chosen option: mirror each parse-time refusal in the validator and warn on each 
 A refusal the engine makes is a fact the page can state on the right line, and a setting that does nothing leaves the process running, which is a warning's severity.
 
 The validator groups handlers by the scope the engine subscribes them on: the host of a boundary event, or the container an event sub-process sits in.
-Within one scope a message or signal name is refused twice among boundary and event sub-process catches, so a handler inside `Sub` and one attached to `Sub` collide; a process start of the same name is keyed apart (`hasMultipleEventDefinitionsWithSameName` compares the start flag too) and sits beside either.
+Within one scope a message or signal name is refused twice among boundary and event sub-process catches, so a handler inside `Sub` and one attached to `Sub` collide.
+A process start of the same name is keyed apart (`hasMultipleEventDefinitionsWithSameName` compares the start flag too) and sits beside either.
 A boundary on a repeated host subscribes on the multi-instance body, one scope above the host's own (`getMultiInstanceScope`), so a name inside such a host stays free.
 An escalation, error, or cancel catch is compared against catches of its own kind alone, and an escalation catch-all beside a coded catch of its kind is refused.
 A second `on error` handler for one code draws a warning, since `addErrorEventDefinition` sorts the definitions and the runtime takes the first match, so the later handler never runs.
@@ -61,7 +62,8 @@ One error code with two messages in two processes is refused, since the compiled
 A process named like an id generated inside another process (`order_2` beside `order`) is refused, since both would mint the same gateway ids.
 A call key that matches no process of the file draws nothing, because the callee may be deployed from another file.
 
-`retryCycle`, `exclusive`, or `jobPriority` written without `asyncBefore` or `asyncAfter` of the same spelling family draws a warning saying it configures no job; `join*` pairs with `join*` and `run*` with `run*`.
+`retryCycle`, `exclusive`, or `jobPriority` written without `asyncBefore` or `asyncAfter` of the same spelling family draws a warning saying it configures no job.
+`join*` pairs with `join*` and `run*` with `run*`.
 On a repeated step the step's own `retryCycle` and `exclusive` pair with `asyncBefore` and `asyncAfter`, the whole-loop job, while `runRetryCycle`, `runExclusive`, and `jobPriority` pair with `runAsyncBefore` and `runAsyncAfter`, the per-run jobs.
 `jobPriority` sits with the per-run keys because `parseActivity` swaps the scope to the multi-instance body before `createActivityOnScope` stores the priority, so it lands on the inner activity and prices each run's job.
 The body itself is created without one, and its job takes the process's priority.
@@ -72,7 +74,8 @@ A timer carrier is exempt for all three, since the timer job reads them off the 
 
 - Good, because a script that compiles also deploys where these rules are concerned, and the message says where the rule applies and that the engine refuses the shape, naming an engine method in a note only where that explains the cause.
 - Good, because a setting that configures nothing is reported at the key that carries it.
-- Bad, because the validator restates engine rules that can move under a new engine version; this record names the method behind each rule so the drift can be checked.
+- Bad, because the validator restates engine rules that can move under a new engine version.
+  This record names the method behind each rule so the drift can be checked.
 - Neutral, because a script with a nested start form, an unpaired job setting, or a `resultVariable` beside `topic` draws a diagnostic although it deploys.
 
 ### Confirmation

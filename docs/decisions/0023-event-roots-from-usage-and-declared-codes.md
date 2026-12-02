@@ -57,7 +57,8 @@ The declaration is `verb Id(settings)` like every other element, so no construct
 `message` is the text a thrown error carries at runtime, the one piece of root data usage cannot supply, and a code no identifier can spell lives on the declaration as a `code` setting, so the use site is a bare name in every case and the awkward spelling is written once instead of at each of its uses.
 
 Root elements are derived, not modeled.
-`irToXml` walks the whole IR once, collects every distinct error and escalation code in use anywhere in the document, across every process of a file, and synthesizes one `bpmn:Error` or `bpmn:Escalation` root per distinct code, wiring every event definition carrying that code to the same root through `errorRef` or `escalationRef`; a declaration adds one root for a code nothing raises.
+`irToXml` walks the whole IR once, collects every distinct error and escalation code in use anywhere in the document, across every process of a file, and synthesizes one `bpmn:Error` or `bpmn:Escalation` root per distinct code, wiring every event definition carrying that code to the same root through `errorRef` or `escalationRef`.
+A declaration adds one root for a code nothing raises.
 A definition without a code, a catch-all, gets no ref and contributes no root, because BPMN treats a ref-less catch as any error, so there is nothing for it to point at.
 Root ids are sanitized from the code and de-collided against the rest of the document, under the same rule a synthesized id follows (ADR-0010).
 
@@ -122,5 +123,6 @@ The golden pair `tests/golden/event-handlers.{bpmnscript,bpmn}` carries a declar
 
 ## More Information
 
-ADR-0007 keeps vendor- or serialization-only data at the IR-to-XML boundary rather than in the IR; `errorDecls` and `escalationDecls` are the one exception, and they are an exception because they cannot be derived from usage, not because the boundary rule was relaxed.
+ADR-0007 keeps vendor- or serialization-only data at the IR-to-XML boundary rather than in the IR.
+`errorDecls` and `escalationDecls` are the one exception, and they are an exception because they cannot be derived from usage, not because the boundary rule was relaxed.
 Langium's scope provider, linker and document validator are the three seams the bare-name reference uses, and the reason the soft-word design rebuilds highlighting and completion as explicit language-server providers rather than through the keyword table.

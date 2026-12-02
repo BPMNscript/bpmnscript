@@ -5,7 +5,7 @@ The subcommand names are easy to get backwards: `build` compiles BPMNscript to B
 
 This package holds no transformation logic.
 It reads a file, hands it to `@bpmn-script/language` to parse and validate and to `@bpmn-script/transform` to convert, prints what went wrong, and writes the result.
-It is not meant to be imported; use those two packages directly.
+It is not meant to be imported, so use those two packages directly.
 
 ## Usage
 
@@ -26,7 +26,7 @@ bpmns parse invoice-approval.bpmn -o invoice-approval.bpmnscript
 From a clone of the repo, run it as `npx bpmns` after `npm run build`.
 
 `build` writes BPMN 2.0 XML with a generated diagram.
-When the layout library can't place the graph, `build` writes the document without a diagram, prints `Warning: no diagram could be drawn for this process` with notes naming the cause, and still exits `0`, since Operaton deploys such a file unchanged.
+When the layout library can't place the graph, `build` writes the document without a diagram, prints `Warning: no diagram could be drawn for this file` with notes naming the cause, and still exits `0`, since Operaton deploys such a file unchanged.
 
 `parse` writes `.bpmnscript` source and then prints two kinds of warning: what the import dropped or changed, and what the printer couldn't carry into the script.
 Some of these bear on what a rebuilt document runs, so read them before running `build` on the output.
@@ -48,7 +48,7 @@ Every message opens with a headline naming what is wrong and where, with its `no
 ## Files and paths
 
 - Both subcommands read a file from disk, never stdin.
-- `build` takes only a `.bpmnscript` file; `parse` takes any file that reads as BPMN XML.
+- `build` takes only a `.bpmnscript` file, and `parse` takes any file that reads as BPMN XML.
 - An existing output file is left alone unless you pass `--force`.
 - An `-o` naming the input file itself always exits `2`, even with `--force`.
 - An `-o` naming an existing directory writes into it under the input's basename.
@@ -69,8 +69,8 @@ npm test
 
 | File           | Purpose                                                                |
 | -------------- | ---------------------------------------------------------------------- |
-| `src/main.ts`  | Entry point; registers `build` and `parse` through `commander`         |
+| `src/main.ts`  | Entry point: registers `build` and `parse` through `commander`         |
 | `src/build.ts` | `buildAction`: parse, validate, `astToIr`, `irToXml`, write `.bpmn`    |
 | `src/parse.ts` | `parseAction`: read `.bpmn`, `xmlToIr`, `irToDsl`, write `.bpmnscript` |
 | `src/util.ts`  | Shared by both actions: path guards, `buildDocument`, `CLI_VERSION`    |
-| `bin/cli.js`   | Node entry script; imports the compiled `out/main.js` and runs it      |
+| `bin/cli.js`   | Node entry script that imports the compiled `out/main.js` and runs it  |

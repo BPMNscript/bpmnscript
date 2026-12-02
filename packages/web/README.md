@@ -73,4 +73,4 @@ const result = await connection.sendRequest<{ ok: boolean; output?: string }>(
 if (result.ok) console.log(result.output);
 ```
 
-A full editor connects a language client (for example `monaco-languageclient`) to the same worker instead of a bare connection; the two custom requests go through the client's `sendRequest`.
+A full editor connects a language client (for example `monaco-languageclient`) to the same worker instead of a bare connection, and the two custom requests go through the client's `sendRequest`.

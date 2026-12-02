@@ -31,15 +31,16 @@ That way the site's bundle holds one Monaco and one VS Code API instance, its ow
 
 What a site provides, and what it gets:
 
-- **Workers.** Serve `server-worker.js` (from `npm run build:web`) and Monaco's editor worker (`@codingame/monaco-vscode-editor-api/esm/vs/editor/editor.worker.js`, bundled as an ES module) from the site's own origin, and pass their URLs as `workerUrl` and `editorWorkerUrl`.
+- Serve `server-worker.js` (from `npm run build:web`) and Monaco's editor worker (`@codingame/monaco-vscode-editor-api/esm/vs/editor/editor.worker.js`, bundled as an ES module) from the site's own origin, and pass their URLs as `workerUrl` and `editorWorkerUrl`.
   The editor worker is created directly, not through a `blob:` URL, so a CSP without `worker-src blob:` allows it.
-- **Grammar.** Pass `monarch.js` and `language-configuration.json` from the same web build to `registerBpmnscriptLanguage`.
-- **Colours.** Set each of `THEME_TOKENS` as a CSS custom property on the editor's root element, `--pg-bg`, `--pg-panel`, ..., `--pg-syn-name` by default (`followMonacoTheme(root, prefix)` takes another prefix).
+- Pass `monarch.js` and `language-configuration.json` from the same web build to `registerBpmnscriptLanguage`.
+- Set each of `THEME_TOKENS` as a CSS custom property on the editor's root element, `--pg-bg`, `--pg-panel`, ..., `--pg-syn-name` by default (`followMonacoTheme(root, prefix)` takes another prefix).
   Any CSS colour works, and the theme turns it into hex.
   The theme is dark while `<html>` has the class `dark`, and it follows changes to that class.
-- **Model names.** `openBpmnscriptModel(name, text)` keys a model by `file:///playground/<name>`; peek titles show the name alone.
-- **Compile key.** `isCompileShortcut(event)` is Ctrl+Enter, or Cmd+Enter on a Mac; the site binds it where it handles its own keys.
-- **Presets.** Copy each `PRESETS[].path` from the same checkout and serve it; the site names the examples itself.
+- `openBpmnscriptModel(name, text)` keys a model by `file:///playground/<name>`, and peek titles show the name alone.
+- `isCompileShortcut(event)` is Ctrl+Enter, or Cmd+Enter on a Mac, and the site binds it where it handles its own keys.
+- Copy each `PRESETS[].path` from the same checkout and serve it.
+  The site names the examples itself.
 
 ## Example
 

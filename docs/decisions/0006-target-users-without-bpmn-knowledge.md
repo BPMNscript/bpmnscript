@@ -59,9 +59,10 @@ The generated scaffold is a long-lived support surface of its own, in dependency
 - Good, because grammar discussions get a tiebreaker instead of re-arguing the audience each time.
 - Good, because no lossy construct enters the language and the IR stays free of host-language code, so the round-trip guarantees hold for everything the surface admits.
 - Good, because a deploy command stays a thin REST client, the mechanics the end-to-end test adapters (`tests/fixtures/adapters/`) already exercise.
-- Bad, because hiding BPMN vocabulary makes the DSL-to-XML correspondence less obvious for BPMN-literate readers; documentation has to carry that mapping, starting with the [glossary](../glossary.md).
+- Bad, because hiding BPMN vocabulary makes the DSL-to-XML correspondence less obvious for BPMN-literate readers, so documentation has to carry that mapping, starting with the [glossary](../glossary.md).
 - Bad, because every default the grammar adopts is a rule the round trip must invert, synthesized on compile and elided on decompile, growing the mapping surface that ADR-0010 normalization already covers for ids.
-- Bad, because delegates are written and kept in sync by hand; the `class: "..."` string is not checked against any Java source, so a mismatch surfaces only at engine runtime.
+- Bad, because delegates are written and kept in sync by hand.
+  The `class: "..."` string is not checked against any Java source, so a mismatch surfaces only at engine runtime.
 - Bad, because the one-file authoring experience is not available: a process and the code its steps call live in separate files.
 
 ## More Information

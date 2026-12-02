@@ -20,7 +20,7 @@ How should BPMNscript register Operaton's extension attributes with `bpmn-moddle
 - Emitted XML must carry the `operaton:` prefix and namespace.
   `camunda:` is accepted for legacy support, but Operaton officially recommends using `operaton:`.
 - Registering two extensions that define the same attribute names on the same BPMN type causes a name collision in `bpmn-moddle`'s extension registry.
-- Only a subset of Operaton's extension attributes is needed as of now; carrying the full Camunda descriptor adds unnecessary complexity.
+- Only a subset of Operaton's extension attributes is needed as of now, and carrying the full Camunda descriptor adds unnecessary complexity.
 - Minimizing external dependencies reduces maintenance burden.
 
 ## Considered Options

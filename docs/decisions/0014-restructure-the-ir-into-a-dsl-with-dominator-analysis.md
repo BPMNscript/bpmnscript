@@ -18,7 +18,7 @@ How should `irToDsl` decide which subgraphs can be phrased as `if`, `while`, `pa
 - The reconstruction must be total: every valid IR must produce a valid DSL string and never throw, because the CLI `parse` command must always produce output.
 - Structured constructs should be recovered wherever the graph allows it, so the decompiled output is readable and round-trips without information loss.
 - The analysis must handle AND fork and join pairs (parallel gateways), not just XOR.
-- Unstructured graphs (irreducible control flow, cross-branch jumps) must not crash the decompiler; they degrade to `goto` statements.
+- Unstructured graphs (irreducible control flow, cross-branch jumps) must degrade to `goto` statements instead of crashing the decompiler.
 - A jump is the fallback for what the catalog cannot fold, never the first answer for a shape it can fold.
 - A report describes what runs differently and nothing else, so a print that routes the way the model routes draws none, and what the marker line and the warnings channel say has to be enough to start a hand repair, so a lost split names itself in the source.
 - The page says what the graph does.
@@ -65,9 +65,11 @@ The split's own merge comes first: `pairMerges` walks up the dominator tree from
 `ownJoin` takes that merge while it is unprinted, at least one route reaches it before the stop node, and no route runs through a gateway the split does not dominate on the way.
 The clean join is the post-dominator the split dominates, refused when the enclosing construct's stop node does not post-dominate it, since inside a `do` body the body dominates every node behind the loop, so a join behind the loop would otherwise pass the dominance checks whenever a leaving route and the loop exit share an end.
 `convergence` reads where the split's live routes come back together off the model's routes by forward reachability bounded by the stop node, and so answers a split whose branch can end and whose post-dominator therefore lies at the exit.
-The guard clause answers when exactly one route is unconditioned, that route being the continuation; it admits a bare authored terminal as a branch entry when the split's route is the terminal's only incoming flow, so the terminal prints inside the `if` rather than as a `goto` with a trailing statement, and it admits a gateway the split dominates, which a jump could not name anyway.
+The guard clause answers when exactly one route is unconditioned, that route being the continuation.
+It admits a bare authored terminal as a branch entry when the split's route is the terminal's only incoming flow, so the terminal prints inside the `if` rather than as a `goto` with a trailing statement, and it admits a gateway the split dominates, which a jump could not name anyway.
 Operaton takes the first route in document order that carries no condition or one that holds, so the chain keeps that order: a route without a condition listed before a conditioned one, the guard clause's continuation included, heads its branch as `true` in its place, and the routes after it stay in the chain although neither the engine nor the rebuilt split ever takes them.
-The enclosing continuation is the stop node the enclosing construct handed down, and answers only while that node is defined, no route is unconditioned, and at least one route's target is dominated by the split and post-dominated by the stop node; the chain then walks that route inline, prints the routes that leave the region as jumps, and stops at the stop node where the enclosing construct carries on.
+The enclosing continuation is the stop node the enclosing construct handed down, and answers only while that node is defined, no route is unconditioned, and at least one route's target is dominated by the split and post-dominated by the stop node.
+The chain then walks that route inline, prints the routes that leave the region as jumps, and stops at the stop node where the enclosing construct carries on.
 The same rule serves a split inside a `while` body, a `do` body and a branch, including a split inside a guarded branch.
 Outside any enclosing construct, a split whose every route is conditioned and that has no default continues at a route whose target has no other incoming flow or is already printed: its last route in document order when that one qualifies, else its first that does.
 That route keeps its condition over an empty branch, the walk carries on at its target after the `if`, and a second print reads the same.
@@ -90,7 +92,8 @@ An exclusive split with no clean join prints its jumps with no marker: an `if` c
 
 A gateway with no route out prints nothing and is reported by kind, the report naming what the model does there: a parallel gateway ends the run as the script's block end does (`ParallelGatewayActivityBehavior.execute` leaves by no route and `PvmExecutionImpl.leaveActivityViaTransitions` ends the execution), an inclusive gateway stops with an error (`InclusiveGatewayActivityBehavior.execute` throws `stuckExecutionException`), an event-based gateway waits forever with nothing to wait for, and an exclusive gateway keeps the model from deploying (`BpmnParse.validateExclusiveGateway`), which the import refuses ahead of the printer, so that last report covers hand-built IR alone.
 The loop patterns ignore a back edge whose source is its target, so such a gateway prints as a choice whose route back into itself has no name and takes the dropped-edge marker, while its exit route keeps its condition.
-An event sub-process a flow edge leads into is malformed IR and the printer throws, as it does on a duplicate id; the import refuses the flow ahead of it.
+An event sub-process a flow edge leads into is malformed IR and the printer throws, as it does on a duplicate id.
+The import refuses the flow ahead of it.
 
 Some edges have no `goto` form at all.
 An edge arriving at a gateway that still chooses between branches cannot be named, because a `goto` names a statement and a gateway has none, so the jump is only expressible through the gateway's successor and only while the routing has a single outcome.
@@ -99,7 +102,7 @@ Such an edge is dropped, a marker comment is printed where it would have gone na
 The marker comment stays in the printed source, where it is the reader's pointer to the place needing repair.
 The branch walk records the `await` or `parallel` branch each statement is printed in, as the path of branch ids from the outermost block down, and every jump records the path it was printed under.
 Once the walk is done, a jump whose target sits in a branch the jump's path does not begin with is reported, since the validator refuses a `goto` into a branch from outside it: a branch's steps run only when the whole block is reached.
-The jump is written all the same; the model is where the route comes from.
+The jump is written all the same, since the model is where the route comes from.
 
 A plain end event whose id carries a synthesized prefix and holds nothing printable is left out only where it is its block's tail, at its block's own depth with no flow statement of the same block printed after it.
 The compiler mints such an end in `lowerContainerBody` and `lowerBoundaryHandler`, both at the tail of a block, and never inside a branch or loop body, whose exit it wires to the join or the loop head instead, so only at a tail does reading the source back re-derive the same terminal.
@@ -120,11 +123,13 @@ Either way the fix it names is a rename in the diagram.
 - Good, because a split whose every route is conditioned inside a loop body prints its staying routes inline, so the Operaton invoice example prints its review call inside the loop and the rebuilt process keeps the loop.
   A cascade of such splits inside one body prints as nested chains, each continuing at the same stop node, and the rule adds no state to the walk.
 - Good, because the restructurer reports what it drops instead of leaving the caller to find it, including where the drop changes what a recompiled document runs, such as a degraded split whose kind is written nowhere.
-- Good, because a synthesized plain end that is not its block's tail is refused loudly instead of rewiring its chain into whatever the printer appended next: the reader finds a reserved id on the page, a print warning, and a validator error naming the element to rename.
-- Neutral, because a route running straight into an enclosing construct's stop node prints as an empty branch, which the validator warns about; the condition on it survives, where a jump would have lost the branch.
+- Good, because a synthesized plain end that is not its block's tail is refused with an error instead of rewiring its chain into whatever the printer appended next: the reader finds a reserved id on the page, a print warning, and a validator error naming the element to rename.
+- Neutral, because a route running straight into an enclosing construct's stop node prints as an empty branch, which the validator warns about.
+  The condition on it survives, where a jump would have lost the branch.
 - Neutral, because a step whose routes reconverge at a merge gateway of another kind degrades to jumps under the marker: the block form synchronizes at a merge of its own kind, which the model does not have there.
 - Neutral, because a jump into an elided end is still dropped and marked.
-  `forwardToRealTarget` reads the model-level answer, and at the top level the jump is printed before the end's position is known; for a plain end in the same container the re-derived tail end is the same terminal, so the process runs the same and the marker is the only cost.
+  `forwardToRealTarget` reads the model-level answer, and at the top level the jump is printed before the end's position is known.
+  For a plain end in the same container the re-derived tail end is the same terminal, so the process runs the same and the marker is the only cost.
 - Neutral, because RPST would recover more structured patterns, for example nested switch-like gotos, but is left for later, once the scope justifies the added machinery.
 - Bad, because topology-based back-edge disambiguation, `while` against `do...while`, requires checking the `conditionExpression` field, not just graph shape.
 - Bad, because a target the stop node post-dominates but the split does not dominate is walked inline by the chain all the same, the way the guard clause walks it, so a target reached from elsewhere leaves its other edges as jumps.

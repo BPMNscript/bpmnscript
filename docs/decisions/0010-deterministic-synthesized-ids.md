@@ -20,7 +20,7 @@ Renaming such an element is not a fix the user can apply without cost: the engin
 
 ## Decision Drivers
 
-- Re-compiling the same source must produce the same BPMN XML; non-deterministic ids would make the output non-reproducible and break byte-comparison golden tests.
+- Re-compiling the same source must produce the same BPMN XML, since non-deterministic ids would make the output non-reproducible and break byte-comparison golden tests.
 - The round-trip normalizer (`tests/helpers/normalize-ir.ts`) must be able to recognize and re-key synthesized ids, which is only practical if the id scheme is stable and documented.
 - Sequential counters depend on traversal order, making ids sensitive to unrelated source changes.
 - Ids derived from structural position are self-documenting and survive refactoring of unrelated parts of the process.
@@ -68,7 +68,8 @@ For nested compounds the parent coordinate is prepended (`P_i_j`).
 Branch segments distinguish sibling blocks within a compound: `_t` for the if-then block, `_e<i>` (0-based) for else-if branches, `_e` for the else block, and `_b<i>` for the branches of a `parallel` and of a multi-branch `await`.
 Loop and sub-process bodies carry no segment, since a single block has no sibling to disambiguate against.
 A sub-process body's enclosing coordinate is the sub-process's own `<X>`, so gateways inside it stay positional.
-The implicit start and end of a container are seeded from that container's id, the process id at the top level and the sub-process name inside a sub-process, and a boundary escape's end is `EndEvent_<boundary>`; all of them resolve against one taken set that spans every process of the file, seeded with every authored name of every process, so every id is document-unique and a flow id minted in one process never repeats in another.
+The implicit start and end of a container are seeded from that container's id, the process id at the top level and the sub-process name inside a sub-process, and a boundary escape's end is `EndEvent_<boundary>`.
+All of them resolve against one taken set that spans every process of the file, seeded with every authored name of every process, so every id is document-unique and a flow id minted in one process never repeats in another.
 The association that links a compensation boundary to its handler takes `Association_<boundary id>` from the same set, in the boundary's container.
 If a base id is already in the taken set, the resolution appends `_2`, `_3`, and so on until a free slot is found.
 
@@ -92,7 +93,8 @@ Two names collide when one process is named like a coordinate of another, `order
 `Flow_<src>_<tgt>` can join `a_b` to `c` in one process and `a` to `b_c` in another, so the second takes the next free slot (`Flow_a_b_c_2`) from the shared taken set.
 
 The printer recognizes a minted start or end by the same exact forms, plus `EndEvent_<boundary>` for a boundary in the same container and the `Throw_` prefix an unnamed throw lowers to.
-Only those are left out, since the compiler re-derives them; a start or end under any other id prints with its label, its documentation and its initiator.
+Only those are left out, since the compiler re-derives them.
+A start or end under any other id prints with its label, its documentation and its initiator.
 
 Every name slot takes the plain `ID` or the `QUOTED_NAME` terminal: any text on one line between backticks, where a backslash takes the next character literally, as in `` user `Task.1` `` or `` goto `end` ``.
 Both carry the bare text, so `` `Review` `` and `Review` are one name to the linker, the duplicate check and every reference.
@@ -110,7 +112,8 @@ A code declaration's name is the root's `name` attribute rather than an id, so i
 A code is referenced inside a trigger's parens, which the grammar parses as an expression, so a name in backticks is read there and refused anywhere else in an expression, since a variable has no backtick form.
 
 An element the document gives no id gets one on import, before anything keys it.
-A sequence flow gets `Flow_<source>_<target>`, and any other element `<Type>_<container>`, from the local name of its BPMN type and the id of the process or sub-process holding it, such as `UserTask_invoice`; both resolve against every id in the document the way the compiler's ids do.
+A sequence flow gets `Flow_<source>_<target>`, and any other element `<Type>_<container>`, from the local name of its BPMN type and the id of the process or sub-process holding it, such as `UserTask_invoice`.
+Both resolve against every id in the document the way the compiler's ids do.
 An end event also skips `EndEvent_<id>` for every id in the document and so usually imports as `EndEvent_<container>_2`, since the printer would take such an id for the implicit end the compiler gives a container or a boundary escape and leave the event out.
 Operaton deploys such a flow as an unnamed transition and such a task, end or catch as an activity nothing can flow into, since a `sourceRef` or `targetRef` needs an id, so the printer leaves the step out of the script with a warning that no route reaches it.
 A start event, a timer event, an event-based gateway, and a message or signal boundary event without an id refuse the import instead, since Operaton fails the deployment on each.
@@ -133,7 +136,8 @@ The engine sets the variable under that exact name (`FormFieldHandler.handleSubm
 - Neutral, because a name has two spellings, and the printer uses backticks only where the plain one cannot spell the id, so a script written by hand rarely shows them.
 - Bad, because an imported gateway, boundary event, event sub-process or race-branch catch comes back under a synthesized id without a warning, and the engine records these in history under their activity id as it does a task.
   A migration plan written against the original document has to map them anew.
-- Bad, because a statement written under another container's minted id, such as `user EndEvent_S` beside `subprocess S`, is legal and makes the compiler mint `EndEvent_S_2` for `S`, which the printer then writes as an ordinary `end EndEvent_S_2`; the round trip stays stable from the second print on, and nothing runs differently.
+- Bad, because a statement written under another container's minted id, such as `user EndEvent_S` beside `subprocess S`, is legal and makes the compiler mint `EndEvent_S_2` for `S`, which the printer then writes as an ordinary `end EndEvent_S_2`.
+  The round trip stays stable from the second print on, and nothing runs differently.
 
 ### Confirmation
 
@@ -150,4 +154,6 @@ The round-trip normalizer (`tests/helpers/normalize-ir.ts`) uses the id patterns
 The id templates are frozen, because they are consumed by `astToIr`, `irToDsl`, and the round-trip normalizer.
 Any change requires updating all three consumers and regenerating the `invoice-approval-generated.bpmn` golden file.
 The frozen contract is documented in the header of `packages/transform/src/synthesize-ids.ts`, which also holds the exact predicates and the minting scheme.
-The printed spelling is `printName` in `packages/language/src/vocabulary.ts`; the per-container check is `checkReservedNames` and the id check `checkEngineIds` in `packages/language/src/bpmn-script-validator.ts`; the variable refusals go through `refuseUnspellableVariable` in `packages/transform/src/xml-to-ir.ts`.
+The printed spelling is `printName` in `packages/language/src/vocabulary.ts`.
+The per-container check is `checkReservedNames` and the id check `checkEngineIds`, both in `packages/language/src/bpmn-script-validator.ts`.
+The variable refusals go through `refuseUnspellableVariable` in `packages/transform/src/xml-to-ir.ts`.

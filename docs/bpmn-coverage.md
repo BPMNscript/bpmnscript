@@ -1,8 +1,10 @@
 # BPMN coverage
 
 Which BPMN 2.0 elements BPMNscript writes, and what the importer does with each one it meets in a `.bpmn` file.
-The BPMNscript column is the statement that compiles to the element, or "not authored" when the language has no form for it; the statement's keys are in [packages/language/README.md](../packages/language/README.md).
-The import column says whether `xmlToIr` imports the element, imports it changed or drops it with a warning (the category in parentheses), or refuses the file (the error class in parentheses); the exact conditions are in the [import contract](../packages/transform/README.md#the-import-contract).
+The BPMNscript column is the statement that compiles to the element, or "not authored" when the language has no form for it.
+The statement's keys are in [packages/language/README.md](../packages/language/README.md).
+The import column says whether `xmlToIr` imports the element, imports it changed or drops it with a warning (the category in parentheses), or refuses the file (the error class in parentheses).
+The exact conditions are in the [import contract](../packages/transform/README.md#the-import-contract).
 Operaton's own extension elements (`operaton:` settings, input/output parameters, listeners, form fields) are not BPMN elements and are listed with the [IR shape](../packages/transform/README.md#ir-shape) instead, apart from the few whose import has a rule of its own, in the last section.
 An element's `id` is its name in the script, written plainly where the `ID` terminal spells it and in backticks otherwise (`` user `Task.1` ``), so every id a name slot carries survives import and rebuild ([ADR-0010](decisions/0010-deterministic-synthesized-ids.md)).
 A file holding an id outside ASCII letters, digits, `_`, `-` and `.`, starting with a letter or `_`, is refused (`UnsupportedDocumentError`).

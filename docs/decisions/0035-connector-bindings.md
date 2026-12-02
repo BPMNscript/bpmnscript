@@ -90,7 +90,7 @@ The fuzz generator keeps its binding list without `connector`, which keeps the g
 
 ### Consequences
 
-- Good, because the 375 corpus rows that deploy as written become importable, apart from those with a thrown message or an external-resource script, and a connector step round-trips through the DSL with its request and response values.
+- Good, because the 375 corpus rows that deploy as written become importable, apart from those with a thrown message, and a connector step round-trips through the DSL with its request and response values, a script loaded from a file among them (ADR-0037).
 - Good, because no word is reserved and no grammar rule is added: `request` and `response` stay free as names, and the one-binding invariant of ADR-0017 holds.
 - Good, because the connector's parameters and the step's own mapping have separate words, so both survive on the 44 corpus connectors that carry both.
 - Bad, because a document with a connector-only step deploys only on an engine with the plug-in registered, and the source gives no hint of it.
