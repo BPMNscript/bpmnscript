@@ -38,6 +38,7 @@ Each source under `spring-boot/processes/` covers one construct or combination, 
 | `order-dispatch`        | Conditioned `parallel` branches and an `await` race between two triggers   |
 | `support-ticket`        | Two starts, one plain and one message, entering the same step              |
 | `order-rework`          | A link pair: `emit link` inside an `if`, and the `await link` it jumps to  |
+| `travel-saga`           | Three bookings, each with its own undo step, undone by `emit compensation` |
 | `card-charge`           | A topic-bound step with a priority, properties, and an error mapping       |
 | `plan-selection`        | A task form with a required enum and a length-bounded text field           |
 | `nightly-report`        | An async join, per-run jobs on a repetition, and a shell task              |

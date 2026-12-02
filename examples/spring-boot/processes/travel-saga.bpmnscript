@@ -1,0 +1,37 @@
+// A trip booked in three steps, each with its own undo step. Started with
+// `paymentDeclined` set, the payment fails and `emit compensation` runs the
+// undo step of every finished booking, the latest first: `CancelFlight`,
+// `CancelHotel`, then `CancelCar`. Started without it, the trip is confirmed
+// and nothing is undone.
+//
+// An undo step hangs off its booking as `on <step>: compensation { ... }`. In
+// a modeler it appears below its booking, joined by a dotted association.
+
+process travel-saga {
+  var paymentDeclined: boolean
+
+  start TripRequested
+
+  service BookCar(label: "Book the rental car", class: "com.example.demo.LogDelegate")
+  service BookHotel(label: "Book the hotel room", class: "com.example.demo.LogDelegate")
+  service BookFlight(label: "Book the flight", class: "com.example.demo.LogDelegate")
+
+  if (paymentDeclined) {
+    emit compensation UndoBookings
+    end TripCancelled
+  }
+
+  end TripConfirmed
+
+  on BookCar: compensation {
+    service CancelCar(label: "Cancel the rental car", class: "com.example.demo.LogDelegate")
+  }
+
+  on BookHotel: compensation {
+    service CancelHotel(label: "Cancel the hotel room", class: "com.example.demo.LogDelegate")
+  }
+
+  on BookFlight: compensation {
+    service CancelFlight(label: "Cancel the flight", class: "com.example.demo.LogDelegate")
+  }
+}
