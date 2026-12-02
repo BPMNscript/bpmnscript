@@ -43,3 +43,4 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0033](0033-browser-package-and-shared-conversion.md)                  | A browser package beside the extension, on a shared conversion core                    | accepted |
 | [0034](0034-browser-editor-core-as-source.md)                          | The browser editor core ships as TypeScript source                                     | accepted |
 | [0035](0035-connector-bindings.md)                                     | Connector bindings on service, send and decide steps                                   | accepted |
+| [0036](0036-several-processes-in-one-file.md)                          | Several processes in one file                                                          | accepted |

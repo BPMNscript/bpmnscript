@@ -34,7 +34,8 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 - Draw the tiers from the surface's own reading of the IR and correct the wording of the drops alone.
 - Refuse every setting the engine reads that this surface cannot spell.
 - Refuse every collaboration and every multi-process document, on the reading that a pool means several linked processes: nothing is dropped, but the refusal blocks most real input on a shape the engine ignores, and its message would call a lone pool "multiple linked processes".
-- Write the pool back on export rather than warn that the round trip loses it: the frame would survive, but it needs a `bpmn:collaboration`, a participant shape whose bounds enclose every laid-out element, and a plane over the collaboration, none of which `bpmn-auto-layout` produces, for a frame the engine never reads.
+- For a file of one process, write the pool back on export rather than warn that the round trip loses it: the frame would survive, but it needs a `bpmn:collaboration`, a participant shape whose bounds enclose every laid-out element, and a plane over the collaboration, none of which `bpmn-auto-layout` produces, for a frame the engine never reads.
+  A file of several processes does draw one pool per process, since a viewer opens the first diagram only and the pools are how one diagram shows every process ([ADR-0036](0036-several-processes-in-one-file.md)).
 - Read the camunda namespace through a second moddle package, or by rewriting the prefix in the document text: a second package would key every consumption table twice, and a prefix rewrite could hit a prefix spelled inside attribute text, where the URI cannot appear.
 - Carry documentation as a list of `{ text, textFormat }` members per node, or rework the printer to give a setting a multi-line entry: nothing in the corpus writes two children on one element, so neither buys anything the single escaped string does not.
 - Carry documentation on every element the transform touches rather than on every element that already carries a name.
@@ -42,7 +43,7 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 
 ## Decision Outcome
 
-Chosen option: two tiers, drawn where `BpmnParse` draws them, because it is the only option consistent with the no-silent-semantic-loss claim that accepts what the engine deploys, within the scope bounds below (one executable process per file, no event without an id that the engine deploys but cannot run, and no construct this surface cannot spell), and says what the engine does with what it drops.
+Chosen option: two tiers, drawn where `BpmnParse` draws them, because it is the only option consistent with the no-silent-semantic-loss claim that accepts what the engine deploys, within the scope bounds below (no event without an id that the engine deploys but cannot run, and no construct this surface cannot spell), and says what the engine does with what it drops.
 
 The rule has four clauses.
 A shape `BpmnParse` fails the deployment on refuses, and the message names the method, since there is nothing that runs to write back.
@@ -53,7 +54,7 @@ A shape the engine deploys and this surface cannot spell either drops with a war
 
 A refusal throws a subclass of `UnsupportedConstructError` before any IR is produced, so there is never a partial IR, and a consumer classifies the whole family with a single `instanceof` check while each subclass still carries construct-specific metadata for a tailored message.
 A warning is returned in a `warnings: ImportWarning[]` array alongside the IR, each holding the `elementId`, a `category`, a `message` and, when the drop is of content the engine reads, an `engineReads` flag that is present and true whatever the category.
-`xmlToIr` therefore returns `{ ir, warnings }`, which hands every caller the warnings in the same value as the IR, with no collector parameter or second function to remember.
+`xmlToIr` therefore returns `{ processes, warnings }`, which hands every caller the warnings in the same value as the IR, with no collector parameter or second function to remember.
 The run-time clause follows the validator's severity for the printed script: an error refuses and a warning carries.
 A code binding refuses when its class name is empty or holds an expression, since the engine loads the class by the literal name, or when its delegate expression is not exactly one template, since the engine evaluates it to text.
 A form field default the engine cannot convert, a bound on a type its validator refuses and a bound whose config is not an integer refuse because the engine fails whenever the form is rendered or submitted.
@@ -67,7 +68,7 @@ A `#{` body that prints as DSL is rebuilt with `${`, which the engine reads the 
 What the printed script warns on is carried with a `carriedAsWritten` warning: a boolean default outside `true` and `false`, a shell flag field outside `true` and `false`, a default on an enum field with no values, an empty listener `expression`, and a script language outside the known tags.
 The exception is an event without an id that the engine deploys and cannot run, which is an error, escalation, cancel or conditional boundary event.
 The IR names every node, so such an event cannot be carried as written, and an id minted for it would make the handler run where the source fails, so the import refuses it ([ADR-0010](0010-deterministic-synthesized-ids.md)).
-The import contract is therefore that a document the engine deploys imports, unless it marks more than one process executable, holds an event without an id that the engine deploys but cannot run, or uses a construct this surface cannot spell.
+The import contract is therefore that a document the engine deploys imports, unless it holds an event without an id that the engine deploys but cannot run, or uses a construct this surface cannot spell.
 A shape the engine fails on whenever it is evaluated and the printed script flags as an error is refused too, each with its reason, and nothing the engine runs is dropped without a warning.
 
 No element leaves the transform unreported: whatever it cannot carry is named by the tag the document spells and by its own id, and attributed to the element it sat on, a construct being reported whole so that a dropped `bpmn:ioSpecification` names itself rather than each data input inside it.
@@ -75,9 +76,10 @@ What is dropped without a warning is the diagram interchange data ADR-0009 settl
 `packages/transform/README.md` names every refusal class and every warning category with the conditions that reach it, and `docs/bpmn-coverage.md` places each BPMN element on one side of the boundary or the other.
 
 Three document-level shapes follow from the same rule rather than from any one element.
-`selectProcess` imports the one process marked `isExecutable="true"` and pushes one warning per other process, since `parseProcessDefinitions` does not deploy those either.
-A file with two or more processes marked executable is refused, although `parseProcessDefinitions` deploys each of them as a definition of its own: the IR and a script hold one process, so one executable process per file is a scope bound of this tool, not an engine rule.
+`selectProcesses` imports every process marked `isExecutable="true"`, since `parseProcessDefinitions` deploys each of them as a definition of its own, and pushes one warning per other process, since it does not deploy those ([ADR-0036](0036-several-processes-in-one-file.md)).
 A collaboration is diagram data to the engine, since `parseCollaboration` records a participant's `processRef` only so that `parseBPMNShape` can attach the pool's bounds and no method in `BpmnParse` reads a `bpmn:messageFlow`, so a pool warns rather than refuses.
+When the file holds several processes the rebuild draws one pool per process, named after the process, so a pool that names an imported process or has no name draws no warning, a pool with another name warns that the rebuilt pool takes the process name, and a pool of a process that was not imported warns that the rebuild has no pool for it.
+A file of one process rebuilds without a pool, so its pool warns.
 The camunda namespace is read as the operaton one by replacing the URI in the document text before `moddle.fromXML`, with one warning per document: `BpmnParse.OPERATON_BPMN_EXTENSIONS_NS` falls back to the camunda URI only when the operaton lookup finds nothing, and moddle-xml binds a prefix to a package by URI rather than by spelling, so after the swap every `camunda:` element arrives typed `operaton:*` and every `camunda:` attribute reads through the one `operaton:` reader.
 That fallback runs per attribute name on one element and per child tag name under one parent (`Element.attributeNS`, `elementNS`, and `elementsNS`), so a file declaring both URIs would merge two spellings the engine keeps apart.
 Before the swap, the camunda spellings the engine never reaches are cut from the text, and one `extensionAttribute` warning per element names them.
@@ -99,13 +101,13 @@ The writer puts a documented expression's text flush against its documentation c
 A documented element variable is written as a named `bpmn:inputDataItem` instead of `operaton:elementVariable`, which `parseMultiInstanceLoopCharacteristics` reads into the same field, and a `bpmn:inputDataItem` without a name has no variable to hold the text, so its documentation is reported.
 
 The contract covers two hops.
-`irToDsl` reports in the same shape, returning `{ source, warnings }` for the reason `xmlToIr` returns `{ ir, warnings }`: a channel a caller can skip is a silent drop.
+`irToDsl` reports in the same shape, returning `{ source, warnings }` for the reason `xmlToIr` returns `{ processes, warnings }`: a channel a caller can skip is a silent drop.
 Some of what its warnings name merely drops, such as a gateway label no statement form can hold; some changes what a recompiled document runs, such as an inclusive split degraded to jumps, whose recompiled form takes one route where the model takes every route whose condition holds; and some is printed as the model spells it and draws an error when the source is read back, such as an `else` beside a branch that runs whatever the conditions do.
 Every one of them is warned rather than refused, because a refusal has no meaning on this hop: the restructurer is total and always produces source.
 
 ### Consequences
 
-- Good, because a document the engine deploys imports, provided it marks at most one process executable, holds no event without an id that the engine cannot run, and uses no construct this surface cannot spell, among them the Modeler's default collaboration file, the Operaton invoice example, and the MIWG files with one executable process, and one the engine refuses is refused with the name of the engine method that refuses it rather than imported into a script that cannot deploy.
+- Good, because a document the engine deploys imports, provided it holds no event without an id that the engine cannot run, and uses no construct this surface cannot spell, among them the Modeler's default collaboration file, the Operaton invoice example, and the MIWG files, and one the engine refuses is refused with the name of the engine method that refuses it rather than imported into a script that cannot deploy.
 - Good, because every caller, the CLI, the VS Code extension, and the round-trip suite, surfaces both the refusal and the warning channel instead of only one or neither, and the shared `UnsupportedConstructError` base keeps classification to one `instanceof` check as new refusal categories are added.
 - Good, because every warning on a setting the engine reads says which method reads it and carries `engineReads`, so the reader knows whether the drop changes a run and a caller can pick those warnings out without parsing the message.
 - Bad, because the engine's sentences are quoted in the importer and drift with the engine's wording.
@@ -113,7 +115,7 @@ Every one of them is warned rather than refused, because a refusal has no meanin
 - Bad, because a shape the printed script only warns on, such as a boolean default the engine reads as false, is carried into a script that draws a warning at the field, which the reader has to repair by hand.
 - Bad, because some warned items do bear on what runs, against the boundary this decision draws, among them a dropped `operaton:field`, which leaves the bound class without a value it was injected with, and `isExecutable="false"`, which imports as an executable process.
   Refusing either would reject files that otherwise import cleanly, and carrying `isExecutable` through would mean an IR field, a serializer path, and a DSL surface for a flag this tool has no use for.
-- Bad, because the round trip rewrites a document in places: the pool is gone, so a pooled diagram opens as a plain process, and a `bpmn:potentialOwner` comes back as `operaton:candidateGroups`.
+- Bad, because the round trip rewrites a document in places: the pool of a one-process file is gone, so a pooled diagram opens as a plain process, a pool of several processes comes back named after its process, and a `bpmn:potentialOwner` comes back as `operaton:candidateGroups`.
 - Bad, because an id the schema admits and the engine deploys, such as one with an umlaut, is refused until renamed, since moddle-xml cannot read it.
 - Bad, because a handful of undeclared `operaton:` extension elements cannot be tied by `bpmn-moddle` to a specific owning element, so their warnings are attributed to the process id rather than the precise element.
 
@@ -127,6 +129,6 @@ The frozen `documentation` golden pair and a parameterized sweep per hop name ev
 
 ## More Information
 
-The refuse and warn boundary and the `ImportWarning` shape (`elementId`, `category`, `message`, `engineReads`) live in `packages/transform/src/errors.ts` and `packages/transform/src/xml-to-ir.ts`, where the checks are `refuseDocumentShapes`, `refuseDroppedIds`, `refuseImports`, `selectProcess`, `warnCollaborationDrops`, `checkExclusiveGateways`, `checkStartEventCount`, `checkHandlerFlows`, `attachDefaultFlows`, `refuseIoMapping`, `onlyExtensionElement`, `resolveListenerBinding`, `readThrownMessageBinding`, and the `ENGINE_READS_ELSEWHERE` table behind `warnUnimportedSetting`; the namespace swap sits at the top of `importDocument`, which `xmlToIr` calls.
+The refuse and warn boundary and the `ImportWarning` shape (`elementId`, `category`, `message`, `engineReads`) live in `packages/transform/src/errors.ts` and `packages/transform/src/xml-to-ir.ts`, where the checks are `refuseDocumentShapes`, `refuseDroppedIds`, `refuseImports`, `selectProcesses`, `warnCollaborationDrops`, `checkExclusiveGateways`, `checkStartEventCount`, `checkHandlerFlows`, `attachDefaultFlows`, `refuseIoMapping`, `onlyExtensionElement`, `resolveListenerBinding`, `readThrownMessageBinding`, and the `ENGINE_READS_ELSEWHERE` table behind `warnUnimportedSetting`; the namespace swap sits at the top of `importDocument`, which `xmlToIr` calls.
 `PrintWarningCategory` and the warnings built beside it in `packages/transform/src/ir-to-dsl.ts` settle which reports the print hop makes and what each one costs.
 The consumer-facing summary is the import contract section of `packages/transform/README.md`.

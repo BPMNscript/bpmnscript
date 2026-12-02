@@ -17,8 +17,9 @@ A nested container is part of the same question, since an embedded sub-process h
 - A textual DSL has no inherent coordinate system for graphical layout.
 - Preserving original DI data through a text-based round-trip is impractical.
 - Generated BPMN XML must be renderable by standard BPMN tools.
-- No layout computation of our own, since a bespoke box-and-offset algorithm would duplicate what a layout library already does.
+- No layout computation of our own beyond a translation and an enclosing box, since a bespoke box-and-offset algorithm would duplicate what a layout library already does.
 - DI is presentation only, so nothing about it may touch the semantic element tree or its ids.
+- A viewer opens only the first diagram of a document, so a document of several processes needs one diagram that shows all of them.
 - A process without any sub-process must keep producing byte-identical output, which is the path the export pipeline is tested and deployed against.
 
 ## Considered Options
@@ -66,6 +67,13 @@ The same suite pins two-level nesting (inner sub-process inside outer, inner chi
 
 The hint is built by `buildSubProcessExpansionHint` and `collectSubProcessElements` in `packages/transform/src/ir-to-xml.ts`, called from `irToXml` right before serialization.
 The IR itself carries no layout information (ADR-0007), since the hint is derived purely from the moddle tree built for export and never stored.
+
+A document of two or more processes is laid out one process at a time, because `bpmn-auto-layout` lays out only the first process of a document.
+Each process goes through the library from a document of its own, with the shared roots beside it so that the event references resolve, and `composePools` in `packages/transform/src/pool-layout.ts` then draws each result as a pool of one collaboration ([ADR-0036](0036-several-processes-in-one-file.md)).
+The pools stack top to bottom at the same width, each process is translated into its pool, and its shapes and waypoints keep the library's relative coordinates.
+The collaboration carries the single `BPMNDiagram`, and a pool has a shape of its own with `isHorizontal`.
+The only arithmetic of ours is that translation and the enclosing box.
+A document of one process takes the path described above and has no pool, so its output is unchanged.
 
 When `bpmn-auto-layout`'s grid solver throws on a graph it cannot place, `irToXml` raises `LayoutError`.
 It carries the document serialized just before the layout call, with no `bpmndi:` diagram.

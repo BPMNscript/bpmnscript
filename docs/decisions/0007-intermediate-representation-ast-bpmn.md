@@ -33,7 +33,8 @@ Should both directions route through a shared intermediate representation (IR), 
 Chosen option: an IR between the AST and BPMN XML.
 
 The IR is a small, statically typed graph: flow elements and sequence flows over a closed set of node kinds.
-Gateway synthesis (`astToIr`) and structural recovery (`irToDsl`) both operate on it, isolated from Langium's AST and from moddle's dynamically typed, diagram-carrying objects.
+Its unit is a document, the non-empty ordered list of the executable processes of one file (`BpmnDocument`), and each process is one such graph ([ADR-0036](0036-several-processes-in-one-file.md)).
+Gateway synthesis (`astToIr`) and structural recovery (`irToDsl`) both operate on it, process by process, isolated from Langium's AST and from moddle's dynamically typed, diagram-carrying objects.
 Because both directions share it, the round-trip is verified against one representation rather than two.
 
 Portability across execution engines is a non-goal.
