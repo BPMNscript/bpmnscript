@@ -4126,7 +4126,7 @@ describe("xmlToIr: a conditional definition's variable name and events", () => {
   });
 
   const BAD_ENTRY =
-    'note: Operaton accepts only create, update and delete; it deploys the definition and never matches that entry';
+    'note: Operaton listens only for create, update and delete, so that entry never matches';
 
   it.each([
     [
@@ -4139,6 +4139,12 @@ describe("xmlToIr: a conditional definition's variable name and events", () => {
       'an expression in the event list',
       'operaton:variableEvents="${kind}"',
       "a conditional definition's 'operaton:variableEvents' lists '${kind}'",
+      BAD_ENTRY,
+    ],
+    [
+      'a no-break space is shown by its code',
+      'operaton:variableEvents="create&#xA0;"',
+      "a conditional definition's 'operaton:variableEvents' lists 'create\\u00A0'",
       BAD_ENTRY,
     ],
     [

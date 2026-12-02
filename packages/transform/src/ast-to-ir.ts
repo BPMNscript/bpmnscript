@@ -92,6 +92,8 @@ import {
   EXPRESSION_ANYWHERE,
   HISTORY_TIME_TO_LIVE_NONE,
   LABEL_KEY,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import type {
   Model,
@@ -1545,8 +1547,8 @@ function namedTriggerDefinition(
         condition: expr !== undefined ? conditionValueOf(expr) : ALWAYS_TRUE,
         ...defined({
           conditionDocumentation: valueDocumentation(stmt.items, 'condition'),
-          variableName: attrValue(settings, 'variableName'),
-          variableEvents: attrValue(settings, 'variableEvents'),
+          variableName: attrValue(settings, VARIABLE_NAME_KEY),
+          variableEvents: attrValue(settings, VARIABLE_EVENTS_KEY),
         }),
       };
     }

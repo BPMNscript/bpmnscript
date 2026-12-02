@@ -143,9 +143,11 @@ export const SIGNAL_THROW_KEYS = ['async', 'businessKey'] as const;
  * Operaton reads both on every conditional position: boundary, intermediate
  * catch, race branch, event sub-process start and process start.
  */
+export const VARIABLE_NAME_KEY = 'variableName';
+export const VARIABLE_EVENTS_KEY = 'variableEvents';
 export const CONDITION_TRIGGER_KEYS = [
-  'variableName',
-  'variableEvents',
+  VARIABLE_NAME_KEY,
+  VARIABLE_EVENTS_KEY,
 ] as const;
 
 /** The variable events a conditional event definition can listen for. */
@@ -154,6 +156,25 @@ export const CONDITIONAL_VARIABLE_EVENTS = [
   'update',
   'delete',
 ] as const;
+
+/** The variable events as a sentence list: `create, update and delete`. */
+export const CONDITIONAL_VARIABLE_EVENTS_LIST = `${CONDITIONAL_VARIABLE_EVENTS.slice(0, -1).join(', ')} and ${CONDITIONAL_VARIABLE_EVENTS.at(-1)}`;
+
+/**
+ * A quoted entry for a message: a character that would show as blank (a
+ * control character or the no-break space) shows as its `\uXXXX` escape. An
+ * entry never starts or ends with a plain space, so those stay as they are.
+ */
+export function visibleEntry(entry: string): string {
+  return [...entry]
+    .map((character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0xa0
+        ? `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`
+        : character;
+    })
+    .join('');
+}
 
 /**
  * The entries Operaton reads from a `variableEvents` text, in order and with

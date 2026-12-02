@@ -48,6 +48,8 @@ import {
   USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import type {
   BpmnDocument,
@@ -3671,11 +3673,11 @@ function engineSettings(el: EngineAttributes & Repeatable): string[] {
     ...(repeats(el.loop)
       ? [
           ...jobSettingItems(el.loop, runSettingKey),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.count,
             el.loop.cardinalityDocumentation,
           ),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.each,
             el.loop.elementVariableDocumentation,
           ),
@@ -3684,7 +3686,7 @@ function engineSettings(el: EngineAttributes & Repeatable): string[] {
   ];
 }
 
-function documentationSetting(key: string, text: string | undefined): string[] {
+function quotedSetting(key: string, text: string | undefined): string[] {
   return text === undefined ? [] : [setting(key, quoteLiteral(text))];
 }
 
@@ -3776,7 +3778,7 @@ function renderListener(
       ? ` ${TIMER_PARTICLE_BY_KIND[timer.timerKind]} ${quote(timer.expression)}`
       : '';
   const head = `on ${event}${clause}`;
-  const timerDocumentation = documentationSetting(
+  const timerDocumentation = quotedSetting(
     VALUE_DOCUMENTATION_KEYS.timer,
     timer?.expressionDocumentation,
   );
@@ -3978,13 +3980,13 @@ function renderTrigger(
         head: 'condition',
         items: [
           renderConditionValue(def.condition),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.condition,
             def.conditionDocumentation,
           ),
           // Always quoted: an expression-shaped name reads back byte for byte.
-          ...documentationSetting('variableName', def.variableName),
-          ...documentationSetting('variableEvents', def.variableEvents),
+          ...quotedSetting(VARIABLE_NAME_KEY, def.variableName),
+          ...quotedSetting(VARIABLE_EVENTS_KEY, def.variableEvents),
         ],
       };
     case 'link':
@@ -4025,7 +4027,7 @@ function renderTimerTrigger(def: Extract<EventDefinition, { kind: 'timer' }>): {
     head: 'timer',
     items: [
       def.timerKind === 'duration' ? time : setting(particle, time),
-      ...documentationSetting(
+      ...quotedSetting(
         VALUE_DOCUMENTATION_KEYS.timer,
         def.expressionDocumentation,
       ),
@@ -4516,7 +4518,7 @@ function namedSettings(el: (FlowElement | BpmnProcess) & Named): string[] {
     ...(el.name === undefined || el.name === derivedName(el)
       ? []
       : [setting('label', quoteLiteral(el.name))]),
-    ...documentationSetting(DOCUMENTATION_KEY, el.documentation),
+    ...quotedSetting(DOCUMENTATION_KEY, el.documentation),
   ];
 }
 
@@ -4779,7 +4781,7 @@ function documentedCondition(
 ): string {
   return [
     renderConditionValue(condition),
-    ...documentationSetting(VALUE_DOCUMENTATION_KEYS.condition, documentation),
+    ...quotedSetting(VALUE_DOCUMENTATION_KEYS.condition, documentation),
   ].join(', ');
 }
 

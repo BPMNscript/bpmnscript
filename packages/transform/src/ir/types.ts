@@ -296,9 +296,9 @@ export type EventDefinition =
       kind: 'conditional';
       condition: ConditionValue;
       conditionDocumentation?: string;
-      /** Engine attribute `variableName`, as written; absent when left out. */
+      /** Re-evaluate only on a change of this variable; compared as written. */
       variableName?: string;
-      /** Engine attribute `variableEvents`, comma-separated as written. */
+      /** Kinds of change (create, update, delete) that re-evaluate; comma-separated as written. */
       variableEvents?: string;
     }
   | {

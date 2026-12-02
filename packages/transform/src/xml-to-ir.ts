@@ -10,6 +10,10 @@ import {
   COMPENSATION_REACH_NOTE,
   CONDITION_TRIGGER_KEYS,
   CONDITIONAL_VARIABLE_EVENTS,
+  CONDITIONAL_VARIABLE_EVENTS_LIST,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
+  visibleEntry,
   DECISION_RESULT_MAPPINGS,
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
@@ -3922,21 +3926,21 @@ function readConditionalNarrowing(
   ownerId: string,
   warnings: ImportWarning[],
 ): { variableName?: string; variableEvents?: string } {
-  const variableName = readText(defEl, 'operaton:variableName');
+  const variableName = readText(defEl, `operaton:${VARIABLE_NAME_KEY}`);
   if (variableName === '') {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      "a conditional definition's 'operaton:variableName' is empty",
+      `a conditional definition's 'operaton:${VARIABLE_NAME_KEY}' is empty`,
       'note: Operaton then evaluates the condition again only when a variable with the empty name changes, which the script cannot write',
     );
   }
-  const written = readText(defEl, 'operaton:variableEvents');
+  const written = readText(defEl, `operaton:${VARIABLE_EVENTS_KEY}`);
   if (written === '') {
     warnings.push({
       elementId: ownerId,
       category: 'rewritten',
       message:
-        `setting 'variableEvents' on '${ownerId}' is empty and is written back absent\n` +
+        `setting '${VARIABLE_EVENTS_KEY}' on '${ownerId}' is empty and is written back absent\n` +
         'note: Operaton reads an empty list as every kind of change, as it reads an absent one',
     });
   }
@@ -3951,8 +3955,8 @@ function readConditionalNarrowing(
   if (invalid !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `a conditional definition's 'operaton:variableEvents' lists ${invalid === '' ? 'an empty entry' : `'${invalid}'`}`,
-      'note: Operaton accepts only create, update and delete; it deploys the definition and never matches that entry',
+      `a conditional definition's 'operaton:${VARIABLE_EVENTS_KEY}' lists ${invalid === '' ? 'an empty entry' : `'${visibleEntry(invalid)}'`}`,
+      `note: Operaton listens only for ${CONDITIONAL_VARIABLE_EVENTS_LIST}, so that entry never matches`,
     );
   }
   return defined({ variableName, variableEvents });

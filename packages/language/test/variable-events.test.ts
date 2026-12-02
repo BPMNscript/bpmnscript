@@ -4,7 +4,7 @@ import { variableEventEntries } from '@bpmn-script/language';
 describe('variableEventEntries', () => {
   // U+00A0 sits above U+0020, so the engine's trim keeps it; JavaScript's
   // trim() would strip it.
-  const NBSP = ' ';
+  const NBSP = '\u00A0';
 
   test.each<[string, string, string[]]>([
     ['entries are trimmed', 'create, update', ['create', 'update']],

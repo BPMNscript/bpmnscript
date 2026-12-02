@@ -9,6 +9,8 @@ import {
   EXPRESSION_OPEN,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import {
   BpmnModdle,
@@ -694,10 +696,10 @@ function definitionAttrs(
         ),
         ...(def.variableName === undefined
           ? {}
-          : { 'operaton:variableName': def.variableName }),
+          : { [`operaton:${VARIABLE_NAME_KEY}`]: def.variableName }),
         ...(def.variableEvents === undefined
           ? {}
-          : { 'operaton:variableEvents': def.variableEvents }),
+          : { [`operaton:${VARIABLE_EVENTS_KEY}`]: def.variableEvents }),
       };
     case 'link':
       // The engine correlates link throw and catch by `name` alone; `source`/`target` go unread.

@@ -687,13 +687,10 @@ function gatewayListenerPositionAt(
       const braces = ownBraces(node);
       const open = braces.find((brace) => brace.text === '{');
       if (open === undefined || open.offset >= offset) return false;
-      // A parallel or race with no parsed branch yet ends at its own brace.
-      const firstBranch =
+      const end =
         isParallelStatement(node) || isRaceStatement(node)
           ? node.branches[0]?.$cstNode?.offset
-          : undefined;
-      const end =
-        firstBranch ?? braces.find((brace) => brace.text === '}')?.offset;
+          : braces.find((brace) => brace.text === '}')?.offset;
       return end === undefined || offset <= end;
     })
     .toArray()

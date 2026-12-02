@@ -6439,8 +6439,18 @@ checks(
         ],
         [
           'a no-break space is not trimmed by the engine',
-          '"create "',
-          [eventRefusal('create ')],
+          '"create\u00A0"',
+          [eventRefusal('create\\u00A0')],
+        ],
+        [
+          'a lone no-break space is shown by its code, not as a blank',
+          '"\u00A0"',
+          [eventRefusal('\\u00A0')],
+        ],
+        [
+          'a control character inside an entry is shown by its code',
+          '"a\tb"',
+          [eventRefusal('a\\u0009b')],
         ],
         [
           'every bad entry is reported, in order',
@@ -6492,6 +6502,15 @@ checks('Validation - a variable name is text the engine compares as written', [
           'setting \'variableName\' holds a "${...}" template, which the engine never evaluates\n' +
             'note: the engine compares the name as written, so the template text itself is the name\n' +
             'help: write "\\${...}" for that text',
+        ],
+      ],
+      [
+        'a hash template is named by its own prefix',
+        '"#{x}"',
+        [
+          'setting \'variableName\' holds a "#{...}" template, which the engine never evaluates\n' +
+            'note: the engine compares the name as written, so the template text itself is the name\n' +
+            'help: write "\\#{...}" for that text',
         ],
       ],
       [

@@ -160,6 +160,10 @@ import {
   CATCH_TRIGGERS,
   CONDITION_TRIGGER_KEYS,
   CONDITIONAL_VARIABLE_EVENTS,
+  CONDITIONAL_VARIABLE_EVENTS_LIST,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
+  visibleEntry,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
   DATE_PATTERN_KEY,
@@ -766,15 +770,17 @@ export const headerLiteralMessage = (key: string) =>
 const NARROWING_KEY_NOTE = 'note: only a condition trigger takes it';
 
 export const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
-  "setting 'variableName' is empty",
+  `setting '${VARIABLE_NAME_KEY}' is empty`,
   "help: leave it out to evaluate on every variable's change",
 );
 
-export const VARIABLE_NAME_TEMPLATE_MESSAGE = diagnosticText(
-  `setting 'variableName' holds a "\${...}" template, which the engine never evaluates`,
-  'note: the engine compares the name as written, so the template text itself is the name',
-  'help: write "\\${...}" for that text',
-);
+/** `opener` is the prefix as written, `$` or `#`. */
+export const variableNameTemplateMessage = (opener: string) =>
+  diagnosticText(
+    `setting '${VARIABLE_NAME_KEY}' holds a "${opener}{...}" template, which the engine never evaluates`,
+    'note: the engine compares the name as written, so the template text itself is the name',
+    `help: write "\\${opener}{...}" for that text`,
+  );
 
 export const conditionSettingShapeMessage = (key: string) =>
   diagnosticText(
@@ -783,19 +789,19 @@ export const conditionSettingShapeMessage = (key: string) =>
   );
 
 export const EMPTY_VARIABLE_EVENTS_MESSAGE = diagnosticText(
-  "setting 'variableEvents' is empty",
+  `setting '${VARIABLE_EVENTS_KEY}' is empty`,
   'help: leave it out to evaluate on every kind of change',
 );
 
 export const variableEventMessage = (entry: string) =>
-  `variable event '${entry}' is not one of ${CONDITIONAL_VARIABLE_EVENTS.slice(0, -1).join(', ')} and ${CONDITIONAL_VARIABLE_EVENTS.at(-1)}`;
+  `variable event '${visibleEntry(entry)}' is not one of ${CONDITIONAL_VARIABLE_EVENTS_LIST}`;
 
 export const EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE =
   'the variable event list has an empty entry from a stray comma';
 
 export const VARIABLE_EVENTS_ON_START_MESSAGE = diagnosticText(
-  "setting 'variableEvents' has no effect on a process start",
-  "note: the start condition is evaluated without a variable change, so only 'variableName' applies",
+  `setting '${VARIABLE_EVENTS_KEY}' has no effect on a process start`,
+  `note: the start condition is evaluated without a variable change, so only '${VARIABLE_NAME_KEY}' applies`,
 );
 
 export const runWithoutClauseMessage = (key: string, description: string) =>
@@ -3968,9 +3974,13 @@ export class BpmnScriptValidator {
       const text = conditionSettingText(setting.value);
       if (text === undefined) {
         accept('error', conditionSettingShapeMessage(setting.key), target);
-      } else if (setting.key === 'variableName') {
+      } else if (setting.key === VARIABLE_NAME_KEY) {
         if (isRawExpr(setting.value)) {
-          accept('error', VARIABLE_NAME_TEMPLATE_MESSAGE, target);
+          accept(
+            'error',
+            variableNameTemplateMessage(text.startsWith('#') ? '#' : '$'),
+            target,
+          );
         } else if (text === '') {
           accept('error', EMPTY_VARIABLE_NAME_MESSAGE, target);
         }
