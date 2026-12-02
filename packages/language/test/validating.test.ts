@@ -44,6 +44,7 @@ import {
   DECLARATION_SETTINGS_ONLY_MESSAGE,
   declarationTemplateMessage,
   declarationWithoutDstMessage,
+  declarationLinkWithoutSrcMessage,
   dueDateShapeMessage,
   duplicateConditionStartMessage,
   duplicateNamedStartMessage,
@@ -2779,7 +2780,8 @@ checks(
         ['linkExpr', 'a', '"a"', true],
       ] as const
     ).flatMap(([key, bare, quoted, template]): Case[] => {
-      const dst = key === 'dst' ? '' : ', dst: d';
+      const dst =
+        (key === 'dst' ? '' : ', dst: d') + (key === 'link' ? ', src: s' : '');
       return [
         [
           `${key} takes a bare word and a quoted string`,
@@ -2812,6 +2814,25 @@ checks(
         declarationWithoutDstMessage('src'),
         declarationWithoutDstMessage('linkExpr'),
       ],
+    ],
+    [
+      'a link needs the src it copies, a linkExpr and a link beside a src do not',
+      `process p { user U {
+        var a: string (link: l, dst: t)
+        var b: string (linkExpr: "\${l}", dst: t)
+        var c: string (src: s, link: l, dst: t)
+      } }`,
+      [declarationLinkWithoutSrcMessage()],
+    ],
+    [
+      'a property name and a form field or property id that is a keyword or holds a space go in backticks',
+      `process p { user U {
+        var \`end\`: string (dst: t)
+        var \`my prop\`: any
+        form { \`start\`: string \`a b\`: number }
+        form properties { \`on\`: any \`x y\`: string "L" }
+      } }`,
+      [],
     ],
     [
       'a property id is unique among the ids of the file',
@@ -3359,7 +3380,7 @@ checks('Validation - form properties', [
     ["duplicate form property 'a'"],
   ],
   [
-    "a form property declares the variable its 'variable' names, else its id, and nothing when an expression takes the value",
+    "a form property, typed or not, declares the variable its 'variable' names, else its id, and nothing when an expression takes the value",
     `process p {
       user T { form properties {
         a: number (variable: total)
@@ -3367,8 +3388,10 @@ checks('Validation - form properties', [
         c: number (expression: "\${order.count}")
         d: number (variable: count, expression: "\${order.count}")
         e: number
+        f: any
+        g: any (variable: shown)
       } }
-      if (a > 1 || b > 1 || c > 1 || d > 1 || total > 1 || sum > 1 || count > 1 || e > 1) { user B }
+      if (a > 1 || b > 1 || c > 1 || d > 1 || total > 1 || sum > 1 || count > 1 || e > 1 || f > 1 || shown > 1) { user B }
     }`,
     [
       warn(undeclared('a')),
@@ -6406,7 +6429,7 @@ const UNPARSED_SLOT: Array<
   [
     'a `var` name',
     `process p { var while: number start S end E }`,
-    reservedWord('while'),
+    reservedWordAsName('while'),
   ],
   [
     'a `goto` target',
@@ -6687,7 +6710,7 @@ describe('Validation - an unparsed slot', () => {
       await diagnosticsOf(
         `process p { var until: number var each: number start S end E }`,
       ),
-    ).toEqual([reservedWord('until'), reservedWord('each')]);
+    ).toEqual([reservedWordAsName('until'), reservedWordAsName('each')]);
   });
 });
 

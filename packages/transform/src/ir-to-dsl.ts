@@ -4311,7 +4311,7 @@ function renderVariableDeclaration(decl: VariableDeclaration): Lines {
     ).includes(key);
     return [setting(key, evaluated ? quote(value) : quoteLiteral(value))];
   });
-  return [`var ${decl.name}: ${decl.type}${headSettings(settings)}`];
+  return [`var ${printName(decl.name)}: ${decl.type}${headSettings(settings)}`];
 }
 
 const USER_TASK_VERBATIM_KEY_SET: ReadonlySet<string> = new Set(
@@ -4377,7 +4377,7 @@ function renderFormField(field: FormField): Lines {
       ? ` = ${renderFormDefault(field.defaultValue, field.type)}`
       : '';
   return renderFieldHead(
-    `${field.id}: ${field.type}${label}${def}`,
+    `${printName(field.id)}: ${field.type}${label}${def}`,
     fieldSettings(field),
     fieldBlockMembers(field),
   );
@@ -4406,7 +4406,7 @@ function renderFormProperty(property: FormProperty): Lines {
     renderFormValue(value),
   ]);
   return renderFieldHead(
-    `${property.id}: ${type}${label}${def}`,
+    `${printName(property.id)}: ${type}${label}${def}`,
     settings,
     values,
   );

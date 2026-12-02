@@ -52,7 +52,7 @@ Name returns string:
 // member block it declares an engine property on the element, the parens
 // holding the property's id and the settings that copy a value into it.
 VarDecl:
-    'var' name=ID ':' type=VarType SettingsParens?;
+    'var' name=Name ':' type=VarType SettingsParens?;
 
 VarType returns string:
     'string' | 'number' | 'boolean' | 'date' | 'json' | 'any';
@@ -161,9 +161,10 @@ FormBlock:
 // `id`, not `name=ID`, so a field and a `var` of the same id coexist instead
 // of colliding in the symbol table. The block cannot be read as the next
 // field, which opens with `ID ':'`; its two member shapes are told apart at
-// the third token (`=`).
+// the third token (`=`). The id is the key the engine submits the value under,
+// so one a plain `ID` cannot spell (a keyword, a space) goes in backticks.
 FormField:
-    id=ID ':' type=FormFieldType (label=STRING)? ('=' defaultValue=Expr)?
+    id=Name ':' type=FormFieldType (label=STRING)? ('=' defaultValue=Expr)?
     SettingsParens?
     ('{' (values+=EnumValue | params+=IoParameter)* '}')?;
 

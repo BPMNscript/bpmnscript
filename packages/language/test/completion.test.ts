@@ -1455,7 +1455,7 @@ describe('a scaffold parses and validates once accepted', () => {
       'the parens of a var line, beside the dst a value source needs',
       DECLARATION_PARENS,
       (setting, label) =>
-        `process p {\n  user T {\n    var x: string (${setting}${label === 'dst' ? '' : ', dst: "d"'})\n  }\n}`,
+        `process p {\n  user T {\n    var x: string (${setting}${label === 'dst' ? '' : ', dst: "d"'}${label === 'link' ? ', src: "s"' : ''})\n  }\n}`,
     ),
     scaffolds(
       'the event position at a branch head',

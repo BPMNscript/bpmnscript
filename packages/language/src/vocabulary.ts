@@ -691,6 +691,19 @@ export function declarationSourceWithoutDst(
 export const DECLARATION_WITHOUT_DST_NOTE =
   "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts";
 
+/**
+ * `link` copies the variable `src` names and looks up a null name when `src`
+ * is missing, so it finds no variable and the task fails each time it starts.
+ */
+export function declarationLinkWithoutSrc(
+  has: (key: (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]) => boolean,
+): boolean {
+  return has('link') && !has('src');
+}
+
+export const DECLARATION_LINK_WITHOUT_SRC_NOTE =
+  "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts";
+
 /** The declaration settings the engine evaluates as an expression; the rest it reads as text. */
 export const VARIABLE_DECLARATION_EXPRESSION_KEYS = [
   'srcExpr',
@@ -803,6 +816,16 @@ export function isPlainName(text: string): boolean {
 /** The `QUOTED_NAME` escape: a backslash takes the next character literally. */
 export function printName(text: string): string {
   return isPlainName(text) ? text : `\`${text.replace(/[`\\]/g, '\\$&')}\``;
+}
+
+const QUOTED_NAME_TEXT = new RegExp(
+  `^(?:${QUOTED_NAME_TERMINAL.source})$`,
+  QUOTED_NAME_TERMINAL.flags,
+);
+
+/** Whether `printName` writes the text back to the same text: any but the empty one and one with a line break. */
+export function isSpellableName(text: string): boolean {
+  return isPlainName(text) || QUOTED_NAME_TEXT.test(printName(text));
 }
 
 export function unquoteName(quoted: string): string {

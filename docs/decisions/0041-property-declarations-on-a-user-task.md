@@ -60,19 +60,20 @@ process claim-review {
 }
 ```
 
-The name is the property's `name`, and `(id: "...")` carries its `id` when the document has one, since the compiler mints none.
+The name is the property's `name`, in backticks when it is a keyword or holds a space, and `(id: "...")` carries its `id` when the document has one, since the compiler mints none.
 The type is a script variable type, and `string`, the engine's default, writes no `operaton:type`.
 Every setting takes a quoted string or a bare word.
 `srcExpr`, `dstExpr` and `linkExpr` take a `"${...}"` template as well, which the engine evaluates, and `src`, `dst`, `link` and `id` refuse one, since the engine reads them as text.
 A property id is unique among the ids of the file, misses the shapes the compiler generates, and is one Operaton deploys.
 A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` or `dstExpr` is an error, since the engine fails it when the task starts, and the importer refuses that shape too.
+A `link` with no `src` is an error and a refusal for the same reason, since `link` copies the variable `src` refers to.
 A `var` line on any element other than a user task is an error, and a process-level `var` line takes no parens.
 
 The line declares no process variable.
 The validator leaves it out of the variable table, so a property and a process variable may share a name whatever their types, and a read of a name only a property declares still draws the undeclared-variable warning.
 
 The IR holds the declarations as `UserTask.variableDeclarations`, each a `VariableDeclaration` of `name`, `type`, an optional `id` and the six settings as the text written.
-The importer reads `name`, or `id` when the name is absent, and refuses a property with neither, which the engine refuses to deploy, and one whose name the script cannot write as a plain name.
+The importer reads `name`, or `id` when the name is absent, and refuses a property with neither, which the engine refuses to deploy, and one whose name holds a line break, which backticks cannot carry.
 An absent type or `string` imports as `string`, a script type word as itself, and any other text as `any` with a `rewritten` warning, since the engine stores the type and never reads it.
 An `itemSubjectRef`, a `bpmn:documentation` and any other part of the property the engine never reads drop with a warning.
 A `bpmn:property` on any other element drops with the `unmappedConstruct` warning, since the engine never reads it there.

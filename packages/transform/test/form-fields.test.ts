@@ -279,6 +279,23 @@ describe('form properties', () => {
   }
 }`;
 
+  it('an id or a task property name in backticks compiles to the text between them and exports as the attribute', async () => {
+    const process = await ir(
+      'process p { start S { form properties { `start`: string `a b`: any } } user T { var `end`: string (dst: "d") } }',
+    );
+    expect(startOf(process).formProperties).toEqual([
+      { id: 'start', type: 'string' },
+      { id: 'a b' },
+    ]);
+    expect(userOf(process).variableDeclarations).toEqual([
+      { name: 'end', type: 'string', dst: 'd' },
+    ]);
+    const xml = await irToXml([process]);
+    expect(xml).toContain('<operaton:formProperty id="start" type="string" />');
+    expect(xml).toContain('<operaton:formProperty id="a b" />');
+    expect(xml).toContain('<bpmn:property name="end"');
+  });
+
   it('compile to formProperties beside form fields, export as operaton:formProperty, and import back unchanged with no warning', async () => {
     const process = await ir(PROPERTIES_SOURCE);
     const xml = await irToXml([process]);

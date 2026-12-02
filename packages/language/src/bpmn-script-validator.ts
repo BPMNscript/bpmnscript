@@ -279,6 +279,8 @@ import {
   VARIABLE_DECLARATION_KEYS,
   declarationSourceWithoutDst,
   DECLARATION_WITHOUT_DST_NOTE,
+  declarationLinkWithoutSrc,
+  DECLARATION_LINK_WITHOUT_SRC_NOTE,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -1858,6 +1860,14 @@ export function declarationWithoutDstMessage(key: string): string {
   );
 }
 
+export function declarationLinkWithoutSrcMessage(): string {
+  return diagnosticText(
+    "setting 'link' copies the variable 'src' names, but the line has no 'src'",
+    DECLARATION_LINK_WITHOUT_SRC_NOTE,
+    "help: add 'src' with the name of the variable to copy",
+  );
+}
+
 /** The engine reads every setting as text, and evaluates the expression ones. */
 function declarationValueMessage(key: string, value: Expr): string | undefined {
   if (isRawExpr(value)) {
@@ -3338,6 +3348,18 @@ export class BpmnScriptValidator {
       if (sourceSetting !== undefined) {
         accept('error', declarationWithoutDstMessage(sourceSetting.key), {
           node: sourceSetting,
+          property: 'key',
+        });
+      }
+      const link = settings.find((setting) => setting.key === 'link');
+      if (
+        link !== undefined &&
+        declarationLinkWithoutSrc((key) =>
+          settings.some((setting) => setting.key === key),
+        )
+      ) {
+        accept('error', declarationLinkWithoutSrcMessage(), {
+          node: link,
           property: 'key',
         });
       }

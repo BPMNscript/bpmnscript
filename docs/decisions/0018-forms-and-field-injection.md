@@ -132,10 +132,11 @@ The type is a form field type or `any`, which writes no `type`, since `any` is t
 The parens take `required`, `readable` and `writable` as `true` or `false`, `variable` as a quoted name or a bare word, `expression` as a quoted string or a template, and `pattern` on a `date` property.
 The braces take value lines on an `enum` property and nothing else, and form property ids are unique within the block.
 The validator checks each block on its own, so a form field and a form property may share an id.
+A form property declares the variable its `variable` setting refers to, else the one its id does, and an untyped one declares it as `any`, since `FormPropertyHandler.submitFormProperty` writes the value under the id whatever the type.
 
 The IR carries the list as `formProperties` on a `UserTask` and a `StartEvent`, each a `FormProperty` whose absent fields are the attributes the document leaves out.
 The importer reads `operaton:formProperty` on a user task and on the process's initial start, where the engine parses it, and drops it with a warning on any other element.
-It refuses an id the script cannot spell, since the id keys the value in the form data, a type the engine does not register, and a flag outside the ten spellings, which the engine refuses to deploy.
+It writes an id the plain name cannot spell, a keyword for one, in backticks, and refuses one with a line break, since the id keys the value in the form data; it also refuses a type the engine does not register, and a flag outside the ten spellings, which the engine refuses to deploy.
 A flag in one of the other eight spellings, such as `yes` or `off`, imports as `true` or `false` with a `rewritten` warning per attribute.
 A `datePattern` on a property of another type than `date`, and values on a property of another type than `enum`, drop with a warning, since the engine reads neither there.
 The export writes the form properties after the `operaton:formData` block, each flag as `true` or `false`.

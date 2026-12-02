@@ -1278,12 +1278,15 @@ describe('Parsing - sources the parser rejects', () => {
     [
       '`attempt` is reserved: it does not name a variable',
       `process p { var attempt: string }`,
-      [reservedWord('attempt'), "expected a name after 'attempt'"],
+      [reservedWordAsName('attempt'), "expected a name after 'attempt'"],
     ],
     [
       '`await` is reserved: it does not name a variable',
       `process p { var await: string }`,
-      [reservedWord('await'), "expected a name, '(', or '{' after 'await'"],
+      [
+        reservedWordAsName('await'),
+        "expected a name, '(', or '{' after 'await'",
+      ],
     ],
     [
       'a colon with no trigger after it is rejected',

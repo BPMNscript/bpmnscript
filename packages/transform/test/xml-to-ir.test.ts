@@ -6779,6 +6779,15 @@ describe('xmlToIr: user task property declarations', () => {
       [],
     ],
     [
+      'a name that is a keyword or holds a space is carried as written',
+      '<bpmn:property name="end" /><bpmn:property name="a b" />',
+      [
+        { name: 'end', type: 'string' },
+        { name: 'a b', type: 'string' },
+      ],
+      [],
+    ],
+    [
       'the type string and a missing type are one type',
       '<bpmn:property name="a" operaton:type="string" /><bpmn:property name="b" />',
       [
@@ -6816,12 +6825,14 @@ describe('xmlToIr: user task property declarations', () => {
     expect(
       await declarationsOf(
         taskWith(
-          '<bpmn:property name="n" camunda:type="number" camunda:link="x" camunda:dst="y" />',
+          '<bpmn:property name="n" camunda:type="number" camunda:src="x" camunda:link="x" camunda:dst="y" />',
           camundaDoc,
         ),
       ),
     ).toEqual({
-      declarations: [{ name: 'n', type: 'number', link: 'x', dst: 'y' }],
+      declarations: [
+        { name: 'n', type: 'number', src: 'x', link: 'x', dst: 'y' },
+      ],
       warnings: [CAMUNDA_ALIAS_WARNING],
     });
   });
@@ -6844,6 +6855,26 @@ describe('xmlToIr: user task property declarations', () => {
       );
     },
   );
+
+  it('a property whose link has no src to copy is refused, a link beside a src and a linkExpr alone not', async () => {
+    const refusal = await xmlToIr(
+      taskWith('<bpmn:property name="n" operaton:link="a" operaton:dst="d" />'),
+    ).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(UnsupportedExtensionFormError);
+    expect((refusal as Error).message).toBe(
+      "the Operaton extension content on 'T' cannot be imported: property 'n' has 'link' and no 'src'\n" +
+        "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts",
+    );
+    expect(
+      (
+        await declarationsOf(
+          taskWith(
+            '<bpmn:property name="a" operaton:link="x" operaton:src="x" operaton:dst="d" /><bpmn:property name="b" operaton:linkExpr="${x}" operaton:dst="d" />',
+          ),
+        )
+      ).declarations?.map((d) => d.name),
+    ).toEqual(['a', 'b']);
+  });
 
   it('the parts of a property Operaton does not read are reported while the property is carried', async () => {
     const { declarations, warnings } = await declarationsOf(
@@ -6931,14 +6962,9 @@ describe('xmlToIr: user task property declarations', () => {
 
   it.each([
     [
-      'a name the script cannot spell',
-      '<bpmn:property id="Prop" name="my amount" />',
-      "its 'bpmn:property' name names the variable 'my amount', which BPMNscript cannot write back unchanged",
-    ],
-    [
-      'an id the script cannot spell when the name is absent',
-      '<bpmn:property id="my-amount.x" />',
-      "its 'bpmn:property' name names the variable 'my-amount.x', which BPMNscript cannot write back unchanged",
+      'a name with a line break, which backticks cannot carry',
+      '<bpmn:property id="Prop" name="my&#10;amount" />',
+      "its 'bpmn:property' name names the variable 'my\\namount', which BPMNscript cannot write back unchanged",
     ],
   ])('%s is refused', async (_title, children, detail) => {
     const refusal = await xmlToIr(taskWith(children)).catch((e: unknown) => e);
@@ -11917,6 +11943,23 @@ describe('xmlToIr: form properties', () => {
       owner: 'T',
       tag: "a 'bpmn:serviceTask'",
     },
+    {
+      title: 'a generic task drops its form property',
+      xml: oneNodeDoc('task', {
+        children: extensionElements('<operaton:formProperty id="p" />'),
+      }),
+      owner: 'T',
+      tag: "a 'bpmn:task'",
+    },
+    {
+      title: 'a call activity drops its form property',
+      xml: oneNodeDoc('callActivity', {
+        attrs: 'calledElement="other"',
+        children: extensionElements('<operaton:formProperty id="p" />'),
+      }),
+      owner: 'T',
+      tag: "a 'bpmn:callActivity'",
+    },
   ])('$title, without an engine read', async ({ xml, owner, tag }) => {
     const { processes, warnings } = await xmlToIr(xml);
     expect(
@@ -11948,11 +11991,30 @@ describe('xmlToIr: form properties', () => {
         "note: the supported form property types are 'string', 'long', 'boolean', 'date', and 'enum'",
     ],
     [
-      'an id the script cannot spell is refused',
-      '<operaton:formProperty id="p q" />',
-      "the form property id 'p q' is one the script cannot spell",
+      'an id with a line break, which backticks cannot carry, is refused',
+      '<operaton:formProperty id="p&#10;q" />',
+      "the form property id 'p\\nq' is one the script cannot spell\n" +
+        'note: the id keys the property in the form data, so writing another would change what runs, and a line break cannot be written even in backticks',
     ],
   ])('%s', async (_title, property, message) => {
     await expect(xmlToIr(task(property))).rejects.toThrow(message);
+  });
+
+  it('a form property id that is a keyword or holds a space imports as written and prints in backticks that re-parse, with the untyped one declaring its variable', async () => {
+    const { processes, warnings } = await xmlToIr(
+      task(
+        '<operaton:formProperty id="start" /><operaton:formProperty id="a b" type="string" />',
+      ),
+    );
+    expect(formPropertiesOf(processes[0], 'T')).toEqual([
+      { id: 'start' },
+      { id: 'a b', type: 'string' },
+    ]);
+    expect(warnings).toEqual([]);
+    const { source } = irToDsl(processes);
+    expect(source).toContain('`start`: any');
+    expect(source).toContain('`a b`: string');
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
   });
 });

@@ -18,6 +18,7 @@ import {
   FIELD_DIRECTION,
   FORM_PROPERTIES_WORD,
   FORM_PROPERTY_EXPRESSION_KEY,
+  FORM_PROPERTY_UNTYPED,
   FORM_PROPERTY_VARIABLE_KEY,
   formFieldVariableType,
   LOOP_VARIABLES,
@@ -117,12 +118,15 @@ export class DefaultVariableSymbolProvider implements VariableSymbolProvider {
       if (isStartEvent(node) || isUserTask(node)) {
         for (const form of node.forms) {
           for (const field of form.fields) {
-            const type = formFieldVariableType(field.type);
+            const isProperty = form.kind === FORM_PROPERTIES_WORD;
+            const type =
+              isProperty && field.type === FORM_PROPERTY_UNTYPED
+                ? FORM_PROPERTY_UNTYPED
+                : formFieldVariableType(field.type);
             if (type === undefined) continue;
-            const site =
-              form.kind === FORM_PROPERTIES_WORD
-                ? formPropertySite(field)
-                : { node: field, property: 'id', name: field.id };
+            const site = isProperty
+              ? formPropertySite(field)
+              : { node: field, property: 'id', name: field.id };
             if (site !== undefined) formFields.push({ ...site, type });
           }
         }

@@ -276,6 +276,8 @@ A task with such a line runs in a scope execution of its own, and each line sets
 `srcExpr` writes the value of its expression instead, `link` repeats the copy `src` makes, and `linkExpr` evaluates as `srcExpr` does.
 The write goes where any variable write goes: to an existing variable of that name, and otherwise to the outermost scope, usually the process instance, so the value outlives the task.
 A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` or `dstExpr` is an error, since the engine fails it when the task starts.
+A `link` with no `src` is an error as well, since it copies the variable `src` refers to.
+A name that is a keyword or holds a space goes in backticks.
 The engine copies nothing back when the task ends, so `dstExpr` has no effect, and it never reads the type.
 A line with no parens makes the task a scope and sets nothing.
 
@@ -407,7 +409,8 @@ process leave-request {
 ```
 
 A form property reads as a field does, `id: type "name" = default (settings) { values }`.
-The type is a field type or `any`, which leaves the type out.
+The type is a field type or `any`, which leaves the type out and declares the variable as `any`, since the engine writes the submitted value under the id all the same.
+An id the plain name cannot spell, such as a keyword or one holding a space, goes in backticks, as `` `start`: string `` does.
 The default is an expression the engine evaluates when the property holds no value, and on a submission that leaves the property out it writes the default to the variable, even when the property is not writable.
 The parens take these settings, and an `enum` property lists its values in the braces as a field does:
 

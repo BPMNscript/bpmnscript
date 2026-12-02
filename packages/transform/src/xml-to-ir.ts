@@ -32,10 +32,13 @@ import {
   ISO_DATE_ONLY_TEXT,
   isDynamicScriptPath,
   isPlainName,
+  isSpellableName,
   VAR_TYPES,
   VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
   declarationSourceWithoutDst,
   DECLARATION_WITHOUT_DST_NOTE,
+  declarationLinkWithoutSrc,
+  DECLARATION_LINK_WITHOUT_SRC_NOTE,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
@@ -6267,7 +6270,7 @@ function readVariableDeclarations(
         'note: Operaton refuses to deploy it',
       );
     }
-    if (!isPlainName(name)) {
+    if (!isSpellableName(name)) {
       throw new UnsupportedVariableNameError(
         ownerId,
         "its 'bpmn:property' name",
@@ -6300,6 +6303,13 @@ function readVariableDeclarations(
         ownerId,
         `property '${name}' has '${source}' and no 'dst'`,
         DECLARATION_WITHOUT_DST_NOTE,
+      );
+    }
+    if (declarationLinkWithoutSrc((key) => key in settings)) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `property '${name}' has 'link' and no 'src'`,
+        DECLARATION_LINK_WITHOUT_SRC_NOTE,
       );
     }
     return {
@@ -8362,6 +8372,21 @@ function refuseUnspellableVariable(
   );
 }
 
+/** Backticks carry any name but the empty one and one with a line break. */
+function refuseUnquotableName(
+  name: string,
+  what: string,
+  ownerId: string,
+  why: string,
+): void {
+  if (isSpellableName(name)) return;
+  throw new UnsupportedExtensionFormError(
+    ownerId,
+    `${what} is one the script cannot spell`,
+    `note: ${why}, so writing another would change what runs, and a line break cannot be written even in backticks`,
+  );
+}
+
 function readFormField(
   field: ModdleElement,
   ownerId: string,
@@ -8453,13 +8478,12 @@ function readFormProperty(
   report: Report,
 ): FormProperty {
   const id = requireId(property);
-  if (!isPlainName(id)) {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
-      `the form property id '${id}' is one the script cannot spell`,
-      "note: the id keys the property in the form data, so writing another would change what runs, and the script spells an id with letters, digits and '_', with '-' between them, and no keyword",
-    );
-  }
+  refuseUnquotableName(
+    id,
+    `the form property id '${oneLine(id)}'`,
+    ownerId,
+    'the id keys the property in the form data',
+  );
   const operatonType = readText(property, 'type');
   const type =
     operatonType === undefined
