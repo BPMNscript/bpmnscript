@@ -101,8 +101,7 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
     category: 'extensionAttribute',
     message:
       "setting 'operaton:resource' on 'Flow_Decide_SignOff' was not imported\n" +
-      "note: it only takes effect alongside a 'language' attribute\n" +
-      'note: on its own the condition runs as the expression written in the body',
+      "note: it only takes effect alongside a 'language' attribute, and on its own the condition runs as the expression written in the body",
   },
   {
     elementId: 'G3',
@@ -262,7 +261,7 @@ describe('every construct the import refuses names itself in its own message', (
       UnsupportedServiceTaskFormError,
       [
         "service task 'NotifyBeta' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
-        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\"",
       ].join('\n'),
     ],
     [

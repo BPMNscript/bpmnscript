@@ -26,9 +26,10 @@ const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
 const EOF_TOKEN_NAME = 'EOF';
 const ELSE_KEYWORD = 'else';
 
-const STEP_KEYWORD_NOTE =
-  'note: every step starts with a keyword such as ' +
+const STEP_KEYWORDS =
   "'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+
+const STEP_KEYWORD_NOTE = `note: every step starts with a keyword such as ${STEP_KEYWORDS}`;
 
 /** What each terminal means to an author; a keyword token is named after its text. */
 const TERMINAL_NOUNS: Readonly<Record<string, string>> = {
@@ -149,8 +150,7 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     if (expected.name === '=' && rule === 'IoParameter') {
       return diagnosticText(
         `expected '=' after '${options.previous.image}'`,
-        "note: inside a block, two plain words start a parameter such as 'input name = value'",
-        STEP_KEYWORD_NOTE,
+        `note: inside a block, two plain words start a parameter such as 'input name = value', and every step starts with a keyword such as ${STEP_KEYWORDS}`,
       );
     }
     // A misplaced `var` or `for`, or a plain word after the first step, ends the
@@ -312,8 +312,7 @@ function stepKeywordMessage(word: string): string {
 function declarationOrStepMessage(word: string): string {
   return diagnosticText(
     `'${word}' is neither a known declaration nor a step keyword`,
-    `note: a declaration starting with a plain word is ${formatWordList([...DECLARED_CODE_TRIGGERS])} followed by the name it declares`,
-    STEP_KEYWORD_NOTE,
+    `note: a declaration starting with a plain word is ${formatWordList([...DECLARED_CODE_TRIGGERS])} followed by the name it declares, and every step starts with a keyword such as ${STEP_KEYWORDS}`,
   );
 }
 

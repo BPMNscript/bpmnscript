@@ -530,9 +530,10 @@ export const fieldBindingMessage = (
 ) =>
   diagnosticText(
     `${subject} has a field but no ${formatWordList(takes.keys)} binding to inject it into`,
-    `note: the engine injects a field into ${takes.targets} that binding names`,
-    written.length > 0 &&
-      `note: the binding written with ${formatWordList(written)} receives no fields`,
+    `note: the engine injects a field into ${takes.targets} that binding names` +
+      (written.length > 0
+        ? `, and the binding written with ${formatWordList(written)} receives no fields`
+        : ''),
   );
 
 export const ELEMENT_FIELD_BINDINGS = {
@@ -564,8 +565,7 @@ export const noPropertyHostMessage = (description: string) =>
 export const noMappingHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot map a reported failure`,
-    `note: an 'error <Code> when <condition>' line belongs on ${EXTERNAL_HOSTS_PHRASE}`,
-    'note: only an external worker reports a failure',
+    `note: only an external worker reports a failure, so an 'error <Code> when <condition>' line belongs on ${EXTERNAL_HOSTS_PHRASE}`,
   );
 
 /** `ConnectorParseListener` reads a connector off these elements alone. */
@@ -609,9 +609,10 @@ export const topicBindingMessage = (
 ) =>
   diagnosticText(
     `${subject} has ${item} but no 'topic' binding`,
-    `note: the engine reads ${item} only for a step handed to an external worker`,
-    written.length > 0 &&
-      `note: the binding written with ${formatWordList(written)} hands the step to no worker`,
+    `note: the engine reads ${item} only for a step handed to an external worker` +
+      (written.length > 0
+        ? `, and the binding written with ${formatWordList(written)} hands the step to no worker`
+        : ''),
   );
 
 /** `ExternalTaskEntity.evaluateThrowBpmnError` raises a BPMN error and nothing else. */
@@ -641,14 +642,13 @@ export const priorityShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not an integer or a "\${...}" expression`,
     key === USER_TASK_PRIORITY_KEY
-      ? 'note: the engine parses a constant with Integer.parseInt when the task is created and fails the instance on anything else'
+      ? 'note: the engine parses a constant as an integer when the task is created and fails the instance on anything else'
       : 'note: the engine refuses to deploy a constant that is not an integer',
   );
 
 export const VERSION_SHAPE_MESSAGE = diagnosticText(
   `setting 'version' is not a positive whole number or a "\${...}" expression`,
-  'note: the number may be quoted or not',
-  'note: the engine parses the value as an integer when the step runs and fails the instance on anything else',
+  'note: the engine parses the value, quoted or not, as an integer when the step runs and fails the instance on anything else',
 );
 
 export const dueDateShapeMessage = (key: string) =>
@@ -660,8 +660,7 @@ export const dueDateShapeMessage = (key: string) =>
 
 export const RETRY_CYCLE_SHAPE_MESSAGE = diagnosticText(
   "setting 'retryCycle' is not a duration, a repeat, or a list of durations",
-  'note: the engine logs and drops a single interval it cannot read, so the job keeps its default retries',
-  'note: a bad member of a list is stored unchecked, and when its turn comes that retry falls back to the default strategy with no wait',
+  'note: the engine drops a single interval it cannot read, so the job keeps its default retries, and stores a bad member of a list unchecked, so that retry falls back to the default strategy with no wait',
   `help: write an ISO 8601 duration such as "PT5M", an 'R<n>/<duration>' repeat such as "R3/PT5M", or a comma list such as "PT1M,PT5M"`,
 );
 
@@ -735,16 +734,10 @@ export const RUN_JOB_PRIORITY_MESSAGE = diagnosticText(
 
 export const REPEAT_COUNT_MESSAGE = diagnosticText(
   'the repeat count is not a non-negative whole number, a variable, or a "${...}" expression',
-  'note: the engine reads a constant as text with Integer.parseInt',
-  'note: the engine truncates any other number with intValue()',
+  'note: the engine parses a constant as an integer and truncates any other number to a whole one',
 );
 
 export const TYPE_VALUE_MESSAGE = `setting '${TYPE_BINDING_KEY}' must be ${formatWordList(TYPE_BINDING_VALUES)}`;
-
-const BUILTIN_BEHAVIOUR_CLASS: Readonly<Record<BuiltinTaskType, string>> = {
-  mail: 'MailActivityBehavior',
-  shell: 'ShellActivityBehavior',
-};
 
 /**
  * `parseServiceTaskLike` refuses a result variable beside these, keyed to the
@@ -790,7 +783,7 @@ export const unknownBuiltinFieldMessage = (
 ) =>
   diagnosticText(
     `field '${name}' is not one a ${type} task takes`,
-    `note: the engine sets it on ${BUILTIN_BEHAVIOUR_CLASS[type]}, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
+    `note: the engine sets it on the built-in ${type} behaviour, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
   );
 
 export const shellFieldExpressionMessage = (name: string) =>
@@ -887,8 +880,7 @@ export const nonBooleanConditionMessage = (
 
 export const COMPOSITE_OPERAND_MESSAGE = diagnosticText(
   'a composite template cannot be an operand of the surrounding expression',
-  "note: JUEL has no '${' token inside an expression",
-  "note: only a raw that is exactly one '${...}' with no '}' outside a string literal in its body can be an operand",
+  "note: JUEL has no '${' token inside an expression, so only a raw that is exactly one '${...}' with no '}' outside a string literal in its body can be an operand",
   'help: write the whole expression as one raw template',
 );
 
@@ -1072,15 +1064,13 @@ export const constraintMisfitMessage = (
 ) =>
   diagnosticText(
     `constraint '${name}' does not fit the ${field.type} field '${field.id}'`,
-    `note: it fits a ${formatPlainWordList(fits)} field`,
-    `note: the engine checks a submitted ${formatPlainWordList(fits)} only and fails every other submission`,
+    `note: it fits a ${formatPlainWordList(fits)} field, since the engine checks a submitted ${formatPlainWordList(fits)} only and fails every other submission`,
   );
 
 export const patternMisfitMessage = (field: FormField) =>
   diagnosticText(
     `setting 'pattern' does not fit the ${field.type} field '${field.id}'`,
-    "note: 'pattern' is the date pattern a 'date' field is parsed with",
-    `note: the engine reads no pattern off a ${field.type} field`,
+    `note: 'pattern' is the date pattern a 'date' field is parsed with, and the engine reads no pattern off a ${field.type} field`,
   );
 
 export const flagFalseMessage = (key: string) =>
@@ -1114,9 +1104,8 @@ export const PATTERN_VALUE_MESSAGE = diagnosticText(
 );
 
 export const PATTERN_LETTERS_MESSAGE = diagnosticText(
-  "setting 'pattern' holds a letter SimpleDateFormat does not read",
-  'note: a pattern holds only the letters G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X, quoted literal runs, and non-letters',
-  'note: the engine builds a java.text.SimpleDateFormat from it and throws on any other letter',
+  "setting 'pattern' holds a letter the engine's date format does not read",
+  'note: the engine builds a date format from it and throws on any letter outside a quoted run other than G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X',
 );
 
 export const VALIDATOR_EMPTY_MESSAGE = diagnosticText(
@@ -1153,7 +1142,7 @@ export const enumDefaultMessage = (
 export const numberDefaultMessage = (id: string, text: string) =>
   diagnosticText(
     `the default ${text} of number field '${id}' is not an integer`,
-    'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+    'note: the engine converts it to an integer every time the form renders and throws on anything else',
   );
 
 export const booleanDefaultMessage = (id: string, text: string) =>
@@ -1451,8 +1440,7 @@ export const SECOND_DEFAULT_START_MESSAGE = diagnosticText(
 
 export const START_AFTER_IMPLICIT_START_MESSAGE = diagnosticText(
   SECOND_DEFAULT_START_HEADLINE,
-  'note: a body that does not open with a start gets a plain start of its own',
-  SECOND_DEFAULT_START_REFUSAL,
+  'note: a body that does not open with a start gets a plain start of its own, and Operaton refuses a second one, so the deployment fails',
   'help: open the body with this start, or give it a message, signal, or condition trigger',
 );
 
@@ -1582,15 +1570,13 @@ export function raceDuplicateMessage(trigger: string, name: string): string {
 
 export const DEAD_LOOP_MESSAGE = diagnosticText(
   'this loop can never repeat',
-  "note: every path through the 'do' body ends or redirects the flow, so the condition is never evaluated",
-  'note: the loop gateway would have no incoming flow, which is invalid BPMN',
+  "note: every path through the 'do' body ends or redirects the flow, so the condition is never evaluated and the loop gateway would have no incoming flow, which is invalid BPMN",
   'help: end after the loop, or keep one path through the body',
 );
 
 const UNREACHABLE_MESSAGE = diagnosticText(
   'this step can never run',
-  "note: an earlier 'end', 'throw', 'goto', 'emit link', or an 'if', 'parallel', or 'await' whose every branch ends always ends or redirects the flow before it",
-  'note: the step would have no incoming flow, which is invalid BPMN',
+  "note: an earlier 'end', 'throw', 'goto', 'emit link', or an 'if', 'parallel', or 'await' whose every branch ends always ends or redirects the flow before it, so the step would have no incoming flow, which is invalid BPMN",
 );
 
 export function emptyLoopBodyMessage(keyword: string): string {
@@ -1608,18 +1594,19 @@ export function blockMemberMessage(what: string, verb: string): string {
   );
 }
 
-const END_TRIGGERS_NOTE =
-  "note: an end event carries 'terminate', which stops every running path in this " +
+const END_TRIGGERS_FACT =
+  "an end event carries 'terminate', which stops every running path in this " +
   "scope, or 'cancel', which gives up the 'attempt' block it sits in";
+
+const END_TRIGGERS_NOTE = `note: ${END_TRIGGERS_FACT}`;
 
 const endWaitMessage = (kind: string, payload: string) =>
   diagnosticText(
     `a ${kind} cannot end a process`,
-    `note: a ${kind} is something a process waits on`,
-    END_TRIGGERS_NOTE,
-    `help: write 'await ${kind}${payload}' to pause the flow here`,
-    `help: write 'on ${kind}${payload}' to react while the surrounding steps run`,
-    `help: write 'on <step>: ${kind}${payload}' to watch only while that step runs`,
+    `note: a ${kind} is something a process waits on, and ${END_TRIGGERS_FACT}`,
+    `help: write 'await ${kind}${payload}' to pause the flow here, ` +
+      `'on ${kind}${payload}' to react while the surrounding steps run, ` +
+      `or 'on <step>: ${kind}${payload}' to watch only while that step runs`,
   );
 
 export const END_TIMER_MESSAGE = endWaitMessage('timer', '("PT1H")');
@@ -1650,8 +1637,7 @@ export const CANCEL_END_PLACEMENT_MESSAGE = diagnosticText(
 
 export const CANCEL_HOSTLESS_MESSAGE = diagnosticText(
   'this cancel handler names no block',
-  'note: a cancel is caught on the block it gives up',
-  'note: a handler with no host opens on its own trigger, and nothing opens on a cancel',
+  'note: a cancel is caught on the block it gives up, since a handler with no host opens on its own trigger and nothing opens on a cancel',
   "help: write 'on <block>: cancel'",
 );
 
@@ -1687,8 +1673,7 @@ export const CANCEL_NOT_RAISED_MESSAGE = diagnosticText(
 export const CANCEL_NOT_AWAITED_MESSAGE = diagnosticText(
   'a cancel cannot be awaited',
   CANCEL_IS_GIVING_UP_NOTE,
-  CANCEL_END_HELP,
-  "help: write 'on <block>: cancel' beside the block to say what happens then",
+  "help: write 'end <name> cancel' inside the 'attempt' block, and 'on <block>: cancel' beside the block to say what happens then",
 );
 
 export const COMPENSATION_NO_CODE_MESSAGE = diagnosticText(
@@ -2462,7 +2447,7 @@ export class BpmnScriptValidator {
         diagnosticText(
           `'start ${node.name}' is neither a top-level statement nor the first statement of its block`,
           'note: a start event cannot have incoming flows',
-          'note: a start belongs at the top level of its process, or first in its subprocess, attempt block, or event-handler body',
+          'help: put the start at the top level of its process, or first in its subprocess, attempt block, or event-handler body',
         ),
         { node, property: 'name' },
       );
@@ -5145,8 +5130,8 @@ export class BpmnScriptValidator {
       'error',
       diagnosticText(
         'this event handler sits inside a branch or loop body',
-        'note: a handler handles events for a whole scope, not for a single branch',
-        'note: it belongs directly in the body of a process, a subprocess, an attempt block, or another event handler',
+        'note: a handler handles events for a whole scope',
+        'help: move it directly into the body of a process, a subprocess, an attempt block, or another event handler',
       ),
       { node: handler },
     );
@@ -5606,8 +5591,7 @@ function checkEngineIds(
       'error',
       diagnosticText(
         `'${node.name}' is not an id Operaton deploys`,
-        "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID'",
-        "note: an id is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
+        "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
       ),
       { node, property: 'name' },
     );
@@ -5863,7 +5847,7 @@ export function alongsideMessage(trigger: string): string {
   return diagnosticText(
     "an error handler cannot run 'alongside'",
     'note: an error always interrupts, and the handler takes over from the failed scope',
-    "note: 'alongside' is only available for escalations",
+    "help: remove 'alongside', which only an escalation handler takes",
   );
 }
 
@@ -5884,16 +5868,14 @@ export function endTriggerMessage(word: string): string {
   }
   return diagnosticText(
     `unknown event kind '${word}' on an end event`,
-    END_TRIGGERS_NOTE,
-    "note: every other kind is raised with 'throw'",
+    `note: ${END_TRIGGERS_FACT}, and every other kind is raised with 'throw'`,
   );
 }
 
 export function startMessageExpressionMessage(name: string): string {
   return diagnosticText(
     `the message start name "${name}" contains an expression`,
-    'note: a process that has not started yet has no variables to evaluate it against, so the engine rejects it',
-    "note: an expression belongs on an 'on message' handler or an 'await message', which run once the process has variables",
+    "note: a process that has not started yet has no variables to evaluate it against, so the engine rejects it, while an 'on message' handler or an 'await message' runs once the process has variables",
     'help: give the start a fixed name',
   );
 }
@@ -6059,8 +6041,7 @@ function startTriggerInBlockMessage(block: SubProcess): string {
   const kind = describeStatementKind(block);
   return diagnosticText(
     `the start of ${kind} cannot carry a trigger`,
-    "note: only the process's own start carries a trigger",
-    `note: ${kind} is entered from the step before it`,
+    `note: only the process's own start carries a trigger, and ${kind} is entered from the step before it`,
     "help: put the trigger on an 'on' handler inside the block if it should react to an event",
   );
 }
@@ -6089,8 +6070,7 @@ export function selfAttachedHostMessage(hostName: string): string {
 export function hostedHandlerStartMessage(name: string): string {
   return diagnosticText(
     `'start ${name}' opens a handler that names a host`,
-    "note: the body runs inside the host's own container and is entered from the boundary event, so it has no start of its own",
-    'note: the first step of the body is where the escape path begins',
+    "note: the body runs inside the host's own container and is entered from the boundary event, so it has no start of its own, and its first step is where the escape path begins",
     'help: remove the start',
   );
 }
@@ -6098,8 +6078,7 @@ export function hostedHandlerStartMessage(name: string): string {
 export function noDefaultStartMessage(name: string): string {
   return diagnosticText(
     `process '${name}' has no default start`,
-    'note: with only message, signal, or condition starts, the engine can create an instance only by triggering one of them',
-    'note: starting the process by key fails at runtime',
+    'note: with only message, signal, or condition starts, the engine can create an instance only by triggering one of them, so starting the process by key fails at runtime',
   );
 }
 

@@ -3033,7 +3033,7 @@ const elidedEndWarnings = (end: string): PrintWarning[] => [
     message:
       `a route into '${end}' was left out of the script\n` +
       'note: the route has no form in the script, so this part of the script is unstructured\n' +
-      `note: the marker comment where it belonged names '${end}' and is where hand-repair starts`,
+      `help: start hand-repair at the marker comment where it belonged, which refers to '${end}'`,
   },
   {
     elementId: end,

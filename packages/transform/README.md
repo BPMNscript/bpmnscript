@@ -155,14 +155,14 @@ Apart from the diagram interchange data ([ADR-0009](../../docs/decisions/0009-au
 What it cannot represent falls into two buckets, split where the engine's own parse splits them ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
 
 Content the IR cannot express at all is refused: `xmlToIr` throws a subclass of `UnsupportedConstructError` before producing any IR, so there is no partial output.
-Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message names the engine method that fails the deployment.
+Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message says in plain words that the engine fails the deployment.
 A shape the engine deploys and then fails on whenever it is evaluated is refused when the printed script would draw an error.
 A form constraint or default the engine cannot use is in that group, since the engine fails whenever the form is rendered or submitted.
 Where the printed script would draw a warning, the shape is carried with a `carriedAsWritten` warning instead.
 A document that is malformed rather than unsupported, such as one moddle cannot read, one whose root is not `bpmn:definitions`, or one with a sequence flow whose `sourceRef` or `targetRef` resolves to nothing, throws a `MalformedDocumentError`, which the CLI reports as a parse failure and exits `2`.
 Any other exception from `xmlToIr` is a bug, and the CLI exits `3`.
 Content the IR does not carry (an extra Operaton extension attribute, a lane, a text annotation) comes back through the `warnings` array instead.
-Every drop of a setting the engine reads names the method that reads it and says the document written back runs without it, so a reader can tell a cosmetic drop from one that changes what runs.
+Every drop of a setting the engine reads says in plain words what the engine does with it and that the document written back runs without it, so a reader can tell a cosmetic drop from one that changes what runs.
 
 Every BPMN element and every extension element `xmlToIr` cannot carry is reported, named by the tag the document spells and by its own id, and attributed to the element it sat on.
 A construct is reported whole, so a dropped `bpmn:ioSpecification` names itself rather than each data input inside it.
@@ -204,7 +204,7 @@ It is an `isSequential` or `triggeredByEvent` value outside `true` and `false`, 
 It is an id written on two elements, which the same validation refuses as a duplicate `xs:ID`, and an id outside the ASCII letters, digits, `_`, `-`, and `.` this tool reads, where the schema admits any letter.
 It is a `bpmn:import`, which `BpmnParse.parseImports` fails on for every type but WSDL.
 It is a process without an id, and a start event, a timer event, an event-based gateway, or a message or signal boundary event without one, which Operaton fails the deployment on.
-It is also an error, escalation, cancel or conditional boundary event without an id, which Operaton deploys and then fails the run on, and the message names the method that fails it.
+It is also an error, escalation, cancel or conditional boundary event without an id, which Operaton deploys and then fails the run on, and the message says when the run fails.
 An id minted for it would make the rebuilt document run where the source does not.
 Any other flow element without an id imports under a minted one ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 A refusal names such an element by its tag and container, as in `(a 'bpmn:userTask' without an id in 'p')`, since the minted id appears nowhere in the file.
@@ -335,7 +335,7 @@ A caller can pick out the drops that change what runs without parsing the messag
 
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
-Where the owner is one the engine does read the setting on, the warning names the reader and says the document written back runs without it.
+Where the owner is one the engine does read the setting on, the warning says what the engine does with it and that the document written back runs without it.
 The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, and `operaton:inputOutput` on an end, throw or catch event.
 The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`), `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
 A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.

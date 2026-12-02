@@ -764,8 +764,7 @@ A `goto` target or a hosted handler's host across a boundary fails to resolve, a
 'X' is inside subprocess 'Y'
   note: a goto cannot cross a subprocess boundary
 'X' is inside the 'on error(PAYMENT_FAILED)' handler
-  note: a goto cannot cross an event handler boundary
-  note: an event handler's steps run only when its event fires
+  note: a goto cannot cross an event handler boundary, since an event handler's steps run only when its event fires
 'X' is outside subprocess 'Y'
   note: a boundary event attaches to an activity in its own scope
 ```

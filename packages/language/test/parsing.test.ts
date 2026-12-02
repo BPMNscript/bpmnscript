@@ -911,13 +911,14 @@ const reservedWord = (word: string) =>
   `'${word}' is a reserved word and cannot be a plain name here\n` +
   `help: to refer to a variable named '${word}', write the quoted raw expression "\${${word}}"`;
 
-const STEP_KEYWORD_NOTE =
-  "note: every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+const STEP_KEYWORDS =
+  "every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+const STEP_KEYWORD_NOTE = `note: ${STEP_KEYWORDS}`;
 
 const notAStepKeyword = (word: string) =>
   `'${word}' is neither a known declaration nor a step keyword\n` +
-  "note: a declaration starting with a plain word is 'error' or 'escalation' followed by the name it declares\n" +
-  STEP_KEYWORD_NOTE;
+  "note: a declaration starting with a plain word is 'error' or 'escalation' followed by the name it declares, and " +
+  STEP_KEYWORDS;
 
 const stepKeywordOnly = (word: string) =>
   `'${word}' is not a step keyword\n${STEP_KEYWORD_NOTE}`;
@@ -1085,8 +1086,8 @@ describe('Parsing - sources the parser rejects', () => {
       `process p { if (a) { user B usr A } }`,
       [
         "expected '=' after 'A'\n" +
-          "note: inside a block, two plain words start a parameter such as 'input name = value'\n" +
-          STEP_KEYWORD_NOTE,
+          "note: inside a block, two plain words start a parameter such as 'input name = value', and " +
+          STEP_KEYWORDS,
       ],
     ],
     [

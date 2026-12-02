@@ -270,9 +270,8 @@ function unreachableWarning(elementId: string): PrintWarning {
     category: 'unreachable',
     message:
       `'${elementId}' was left out of the script, since no route reaches it\n` +
-      'note: no start event, boundary event or event handler leads to it, so the engine never runs it\n' +
-      'note: the script has no form for a step nothing leads to\n' +
-      'note: a start-before-activity on its id finds nothing in the rebuilt process',
+      'note: no start event, boundary event or event handler leads to it, so the engine never runs it, ' +
+      'the script has no form for it, and a start-before-activity on its id finds nothing in the rebuilt process',
   };
 }
 
@@ -335,9 +334,9 @@ function nestedForkWarning(forkId: string): PrintWarning {
     category: 'nestedFork',
     message:
       `gateway '${forkId}' was printed as nested 'parallel' blocks\n` +
-      "note: the script has no form for a join that takes only some of a block's branches\n" +
-      'note: the rebuilt process adds a fork ahead of the routes each such join takes\n' +
-      'note: every route still starts at once and each join waits for the same routes, so the process runs the same',
+      "note: the script has no form for a join that takes only some of a block's branches, " +
+      'so the rebuilt process adds a fork ahead of the routes each such join takes, and since every route ' +
+      'still starts at once and each join waits for the same routes, the process runs the same',
   };
 }
 
@@ -430,8 +429,8 @@ function flowGraph(
 
 const GATEWAY_HAS_NO_STATEMENT = [
   'note: the script derives every split and every merge from its block ' +
-    'structure, so no statement here carries it',
-  'note: the process runs the same without it',
+    'structure, so no statement here carries it, and the process runs the ' +
+    'same without it',
 ];
 
 /**
@@ -2970,7 +2969,7 @@ function droppedEdgeWarning(target: string): PrintWarning {
     message:
       `a route into '${target}' was left out of the script\n` +
       'note: the route has no form in the script, so this part of the script is unstructured\n' +
-      `note: the marker comment where it belonged names '${target}' and is where hand-repair starts`,
+      `help: start hand-repair at the marker comment where it belonged, which refers to '${target}'`,
   };
 }
 
@@ -2984,13 +2983,12 @@ function degradedSplitWarning(
     message:
       `${noun} '${splitId}' was printed as jumps and its split was lost\n` +
       'note: the branches leaving it have no form in the script, so a ' +
-      'branch leaves as a jump, or as a marker where it opens on something ' +
-      'the script cannot name\n' +
-      'note: a condition weighing a branch is written on its jump\n' +
-      'note: whether the split opened one branch, every branch whose ' +
-      'condition held, or the first to resolve is written nowhere\n' +
-      'note: a jump ends the path it sits on, so at most one branch is left running\n' +
-      'note: the marker line above the jumps is where hand-repair starts',
+      'branch leaves as a jump carrying its condition, or as a marker where ' +
+      'it opens on something the script cannot name, a jump ends the path ' +
+      'it sits on, so at most one branch is left running, and whether the ' +
+      'split opened one branch, every branch whose condition held, or the ' +
+      'first to resolve is written nowhere\n' +
+      'help: start hand-repair at the marker line above the jumps',
   };
 }
 
@@ -3003,10 +3001,9 @@ function addedJoinWarning(splitId: string, stops: string[]): PrintWarning {
         stops.map((id) => `'${id}'`),
         'and',
       )} without an end event, and the rebuilt process joins them\n` +
-      "note: the script has no form for a route that stops without an end event, so the branches of a 'parallel' block meet at a join after it\n" +
-      'note: the engine ends each of these routes where it stops\n' +
-      'note: the rebuilt process holds each one at the new join until the others arrive\n' +
-      'note: past the join it runs on as one route, which ends at an added end event when nothing follows the block',
+      'note: the engine ends each of these routes where it stops, and the script has no form for that, ' +
+      "so the branches of a 'parallel' block meet at a new join after it, where each waits for the others " +
+      'before the run goes on as one route, which ends at an added end event when nothing follows the block',
   };
 }
 
@@ -3016,9 +3013,9 @@ function changedJoinWarning(joinId: string): PrintWarning {
     category: 'changedJoin',
     message:
       `inclusive gateway '${joinId}' was printed as the join of a 'parallel' block\n` +
-      'note: no branch of the block carries a condition, so the script reads the block back as parallel gateways\n' +
-      `note: a parallel join waits for a route from every branch, where '${joinId}' goes on once no other route can still reach it\n` +
-      'note: so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever',
+      'note: no branch of the block carries a condition, so the script reads the block back as parallel gateways, ' +
+      `and a parallel join waits for a route from every branch, where '${joinId}' goes on once no other route can still reach it, ` +
+      'so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever',
   };
 }
 
@@ -3028,9 +3025,9 @@ function skippedJoinWarning(joinId: string, target: string): PrintWarning {
     category: 'skippedJoin',
     message:
       `a jump was printed past gateway '${joinId}' and its join was lost\n` +
-      `note: the route into it has no form in the script, so it leaves as a jump to '${target}'\n` +
-      `note: a route taking the jump goes on to '${target}' at once instead of waiting at '${joinId}' for the others\n` +
-      `note: so '${target}' and what follows run once for each such route instead of once after the join`,
+      `note: the route into it has no form in the script, so it leaves as a jump to '${target}', ` +
+      `and a route taking the jump goes on to '${target}' at once instead of waiting at '${joinId}' for the others, ` +
+      `so '${target}' and what follows run once for each such route instead of once after the join`,
   };
 }
 
@@ -3039,8 +3036,8 @@ function emptySplitWarning(kind: Gateway['kind'], id: string): PrintWarning {
     // Operaton ends the execution: the whole run at top level, one branch in a
     // fork.
     parallelGateway: [
-      "note: the engine ends the run here too, so outside a fork's branch the process runs the same without it",
-      'note: inside a branch, only that branch ends and the fork never completes',
+      "note: the engine ends the run here too, so outside a fork's branch the process runs the same without it, " +
+        'while inside a branch only that branch ends and the fork never completes',
     ],
     // Operaton throws `stuckExecutionException`.
     inclusiveGateway: [
@@ -3074,8 +3071,8 @@ function crossBranchJumpWarning(target: string): PrintWarning {
     category: 'refusedStatement',
     message:
       `the jump into '${target}' crosses the border of a branch of an 'await' or 'parallel' block\n` +
-      'note: the printed script draws an error there when it is read back\n' +
-      'note: the steps of a branch run only when the whole block is reached\n' +
+      'note: the steps of a branch run only when the whole block is reached, ' +
+      'so the printed script draws an error there when it is read back\n' +
       'help: redraw the route in the model, or move the step out of the branch',
   };
 }
@@ -3100,8 +3097,7 @@ function raceConditionWarning(
     message:
       `condition${quotedCondition(flows)} on a branch of gateway '${raceId}' was dropped\n` +
       'note: a wait opens every branch at once and takes the first to ' +
-      'resolve, so the condition is weighed nowhere\n' +
-      'note: the run is the same without it',
+      'resolve, so the condition is weighed nowhere and the run is the same without it',
   };
 }
 
@@ -3120,9 +3116,9 @@ function droppedFlowConditionWarning(
       (only
         ? `note: it is the only route out of '${sourceId}'`
         : `note: it is printed as the plain route on from '${sourceId}'`) +
-      ', and BPMNscript writes conditions only on the branches of a split\n' +
-      'note: when the condition is false, Operaton stops the original process with an error\n' +
-      'note: the rebuilt process always continues',
+      ', and BPMNscript writes conditions only on the branches of a split, ' +
+      'so where Operaton stops the original process with an error when the condition is false, ' +
+      'the rebuilt process always continues',
   };
 }
 
@@ -3137,10 +3133,9 @@ function divertedRunWarning(
     message:
       `condition '${oneLine(condition)}' on ${place} was dropped\n` +
       `note: the route is printed as the plain way on from '${splitId}', ` +
-      'and BPMNscript writes conditions only on the branches of a split\n' +
-      `note: when the condition is false, Operaton takes the fallback of '${splitId}' instead\n` +
-      'note: the rebuilt process always takes this route\n' +
-      'note: nothing fails here, only the route the run takes differs',
+      'and BPMNscript writes conditions only on the branches of a split, ' +
+      `so where Operaton takes the fallback of '${splitId}' when the condition is false, ` +
+      'the rebuilt process always takes this route, and nothing fails, only the route the run takes differs',
   };
 }
 
@@ -3154,8 +3149,8 @@ function unweighedBranchWarning(
     message:
       `condition${quotedCondition(flows)} on a branch of parallel gateway '${forkId}' was dropped\n` +
       'note: a parallel gateway takes every route whatever the conditions ' +
-      'say, so the condition is weighed nowhere and the run is the same without it\n' +
-      'note: written out, it would read back as the split that does weigh its branches',
+      'say, so the condition is weighed nowhere and the run is the same without it, ' +
+      'and written out, it would read back as the split that does weigh its branches',
   };
 }
 
@@ -3183,8 +3178,8 @@ function choiceFallbackConditionWarning(
     message:
       `condition '${oneLine(condition)}' on the fallback of exclusive gateway '${splitId}' was dropped\n` +
       'note: an exclusive gateway takes one route, and the engine refuses ' +
-      'to deploy one whose fallback is weighed\n' +
-      'note: the original process does not deploy, while the rebuilt one deploys and runs',
+      'to deploy one whose fallback is weighed, so the original process does ' +
+      'not deploy, while the rebuilt one deploys and runs',
   };
 }
 
@@ -3195,9 +3190,9 @@ function deadFallbackWarning(forkId: string): PrintWarning {
     message:
       `fallback of gateway '${forkId}' can never run\n` +
       'note: a branch beside it runs whatever the conditions do, so ' +
-      'nothing is ever left over for the fallback to take\n' +
-      "note: the script writes it out as an 'else' all the same, which " +
-      'draws an error when the source is read back\n' +
+      'nothing is ever left over for the fallback to take, and the script ' +
+      "writes it out as an 'else' all the same, which draws an error when " +
+      'the source is read back\n' +
       'help: put a condition on the branches beside it, or drop the fallback',
   };
 }
@@ -3209,8 +3204,8 @@ function droppedSettingWarning(gatewayId: string): PrintWarning {
     message:
       `engine settings on gateway '${gatewayId}' were not written to the script\n` +
       'note: the script derives every split and every merge from its block ' +
-      'structure, and this gateway has no statement to carry them\n' +
-      'note: the process runs without them',
+      'structure, and this gateway has no statement to carry them, so the ' +
+      'process runs without them',
   };
 }
 

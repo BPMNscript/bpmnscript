@@ -475,7 +475,7 @@ const duplicateAllMapping = (direction: string) =>
 const startNotFirst = (name: string) =>
   `'start ${name}' is neither a top-level statement nor the first statement of its block\n` +
   'note: a start event cannot have incoming flows\n' +
-  'note: a start belongs at the top level of its process, or first in its subprocess, attempt block, or event-handler body';
+  'help: put the start at the top level of its process, or first in its subprocess, attempt block, or event-handler body';
 const startAfterLiveChain = (name: string) =>
   `the statement before 'start ${name}' still flows on to it\n` +
   'note: a start opens an entry of its own and takes no incoming flow\n' +
@@ -492,8 +492,7 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
 ];
 const startTriggerInBlock = (kind: string) =>
   `the start of ${kind} cannot carry a trigger\n` +
-  "note: only the process's own start carries a trigger\n" +
-  `note: ${kind} is entered from the step before it\n` +
+  `note: only the process's own start carries a trigger, and ${kind} is entered from the step before it\n` +
   "help: put the trigger on an 'on' handler inside the block if it should react to an event";
 const START_CONDITION_REQUIRED =
   'a condition start has no condition\n' +
@@ -516,8 +515,8 @@ const REPEATING_INTERRUPTS =
 
 const HANDLER_PLACEMENT =
   'this event handler sits inside a branch or loop body\n' +
-  'note: a handler handles events for a whole scope, not for a single branch\n' +
-  'note: it belongs directly in the body of a process, a subprocess, an attempt block, or another event handler';
+  'note: a handler handles events for a whole scope\n' +
+  'help: move it directly into the body of a process, a subprocess, an attempt block, or another event handler';
 const HANDLER_TRAILING =
   'this event handler comes before a step of its body\n' +
   'note: event handlers read like catch blocks\n' +
@@ -623,8 +622,7 @@ const duplicateDeclaredCode = (kind: string, code: string, owner: string) =>
 
 const notAnEngineId = (name: string) =>
   `'${name}' is not an id Operaton deploys\n` +
-  "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID'\n" +
-  "note: an id is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'";
+  "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'";
 
 checks('Validation - names in backticks', [
   [
@@ -4062,8 +4060,7 @@ checks('Validation - awaited events', [
       "expected a name after '{'",
       "expected '{' after ')'",
       "expected '=' after 'M'\n" +
-        "note: inside a block, two plain words start a parameter such as 'input name = value'\n" +
-        "note: every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'",
+        "note: inside a block, two plain words start a parameter such as 'input name = value', and every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'",
       "expected a name after '}'",
       notValidOn('label', 'a branch of an await block'),
       warn(emptyNumberedBranch(1, 'await')),

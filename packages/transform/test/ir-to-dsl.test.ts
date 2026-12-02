@@ -2869,7 +2869,7 @@ const REPORT = {
     says: [
       'leaves as a jump',
       'or as a marker',
-      'written on its jump',
+      'a jump carrying its condition',
       'at most one branch is left running',
     ],
   },
@@ -5413,8 +5413,7 @@ describe('irToDsl: script conditions', () => {
         category: 'defaultFlow',
         message:
           "condition 'b\\n  && c' on the fallback of exclusive gateway 'Split' was dropped\n" +
-          'note: an exclusive gateway takes one route, and the engine refuses to deploy one whose fallback is weighed\n' +
-          'note: the original process does not deploy, while the rebuilt one deploys and runs',
+          'note: an exclusive gateway takes one route, and the engine refuses to deploy one whose fallback is weighed, so the original process does not deploy, while the rebuilt one deploys and runs',
       },
     ]);
   });

@@ -222,8 +222,7 @@ describe('a connector in a hand-written document round-trips with nothing droppe
           category: 'carriedAsWritten',
           message:
             "result variable 'r' on 'T' is never written\n" +
-            'note: it was imported as written, and the printed script draws a warning at the step\n' +
-            'note: the connector writes no result variable',
+            'note: the connector writes no result variable, and it was imported as written, so the printed script draws a warning at the step',
         },
       ],
       [

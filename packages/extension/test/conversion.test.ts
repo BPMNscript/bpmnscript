@@ -175,7 +175,7 @@ describe('conversion commands: what the author is shown', () => {
         kind: 'unsupported',
         message:
           "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\n" +
-          "note: 'BpmnParse.parseImports' fails the deployment on every import type but WSDL, and on WSDL without 'CxfWSDLImporter' on the classpath",
+          "note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
       },
       {
         error: [
@@ -185,7 +185,7 @@ describe('conversion commands: what the author is shown', () => {
         output: [
           'BPMNscript: "example.bpmn" cannot be decompiled: ' +
             "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'",
-          "  note: 'BpmnParse.parseImports' fails the deployment on every import type but WSDL, and on WSDL without 'CxfWSDLImporter' on the classpath",
+          "  note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
         ],
         returns: undefined,
       },

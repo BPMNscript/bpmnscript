@@ -1018,7 +1018,9 @@ describe('a hyphen between JUEL names is a subtraction and round-trips as one', 
   ] as const)('%s', async (_title, condition, head, vars) => {
     const run = await carried(branching('<bpmn:userTask id="A" />', condition));
     const lines = run.dsl.split('\n');
-    expect(lines.map((l) => l.trim())).toContain(head);
+    expect(
+      lines.map((l) => l.trim()).filter((l) => l.startsWith('if (')),
+    ).toEqual([head]);
     expect(lines.filter((l) => l.trim().startsWith('var '))).toEqual(vars);
     expect(run.diagnostics).toEqual([]);
     expect(run.comparison.differences).toEqual([]);

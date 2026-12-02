@@ -216,7 +216,11 @@ export interface RequiredFieldGroup {
   readonly error: string;
 }
 
-/** In the order {@link BUILTIN_FIELD_VALIDATOR} checks them; `cc`/`bcc` satisfy neither mail group. */
+/**
+ * In the order `BpmnParse.validateFieldDeclarationsForEmail` and
+ * `validateFieldDeclarationsForShell` check them; `cc`/`bcc` satisfy neither
+ * mail group.
+ */
 export const BUILTIN_REQUIRED_FIELDS: Readonly<
   Record<BuiltinTaskType, readonly RequiredFieldGroup[]>
 > = {
@@ -230,13 +234,6 @@ export const BUILTIN_REQUIRED_FIELDS: Readonly<
       error: 'No shell command is defined on the shell activity',
     },
   ],
-};
-
-export const BUILTIN_FIELD_VALIDATOR: Readonly<
-  Record<BuiltinTaskType, string>
-> = {
-  mail: 'validateFieldDeclarationsForEmail',
-  shell: 'validateFieldDeclarationsForShell',
 };
 
 /**
@@ -953,7 +950,7 @@ export function scriptFormatOf(tag: string): string | undefined {
 /**
  * Whether a language can be written as a fence tag: the fence lexes a tag that
  * starts with a letter, and the split below ends it at the first whitespace.
- * No JSR-223 engine registers a name outside this shape either.
+ * No known script engine registers a name outside this shape either.
  */
 export function isFenceTag(language: string): boolean {
   return /^[A-Za-z][^\s`]*$/.test(language);

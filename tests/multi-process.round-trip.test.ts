@@ -51,8 +51,7 @@ const ROWS: Row[] = [
         category: 'rewritten',
         message:
           "the file's 'camunda' namespace was read as the 'operaton' namespace\n" +
-          "note: 'BpmnParse.OPERATON_BPMN_EXTENSIONS_NS' falls back to the 'camunda' URI wherever the 'operaton' spelling is absent\n" +
-          "note: the rebuilt document carries 'operaton:' alone",
+          "note: Operaton falls back to the 'camunda' URI wherever the 'operaton' spelling is absent, and the rebuilt document carries 'operaton:' alone",
       },
       unmapped(
         'Participant_Billing',
@@ -62,7 +61,7 @@ const ROWS: Row[] = [
       unmapped(
         'Flow_Confirmed',
         "message flow 'Flow_Confirmed' from 'Announce' to 'OrderConfirmed' was not imported\n" +
-          "note: 'BpmnParse' reads no message flow, so the process runs the same without it",
+          'note: Operaton reads no message flow, so the process runs the same without it',
       ),
     ],
     compiled: { collaborations: 1, processes: 2 },
@@ -103,7 +102,7 @@ process billing {
       unmapped(
         'sketch',
         "process 'sketch' is not marked executable and was not imported\n" +
-          "note: 'BpmnParse.parseProcessDefinitions' does not deploy it either",
+          'note: Operaton does not deploy it either',
       ),
     ],
     compiled: { collaborations: 1, processes: 3 },

@@ -207,8 +207,7 @@ describe('decompileBpmnToDsl', () => {
             engineReads: true,
             message:
               "setting 'operaton:formHandlerClass' on 'AsyncTask' was not imported\n" +
-              "note: BPMNscript reads no such setting on a 'bpmn:userTask'\n" +
-              'note: Operaton reads it as the class that handles the task form, so the rebuilt document runs without it',
+              "note: BPMNscript reads no such setting on a 'bpmn:userTask', and Operaton reads it as the class that handles the task form, so the rebuilt document runs without it",
           },
         ],
         buildErrors: [],
@@ -222,8 +221,7 @@ describe('decompileBpmnToDsl', () => {
         kind: 'unsupported',
         message:
           "service task 'BadService_1' uses an unsupported execution form: no execution discriminator\n" +
-          'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, a decision reference on a business rule task, or a connector\n' +
-          "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, 'operaton:decisionRef', and 'operaton:connector' with its 'operaton:connectorId'",
+          "help: the supported forms are a Java class ('operaton:class', or its deprecated alias 'camunda:class'), an expression ('operaton:expression'), a delegate expression ('operaton:delegateExpression'), an external task topic ('operaton:type=\"external\"' with 'operaton:topic'), a built-in mail or shell task with its fields ('operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children), a decision reference on a business rule task ('operaton:decisionRef'), or a connector ('operaton:connector' with its 'operaton:connectorId')",
       },
     ],
     [
@@ -272,8 +270,7 @@ describe('decompileBpmnToDsl', () => {
             category: 'refusedStatement',
             message:
               "the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
-              'note: the printed script draws an error there when it is read back\n' +
-              'note: the steps of a branch run only when the whole block is reached\n' +
+              'note: the steps of a branch run only when the whole block is reached, so the printed script draws an error there when it is read back\n' +
               'help: redraw the route in the model, or move the step out of the branch',
           },
         ],

@@ -99,10 +99,9 @@ const expectParses = async (source: string): Promise<void> => {
 const HANDLER_TRIGGER =
   "note: an event handler catches one 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation' trigger on its single start event";
 const THROW_CODE =
-  'note: throws and emits carry the code or name their kind requires, and compensation at most the step it undoes';
+  'help: give a throw or emit the code or name its kind requires, and a compensation at most the step it undoes';
 const THROWN_MESSAGE_FORMS = [
-  'note: the supported forms are a Java class, an expression, a delegate expression, or an external task topic',
-  "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', and 'operaton:type=\"external\"' with 'operaton:topic'",
+  "help: the supported forms are a Java class ('operaton:class', or its deprecated alias 'camunda:class'), an expression ('operaton:expression'), a delegate expression ('operaton:delegateExpression'), or an external task topic ('operaton:type=\"external\"' with 'operaton:topic')",
 ];
 
 const ONE_VALUE_SLOT =
@@ -676,7 +675,7 @@ describe('xmlToIr: the document level', () => {
   const twoPoolsWarnings = [
     unmapped(
       'sketch',
-      "process 'sketch' is not marked executable and was not imported\nnote: 'BpmnParse.parseProcessDefinitions' does not deploy it either",
+      "process 'sketch' is not marked executable and was not imported\nnote: Operaton does not deploy it either",
     ),
     unmapped(
       'P1',
@@ -703,7 +702,7 @@ ${EXECUTABLE}`,
           ),
           unmapped(
             'MF',
-            "message flow 'MF' from 'A' to 'P1' was not imported\nnote: 'BpmnParse' reads no message flow, so the process runs the same without it",
+            "message flow 'MF' from 'A' to 'P1' was not imported\nnote: Operaton reads no message flow, so the process runs the same without it",
           ),
         ],
       },
@@ -719,7 +718,7 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedDocumentError,
         message:
-          "the document cannot be imported: none of its 2 processes is marked 'isExecutable=\"true\"'\nnote: 'BpmnParse.parseProcessDefinitions' deploys none of them in a new deployment",
+          'the document cannot be imported: none of its 2 processes is marked \'isExecutable="true"\'\nnote: Operaton deploys none of them in a new deployment',
       },
     ],
     [
@@ -730,7 +729,7 @@ ${EXECUTABLE}`,
         warnings: [
           warning(
             'p',
-            "process 'p' was imported as executable although it is not marked 'isExecutable=\"true\"'\nnote: 'BpmnParse.parseProcessDefinitions' skips such a process in a new deployment\nnote: it is written back as executable",
+            "process 'p' was imported as executable although it is not marked 'isExecutable=\"true\"'\nnote: Operaton skips such a process in a new deployment, and it is written back as executable",
             'behaviourChanged',
           ),
         ],
@@ -745,7 +744,7 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedDocumentError,
         message:
-          "the document cannot be imported: it carries a '<!DOCTYPE>' declaration\nnote: Operaton refuses to deploy it, since 'Parser.setXxeProcessing' sets 'disallow-doctype-decl' unless XXE processing is enabled\nnote: BPMNscript does not expand its entities",
+          "the document cannot be imported: it carries a '<!DOCTYPE>' declaration\nnote: Operaton refuses to deploy a document with a DOCTYPE unless XXE processing is enabled, and BPMNscript does not expand its entities",
       },
     ],
     [
@@ -754,7 +753,7 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedDocumentError,
         message:
-          "the document cannot be imported: it references the entity '&nbsp;'\nnote: XML does not predefine it and no DOCTYPE declares it, so Operaton's parse fails on it\nnote: BPMNscript would keep it as literal text",
+          "the document cannot be imported: it references the entity '&nbsp;'\nnote: XML does not predefine it and no DOCTYPE declares it, so Operaton's parse fails on it, where BPMNscript would keep it as literal text",
       },
     ],
     [
@@ -780,8 +779,7 @@ ${EXECUTABLE}`,
         refusal: UnsupportedDocumentError,
         message:
           "the document cannot be imported: isSequential is 'yes', which is neither 'true' nor 'false'\n" +
-          "note: BPMNscript reads the schema's boolean\n" +
-          "note: Operaton's validating parse ('Parse.execute' against 'BPMN20.xsd', which types 'isSequential' as 'xsd:boolean') refuses the deployment before 'BpmnParse' reads it",
+          "note: BPMNscript reads the schema's boolean, and Operaton validates every file against 'BPMN20.xsd', which types 'isSequential' as 'xsd:boolean', so it refuses the deployment",
       },
     ],
     [
@@ -801,8 +799,7 @@ ${EXECUTABLE}`,
         detail: "the id 'Auftrag_prüfen' is outside what BPMNscript reads",
         message:
           "the document cannot be imported: the id 'Auftrag_prüfen' is outside what BPMNscript reads\n" +
-          "note: BPMNscript reads ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'\n" +
-          'note: the schema admits any letter\n' +
+          "note: the schema admits any letter, and BPMNscript reads ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'\n" +
           'help: rename it',
       },
     ],
@@ -813,7 +810,7 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedDocumentError,
         message:
-          "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\nnote: 'BpmnParse.parseImports' fails the deployment on every import type but WSDL, and on WSDL without 'CxfWSDLImporter' on the classpath",
+          "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\nnote: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
       },
     ],
     [
@@ -824,7 +821,9 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedEventFeatureError,
         message:
-          "element 'Signal_2' cannot be imported: signal roots 'Signal_1' and 'Signal_2' both declare the name 'Go'\nnote: 'BpmnParse.parseSignals' fails the deployment on a duplicate signal name\nhelp: leave one root per signal name",
+          "element 'Signal_2' cannot be imported: signal roots 'Signal_1' and 'Signal_2' both declare the name 'Go'\n" +
+          'note: Operaton fails the deployment on a duplicate signal name\n' +
+          'help: leave one root per signal name',
       },
     ],
     [
@@ -858,7 +857,9 @@ ${EXECUTABLE}`,
       {
         refusal: UnsupportedEventFeatureError,
         message:
-          "element 'p' cannot be imported: it has no start event\nnote: 'BpmnParse.parseStartEvents' fails the deployment on it (\"process must define a startEvent element\")\nhelp: add a start event and lead it to the first step",
+          "element 'p' cannot be imported: it has no start event\n" +
+          'note: Operaton fails the deployment on it ("process must define a startEvent element")\n' +
+          'help: add a start event and lead it to the first step',
       },
     ],
   ] as const)('%s', async (_title, xml, expected) => {
@@ -940,10 +941,10 @@ ${EXECUTABLE}`,
   const LINEAR =
     '    <bpmn:startEvent id="S" />\n    <bpmn:userTask id="A" />\n    <bpmn:endEvent id="E" />\n';
 
-  const DEPLOY = (method: string, quote = ''): string =>
-    `note: '${method}' fails the deployment on it${quote}`;
-  const RUN = (method: string, when: string): string =>
-    `note: Operaton deploys it, and '${method}' fails the run ${when}`;
+  const DEPLOY = (quote = ''): string =>
+    `note: Operaton fails the deployment on it${quote}`;
+  const RUN = (when: string): string =>
+    `note: Operaton deploys it, and fails the run ${when}`;
   const NO_ID = '("boundary event has no id")';
   const boundary = (def: string): string =>
     `${LINEAR}    <bpmn:boundaryEvent attachedToRef="A">${def}</bpmn:boundaryEvent>`;
@@ -954,7 +955,7 @@ ${EXECUTABLE}`,
       '    <bpmn:startEvent />',
       'startEvent',
       'p',
-      DEPLOY('BpmnParse.parseStartFormHandlers'),
+      DEPLOY(),
     ],
     [
       'a message start where the process has no plain start',
@@ -962,59 +963,56 @@ ${EXECUTABLE}`,
     <bpmn:startEvent id="S2"><bpmn:messageEventDefinition messageRef="M2" /></bpmn:startEvent>`,
       'startEvent',
       'p',
-      DEPLOY('BpmnParse.parseStartFormHandlers'),
+      DEPLOY(),
     ],
     [
       'a timer start',
       `    <bpmn:startEvent>${TIMER}</bpmn:startEvent>`,
       'startEvent',
       'p',
-      DEPLOY('BpmnParse.parseTimer', ` ('Attribute "id" is required!')`),
+      DEPLOY(` ('Attribute "id" is required!')`),
     ],
     [
       'the start event of a subprocess',
       `${LINEAR}    <bpmn:subProcess id="Sub"><bpmn:startEvent /></bpmn:subProcess>`,
       'startEvent',
       'Sub',
-      DEPLOY('HistoryParseListener.parseStartEvent'),
+      DEPLOY(),
     ],
     [
       'the start event of an event sub-process',
       `${LINEAR}    <bpmn:subProcess id="ES" triggeredByEvent="true"><bpmn:startEvent><bpmn:messageEventDefinition messageRef="M1" /></bpmn:startEvent></bpmn:subProcess>`,
       'startEvent',
       'ES',
-      DEPLOY('HistoryParseListener.parseStartEvent'),
+      DEPLOY(),
     ],
     [
       'a timer boundary event',
       boundary(TIMER),
       'boundaryEvent',
       'p',
-      DEPLOY('BpmnParse.parseTimer', ` ('Attribute "id" is required!')`),
+      DEPLOY(` ('Attribute "id" is required!')`),
     ],
     [
       'a message boundary event',
       boundary('<bpmn:messageEventDefinition messageRef="M1" />'),
       'boundaryEvent',
       'p',
-      DEPLOY('BpmnParse.parseBoundaryMessageEventDefinition', ` ${NO_ID}`),
+      DEPLOY(` ${NO_ID}`),
     ],
     [
       'a signal boundary event',
       boundary('<bpmn:signalEventDefinition />'),
       'boundaryEvent',
       'p',
-      DEPLOY('BpmnParse.parseBoundarySignalEventDefinition', ` ${NO_ID}`),
+      DEPLOY(` ${NO_ID}`),
     ],
     [
       'an error boundary event, which deploys but fails the run the error reaches',
       boundary('<bpmn:errorEventDefinition />'),
       'boundaryEvent',
       'p',
-      RUN(
-        'ErrorDeclarationForProcessInstanceFinder.isReThrowingErrorEventSubprocess',
-        'when an error is thrown inside its step',
-      ),
+      RUN('when an error is thrown inside its step'),
     ],
     [
       'an escalation boundary event, which deploys but fails the run the escalation reaches',
@@ -1022,10 +1020,7 @@ ${EXECUTABLE}`,
     <bpmn:boundaryEvent attachedToRef="Sub"><bpmn:escalationEventDefinition /></bpmn:boundaryEvent>`,
       'boundaryEvent',
       'p',
-      RUN(
-        'ExecutionEntity.generateActivityInstanceId',
-        'when an escalation reaches it',
-      ),
+      RUN('when an escalation reaches it'),
     ],
     [
       'a cancel boundary event, which deploys but fails the run that cancels the transaction',
@@ -1033,10 +1028,7 @@ ${EXECUTABLE}`,
     <bpmn:boundaryEvent attachedToRef="Tx"><bpmn:cancelEventDefinition /></bpmn:boundaryEvent>`,
       'boundaryEvent',
       'p',
-      RUN(
-        'ExecutionEntity.generateActivityInstanceId',
-        'when the transaction is cancelled',
-      ),
+      RUN('when the transaction is cancelled'),
     ],
     [
       'a conditional boundary event, which deploys but fails the run of its step',
@@ -1045,21 +1037,21 @@ ${EXECUTABLE}`,
       ),
       'boundaryEvent',
       'p',
-      RUN('ConditionalEventHandler.handleEvent', 'of its step'),
+      RUN('of its step'),
     ],
     [
       'a timer catch event',
       `${LINEAR}    <bpmn:intermediateCatchEvent>${TIMER}</bpmn:intermediateCatchEvent>`,
       'intermediateCatchEvent',
       'p',
-      DEPLOY('BpmnParse.parseTimer', ` ('Attribute "id" is required!')`),
+      DEPLOY(` ('Attribute "id" is required!')`),
     ],
     [
       'an event-based gateway',
       `${LINEAR}    <bpmn:eventBasedGateway />`,
       'eventBasedGateway',
       'p',
-      DEPLOY('BpmnParse.parseEventBasedGateway'),
+      DEPLOY(),
     ],
   ])(
     'an element without an id, which the engine refuses: %s',
@@ -1184,7 +1176,7 @@ ${process('shipping')}`,
       [
         warning(
           'MF',
-          "message flow 'MF' from 'order_A' to 'P2' was not imported\nnote: 'BpmnParse' reads no message flow, so the process runs the same without it",
+          "message flow 'MF' from 'order_A' to 'P2' was not imported\nnote: Operaton reads no message flow, so the process runs the same without it",
           'unmappedConstruct',
         ),
       ],
@@ -1234,7 +1226,7 @@ ${process('billing')}`,
       [
         warning(
           'sketch',
-          "process 'sketch' is not marked executable and was not imported\nnote: 'BpmnParse.parseProcessDefinitions' does not deploy it either",
+          "process 'sketch' is not marked executable and was not imported\nnote: Operaton does not deploy it either",
           'unmappedConstruct',
         ),
         pool(
@@ -1449,8 +1441,7 @@ ${children}
       </bpmn:messageEventDefinition>`;
 
   const IGNORED = [
-    'note: Operaton ignores the trigger and starts the process as if none were written',
-    'note: importing it would write back a document the engine runs differently from what it says',
+    'note: Operaton ignores the trigger and starts the process as if none were written, so importing it would write back a document the engine runs differently from what it says',
   ];
   const subWith = (tag: string, content: string): string =>
     bpmnDoc`    <bpmn:startEvent id="S" />
@@ -1513,7 +1504,7 @@ ${content}
       'S2',
       "the process 'p' has 2 plain or timer starts",
       [
-        'note: \'BpmnParse.selectInitial\' fails the deployment on it ("multiple none start events or timer start events not supported on process definition")',
+        'note: Operaton fails the deployment on it ("multiple none start events or timer start events not supported on process definition")',
         'help: leave one plain or timer start, and give the others a message, signal or condition trigger',
       ],
     ],
@@ -1545,8 +1536,7 @@ ${content}
       'SubStart',
       'a subprocess cannot start on a trigger',
       [
-        'note: Operaton rejects one there when it parses the file',
-        'note: a subprocess is entered from the surrounding process, not by an event of its own',
+        'note: Operaton rejects one there when it parses the file, since a subprocess is entered from the surrounding process',
         "help: put the trigger on an 'on' handler inside the subprocess if it should react to an event",
       ],
     ],
@@ -1577,7 +1567,7 @@ ${content}
       'Emit1',
       "its message definition binds a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
       [
-        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for intermediateMessageThrowEvent elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for intermediateMessageThrowEvent elements using 'class'\"",
       ],
     ],
     [
@@ -1590,8 +1580,7 @@ ${content}
       'Typed',
       "its message definition binds an expression with a result variable ('operaton:expression', 'operaton:resultVariable=\"r\"')",
       [
-        "note: 'BpmnParse.parseServiceTaskLike' stores the expression's value under it ('ServiceTaskExpressionActivityBehavior')",
-        'note: a thrown message in BPMNscript takes no result variable, so dropping it would change what runs',
+        "note: Operaton stores the expression's value under it, and a thrown message in BPMNscript takes no result variable, so dropping it would change what runs",
       ],
     ],
   ])('%s refuses', async (_title, xml, elementId, detail, notes) => {
@@ -1620,8 +1609,7 @@ ${content}
         category: 'behaviourChanged',
         message:
           "transaction 'Sub' has no start event\n" +
-          'note: Operaton deploys it, and \'SubProcessActivityBehavior.execute\' fails on entering it ("No initial activity found")\n' +
-          'note: the printed script adds a start, so the imported block runs',
+          'note: Operaton deploys it and fails on entering it ("No initial activity found"), and the printed script adds a start, so the imported block runs',
       },
     ]);
   });
@@ -1635,21 +1623,20 @@ ${content}
 
   const neverWritten = (attr: string, binding: string): string =>
     `setting '${attr}' on 'Typed' was not imported\n` +
-    "note: 'BpmnParse.parseServiceTaskLike' hands it to an expression " +
+    'note: Operaton hands it to an expression ' +
     `binding alone, so ${binding} never writes it`;
 
   const readOffThrow = (what: string, carrier: string): string =>
     `${what} on 'Typed' was not imported\n` +
-    `note: 'BpmnParse.parseExternalServiceTask' reads it off ${carrier} of a ` +
-    `thrown message bound with 'operaton:type="external"'\n` +
-    'note: the throw in BPMNscript has no position for it, so the rebuilt ' +
+    `note: Operaton reads it off ${carrier} of a ` +
+    `thrown message bound with 'operaton:type="external"', ` +
+    'and the throw in BPMNscript has no position for it, so the rebuilt ' +
     'document runs without it';
 
   const neverReadOnThrow = (what: string): string =>
     `${what} on 'Typed' was not imported\n` +
-    "note: Operaton reads it in 'parseExternalServiceTask' alone, which " +
-    `only a thrown message bound with 'operaton:type="external"' reaches\n` +
-    'note: the event runs as written without it';
+    'note: Operaton reads it on a thrown message bound with ' +
+    `'operaton:type="external"' alone, so the event runs as written without it`;
 
   const throwOnly = (what: string): string =>
     `${what} on 'TStart' was not imported\n` +
@@ -1719,8 +1706,7 @@ ${content}
       binding: classBinding('com.example.Send'),
       warnings: [
         "injected field 'to' on the message definition of 'Typed' was not imported\n" +
-          `note: ${FIELD_HOME}\n` +
-          "note: 'BpmnParse.parseServiceTaskLike' reads it off the definition " +
+          `note: ${FIELD_HOME}, and Operaton reads it off the definition ` +
           'into the class it names, so the rebuilt document runs that without it',
       ],
     },
@@ -1736,8 +1722,7 @@ ${content}
       binding: exprBinding('${sender.send()}'),
       warnings: [
         "injected field 'to' on the message definition of 'Typed' was not imported\n" +
-          `note: ${FIELD_HOME}\n` +
-          'note: Operaton injects a field into a class or a delegate binding and into no other',
+          `note: ${FIELD_HOME}, and Operaton injects a field into a class or a delegate binding and into no other`,
       ],
     },
     {
@@ -1820,7 +1805,7 @@ describe('xmlToIr: imports a repetition', () => {
     on(
       'extensionAttribute',
       pair.replace(' name ', ` on 'T' both name `) +
-        `, and '${dropped}' was dropped\nnote: ${rule}\nnote: '${kept}' was imported`,
+        `, and '${dropped}' was dropped\nnote: ${rule}, so '${kept}' was imported`,
     );
 
   const unreadOnRepetition = (what: string): string =>
@@ -1843,7 +1828,7 @@ describe('xmlToIr: imports a repetition', () => {
       [
         both(
           "'operaton:collection' and 'bpmn:loopDataInputRef' name the collection",
-          "'parseMultiInstanceLoopCharacteristics' writes both into the same field, and 'bpmn:loopDataInputRef' second",
+          "Operaton writes both into the same field, and 'bpmn:loopDataInputRef' second",
           'lines',
           'items',
         ),
@@ -1857,10 +1842,8 @@ describe('xmlToIr: imports a repetition', () => {
       [
         both(
           "'operaton:collection' and 'bpmn:loopDataInputRef' name the collection",
-          "'parseMultiInstanceLoopCharacteristics' stores an expression (a value " +
-            "containing '{') and a variable name in two fields, and " +
-            "'MultiInstanceActivityBehavior.resolveNrOfInstances' reads the expression " +
-            'field first',
+          "Operaton keeps an expression (a value containing '{') and a " +
+            'variable name apart and reads the expression first',
           '${items}',
           'lines',
         ),
@@ -1874,7 +1857,7 @@ describe('xmlToIr: imports a repetition', () => {
       [
         both(
           "'bpmn:inputDataItem' and 'operaton:elementVariable' name what each run sees",
-          "'parseMultiInstanceLoopCharacteristics' writes both into the same field, and 'bpmn:inputDataItem' second",
+          "Operaton writes both into the same field, and 'bpmn:inputDataItem' second",
           'line',
           'item',
         ),
@@ -1892,14 +1875,12 @@ describe('xmlToIr: imports a repetition', () => {
         on(
           'behaviourChanged',
           "'bpmn:completionCondition' on 'T' is the bare text 'nrOfCompletedInstances > 1' and is rewritten as an expression\n" +
-            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails when the first run completes\n" +
-            "note: the script writes it inside '${...}', which evaluates it",
+            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails when the first run completes, while the script writes it inside '${...}', which evaluates it",
         ),
         on(
           'unmappedConstruct',
           "'language=\"groovy\"' on the 'bpmn:completionCondition' of 'T' was not imported\n" +
-            "note: 'parseMultiInstanceLoopCharacteristics' hands the text alone to 'createExpression' and reads no language\n" +
-            'note: the imported step runs the same',
+            'note: Operaton evaluates the text alone as an expression and reads no language, so the imported step runs the same',
         ),
       ],
     ],
@@ -1935,8 +1916,7 @@ describe('xmlToIr: imports a repetition', () => {
           'bogus="x"',
           '',
           "attribute 'bogus' on 'T' was not imported\n" +
-            'note: BPMN does not declare it\n' +
-            'note: BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+            'note: BPMN does not declare it, and BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
         ],
       ] as const
     ).map(
@@ -2030,7 +2010,7 @@ describe('xmlToIr: imports a repetition', () => {
         )}${repeat('operaton:collection="lines"')}`,
       }),
       "it maps an 'operaton:outputParameter'",
-      '\'BpmnParse.checkActivityOutputParameterSupported\' fails the deployment on it ("operaton:outputParameter not allowed for multi-instance constructs")',
+      'Operaton fails the deployment on it ("operaton:outputParameter not allowed for multi-instance constructs")',
     ],
   ])('%s is refused', async (_title, xml, detail, note) => {
     const e = await expectRefusal<UnsupportedLoopCharacteristicsError>(
@@ -2087,8 +2067,7 @@ describe('xmlToIr: imports a repetition', () => {
         category: 'unmappedConstruct',
         message:
           "'bpmn:standardLoopCharacteristics' on 'Handler' was not imported\n" +
-          'note: Operaton does not run one at all, it deploys the step and runs it once\n' +
-          'note: the imported step runs once too',
+          'note: Operaton deploys the step and runs it once, and the imported step runs once too',
       },
     ]);
   });
@@ -2169,16 +2148,14 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
         category: 'extensionAttribute',
         message:
           "setting 'operaton:resource' on 'Owner' was not imported\n" +
-          "note: it only takes effect alongside a 'language' attribute\n" +
-          'note: on its own the condition runs as the expression written in the body',
+          "note: it only takes effect alongside a 'language' attribute, and on its own the condition runs as the expression written in the body",
       },
     ]);
   });
 
   const EMPTY_BODY =
     "condition on 'F2' has an empty body and was dropped\n" +
-    'note: \'UelExpressionCondition.evaluate\' reads it as a string and fails the flow on every run ("condition expression returns non-Boolean")\n' +
-    'note: the flow was imported with no condition';
+    'note: Operaton reads it as a string and fails the flow on every run ("condition expression returns non-Boolean"), and the flow was imported with no condition';
 
   it.each([
     [
@@ -2212,8 +2189,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       flowDoc(`xsi:type="bpmn:tFormalExpression" ${XSI}`, 'amount &gt; 1000'),
       'amount > 1000',
       "condition on 'F2' is the bare text 'amount > 1000' and is rewritten as an expression\n" +
-        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs\n" +
-        "note: the script writes it inside '${...}', which evaluates it",
+        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs, while the script writes it inside '${...}', which evaluates it",
     ],
     [
       'an empty body is dropped, since the engine fails the flow on every run',
@@ -2784,8 +2760,7 @@ describe('xmlToIr: warns for dropped extension attributes', () => {
           category: 'behaviourChanged',
           message:
             "process 'p' sets no 'historyTimeToLive' and is written back with 'P30D'\n" +
-            "note: 'HistoryTimeToLiveParser.parseAndValidate' refuses a process without it under the engine's default 'enforceHistoryTimeToLive'\n" +
-            'note: the rebuilt process deploys where the original did not',
+            "note: Operaton refuses a process without it under the engine's default 'enforceHistoryTimeToLive', so the rebuilt process deploys where the original did not",
         },
       ],
     ],
@@ -2853,8 +2828,7 @@ ${children}
           'rewritten',
           'p',
           "'operaton:potentialStarter' on 'p' imports as 'candidateStarterUsers: \"a,b\"' and 'candidateStarterGroups: \"g,h\"'\n" +
-            "note: Operaton reads its formal expression that way ('BpmnParse.parsePotentialStarterResourceAssignment')\n" +
-            "note: BPMNscript writes it back as 'operaton:candidateStarterUsers' and 'operaton:candidateStarterGroups', which the engine reads the same",
+            "note: Operaton reads its formal expression that way, and BPMNscript writes it back as 'operaton:candidateStarterUsers' and 'operaton:candidateStarterGroups', which the engine reads the same",
         ],
       ],
     },
@@ -2869,7 +2843,7 @@ ${children}
           'unmappedConstruct',
           'p',
           "'operaton:potentialStarter' on 'p' was not imported\n" +
-            "note: it carries no formal expression, and Operaton reads nothing else off it ('BpmnParse.parsePotentialStarterResourceAssignment')",
+            'note: it carries no formal expression, and Operaton reads nothing else off it',
         ],
       ],
     },
@@ -2927,28 +2901,26 @@ ${children}
     },
     {
       title:
-        "async and an operaton:in on a thrown signal's definition name parseSignalEventDefinition",
+        "async and an operaton:in on a thrown signal's definition are drops the engine reads",
       xml: signalDoc('intermediateThrowEvent', 'operaton:async="true"'),
       warnings: [
         unread(
           "setting 'operaton:async'",
           'Ev',
           "a 'bpmn:signalEventDefinition'",
-          'reads it on a thrown signal as its async delivery ' +
-            "('BpmnParse.parseSignalEventDefinition')",
+          'reads it on a thrown signal as its async delivery',
         ),
         unread(
           "'operaton:in' named 'a'",
           'Ev',
           "a 'bpmn:signalEventDefinition'",
-          'reads it on a thrown signal as its payload ' +
-            "('BpmnParse.parseSignalEventDefinition' through 'parseInputParameter')",
+          'reads it on a thrown signal as its payload',
         ),
       ],
     },
     {
       title:
-        "an operaton:in on a caught signal's definition reads nowhere, since parseSignalEventDefinition only reads it on a throw",
+        "an operaton:in on a caught signal's definition reads nowhere, since the engine only reads it on a throw",
       xml: signalDoc('intermediateCatchEvent'),
       warnings: [
         unread(
@@ -2960,14 +2932,14 @@ ${children}
     },
     {
       title:
-        "a form handler class on the process's own start names parseStartFormHandlers",
+        "a form handler class on the process's own start is a drop the engine reads",
       xml: headerDoc('', 'operaton:formHandlerClass="com.example.Forms"'),
       warnings: [
         unread(
           "setting 'operaton:formHandlerClass'",
           'S',
           "a 'bpmn:startEvent'",
-          "reads it on the process's own start ('BpmnParse.parseStartFormHandlers')",
+          "reads it on the process's own start",
         ),
       ],
     },
@@ -2981,8 +2953,7 @@ ${children}
           category: 'extensionAttribute',
           message:
             "'operaton:initiator' setting on 'StartEvent_p' was not written to the script\n" +
-            "note: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat\n" +
-            'note: this start is left out entirely, and its initiator with it\n' +
+            "note: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so this start is left out entirely, and its initiator with it\n" +
             'help: rename it in the diagram to keep the initiator',
           engineReads: true,
         },
@@ -3199,12 +3170,16 @@ ${KINDS.filter(([tag]) => tag.endsWith('Gateway'))
     expect(warnings).toEqual([
       warning(
         'StartEvent_p',
-        "documentation on 'StartEvent_p' was not written to the script\nnote: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat\nnote: this start is left out entirely, and its documentation with it\nhelp: rename it in the diagram to keep the documentation",
+        "documentation on 'StartEvent_p' was not written to the script\n" +
+          "note: 'StartEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so this start is left out entirely, and its documentation with it\n" +
+          'help: rename it in the diagram to keep the documentation',
         'documentation',
       ),
       warning(
         'EndEvent_p',
-        "documentation on 'EndEvent_p' cannot be kept as written\nnote: 'EndEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat\nnote: where the script can do without this end, it is left out, and its documentation with it\nnote: anywhere else it prints under that name and is refused when read back\nhelp: rename it in the diagram to keep the documentation",
+        "documentation on 'EndEvent_p' cannot be kept as written\n" +
+          "note: 'EndEvent_p' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so where the script can do without this end, it is left out with its documentation, and anywhere else it prints under that name and is refused when read back\n" +
+          'help: rename it in the diagram to keep the documentation',
         'documentation',
       ),
     ]);
@@ -3301,7 +3276,7 @@ describe('xmlToIr: warns for unmapped BPMN content', () => {
           category: 'unmappedConstruct',
           message:
             "'eventDefinitionRef' 'TED' on 'S' was not imported\n" +
-            "note: 'BpmnParse' reads only the event definitions nested in the event, so the rebuilt document runs the same",
+            'note: Operaton reads only the event definitions nested in the event, so the rebuilt document runs the same',
         },
         {
           elementId: 'TED',
@@ -3318,7 +3293,7 @@ describe('xmlToIr: warns for unmapped BPMN content', () => {
       [
         warning(
           'p',
-          "process 'p' was imported as executable although it is marked 'isExecutable=\"false\"'\nnote: BPMNscript cannot express a process that is not executable\nnote: it is written back as executable, so an engine deploys and runs what the original document held back",
+          "process 'p' was imported as executable although it is marked 'isExecutable=\"false\"'\nnote: BPMNscript cannot express a process that is not executable, so it is written back as executable, and an engine deploys and runs what the original document held back",
           'behaviourChanged',
         ),
       ],
@@ -3392,9 +3367,8 @@ describe('xmlToIr: callActivity import', () => {
         `note: it has no effect alongside '${winner}', since ${why}`,
     );
   const PROVIDER_READS_ALL =
-    "'BpmnParse.parseCallableElementProvider' passes every variable and reads nothing else";
-  const KEY_ALONE =
-    "'BpmnParse.parseInputParameter' reads the business key alone off that element";
+    'Operaton passes every variable and reads nothing else';
+  const KEY_ALONE = 'Operaton reads the business key alone off that element';
 
   it.each([
     {
@@ -3405,8 +3379,7 @@ describe('xmlToIr: callActivity import', () => {
       warnings: [
         onCall(
           "'calledElementBinding=\"bogus\"' on 'CallSub' imports as 'binding: latest'\n" +
-            "note: 'BpmnParse.parseBinding' sets no binding for that word, and 'BaseCallableElement.isLatestBinding' reads none as latest\n" +
-            'note: BPMNscript writes it back as \'calledElementBinding="latest"\', which the engine reads the same',
+            'note: Operaton reads an unknown binding word as latest, and BPMNscript writes it back as \'calledElementBinding="latest"\', which the engine reads the same',
           'rewritten',
         ),
         CAMUNDA_ALIAS_WARNING,
@@ -3449,7 +3422,7 @@ describe('xmlToIr: callActivity import', () => {
         inIgnored(
           'sourceExpression',
           'source',
-          "'BpmnParse.parseCallableElementProvider' reads 'source' first",
+          "Operaton reads 'source' first",
         ),
       ],
     },
@@ -3487,8 +3460,7 @@ describe('xmlToIr: callActivity import', () => {
       warnings: [
         onCall(
           "'operaton:in businessKey=\"${a}\"' on 'CallSub' was not imported\n" +
-            'note: it has no effect alongside a later one\n' +
-            "note: 'BpmnParse.parseInputParameter' hands each to 'setBusinessKeyValueProvider', and the last stands",
+            'note: it has no effect alongside a later one, since Operaton reads each in turn and the last stands',
         ),
       ],
     },
@@ -3596,8 +3568,7 @@ describe('xmlToIr: callActivity import', () => {
         `${attribute} names the variable '${name}', which BPMNscript cannot write back unchanged`,
       );
       expect(e.message.split('\n').slice(1)).toEqual([
-        'note: BPMNscript writes a variable as a plain name, and this name is not one',
-        "note: a plain name is letters, digits and '_', with '-' between them, and no keyword",
+        "note: BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword",
       ]);
     },
   );
@@ -3635,8 +3606,7 @@ it.each([
       `it stores the caught ${caught} in '${name}', which BPMNscript cannot write back unchanged`,
     );
     expect(e.message.split('\n').slice(1)).toEqual([
-      `note: 'operaton:${attr}' names a variable, which BPMNscript writes as a plain name, and this name is not one`,
-      "note: a plain name is letters, digits and '_', with '-' between them, and no keyword",
+      `note: 'operaton:${attr}' holds a variable name, and BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword`,
     ]);
   },
 );
@@ -3780,8 +3750,8 @@ describe('xmlToIr: event layer import', () => {
 
     const DANGLING_ESCALATION =
       "its escalation reference ('escalationRef=\"Esc_Missing\"') names no 'bpmn:escalation' root";
-    const missingEscalation = (method: string): string =>
-      `note: Operaton refuses to deploy it ("could not find escalation with id 'Esc_Missing'", 'BpmnParse.${method}')`;
+    const MISSING_ESCALATION =
+      'note: Operaton refuses to deploy it ("could not find escalation with id \'Esc_Missing\'")';
     const UNWIRED_HELP =
       "help: take the flow 'F2' off, since the handler runs when its trigger fires";
 
@@ -3827,8 +3797,7 @@ describe('xmlToIr: event layer import', () => {
         'Handler',
         "the flow 'F2' enters the event handler 'Handler'",
         [
-          'note: \'BpmnParse.parseSequenceFlow\' fails the deployment on it ("Invalid incoming sequence flow of event subprocess")',
-          'note: a handler is entered by its trigger',
+          'note: Operaton fails the deployment on it ("Invalid incoming sequence flow of event subprocess"), since a handler is entered by its trigger',
           UNWIRED_HELP,
         ],
       ],
@@ -3840,8 +3809,7 @@ describe('xmlToIr: event layer import', () => {
         'Handler',
         "the flow 'F2' leaves the event handler 'Handler'",
         [
-          'note: \'BpmnParse.parseSequenceFlow\' fails the deployment on it ("Invalid outgoing sequence flow of event subprocess")',
-          'note: a handler ends where its body ends',
+          'note: Operaton fails the deployment on it ("Invalid outgoing sequence flow of event subprocess"), since a handler ends where its body ends',
           UNWIRED_HELP,
         ],
       ],
@@ -3901,11 +3869,7 @@ describe('xmlToIr: event layer import', () => {
         ),
         'B',
         DANGLING_ESCALATION,
-        [
-          missingEscalation(
-            'createEscalationEventDefinitionForEscalationHandler',
-          ),
-        ],
+        [MISSING_ESCALATION],
       ],
       [
         'an escalation end whose escalationRef names no root',
@@ -3914,10 +3878,7 @@ describe('xmlToIr: event layer import', () => {
         ),
         'Throw',
         DANGLING_ESCALATION,
-        [
-          missingEscalation('findEscalationForEscalationEventDefinition'),
-          THROW_CODE,
-        ],
+        [MISSING_ESCALATION, THROW_CODE],
       ],
       [
         'an escalation end with no escalationRef',
@@ -3925,7 +3886,7 @@ describe('xmlToIr: event layer import', () => {
         'Throw',
         "its escalation definition carries no 'escalationRef'",
         [
-          "note: Operaton refuses to deploy it (\"escalationEventDefinition does not have required attribute 'escalationRef'\", 'BpmnParse.findEscalationForEscalationEventDefinition')",
+          'note: Operaton refuses to deploy it ("escalationEventDefinition does not have required attribute \'escalationRef\'")',
           THROW_CODE,
         ],
       ],
@@ -3938,7 +3899,7 @@ describe('xmlToIr: event layer import', () => {
         'Throw',
         "its escalation reference names a root that carries no code ('Esc_NoCode')",
         [
-          "note: Operaton refuses to deploy a throw of one (\"throwing escalation event must have an 'escalationCode'\", 'BpmnParse.parseIntermediateThrowEvent', and \"escalation end event must have an 'escalationCode'\", 'parseEndEvents')",
+          'note: Operaton refuses to deploy a throw of one ("throwing escalation event must have an \'escalationCode\'", and "escalation end event must have an \'escalationCode\'")',
           THROW_CODE,
         ],
       ],
@@ -3948,7 +3909,7 @@ describe('xmlToIr: event layer import', () => {
         'Throw',
         "its error definition carries no 'errorRef'",
         [
-          "note: Operaton refuses to deploy it (\"'errorRef' attribute is mandatory on error end event\", 'BpmnParse.parseEndEvents')",
+          'note: Operaton refuses to deploy it ("\'errorRef\' attribute is mandatory on error end event")',
           THROW_CODE,
         ],
       ],
@@ -3961,7 +3922,7 @@ describe('xmlToIr: event layer import', () => {
         'Throw',
         "its error reference names a root that carries no code ('Error_NoCode')",
         [
-          "note: Operaton refuses to deploy the throw (\"'errorCode' is mandatory on errors referenced by throwing error event definitions\", 'BpmnParse.parseEndEvents')",
+          'note: Operaton refuses to deploy the throw ("\'errorCode\' is mandatory on errors referenced by throwing error event definitions")',
           THROW_CODE,
         ],
       ],
@@ -4134,9 +4095,7 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         'start',
         'bpmn:EventDefinition',
         "start event 'S' carries an unsupported special definition 'bpmn:EventDefinition'\n" +
-          'note: a plain start event carries no definition\n' +
-          "note: a process's start supports 'message', 'signal', 'timer', or 'condition'\n" +
-          "note: an event handler's start supports 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation'",
+          "note: a plain start event carries no definition, a process's start supports 'message', 'signal', 'timer', or 'condition', and an event handler's start supports 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation'",
       ],
     ] as const)(
       '%s refuses with UnsupportedEventDefinitionError naming what the position does take',
@@ -5675,7 +5634,7 @@ describe('xmlToIr: BPMN-native assignment and the quantity attributes', () => {
       'operaton:assignee="bob"',
       role('humanPerformer', 'Lead', 'demo'),
       "its 'bpmn:humanPerformer' element 'Lead' names an assignee ('demo') beside 'operaton:assignee=\"bob\"'",
-      "note: 'BpmnParse.parseUserTaskCustomExtensions' refuses it as a duplicate assignee declaration",
+      'note: Operaton refuses to deploy it as a duplicate assignee declaration',
     ],
     [
       'two humanPerformers',
@@ -5683,7 +5642,7 @@ describe('xmlToIr: BPMN-native assignment and the quantity attributes', () => {
       role('humanPerformer', 'Lead', 'demo') +
         role('humanPerformer', 'Backup', 'mary'),
       "it carries 2 'bpmn:humanPerformer' elements",
-      "note: Operaton refuses to deploy more than one ('BpmnParse.parseHumanPerformer')",
+      'note: Operaton refuses to deploy more than one',
     ],
   ])('%s is refused', async (_title, attrs, children, detail, note) => {
     const err = await expectRefusal<UnsupportedAssignmentError>(
@@ -5735,8 +5694,8 @@ describe('xmlToIr: BPMN-native assignment and the quantity attributes', () => {
           'rewritten',
           'Review',
           `'bpmn:potentialOwner' element 'Team' on 'Review' imports as ${settings}\n` +
-            "note: Operaton reads its formal expression that way ('BpmnParse.parsePotentialOwnerResourceAssignment')\n" +
-            `note: BPMNscript writes it back as ${attributes}, which the engine reads the same`,
+            'note: Operaton reads its formal expression that way, and BPMNscript ' +
+            `writes it back as ${attributes}, which the engine reads the same`,
         ],
       ]);
     },
@@ -5774,27 +5733,27 @@ ${role('potentialOwner', 'Owner_1', 'managers')}
       [
         'rewritten',
         'Review',
-        "'bpmn:humanPerformer' element 'Lead' on 'Review' imports as 'assignee: \"demo\"'\nnote: Operaton reads its formal expression that way ('BpmnParse.parseHumanPerformerResourceAssignment')\nnote: BPMNscript writes it back as 'operaton:assignee', which the engine reads the same",
+        "'bpmn:humanPerformer' element 'Lead' on 'Review' imports as 'assignee: \"demo\"'\nnote: Operaton reads its formal expression that way, and BPMNscript writes it back as 'operaton:assignee', which the engine reads the same",
       ],
       [
         'unmappedConstruct',
         'Review',
-        "'resourceRef' on the 'bpmn:humanPerformer' element 'Lead' on 'Review' was not imported\nnote: Operaton reads the role's formal expression alone ('BpmnParse.parseHumanPerformerResourceAssignment')",
+        "'resourceRef' on the 'bpmn:humanPerformer' element 'Lead' on 'Review' was not imported\nnote: Operaton reads the role's formal expression alone",
       ],
       [
         'unmappedConstruct',
         'Review',
-        "'bpmn:potentialOwner' element 'Empty' on 'Review' was not imported\nnote: it carries no formal expression, and Operaton reads nothing else off it ('BpmnParse.parsePotentialOwnerResourceAssignment')",
+        "'bpmn:potentialOwner' element 'Empty' on 'Review' was not imported\nnote: it carries no formal expression, and Operaton reads nothing else off it",
       ],
       [
         'unmappedConstruct',
         'Review',
-        "'bpmn:performer' element 'Actor' on 'Review' was not imported\nnote: Operaton reads a 'bpmn:humanPerformer' and a 'bpmn:potentialOwner' by tag ('BpmnParse.parseTaskDefinition') and no other resource role",
+        "'bpmn:performer' element 'Actor' on 'Review' was not imported\nnote: Operaton reads a 'bpmn:humanPerformer' and a 'bpmn:potentialOwner' by tag and no other resource role",
       ],
       [
         'unmappedConstruct',
         'Review',
-        "'bpmn:potentialOwner' element 'XsiSpelled' on 'Review' was not imported\nnote: it carries no formal expression, and Operaton reads nothing else off it ('BpmnParse.parsePotentialOwnerResourceAssignment')",
+        "'bpmn:potentialOwner' element 'XsiSpelled' on 'Review' was not imported\nnote: it carries no formal expression, and Operaton reads nothing else off it",
       ],
       [
         'unmappedConstruct',
@@ -5824,14 +5783,13 @@ ${role('potentialOwner', 'Owner_1', 'managers')}
         'rewritten',
         'Review',
         "'bpmn:potentialOwner' element 'PO_Bindings' on 'Review' imports as 'candidateUsers: \"alice\"'\n" +
-          "note: Operaton reads its formal expression that way ('BpmnParse.parsePotentialOwnerResourceAssignment')\n" +
-          "note: BPMNscript writes it back as 'operaton:candidateUsers', which the engine reads the same",
+          "note: Operaton reads its formal expression that way, and BPMNscript writes it back as 'operaton:candidateUsers', which the engine reads the same",
       ],
       [
         'unmappedConstruct',
         'Review',
         "'resourceParameterBindings' on the 'bpmn:potentialOwner' element 'PO_Bindings' on 'Review' was not imported\n" +
-          "note: Operaton reads the role's formal expression alone ('BpmnParse.parsePotentialOwnerResourceAssignment')",
+          "note: Operaton reads the role's formal expression alone",
       ],
     ]);
   });
@@ -5855,12 +5813,12 @@ ${role('potentialOwner', 'Owner_1', 'managers')}
       [
         'unmappedConstruct',
         'Review',
-        "attribute 'startQuantity' on 'Review' was not imported\nnote: Operaton's 'BpmnParse' never reads it, so the step runs as if it read 1, as the original document does",
+        "attribute 'startQuantity' on 'Review' was not imported\nnote: Operaton never reads it, so the step runs as if it read 1, as the original document does",
       ],
       [
         'unmappedConstruct',
         'Svc',
-        "attribute 'completionQuantity' on 'Svc' was not imported\nnote: Operaton's 'BpmnParse' never reads it, so the step runs as if it read 1, as the original document does",
+        "attribute 'completionQuantity' on 'Svc' was not imported\nnote: Operaton never reads it, so the step runs as if it read 1, as the original document does",
       ],
     ]);
   });
@@ -5946,8 +5904,7 @@ describe('xmlToIr: flat engine settings on every carrying node kind', () => {
     category: 'rewritten',
     message:
       "'operaton:resultVariableName=\"out\"' on 'T' imports as 'resultVariable: \"out\"'\n" +
-      "note: 'BpmnParse.parseResultVariable' reads the two spellings as one\n" +
-      "note: BPMNscript writes it back as 'operaton:resultVariable', which the engine reads the same",
+      "note: Operaton reads the two spellings as one, and BPMNscript writes it back as 'operaton:resultVariable', which the engine reads the same",
   };
 
   it.each([
@@ -6031,7 +5988,7 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
   const continuationCopy = (engineReads: boolean): ImportWarning =>
     warning(
       'Handler',
-      "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates\nnote: the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
+      "setting 'jobPriority' on 'Handler' was not imported\nnote: the 'on timer' head's 'jobPriority' configures the timer job its start event creates, while the event sub-process's own copy, which only its async continuation job takes, has no spelling in the script",
       'extensionAttribute',
       engineReads,
     );
@@ -6039,7 +5996,7 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
   const bothJobs = (engineReads: boolean): ImportWarning =>
     warning(
       'B',
-      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event\nnote: 'operaton:exclusive=\"false\"' on its timer definition governs the timer job\nnote: BPMNscript keeps one value for both and took the timer definition's",
+      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event, and 'operaton:exclusive=\"false\"' on its timer definition the timer job, while BPMNscript keeps one value for both and took the timer definition's",
       'extensionAttribute',
       engineReads,
     );
@@ -6216,8 +6173,7 @@ describe('xmlToIr: input/output parameters', () => {
   const valueAttr = (attr: string): ImportWarning =>
     svcWarning(
       `'${attr}' on an 'operaton:value' in an 'operaton:list' in an 'operaton:inputParameter' named 'x' in an 'operaton:inputOutput' on 'Svc' was not imported\n` +
-        "note: BPMNscript reads no such setting on an 'operaton:value'\n" +
-        'note: the rebuilt document carries none',
+        "note: BPMNscript reads no such setting on an 'operaton:value', so the rebuilt document carries none",
     );
 
   it.each([
@@ -6237,9 +6193,7 @@ describe('xmlToIr: input/output parameters', () => {
       warnings: [
         svcWarning(
           "body text of 'operaton:inputParameter' 'x' was not imported\n" +
-            "note: it carries a nested 'operaton:List' value beside it\n" +
-            "note: 'BpmnParseUtil.parseNestedParamValueProvider' reads the nested value and never the text\n" +
-            'note: the rebuilt document carries the nested value alone',
+            "note: it carries a nested 'operaton:List' value beside it, and Operaton reads the nested value and never the text, so the rebuilt document carries the nested value alone",
         ),
       ],
     },
@@ -6264,8 +6218,7 @@ describe('xmlToIr: input/output parameters', () => {
       warnings: [
         svcWarning(
           "'foo:bar' on an 'operaton:inputOutput' on 'Svc' was not imported\n" +
-            "note: BPMNscript reads no such setting on an 'operaton:inputOutput'\n" +
-            'note: the rebuilt document carries none',
+            "note: BPMNscript reads no such setting on an 'operaton:inputOutput', so the rebuilt document carries none",
         ),
       ],
     },
@@ -6282,14 +6235,10 @@ describe('xmlToIr: input/output parameters', () => {
           ${params}
         </operaton:inputOutput>`);
 
-  const ioRefusal = (
-    tag: string,
-    method: string,
-    suffix = '',
-  ): [string, string[]] => [
+  const ioRefusal = (tag: string, suffix = ''): [string, string[]] => [
     `an 'operaton:inputOutput' mapping on a 'bpmn:${tag}'`,
     [
-      `note: 'BpmnParse.${method}' fails the deployment on it ("operaton:inputOutput mapping unsupported for element type '${tag}'${suffix}")`,
+      `note: Operaton fails the deployment on it ("operaton:inputOutput mapping unsupported for element type '${tag}'${suffix}")`,
     ],
   ];
 
@@ -6302,7 +6251,7 @@ describe('xmlToIr: input/output parameters', () => {
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
       'S',
-      ioRefusal('startEvent', 'ensureNoIoMappingDefined'),
+      ioRefusal('startEvent'),
     ],
     [
       "an event handler's start",
@@ -6310,7 +6259,7 @@ describe('xmlToIr: input/output parameters', () => {
         defs: operatonDefs,
       }),
       'HStart',
-      ioRefusal('startEvent', 'ensureNoIoMappingDefined'),
+      ioRefusal('startEvent'),
     ],
     [
       'a boundary event',
@@ -6324,13 +6273,13 @@ describe('xmlToIr: input/output parameters', () => {
     <bpmn:sequenceFlow id="F2" sourceRef="Review" targetRef="E" />
     <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />`,
       'B',
-      ioRefusal('boundaryEvent', 'ensureNoIoMappingDefined'),
+      ioRefusal('boundaryEvent'),
     ],
     [
       'a parallelGateway',
       gatewayDoc('parallelGateway', '', IO()),
       'G',
-      ioRefusal('parallelGateway', 'checkActivityInputOutputSupported'),
+      ioRefusal('parallelGateway'),
     ],
     [
       'an event sub-process',
@@ -6341,7 +6290,7 @@ describe('xmlToIr: input/output parameters', () => {
 `,
       }),
       'Handler',
-      ioRefusal('subProcess', 'checkActivityInputOutputSupported', TRIGGERED),
+      ioRefusal('subProcess', TRIGGERED),
     ],
     [
       'an output parameter on an end event',
@@ -6352,7 +6301,7 @@ describe('xmlToIr: input/output parameters', () => {
       [
         "an 'operaton:outputParameter' on a 'bpmn:endEvent'",
         [
-          "note: 'BpmnParse.checkActivityOutputParameterSupported' fails the deployment on it (\"operaton:outputParameter not allowed for element type 'endEvent'\")",
+          'note: Operaton fails the deployment on it ("operaton:outputParameter not allowed for element type \'endEvent\'")',
         ],
       ],
     ],
@@ -6390,14 +6339,13 @@ describe('xmlToIr: execution listeners', () => {
         "'operaton:executionListener' named 'end'",
         'G',
         "a 'bpmn:exclusiveGateway'",
-        "runs it ('BpmnParse.parseExecutionListenersOnScope')",
+        'runs it',
       ),
       unread(
         "'operaton:executionListener' named 'take'",
         'F2',
         "a 'bpmn:sequenceFlow'",
-        'runs it when the flow is taken, whatever its event says ' +
-          "('BpmnParse.parseExecutionListenersOnTransition')",
+        'runs it when the flow is taken, whatever its event says',
       ),
     ]);
   });
@@ -6413,8 +6361,7 @@ describe('xmlToIr: execution listeners', () => {
           category: 'carriedAsWritten',
           message:
             "an 'operaton:executionListener' on 'Svc' has 'expression=\"\"'\n" +
-            "note: 'ExpressionExecutionListener' evaluates the empty text rather than refusing it\n" +
-            'note: the rebuilt document carries it',
+            'note: Operaton evaluates the empty text rather than refusing it, and the rebuilt document carries it',
         },
       ],
     },
@@ -6483,8 +6430,7 @@ describe('xmlToIr: task listeners', () => {
           category: 'carriedAsWritten',
           message:
             "an 'operaton:taskListener' on 'Review' has 'expression=\"\"'\n" +
-            "note: 'ExpressionTaskListener' evaluates the empty text rather than refusing it\n" +
-            'note: the rebuilt document carries it',
+            'note: Operaton evaluates the empty text rather than refusing it, and the rebuilt document carries it',
         },
       ],
     },
@@ -6508,8 +6454,7 @@ describe('xmlToIr: task listeners', () => {
           category: 'extensionAttribute',
           message:
             "'operaton:exclusive=\"false\"' on the timer of an 'operaton:taskListener' with 'event=\"timeout\"' on 'Review' was not imported\n" +
-            'note: BPMNscript has no setting for it there\n' +
-            "note: Operaton locks the timeout job by it ('BpmnParse.parseTimeoutTaskListener' through 'parseTimer'), so the rebuilt document runs without it",
+            'note: Operaton locks the timeout job by it, and BPMNscript has no setting for it there, so the rebuilt document runs without it',
           engineReads: true,
         },
       ],
@@ -6528,8 +6473,7 @@ describe('xmlToIr: task listeners', () => {
           category: 'extensionAttribute',
           message:
             "'bpmn:TimerEventDefinition' on an 'operaton:taskListener' with 'event=\"create\"' was not imported\n" +
-            "note: 'BpmnParse.parseTaskListener' reads no event definition off a listener that is not a timeout\n" +
-            'note: the rebuilt document carries none',
+            'note: Operaton reads no event definition off a listener that is not a timeout, so the rebuilt document carries none',
         },
       ],
     },
@@ -6547,7 +6491,7 @@ const field = (attrs: string, body = ''): string =>
 
 const boundElsewhere = (binding: string): string =>
   'Operaton injects a field into a class, a delegate or a built-in mail or ' +
-  `shell binding and into no other\nnote: this one is bound by ${binding}`;
+  `shell binding and into no other, and this one is bound by ${binding}`;
 
 describe('xmlToIr: an injected field rides a class or a delegate binding', () => {
   const importBound = (tag: string, attrs: string, fields: string) =>
@@ -6771,8 +6715,7 @@ describe('xmlToIr: a mail or shell task imports with its fields on the three tag
           category: 'carriedAsWritten',
           message:
             "result variable 'out' on 'T' is never written\n" +
-            'note: it was imported as written, and the printed script draws a warning at the step\n' +
-            "note: 'BpmnParse.parseServiceTaskLike' hands it to an expression binding alone, so an 'operaton:type' binding never writes it",
+            "note: Operaton hands it to an expression binding alone, so an 'operaton:type' binding never writes it, and it was imported as written, so the printed script draws a warning at the step",
         },
       ],
     },
@@ -6830,8 +6773,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
   const TEXT = field('name="text" stringValue="Report attached"');
   const COMMAND = field('name="command" stringValue="echo"');
   const SUPPORTED_FORMS = [
-    'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, a decision reference on a business rule task, or a connector',
-    "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, 'operaton:decisionRef', and 'operaton:connector' with its 'operaton:connectorId'",
+    "help: the supported forms are a Java class ('operaton:class', or its deprecated alias 'camunda:class'), an expression ('operaton:expression'), a delegate expression ('operaton:delegateExpression'), an external task topic ('operaton:type=\"external\"' with 'operaton:topic'), a built-in mail or shell task with its fields ('operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children), a decision reference on a business rule task ('operaton:decisionRef'), or a connector ('operaton:connector' with its 'operaton:connectorId')",
   ];
 
   const typed = (type: string, fields: string[], attrs = ''): string =>
@@ -6879,7 +6821,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
       [
-        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\"",
       ],
     ],
     [
@@ -6892,7 +6834,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'operaton:type=\"mail\"' without a 'to' field",
       [
-        'note: Operaton refuses to deploy it with "No recipient is defined on the mail activity" (\'BpmnParse.validateFieldDeclarationsForEmail\')',
+        'note: Operaton refuses to deploy it with "No recipient is defined on the mail activity"',
       ],
     ],
     [
@@ -6948,7 +6890,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'operaton:type=\"shell\"' with the field 'arg1' written as an 'operaton:expression'",
       [
-        "note: Operaton fails to deploy it, since 'BpmnParse.validateFieldDeclarationsForShell' casts every shell field to a 'FixedValue', and an expression is not one",
+        'note: Operaton fails to deploy it, since it reads every shell field as a fixed value, and an expression is not one',
       ],
     ],
     [
@@ -6958,7 +6900,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'operaton:type=\"shell\"' with the field 'wait' set to 'yes'",
       [
-        'note: Operaton refuses to deploy it with "undefined value for shell wait parameter :yes" (\'BpmnParse.validateFieldDeclarationsForShell\')',
+        'note: Operaton refuses to deploy it with "undefined value for shell wait parameter :yes"',
       ],
     ],
     [
@@ -6968,7 +6910,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'operaton:type=\"mail\"' without a 'to' field",
       [
-        'note: Operaton refuses to deploy it with "No recipient is defined on the mail activity" (\'BpmnParse.validateFieldDeclarationsForEmail\')',
+        'note: Operaton refuses to deploy it with "No recipient is defined on the mail activity"',
       ],
     ],
     [
@@ -6978,7 +6920,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'operaton:type=\"mail\"' with a field 'recipient', which the mail behaviour does not declare",
       [
-        "note: Operaton refuses to deploy it with \"Field definition uses unexisting field 'recipient'\" ('ClassDelegateUtil.applyFieldDeclaration')",
+        'note: Operaton refuses to deploy it with "Field definition uses unexisting field \'recipient\'"',
       ],
     ],
     [
@@ -7014,8 +6956,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       'it names \'operaton:decisionRefTenantId="acme"\'',
       [
-        "note: it pins the tenant 'BpmnParse.parseTenantId' resolves the decision against",
-        'note: dropping it would change which decision runs, and BPMNscript has no tenant setting',
+        'note: it pins the tenant Operaton resolves the decision against, so dropping it would change which decision runs, and BPMNscript has no tenant setting',
       ],
     ],
     [
@@ -7442,8 +7383,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
         warning(
           'T',
           "result variable 'r' on 'T' is never written\n" +
-            'note: it was imported as written, and the printed script draws a warning at the step\n' +
-            'note: the connector writes no result variable',
+            'note: the connector writes no result variable, and it was imported as written, so the printed script draws a warning at the step',
           'carriedAsWritten',
         ),
       ],
@@ -7485,8 +7425,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
       'T',
       "2 'operaton:connector' blocks",
       [
-        "note: 'Element.elementNS' throws on them when 'BpmnParseUtil.findOperatonExtensionElement' reads them for the Connect plugin (\"Parsing exception: multiple elements with tag name 'connector' found\")",
-        "note: 'BpmnParse.execute' lets that fail the deployment",
+        'note: Operaton fails the deployment on them when the Connect plugin reads them ("Parsing exception: multiple elements with tag name \'connector\' found")',
       ],
     );
   });
@@ -7500,8 +7439,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
       'T',
       "'operaton:outputParameter' 'out' names a variable the script cannot spell",
       [
-        "note: a name is letters, digits and '_', with '-' between them, and no keyword",
-        'note: the engine sets the variable under that name, so writing another would change what runs',
+        "note: the engine sets the variable under that name, so writing another would change what runs, and the script spells a name with letters, digits and '_', with '-' between them, and no keyword",
       ],
     );
   });
@@ -7609,9 +7547,9 @@ describe('xmlToIr: a user task names a deployed form by reference', () => {
     [
       'a formRef bound by a word this tool cannot represent',
       'operaton:formRef="review-form" operaton:formRefBinding="versionTag"',
-      "'formRefBinding=\"versionTag\"' is outside the bindings 'BpmnParse.parseFormDefinition' resolves",
+      '\'formRefBinding="versionTag"\' is outside the bindings Operaton resolves for a form',
       [
-        "note: it resolves 'deployment', 'latest' and 'version', and the engine refuses to deploy any other",
+        "note: Operaton resolves 'deployment', 'latest' and 'version', and refuses to deploy any other",
       ],
     ],
   ])(
@@ -7644,23 +7582,20 @@ describe('xmlToIr: an initiator and a form on a start that is not the process ow
       category: 'extensionAttribute',
       message:
         `setting 'operaton:initiator' on '${id}' was not imported\n` +
-        "note: 'BpmnParse.parseScopeStartEvent' reads no 'operaton:' attribute " +
-        "off a start that is not the process's own\n" +
-        "note: 'parseProcessDefinitionStartEvent' reads it on the process's own start alone\n" +
-        'note: the rebuilt document runs the same',
+        "note: Operaton reads it on the process's own start alone, so the " +
+        'rebuilt document runs the same',
     },
     {
       elementId: id,
       category: 'extensionAttribute',
       message:
         `'operaton:formData' block on '${id}' was not imported\n` +
-        "note: 'BpmnParse.parseStartFormHandlers' runs for the process's own " +
-        "start alone, and 'parseScopeStartEvent' reads no form\n" +
-        'note: the rebuilt document runs the same',
+        "note: Operaton reads a form on the process's own start alone, so " +
+        'the rebuilt document runs the same',
     },
   ];
 
-  it('a handler start drops both with one warning each, naming the reader that never runs there', async () => {
+  it('a handler start drops both with one warning each, saying the engine reads them on the process start alone', async () => {
     const {
       processes: [ir],
       warnings,
@@ -7755,8 +7690,7 @@ ${validation(`              <operaton:constraint name="maxlength" config="40" />
   });
 
   const CONSTRAINT_NAMES = [
-    "note: Operaton registers 'required', 'readonly', 'min', 'max', 'minlength', and 'maxlength', and reads a custom validator class or expression off 'validator'",
-    "note: 'FormValidators.createValidator' fails the deployment on any other name",
+    "note: Operaton registers 'required', 'readonly', 'min', 'max', 'minlength', and 'maxlength', reads a custom validator class or expression off 'validator', and fails the deployment on any other name",
   ];
 
   it.each([
@@ -7781,7 +7715,7 @@ ${validation(`              <operaton:constraint name="maxlength" config="40" />
       name: 'validator',
       detail: 'it has no config',
       notes: [
-        "note: 'FormValidators.createValidator' needs a class name or an expression in its config",
+        'note: Operaton needs a class name or an expression in its config',
       ],
     },
     {
@@ -7789,9 +7723,7 @@ ${validation(`              <operaton:constraint name="maxlength" config="40" />
       constraints: '              <operaton:constraint name="min" />',
       name: 'min',
       detail: 'it has no config',
-      notes: [
-        "note: 'MinValidator.validate' parses its config on every submission",
-      ],
+      notes: ['note: Operaton parses its config on every submission'],
     },
     {
       case: "'required' written twice",
@@ -7800,7 +7732,7 @@ ${validation(`              <operaton:constraint name="maxlength" config="40" />
       name: 'required',
       detail: 'the field carries it twice',
       notes: [
-        "note: 'DefaultFormHandler.parseValidation' deploys both, and BPMNscript holds each constraint once per field",
+        'note: Operaton deploys both, and BPMNscript holds each constraint once per field',
       ],
     },
   ])('refuses $case', async ({ constraints, name, detail, notes }) => {
@@ -7843,7 +7775,7 @@ ${validation(constraints)}
       imported: { id: 'note', type: 'string' },
       warnings: [
         reviewWarning(
-          "'datePattern' on form field 'note' of 'Review' was not imported\nnote: 'FormTypes.parseFormPropertyType' reads it on a date field alone",
+          "'datePattern' on form field 'note' of 'Review' was not imported\nnote: Operaton reads it on a date field alone",
         ),
       ],
     },
@@ -7856,7 +7788,7 @@ ${validation(constraints)}
       imported: { id: 'note', type: 'string' },
       warnings: [
         reviewWarning(
-          "2 'operaton:value' children of form field 'note' of 'Review' were not imported\nnote: 'FormTypes.parseFormPropertyType' reads them on an enum field alone",
+          "2 'operaton:value' children of form field 'note' of 'Review' were not imported\nnote: Operaton reads them on an enum field alone",
         ),
       ],
     },
@@ -7868,7 +7800,7 @@ ${validation(constraints)}
       imported: { id: 'note', type: 'string' },
       warnings: [
         reviewWarning(
-          "1 'operaton:value' child of form field 'note' of 'Review' was not imported\nnote: 'FormTypes.parseFormPropertyType' reads them on an enum field alone",
+          "1 'operaton:value' child of form field 'note' of 'Review' was not imported\nnote: Operaton reads them on an enum field alone",
         ),
       ],
     },
@@ -7884,7 +7816,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
       },
       warnings: [
         reviewWarning(
-          "config 'true' on the 'required' constraint of form field 'note' of 'Review' was not imported\nnote: 'RequiredValidator.validate' never reads it",
+          "config 'true' on the 'required' constraint of form field 'note' of 'Review' was not imported\nnote: Operaton never reads it",
         ),
       ],
     },
@@ -7908,7 +7840,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
       },
       warnings: [
         rewrote(
-          "'operaton:value' 'a' of form field 'plan' of 'Review' is written twice and was imported once\nnote: it keeps its first position and its last name, as 'FormTypes.parseFormPropertyType' keeps it ('LinkedHashMap.put')",
+          "'operaton:value' 'a' of form field 'plan' of 'Review' is written twice and was imported once\nnote: it keeps its first position and its last name, as Operaton keeps it",
         ),
       ],
     },
@@ -7944,7 +7876,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
       },
       warnings: [
         rewrote(
-          "'operaton:property' 'hint' of form field 'note' of 'Review' is written twice and was imported once\nnote: it keeps its first position and its last value, as 'DefaultFormHandler.parseProperties' keeps it ('LinkedHashMap.put')",
+          "'operaton:property' 'hint' of form field 'note' of 'Review' is written twice and was imported once\nnote: it keeps its first position and its last value, as Operaton keeps it",
         ),
       ],
     },
@@ -8027,7 +7959,7 @@ ${externalTask('', mapping)}
       'a mapping whose errorRef names no root and carries no expression, which the engine checks before the root',
       errorMapping('errorRef="Err_Missing"'),
       "the 'operaton:errorEventDefinition' carries no expression",
-      "note: Operaton's 'parseOperatonErrorEventDefinitions' fails the deployment on an 'operaton:errorEventDefinition' that carries no expression",
+      "note: Operaton fails the deployment on an 'operaton:errorEventDefinition' that carries no expression",
     ],
     [
       'a mapping whose errorRef names a root with no code',
@@ -8052,8 +7984,7 @@ ${externalTask('', mapping)}
     category: 'unmappedConstruct',
     message:
       "'operaton:errorEventDefinition' on 'Charge' was not imported\n" +
-      "note: it carries no 'errorRef', and 'BpmnParse.parseOperatonErrorEventDefinitions' skips one without it\n" +
-      'note: the rebuilt document runs the same',
+      "note: it carries no 'errorRef', and Operaton skips one without it, so the rebuilt document runs the same",
   };
 
   it.each([
@@ -8084,7 +8015,7 @@ ${externalTask('', mapping)}
         ),
         warning(
           'Charge',
-          "'operaton:property' 'k' of 'Charge' is written twice and was imported once\nnote: it keeps its last value, as 'BpmnParseUtil.parseOperatonExtensionProperties' keeps it ('HashMap.put'), at its first position",
+          "'operaton:property' 'k' of 'Charge' is written twice and was imported once\nnote: it keeps its last value, as Operaton keeps it, at its first position",
           'rewritten',
         ),
       ],
@@ -8151,13 +8082,13 @@ ${body}
     expect(warnings).toEqual(expected);
   });
 
-  it('a decimal task priority refuses, quoting parsePriority', async () => {
+  it('a decimal task priority refuses, quoting the engine error', async () => {
     await expectExtensionRefusal(
       codedErrorsDoc(externalTask('operaton:taskPriority="1.5"', '')),
       'Charge',
       '\'operaton:taskPriority="1.5"\' is not a whole number or an expression',
       [
-        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '1.5' for attribute 'taskPriority' is not a valid number\")",
+        "note: Operaton refuses to deploy it (\"Value '1.5' for attribute 'taskPriority' is not a valid number\")",
       ],
     );
   });
@@ -8173,7 +8104,7 @@ ${body}
           </operaton:inputParameter>`);
 
   const EMPTY_ATTRIBUTE = (attr: string): string =>
-    `note: 'BpmnParse.parseExecutionListener' refuses it ("Attribute '${attr}' cannot be empty")`;
+    `note: Operaton refuses to deploy it ("Attribute '${attr}' cannot be empty")`;
 
   it.each([
     {
@@ -8253,8 +8184,7 @@ ${body}
       detail:
         "an 'operaton:list' in 'operaton:inputParameter' 'x' carries a 'operaton:Entry'",
       notes: [
-        'note: a list holds values',
-        "note: an entry belongs in an 'operaton:map'",
+        "note: a list holds values, and an entry belongs in an 'operaton:map'",
       ],
     },
     {
@@ -8275,8 +8205,7 @@ ${body}
           <operaton:inputParameter name="x">2</operaton:inputParameter>`),
       detail: "two 'operaton:inputParameter' children share 'name=\"x\"'",
       notes: [
-        "note: Operaton runs both, the last write winning ('IoMapping.executeInputParameters')",
-        'note: BPMNscript binds each parameter name once per direction',
+        'note: Operaton runs both, the last write winning, and BPMNscript binds each parameter name once per direction',
       ],
     },
     {
@@ -8288,8 +8217,7 @@ ${body}
       detail:
         "'operaton:inputParameter' 'my.param' names a variable the script cannot spell",
       notes: [
-        "note: a name is letters, digits and '_', with '-' between them, and no keyword",
-        'note: the engine sets the variable under that name, so writing another would change what runs',
+        "note: the engine sets the variable under that name, so writing another would change what runs, and the script spells a name with letters, digits and '_', with '-' between them, and no keyword",
       ],
     },
     {
@@ -8385,8 +8313,7 @@ ${body}
         .join('\n'),
       detail: "2 'operaton:formData' blocks",
       notes: [
-        "note: 'Element.elementNS' throws on them when 'DefaultFormHandler.parseFormData' reads them (\"Parsing exception: multiple elements with tag name 'formData' found\")",
-        "note: 'BpmnParse.execute' lets that fail the deployment",
+        'note: Operaton fails the deployment on them ("Parsing exception: multiple elements with tag name \'formData\' found")',
       ],
     },
   ] as const)(
@@ -8486,8 +8413,7 @@ describe('xmlToIr: task kinds', () => {
     category: 'rewritten',
     message:
       "manual task 'M1' imports as a plain step\n" +
-      'note: token flow, waiting, listeners, async and job configuration are all unchanged\n' +
-      "note: history and Cockpit report its activity type as 'task' rather than 'manualTask'",
+      "note: token flow, waiting, listeners, async and job configuration are all unchanged, while history and Cockpit report its activity type as 'task' rather than 'manualTask'",
   };
 
   it('a manual task imports as a plain step, warning that history will report it as a task', async () => {
@@ -8527,9 +8453,7 @@ describe('xmlToIr: task kinds', () => {
         category: 'rewritten',
         message:
           "intermediate throw event 'M' carries no event definition and imports as a plain step\n" +
-          "note: 'BpmnParse.parseIntermediateThrowEvent' gives it 'IntermediateThrowNoneEventActivityBehavior', which only leaves, as a task's behaviour does\n" +
-          'note: token flow, listeners, async and job configuration are unchanged\n' +
-          "note: history and Cockpit report its activity type as 'task' rather than 'intermediateNoneThrowEvent'",
+          "note: Operaton runs it as a step that only leaves, as it runs a task, so token flow, listeners, async and job configuration are unchanged, while history and Cockpit report its activity type as 'task' rather than 'intermediateNoneThrowEvent'",
       },
     ]);
 
@@ -8645,8 +8569,7 @@ ${beside}    <bpmn:endEvent id="E" />
       blockDoc({ beside: cancelBoundary() }),
       'Boundary_Book_cancel',
       "cancel boundary event on 'Book' can never fire\n" +
-        'note: it was imported, but nothing inside the block gives it up\n' +
-        'note: what follows the boundary can never run',
+        'note: it was imported, but nothing inside the block gives it up, so what follows the boundary can never run',
       'carriedAsWritten',
     ],
     [
@@ -8654,8 +8577,7 @@ ${beside}    <bpmn:endEvent id="E" />
       blockDoc({ attrs: 'method="##Store"' }),
       'Book',
       "attribute 'method' on 'Book' was not imported\n" +
-        "note: Operaton does not read it on a 'bpmn:transaction'\n" +
-        'note: the imported block runs exactly as the original document does',
+        "note: Operaton does not read it on a 'bpmn:transaction', so the imported block runs exactly as the original document does",
       'unmappedConstruct',
     ],
     [
@@ -8663,8 +8585,7 @@ ${beside}    <bpmn:endEvent id="E" />
       blockDoc({ attrs: 'triggeredByEvent="true"' }),
       'Book',
       "attribute 'triggeredByEvent' on 'Book' was not imported\n" +
-        "note: Operaton ignores it on a 'bpmn:transaction' and runs the block as an ordinary step of the surrounding flow\n" +
-        'note: the imported block runs exactly as the original document does',
+        "note: Operaton ignores it on a 'bpmn:transaction' and runs the block as an ordinary step of the surrounding flow, so the imported block runs exactly as the original document does",
       'unmappedConstruct',
     ],
   ])('%s', async (_title, xml, elementId, message, category) => {
@@ -8731,7 +8652,7 @@ ${routes}
         'condition which is not the default flow.',
     ],
   ])(
-    'an exclusive gateway with %s refuses with the sentence validateExclusiveGateway fails the deployment with',
+    'an exclusive gateway with %s refuses with the sentence Operaton fails the deployment with',
     async (_title, gateway, routes, detail) => {
       const e = await expectRefusal<UnsupportedGatewayShapeError>(
         xmlToIr(xorDoc(gateway, routes)),
@@ -8741,8 +8662,7 @@ ${routes}
       expect([e.elementId, e.message]).toEqual([
         'G',
         "exclusive gateway 'G' cannot be imported\n" +
-          `note: Operaton's 'BpmnParse.validateExclusiveGateway' fails the deployment with "${detail}"\n` +
-          'note: no running process exists to write back\n' +
+          `note: Operaton fails the deployment with "${detail}", so no running process exists to write back\n` +
           "help: give every route but the fallback a condition, and name the fallback in the gateway's 'default'",
       ]);
     },
@@ -8776,11 +8696,10 @@ ${element}
     category: 'behaviourChanged',
     message:
       `repeated step 'Triage' names default flow '${named}' and can never complete\n` +
-      'note: the engine hangs the routes out of a repeated step on the repetition around it, so a single run has no route to take as its default\n' +
-      "note: every run fails on completion with 'missingDefaultFlowException', whatever the conditions\n" +
+      'note: the engine hangs the routes out of a repeated step on the repetition around it, so a single run has no route to take as its default and fails on completion, whatever the conditions, ' +
       (routes
-        ? `note: the rebuilt process takes '${named}' as the fallback of a split after the step, which completes`
-        : 'note: the imported step names no fallback and completes'),
+        ? `and the rebuilt process takes '${named}' as the fallback of a split after the step, which completes`
+        : 'and the imported step names no fallback and completes'),
   });
 
   it.each<[string, string, object, object[]]>([
@@ -8794,9 +8713,7 @@ ${element}
           category: 'unmappedConstruct',
           message:
             "attribute 'default' on 'Triage' was not imported\n" +
-            "note: it names 'F0', which is not a route out of the step\n" +
-            "note: 'BpmnActivityBehavior.handleNoTransitions' finds no flow to take there and fails the step whenever no other route holds\n" +
-            'note: the imported step names no fallback',
+            "note: it names 'F0', which is not a route out of the step, so Operaton fails the step whenever no other route holds, and the imported step names no fallback",
         },
       ],
     ],
@@ -8880,8 +8797,7 @@ ${branches
   </bpmn:process>`;
 
   const NOT_A_WAIT = [
-    'note: every branch of a wait with several branches has to begin with something to wait for',
-    'note: only a message, a timer, a signal or a condition counts as one here',
+    'note: every branch of a wait with several branches has to begin with something to wait for, and only a message, a timer, a signal or a condition counts as one here',
     'help: begin each branch with a message, timer, signal or condition to wait for, and put the steps that follow it inside that branch',
   ];
 
@@ -8937,9 +8853,8 @@ ${branches
       'Wait',
       "'Wait' is marked 'asyncAfter'",
       [
-        "note: 'BpmnParse.parseEventBasedGateway' refuses to deploy it on a wait with several branches",
+        'note: Operaton refuses to deploy it on a wait with several branches, and reads its other job settings as written',
         "help: drop the 'asyncAfter' setting from 'Wait'",
-        'note: its other job settings are read as written',
       ],
     ],
   ] as const)('%s refuses', async (_title, xml, elementId, detail, notes) => {
@@ -8951,8 +8866,7 @@ ${branches
     category: 'unmappedConstruct',
     message:
       `attribute '${attr}' on 'Wait' was not imported\n` +
-      'note: Operaton does not read it on a wait with several branches\n' +
-      'note: the imported process runs exactly as the original document does',
+      'note: Operaton does not read it on a wait with several branches, so the imported process runs exactly as the original document does',
   });
 
   it.each([
@@ -9119,7 +9033,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
   ) =>
     `constraint '${name}' on form field '${field}' of 'T' cannot be imported: ${detail}\nnote: ${note}`;
   const CALL_FORMS =
-    "note: a supported call activity names a 'calledElement', an optional 'latest', 'deployment' or 'version' binding, a 'businessKey', a 'variableMappingClass' or 'variableMappingDelegateExpression', and in and out mappings using 'source' with 'target', 'sourceExpression' with 'target', or 'variables=\"all\"'";
+    "help: a supported call activity names a 'calledElement', an optional 'latest', 'deployment' or 'version' binding, a 'businessKey', a 'variableMappingClass' or 'variableMappingDelegateExpression', and in and out mappings using 'source' with 'target', 'sourceExpression' with 'target', or 'variables=\"all\"'";
   const CLASS_HOLDS_EXPRESSION =
     "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'";
   const DELEGATE_TEXT =
@@ -9267,7 +9181,7 @@ ${validation('              <operaton:constraint name="min" config="3" />')}
         'min',
         'note',
         'it does not fit a string field',
-        "'min' fits a number field alone, and 'MinValidator.validate' refuses every value submitted to a string field",
+        "'min' fits a number field alone, and Operaton refuses every value submitted to a string field",
       ),
     ],
     [
@@ -9280,7 +9194,7 @@ ${validation('              <operaton:constraint name="minlength" config="3" />'
         'minlength',
         'amount',
         'it does not fit a number field',
-        "'minlength' fits a string field alone, and 'MinLengthValidator.validate' refuses every value submitted to a number field",
+        "'minlength' fits a string field alone, and Operaton refuses every value submitted to a number field",
       ),
     ],
     [
@@ -9293,7 +9207,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
         'maxlength',
         'note',
         "its config '3.5' is not an integer",
-        "'MaxLengthValidator.validate' parses its config as an integer on every submission",
+        'Operaton parses its config as an integer on every submission',
       ),
     ],
     [
@@ -9374,7 +9288,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       ),
       [
         "the engine cannot use default 'maybe' on form field 'flag' of 'T' as written\n" +
-          "note: Operaton reads any text other than 'true' as false on every render of the form, so the printed script draws a warning at the field",
+          'note: Operaton reads this text as false on every render of the form, so the printed script draws a warning at the field',
       ],
     ],
     [
@@ -9537,15 +9451,18 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       errorClass: UnsupportedErrorMappingError,
       head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
       effect:
-        'note: the script writes a quoted body back as the same expression only when it opens with a template that holds no other',
+        'note: the script writes a quoted body back as the same expression only when it opens with a template that holds no other, and the engine evaluates this one to a string, so the mapping never matches',
       keepsOpeningComposite: true,
       bareIsLiteral: true,
       warnedAt: ['T', "error mapping on 'T'"],
     },
   };
 
-  const WRAP_FAILS =
-    "note: the script writes a body without an opener inside '${...}', and around this one that is not one template";
+  const wrapFails = (slot: Slot): string =>
+    slot.effect.replace(
+      'the engine evaluates it to a string, and',
+      'the engine reads a body without an opener as a literal string, so',
+    ) + ", and the script cannot wrap this one in '${...}' as one template";
 
   const BODIES: [
     string,
@@ -9621,8 +9538,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
           category: 'behaviourChanged',
           message: [
             `${subject} is the bare text '${body}' and is rewritten as an expression`,
-            bareNote,
-            "note: the script writes it inside '${...}', which evaluates it",
+            `${bareNote}, while the script writes it inside '\${...}', which evaluates it`,
           ].join('\n'),
         },
       ]);
@@ -9655,7 +9571,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     const bare = `its body '${body}' cannot be wrapped as an expression`;
     expect(err.message.split('\n')).toEqual(
       shape === 'bare'
-        ? [slot.head(bare), WRAP_FAILS]
+        ? [slot.head(bare), wrapFails(slot)]
         : [slot.head(text), slot.effect],
     );
   });
@@ -10024,8 +9940,8 @@ ${endOnly}
     engineReads: true,
     message:
       `${what} on '${id}' was not imported\n` +
-      `note: BPMNscript reads no such setting on ${tag}\n` +
-      `note: Operaton ${how}, so the rebuilt document runs without it`,
+      `note: BPMNscript reads no such setting on ${tag}, ` +
+      `and Operaton ${how}, so the rebuilt document runs without it`,
   });
 
   it.each([
@@ -10555,7 +10471,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedExtensionFormError,
       'p',
       "the Operaton extension content on 'p' cannot be imported: 'operaton:jobPriority=\"high\"' is not a whole number or an expression\n" +
-        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value 'high' for attribute 'jobPriority' is not a valid number\")",
+        "note: Operaton refuses to deploy it (\"Value 'high' for attribute 'jobPriority' is not a valid number\")",
     ],
     ...(['jobPriority', 'taskPriority'] as const).map(
       (
@@ -10572,7 +10488,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
         UnsupportedExtensionFormError,
         'p',
         `the Operaton extension content on 'p' cannot be imported: 'operaton:${attr}=""' is not a whole number or an expression\n` +
-          `note: 'BpmnParse.parsePriority' refuses to deploy it ("Value '' for attribute '${attr}' is not a valid number")`,
+          `note: Operaton refuses to deploy it ("Value '' for attribute '${attr}' is not a valid number")`,
       ],
     ),
     [
@@ -10583,7 +10499,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedExtensionFormError,
       'T',
       "the Operaton extension content on 'T' cannot be imported: 'operaton:jobPriority=\"\"' is not a whole number or an expression\n" +
-        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '' for attribute 'jobPriority' is not a valid number\")",
+        "note: Operaton refuses to deploy it (\"Value '' for attribute 'jobPriority' is not a valid number\")",
     ],
     [
       'an empty task priority on an external task',
@@ -10594,7 +10510,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedExtensionFormError,
       'T',
       "the Operaton extension content on 'T' cannot be imported: 'operaton:taskPriority=\"\"' is not a whole number or an expression\n" +
-        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '' for attribute 'taskPriority' is not a valid number\")",
+        "note: Operaton refuses to deploy it (\"Value '' for attribute 'taskPriority' is not a valid number\")",
     ],
     [
       'a job priority on the process one past the integer range',
@@ -10602,7 +10518,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedExtensionFormError,
       'p',
       "the Operaton extension content on 'p' cannot be imported: 'operaton:jobPriority=\"2147483648\"' is not a whole number or an expression\n" +
-        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '2147483648' for attribute 'jobPriority' is not a valid number\")",
+        "note: Operaton refuses to deploy it (\"Value '2147483648' for attribute 'jobPriority' is not a valid number\")",
     ],
     [
       'a process listener on the take event',

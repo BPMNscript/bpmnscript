@@ -586,16 +586,14 @@ it('nested inclusive joins name the join printed as parallel and the step a jump
   expect(irToDsl([ir]).warnings.map((w) => w.message)).toEqual([
     [
       "inclusive gateway 'J1' was printed as the join of a 'parallel' block",
-      'note: no branch of the block carries a condition, so the script reads the block back as parallel gateways',
-      "note: a parallel join waits for a route from every branch, where 'J1' goes on once no other route can still reach it",
-      'note: so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever',
+      "note: no branch of the block carries a condition, so the script reads the block back as parallel gateways, and a parallel join waits for a route from every branch, where 'J1' goes on once no other route can still reach it, so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever",
     ].join('\n'),
     ...['J2', 'J3'].map((join) =>
       [
         `a jump was printed past gateway '${join}' and its join was lost`,
-        "note: the route into it has no form in the script, so it leaves as a jump to 'T'",
-        `note: a route taking the jump goes on to 'T' at once instead of waiting at '${join}' for the others`,
-        "note: so 'T' and what follows run once for each such route instead of once after the join",
+        "note: the route into it has no form in the script, so it leaves as a jump to 'T', " +
+          `and a route taking the jump goes on to 'T' at once instead of waiting at '${join}' for the others, ` +
+          "so 'T' and what follows run once for each such route instead of once after the join",
       ].join('\n'),
     ),
   ]);
