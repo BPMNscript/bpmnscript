@@ -330,13 +330,14 @@ it.each<
   start S
   parallel {
     {
-      user A
+      goto A
     }
     {
       user B
       end E
     }
   }
+  user A
 }
 `,
     [],

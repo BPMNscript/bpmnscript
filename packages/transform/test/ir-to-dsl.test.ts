@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 
-import { irToDsl as printDsl, UNSTRUCTURED_MARKER } from '../src/ir-to-dsl.js';
+import {
+  endsTheFlow,
+  irToDsl as printDsl,
+  UNSTRUCTURED_MARKER,
+} from '../src/ir-to-dsl.js';
 import { astToIr } from '../src/ast-to-ir.js';
 import { xmlToIr } from '../src/xml-to-ir.js';
 import { isGateway } from '../src/ir/types.js';
@@ -4157,7 +4161,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
     );
   });
 
-  it('reports it on a route the walk never reaches, which leaves as a bare jump', async () => {
+  it('reports it on a route the walk never reaches, which has no place after the end', async () => {
     const ir = minimalProcess(
       [start('S'), user('A'), end('E')],
       [
@@ -4167,10 +4171,15 @@ describe('warnings: a condition the script has nowhere to write', () => {
     );
     const { source, warnings } = printDsl([ir]);
 
-    expect(source).toContain('goto A');
+    expect(source).not.toContain('goto A');
+    expect(source).toContain('(dropped edge into A)');
     expect(bodyOf(source)).not.toContain('approved');
-    expectReports(warnings, ['droppedFlowCondition', 'Detached']);
-    await printed(ir, 'orphanStep');
+    expectReports(
+      warnings,
+      ['droppedFlowCondition', 'Detached'],
+      ['droppedEdge', 'A'],
+    );
+    await printed(ir);
   });
 });
 
@@ -4791,6 +4800,475 @@ function inclusiveIr(
     ],
   );
 }
+
+// Where the token ends, the rebuild must not draw a flow on to a join or a loop head.
+describe('a step where the token ends prints last in its body', () => {
+  const sub = (id: string, elements: FlowElement[], flows: SequenceFlow[]) =>
+    ({
+      kind: 'subProcess',
+      id,
+      flowElements: elements,
+      sequenceFlows: flows,
+    }) as const;
+
+  /** What the compiled script draws out of `id`, minted ids unified. */
+  const flowsOut = (container: FlowContainer, id: string): string[] => [
+    ...container.sequenceFlows
+      .filter((f) => f.sourceRef === id)
+      .map((f) => normId(f.targetRef)),
+    ...container.flowElements.flatMap((el) =>
+      el.kind === 'subProcess' ? flowsOut(el, id) : [],
+    ),
+  ];
+
+  // `G` branches on `a`; the route through `A` ends at `X`, the rest meets at `C`.
+  const thenBlock = minimalProcess(
+    [
+      start('S'),
+      gateway('G', 'Flow_default'),
+      user('A'),
+      user('X'),
+      user('B'),
+      user('C'),
+      end('E'),
+    ],
+    [
+      edge('S', 'G'),
+      edge('G', 'A', { condition: '${a}' }),
+      edge('G', 'B', { id: 'Flow_default' }),
+      edge('A', 'X'),
+      edge('B', 'C'),
+      edge('C', 'E'),
+    ],
+  );
+  const twoDeadEnds = minimalProcess(
+    [
+      start('S'),
+      gateway('G', 'Flow_default'),
+      user('A'),
+      user('X1'),
+      user('B'),
+      user('X2'),
+      user('C'),
+      end('E'),
+    ],
+    [
+      edge('S', 'G'),
+      edge('G', 'A', { condition: '${a}' }),
+      edge('G', 'B', { condition: '${b}' }),
+      edge('G', 'C', { id: 'Flow_default' }),
+      edge('A', 'X1'),
+      edge('B', 'X2'),
+      edge('C', 'E'),
+    ],
+  );
+
+  it.each([
+    [
+      'a then-block ending in a step prints the step last and jumps to it',
+      thenBlock,
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    goto X',
+        '  }',
+        '  user B',
+        '  user C',
+        '  end E',
+        '  user X',
+      ],
+      { X: ['<END>'] },
+    ],
+    [
+      'only one of two such steps moves, the other keeps its block',
+      twoDeadEnds,
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    goto X1',
+        '  } else if (b) {',
+        '    user B',
+        '    user X2',
+        '  }',
+        '  user C',
+        '  end E',
+        '  user X1',
+      ],
+      { X1: ['<END>'] },
+    ],
+    [
+      'a step ending the whole body stays where it is',
+      minimalProcess(
+        [start('S'), user('A'), user('X')],
+        [edge('S', 'A'), edge('A', 'X')],
+      ),
+      ['  start S', '  user A', '  user X'],
+      { X: ['<END>'] },
+    ],
+    [
+      'a step ending a then-block moves to the end of its sub-process',
+      minimalProcess(
+        [
+          start('S'),
+          sub(
+            'Sub',
+            [
+              start('SubS'),
+              gateway('G', 'Flow_default'),
+              user('A'),
+              user('X'),
+              user('B'),
+              end('SubE'),
+            ],
+            [
+              edge('SubS', 'G'),
+              edge('G', 'A', { condition: '${a}' }),
+              edge('G', 'B', { id: 'Flow_default' }),
+              edge('A', 'X'),
+              edge('B', 'SubE'),
+            ],
+          ),
+          end('E'),
+        ],
+        [edge('S', 'Sub'), edge('Sub', 'E')],
+      ),
+      [
+        '  start S',
+        '  subprocess Sub {',
+        '    start SubS',
+        '    if (a) {',
+        '      user A',
+        '      goto X',
+        '    }',
+        '    user B',
+        '    end SubE',
+        '    user X',
+        '  }',
+        '  end E',
+      ],
+      { X: ['<END>'] },
+    ],
+    [
+      'a step ending a block stays there when the body ends in a step',
+      minimalProcess(
+        [
+          start('S'),
+          gateway('G', 'Flow_default'),
+          user('A'),
+          user('X1'),
+          user('B'),
+          user('X2'),
+        ],
+        [
+          edge('S', 'G'),
+          edge('G', 'A', { condition: '${a}' }),
+          edge('G', 'B', { id: 'Flow_default' }),
+          edge('A', 'X1'),
+          edge('B', 'X2'),
+        ],
+      ),
+      [
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '    user X1',
+        '  }',
+        '  user B',
+        '  user X2',
+      ],
+      {},
+    ],
+    [
+      'a step ending a block of a boundary handler stays in the handler',
+      minimalProcess(
+        [
+          start('S'),
+          user('U'),
+          boundaryEvent('BT', 'U', timerDef('duration', 'PT1H')),
+          gateway('G', 'Flow_default'),
+          user('H1'),
+          user('X'),
+          user('H2'),
+          end('E'),
+          end('E2'),
+        ],
+        [
+          edge('S', 'U'),
+          edge('U', 'E'),
+          edge('BT', 'G'),
+          edge('G', 'H1', { condition: '${a}' }),
+          edge('G', 'H2', { id: 'Flow_default' }),
+          edge('H1', 'X'),
+          edge('H2', 'E2'),
+        ],
+      ),
+      [
+        '  start S',
+        '  user U',
+        '  end E',
+        '  on U: timer("PT1H") {',
+        '    if (a) {',
+        '      user H1',
+        '      user X',
+        '    }',
+        '    user H2',
+        '    end E2',
+        '  }',
+      ],
+      {},
+    ],
+  ] satisfies [string, BpmnProcess, string[], Record<string, string[]>][])(
+    '%s',
+    async (_title, ir, body, dead) => {
+      const { source, warnings } = printDsl([ir]);
+      const declared = source
+        .split('\n')
+        .filter((line) => !line.startsWith('  var '));
+
+      expect(declared).toEqual(['process p {', ...body, '}', '']);
+      expect(warnings).toEqual([]);
+      const compiled = await reDesugar(await printed(ir));
+      for (const [id, targets] of Object.entries(dead)) {
+        expect(flowsOut(compiled, id), `flows out of ${id}`).toEqual(targets);
+      }
+    },
+  );
+});
+
+describe('no statement prints after one that never falls through', () => {
+  // Every route of the first split ends or returns, and the second split's
+  // exit is where the walk would resume.
+  const ir = minimalProcess(
+    [
+      start('S'),
+      user('A'),
+      gateway('G1'),
+      user('B'),
+      gateway('G2'),
+      end('E1'),
+      end('E2'),
+    ],
+    [
+      edge('S', 'A'),
+      edge('A', 'G1'),
+      edge('G1', 'E1', { condition: '${o == "r"}' }),
+      edge('G1', 'B', { condition: '${o == "f"}' }),
+      edge('B', 'G2'),
+      edge('G2', 'E2', { condition: '${f}' }),
+      edge('G2', 'A'),
+    ],
+  );
+
+  it('an if-chain whose branches all end or jump is followed by nothing', async () => {
+    const { source, warnings } = printDsl([ir]);
+
+    expect(source).toBe(
+      [
+        'process p {',
+        '  var f: any',
+        '  var o: any',
+        '  start S',
+        '  user A',
+        '  if (o == "r") {',
+        '    end E1',
+        '  } else if (o == "f") {',
+        '    user B',
+        '    if (f) {',
+        '      end E2',
+        '    }',
+        '    goto A',
+        '  } else fail',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    expect(warnings).toEqual([]);
+    await printed(ir);
+  });
+});
+
+describe('where the printed flow ends', () => {
+  it.each([
+    ['a step', ['user A'], false],
+    ['a jump', ['user A', 'goto B'], true],
+    ['an end event', ['user A', 'end E'], true],
+    ['a thrown error', ['user A', 'throw error Boom'], true],
+    ['a link throw', ['emit link("X")'], true],
+    ['a message throw', ['emit message("X")'], false],
+    ['an empty body', [], false],
+    ['a comment after a jump', ['goto A', '// note'], true],
+    ['a handler after a jump', ['goto A', 'on error {', '  end H', '}'], true],
+    ['an if without else', ['if (a) {', '  goto A', '}'], false],
+    [
+      'an if whose branches all jump',
+      ['if (a) {', '  goto A', '} else {', '  end E', '}'],
+      true,
+    ],
+    [
+      'an if whose else fails and whose branches end',
+      ['if (a) {', '  goto A', '} else if (b) {', '  end E', '} else fail'],
+      true,
+    ],
+    [
+      'an if with one branch that falls',
+      ['if (a) {', '  goto A', '} else {', '  user B', '}'],
+      false,
+    ],
+    ['an if with an empty branch', ['if (a) {', '} else fail'], false],
+    [
+      'an if whose branch ends in a nested chain',
+      ['if (a) {', '  if (b) {', '    goto A', '  } else fail', '} else fail'],
+      true,
+    ],
+    [
+      'an if carrying listeners ahead of its body',
+      ['if (a) {', '  on take(class: "X")', '} {', '  goto A', '} else fail'],
+      true,
+    ],
+    [
+      'a parallel block whose branches end',
+      [
+        'parallel {',
+        '  {',
+        '    goto A',
+        '  }',
+        '  {',
+        '    user B',
+        '    end E',
+        '  }',
+        '}',
+      ],
+      true,
+    ],
+    [
+      'a parallel block with one falling branch',
+      [
+        'parallel {',
+        '  {',
+        '    goto A',
+        '  }',
+        '  {',
+        '    user B',
+        '  }',
+        '}',
+      ],
+      false,
+    ],
+    [
+      'a parallel block with every branch conditioned',
+      [
+        'parallel {',
+        '  if (a) {',
+        '    goto A',
+        '  }',
+        '  if (b) {',
+        '    end E',
+        '  }',
+        '}',
+      ],
+      false,
+    ],
+    [
+      'a parallel block with every branch conditioned and an else fail',
+      ['parallel {', '  if (a) {', '    goto A', '  }', '  else fail', '}'],
+      true,
+    ],
+    [
+      'an await block whose branches end',
+      ['await {', '  timer T(at: "PT1H") {', '    goto A', '  }', '}'],
+      true,
+    ],
+    ['a do-while whose body ends', ['do {', '  goto A', '} while (a)'], true],
+    ['a while loop', ['while (a) {', '  goto A', '}'], false],
+  ] satisfies [string, string[], boolean][])('%s', (_title, lines, ends) => {
+    expect(endsTheFlow(lines)).toBe(ends);
+  });
+});
+
+describe('a condition the validator would refuse as non-boolean prints as written', () => {
+  // `Pruefung` is declared by the form field, so the validator knows its type.
+  const typed = (type: FormField['type'], condition: string) =>
+    minimalProcess(
+      [
+        start('S'),
+        {
+          kind: 'userTask',
+          id: 'U',
+          formFields: [{ id: 'Pruefung', type }],
+          loop: { cardinality: '2', completionCondition: condition },
+        },
+        gateway('G', 'Flow_default'),
+        user('A'),
+        user('B'),
+        end('E'),
+      ],
+      [
+        edge('S', 'U'),
+        edge('U', 'G'),
+        edge('G', 'A', { condition }),
+        edge('G', 'B', { id: 'Flow_default' }),
+        edge('A', 'E'),
+        edge('B', 'E'),
+      ],
+    );
+
+  it.each([
+    [
+      'a text field read alone stays a raw template',
+      'string',
+      '#{Pruefung}',
+      '"#{Pruefung}"',
+    ],
+    [
+      'a number field read alone stays a raw template',
+      'number',
+      '#{Pruefung}',
+      '"#{Pruefung}"',
+    ],
+    [
+      'a date field read alone stays a raw template',
+      'date',
+      '${Pruefung}',
+      '"${Pruefung}"',
+    ],
+    [
+      'an arithmetic sum stays a raw template',
+      'boolean',
+      '${1 + 2}',
+      '"${1 + 2}"',
+    ],
+    [
+      'a ternary with no boolean arm stays a raw template',
+      'boolean',
+      '${Pruefung ? 1 : 2}',
+      '"${Pruefung ? 1 : 2}"',
+    ],
+    [
+      'a boolean field read alone prints as a bare variable',
+      'boolean',
+      '#{Pruefung}',
+      'Pruefung',
+    ],
+    [
+      'a text field compared with a literal prints as a bare comparison',
+      'string',
+      '#{Pruefung == "ja"}',
+      'Pruefung == "ja"',
+    ],
+  ] as const)('%s', async (_title, type, condition, written) => {
+    const dsl = await printed(typed(type, condition));
+
+    expect(dsl).toContain(`  if (${written}) {`);
+    expect(dsl).toContain(`user U for 2 until (${written})`);
+    const route = (await reDesugar(dsl)).sequenceFlows.find(
+      (f) => f.targetRef === 'A',
+    )!;
+    const body = (text: string) => text.replace(/^[$#]\{(.*)\}$/, '$1');
+    expect(body(route.conditionExpression as string)).toBe(body(condition));
+  });
+});
 
 describe('irToDsl: conditioned parallel branches', () => {
   const block = (declared: string, ...branches: string[]): string =>

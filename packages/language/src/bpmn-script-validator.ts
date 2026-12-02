@@ -7541,39 +7541,92 @@ function conditionSlotOf(expr: Expr): ConditionSlot | undefined {
   return undefined;
 }
 
+/**
+ * A condition's expression as far as the boolean check reads it, so a caller
+ * with its own expression tree asks the same question the validator does.
+ * `other` is anything that may be Boolean: accessors, calls, comparisons.
+ */
+export type ConditionProbe =
+  | {
+      kind: 'string' | 'null' | 'number' | 'arithmetic' | 'composite' | 'other';
+    }
+  | { kind: 'variable'; name: string }
+  | { kind: 'ternary'; whenTrue: ConditionProbe; whenFalse: ConditionProbe };
+
+/**
+ * Whether a variable of this type, read alone, is refused as a condition.
+ * `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as
+ * non-Boolean.
+ */
+export function isNonBooleanType(type: VarType | undefined): boolean {
+  return type !== undefined && type !== 'boolean' && type !== 'any';
+}
+
 /** `undefined` where Boolean or unknown: accessors, undeclared names and templates. */
-function nonBooleanShapeOf(
-  expr: Expr,
-  symbols: VariableTable,
+export function nonBooleanShape(
+  probe: ConditionProbe,
+  typeOf: (name: string) => VarType | undefined,
 ): string | undefined {
-  if (isParen(expr)) return nonBooleanShapeOf(expr.inner, symbols);
-  if (isLiteralString(expr)) return 'a string';
-  if (isLiteralNull(expr)) return 'null';
-  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return 'a number';
+  switch (probe.kind) {
+    case 'string':
+      return 'a string';
+    case 'null':
+      return 'null';
+    case 'number':
+      return 'a number';
+    case 'arithmetic':
+      return 'an arithmetic expression';
+    case 'composite':
+      return 'text around a template, which evaluates to a string';
+    case 'variable': {
+      const type = typeOf(probe.name);
+      return isNonBooleanType(type)
+        ? `a variable of type '${type}'`
+        : undefined;
+    }
+    case 'ternary':
+      return nonBooleanShape(probe.whenTrue, typeOf) !== undefined &&
+        nonBooleanShape(probe.whenFalse, typeOf) !== undefined
+        ? 'a ternary with no boolean arm'
+        : undefined;
+    case 'other':
+      return undefined;
+  }
+}
+
+function probeOf(expr: Expr): ConditionProbe {
+  if (isParen(expr)) return probeOf(expr.inner);
+  if (isLiteralString(expr)) return { kind: 'string' };
+  if (isLiteralNull(expr)) return { kind: 'null' };
+  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return { kind: 'number' };
   if (
     isAdditive(expr) ||
     isMultiplicative(expr) ||
     (isUnary(expr) && expr.op === '-')
   ) {
-    return 'an arithmetic expression';
+    return { kind: 'arithmetic' };
   }
   if (isVarRef(expr) && expr.accessors.length === 0) {
-    // `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as non-Boolean.
-    const type = symbols.get(expr.ref.$refText)?.type;
-    return type !== undefined && type !== 'boolean' && type !== 'any'
-      ? `a variable of type '${type}'`
-      : undefined;
+    return { kind: 'variable', name: expr.ref.$refText };
   }
   if (isTernary(expr)) {
-    return nonBooleanShapeOf(expr.whenTrue, symbols) !== undefined &&
-      nonBooleanShapeOf(expr.whenFalse, symbols) !== undefined
-      ? 'a ternary with no boolean arm'
-      : undefined;
+    return {
+      kind: 'ternary',
+      whenTrue: probeOf(expr.whenTrue),
+      whenFalse: probeOf(expr.whenFalse),
+    };
   }
   if (isRawExpr(expr) && singleTemplateBody(expr.raw) === undefined) {
-    return 'text around a template, which evaluates to a string';
+    return { kind: 'composite' };
   }
-  return undefined;
+  return { kind: 'other' };
+}
+
+function nonBooleanShapeOf(
+  expr: Expr,
+  symbols: VariableTable,
+): string | undefined {
+  return nonBooleanShape(probeOf(expr), (name) => symbols.get(name)?.type);
 }
 
 function findEnclosingBranch(
