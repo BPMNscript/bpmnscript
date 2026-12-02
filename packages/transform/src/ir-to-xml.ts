@@ -34,6 +34,7 @@ import type {
   CallVariableMapper,
   CallVariableMapping,
   CodeBinding,
+  ConditionValue,
   ConnectorBinding,
   ErrorMapping,
   EventDefinition,
@@ -60,6 +61,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  conditionSource,
   eachElement,
   eventIdentities,
   isGateway,
@@ -669,6 +671,9 @@ function definitionAttrs(
         ...(owner.exclusive === false ? { 'operaton:exclusive': false } : {}),
       };
     case 'conditional':
+      if (typeof def.condition !== 'string') {
+        throw new Error('buildEventDefinition: script condition');
+      }
       return {
         condition: formalExpression(
           moddle,
@@ -1615,11 +1620,13 @@ function callMappingAttrs(
 }
 
 /**
- * `${amount > 1000}` -> `amount > 1000`. The importer applies the same rule to
- * a flow's `name`.
+ * `${amount > 1000}` -> `amount > 1000`; a script's code, or the path it is
+ * loaded from. The importer applies the same rule to a flow's `name`.
  */
-export function conditionLabel(conditionExpression: string): string {
-  return conditionExpression.replace(/^\$\{([\s\S]*)\}$/, '$1');
+export function conditionLabel(condition: ConditionValue): string {
+  return typeof condition === 'string'
+    ? condition.replace(/^\$\{([\s\S]*)\}$/, '$1')
+    : conditionSource(condition).trim();
 }
 
 /** bpmn-moddle escapes the condition body itself. */
@@ -1634,6 +1641,9 @@ function createSequenceFlow(
     targetRef: requireById(flowNodeById, flow.targetRef),
   };
   if (flow.conditionExpression !== undefined) {
+    if (typeof flow.conditionExpression !== 'string') {
+      throw new Error('createSequenceFlow: script condition');
+    }
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);
     attrs.conditionExpression = formalExpression(

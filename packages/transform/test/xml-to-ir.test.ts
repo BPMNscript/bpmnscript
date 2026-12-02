@@ -34,6 +34,7 @@ import {
 } from '../src/errors.js';
 import type {
   BpmnProcess,
+  ConditionValue,
   EventDefinition,
   FlowElement,
   FormField,
@@ -2108,7 +2109,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" ${plainFlowAttrs} />
     <bpmn:sequenceFlow id="F4" sourceRef="T" targetRef="E" />`;
-  const conditionOf = (ir: BpmnProcess): string | undefined =>
+  const conditionOf = (ir: BpmnProcess): ConditionValue | undefined =>
     ir.sequenceFlows.find((f) => f.id === 'F2')?.conditionExpression;
   const XSI = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"';
 

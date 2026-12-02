@@ -287,8 +287,7 @@ export type EventDefinition =
     }
   | {
       kind: 'conditional';
-      /** Raw `${...}` body. */
-      condition: string;
+      condition: ConditionValue;
       conditionDocumentation?: string;
     }
   | {
@@ -484,6 +483,13 @@ export interface ScriptSource {
 export type ScriptValue = { kind: 'script' } & ScriptSource;
 
 /**
+ * A UEL body with its wrapper (`"${amount > 1000}"`), or the script Operaton
+ * runs for a condition that declares a `language`. The engine trims a
+ * condition's text before running it, so a script's `code` is stored trimmed.
+ */
+export type ConditionValue = string | ScriptValue;
+
+/**
  * A `value` opening with `${` is written as an `operaton:expression` child,
  * anything else as a `stringValue` attribute.
  */
@@ -654,6 +660,17 @@ export interface ConnectorBinding {
   connectorId: string;
   inputParameters?: IoParameter[];
   outputParameters?: IoParameter[];
+}
+
+/**
+ * The text a condition holds: the UEL body, a script's code, or the path of a
+ * loaded script.
+ */
+export function conditionSource(condition: ConditionValue): string {
+  if (typeof condition === 'string') return condition;
+  return condition.code === '' && condition.resource !== undefined
+    ? condition.resource
+    : condition.code;
 }
 
 /** The IR side of `FIELD_BINDING_KEYS` in the language package. */
@@ -839,7 +856,6 @@ export interface SequenceFlow {
   id: string;
   sourceRef: string;
   targetRef: string;
-  /** Includes the wrapper, e.g. `"${amount > 1000}"`. */
-  conditionExpression?: string;
+  conditionExpression?: ConditionValue;
   conditionDocumentation?: string;
 }

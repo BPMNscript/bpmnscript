@@ -1653,7 +1653,8 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
           (f) =>
             f.id !== fallback &&
             (f.conditionExpression === undefined ||
-              holds(f.conditionExpression)),
+              (typeof f.conditionExpression === 'string' &&
+                holds(f.conditionExpression))),
         ) ?? outs.find((f) => f.id === fallback);
       if (next === undefined) return [...trace, 'stuck'];
       at = byId(ir, next.targetRef);

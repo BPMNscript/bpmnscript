@@ -166,7 +166,8 @@ EnumValue:
 
 // A payload sits first and unkeyed, a setting carries `key: value`, and a flag
 // is a bare word; `:` makes a setting, a flag word is a keyword no expression
-// can start with, and anything else is a plain value. At least one item: an
+// can start with, and anything else is a plain value. A payload may also be a
+// fence, which the validator admits only as the script of `condition(...)`. At least one item: an
 // element with no settings carries no parens, and requiring one keeps a stray
 // word inside them a no-viable-alternative error, which reads as the
 // reserved-word explanation rather than a missing `)`.
@@ -176,7 +177,8 @@ fragment SettingsParens:
 ParenItem:
       {infer Setting} key=ParenKey ':' value=Expr
     | {infer Flag} flag=FlagWord
-    | {infer ParenValue} value=Expr;
+    | {infer ParenValue} value=Expr
+    | ScriptLiteral;
 
 // `process` is listed because the `process` heading makes it a keyword token
 // that never lexes as `ID`; without it, `call C(process: "x")` would fail at
@@ -238,6 +240,11 @@ fragment ListenerTail:
 ListenerEvent returns string:
     ID | 'start' | 'end';
 
+// A UEL expression, or a script Operaton runs in a script engine. A fence
+// takes no operator, so a script is always the whole condition.
+ConditionValue:
+    Expr | ScriptLiteral;
+
 // What follows a condition inside its own parentheses documents that
 // condition, so the parentheses after them stay the gateway's. No expression
 // holds a top-level comma, so the first one ends the condition.
@@ -249,20 +256,20 @@ fragment ConditionItems:
 // takes none. `else fail` writes no default flow, so the engine stops the run
 // when no condition holds; `fail` is soft, so `var fail: boolean` stays legal.
 IfStatement:
-    'if' '(' condition=Expr ConditionItems ')' SettingsParens? then=Block
+    'if' '(' condition=ConditionValue ConditionItems ')' SettingsParens? then=Block
     (elseIfs+=ElseIf)*
     ('else' (elseBlock=Block | fail=ID))?;
 
 ElseIf:
-    'else' 'if' '(' condition=Expr ConditionItems ')' body=Block;
+    'else' 'if' '(' condition=ConditionValue ConditionItems ')' body=Block;
 
 // An XOR gateway and a back-edge, never standardLoopCharacteristics. One
 // gateway, so the parens take no `join` spelling; the validator says so.
 WhileStatement:
-    'while' '(' condition=Expr ConditionItems ')' SettingsParens? body=Block;
+    'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens? body=Block;
 
 DoWhileStatement:
-    'do' body=Block 'while' '(' condition=Expr ConditionItems ')' SettingsParens?;
+    'do' body=Block 'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens?;
 
 // An AND fork and join, or an OR pair when any branch carries a condition.
 // The parens after the keyword hold the fork's settings and, `join`-prefixed,
@@ -272,7 +279,7 @@ ParallelStatement:
     'parallel' SettingsParens? '{' branches+=ParallelBranch (branches+=ParallelBranch)+ ('else' fail=ID)? '}';
 
 ParallelBranch:
-    ('if' '(' condition=Expr ConditionItems ')' | otherwise?='else')? body=Block;
+    ('if' '(' condition=ConditionValue ConditionItems ')' | otherwise?='else')? body=Block;
 
 GotoStatement:
     'goto' target=[Statement:Name];

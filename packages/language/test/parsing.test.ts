@@ -4,6 +4,7 @@ import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
 import { formatParseFailure } from './helpers/parse-failure.js';
 import type {
+  Expr,
   Model,
   IfStatement,
   UserTask,
@@ -21,6 +22,7 @@ import type {
 } from '@bpmn-script/language';
 import {
   attributeBlockRuleOf,
+  conditionPayloadOf,
   createBpmnScriptServices,
   isDynamicScriptPath,
   parameterDirectionsFor,
@@ -103,7 +105,7 @@ async function expectProcess(source: string, process: string) {
 
 async function parseCondition(expr: string) {
   const model = await parseModel(`process p { if (${expr}) { user A } }`);
-  return (model.processes[0]!.body[0] as IfStatement).condition;
+  return (model.processes[0]!.body[0] as IfStatement).condition as Expr;
 }
 
 async function statementAt<T>(source: string, index = 0): Promise<T> {
@@ -1591,4 +1593,127 @@ describe('Parsing - a script loaded from a file', () => {
       isDynamicScriptPath(format, path),
     ]).toEqual([scheme, dynamic]);
   });
+});
+
+describe('Parsing - a condition is an expression or a fenced script', () => {
+  type Locate = (process: Model['processes'][number]) => unknown;
+  const first = (process: Model['processes'][number]) => process.body[0] as any;
+  const positions: readonly [string, (c: string) => string, Locate][] = [
+    ['if', (c) => `if (${c}) { user A }`, (p) => first(p).condition],
+    [
+      'else if',
+      (c) => `if (a) { user A } else if (${c}) { user B }`,
+      (p) => first(p).elseIfs[0].condition,
+    ],
+    ['while', (c) => `while (${c}) { user A }`, (p) => first(p).condition],
+    [
+      'do ... while',
+      (c) => `do { user A } while (${c})`,
+      (p) => first(p).condition,
+    ],
+    [
+      'a parallel branch',
+      (c) => `parallel { if (${c}) { user A } { user B } }`,
+      (p) => first(p).branches[0].condition,
+    ],
+    [
+      'await condition(...)',
+      (c) => `await condition W(${c})`,
+      (p) => conditionPayloadOf(first(p).items),
+    ],
+  ];
+  const forms: readonly [string, string, Record<string, unknown>][] = [
+    ['an expression', 'a > 1', { $type: 'Relational' }],
+    [
+      'a single-line fence',
+      `${FENCE}groovy a > 1${FENCE}`,
+      { $type: 'ScriptLiteral', body: `${FENCE}groovy a > 1${FENCE}` },
+    ],
+    [
+      'a multi-line fence',
+      `${FENCE}groovy\nimport x.Y\nY.ok()\n${FENCE}`,
+      {
+        $type: 'ScriptLiteral',
+        body: `${FENCE}groovy\nimport x.Y\nY.ok()\n${FENCE}`,
+      },
+    ],
+    [
+      'a loaded fence',
+      `${FENCE}javascript${FENCE} from "classpath://d.js"`,
+      {
+        $type: 'ScriptLiteral',
+        body: `${FENCE}javascript${FENCE}`,
+        from: 'from',
+        resource: 'classpath://d.js',
+      },
+    ],
+  ];
+
+  test.each(
+    positions.flatMap(([where, wrap, locate]) =>
+      forms.map(
+        ([form, condition, expected]) =>
+          [
+            `${where} holds ${form}`,
+            wrap(condition),
+            locate,
+            expected,
+          ] as const,
+      ),
+    ),
+  )('%s', async (_title, statement, locate, expected) => {
+    const model = await parseModel(`process p { var a: any ${statement} }`);
+    const node = locate(model.processes[0]!) as Record<string, unknown>;
+    const { $type, body, from, resource } = node;
+    expect(
+      Object.fromEntries(
+        Object.entries({ $type, body, from, resource }).filter(
+          ([, v]) => v !== undefined,
+        ),
+      ),
+    ).toEqual(expected);
+  });
+
+  test.each<BodyRow>([
+    [
+      'a fenced condition keeps its documentation as the one condition item',
+      `process p { if (${FENCE}groovy a${FENCE}, conditionDocumentation: "d") { } }`,
+      `[IfStatement(condition=ScriptLiteral(body="${FENCE}groovy a${FENCE}"), conditionItems=[Setting(key="conditionDocumentation", value=LiteralString(value="d"))], then=Block)]`,
+    ],
+    [
+      'a fence parses in any settings parens, for the validator to refuse',
+      `process p { user T(${FENCE}groovy x${FENCE}) }`,
+      `[UserTask(name="T", items=[ScriptLiteral(body="${FENCE}groovy x${FENCE}")])]`,
+    ],
+    [
+      'an expression payload stays a plain value',
+      'process p { await condition W(1 > 0) }',
+      '[IntermediateCatchEvent(trigger="condition", name="W", items=[ParenValue(value=Relational(left=LiteralInt(value=1), op=">", right=LiteralInt(value=0)))])]',
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(source, expected);
+  });
+
+  test.each<readonly [string, string, readonly string[]]>([
+    [
+      'a completion condition',
+      `process p { user T for 3 until (${FENCE}groovy x${FENCE}) }`,
+      [`32: ${FENCE}groovy x${FENCE}: expected a value after '('`],
+    ],
+    [
+      'an error mapping',
+      `process p { service S(class: "a.B") { error E when ${FENCE}groovy x${FENCE} } }`,
+      [`51: ${FENCE}groovy x${FENCE}: expected a value after 'when'`],
+    ],
+  ])(
+    'a fenced script is a parse error in %s',
+    async (_title, source, expected) => {
+      const { parserErrors } = (await parse(source)).parseResult;
+      expect(
+        parserErrors.map(
+          (e) => `${e.token.startOffset}: ${e.token.image}: ${e.message}`,
+        ),
+      ).toEqual(expected);
+    },
+  );
 });

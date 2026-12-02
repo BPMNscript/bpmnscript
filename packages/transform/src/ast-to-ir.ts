@@ -96,6 +96,7 @@ import type {
   Statement,
   Block,
   Expr,
+  ConditionValue as AstConditionValue,
   StartEvent as AstStartEvent,
   EndEvent as AstEndEvent,
   UserTask as AstUserTask,
@@ -1505,6 +1506,9 @@ function namedTriggerDefinition(
       return timerDefinition(timer?.particle, timer?.time, stmt.items);
     }
     case 'condition': {
+      if (stmt.items.some(isScriptLiteral)) {
+        throw new Error('namedTriggerDefinition: script condition');
+      }
       const expr = payloadItemOf(stmt.items)?.value;
       return {
         kind: 'conditional',
@@ -1991,9 +1995,12 @@ type FlowCondition = Pick<
 >;
 
 function flowCondition(head: {
-  condition: Expr;
+  condition: AstConditionValue;
   conditionItems: ParenItem[];
 }): FlowCondition {
+  if (isScriptLiteral(head.condition)) {
+    throw new Error('flowCondition: script condition');
+  }
   return {
     conditionExpression: renderExpression(head.condition),
     ...defined({

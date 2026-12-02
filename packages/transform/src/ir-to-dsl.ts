@@ -50,6 +50,7 @@ import {
 import type {
   BpmnDocument,
   BpmnProcess,
+  ConditionValue,
   CallVariableMapping,
   CodeBinding,
   EndEventDefinition,
@@ -79,6 +80,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  conditionSource,
   eventIdentities,
   gatewayDefaultFlowId,
   isGateway,
@@ -2574,8 +2576,8 @@ class Emitter {
     if (condition === undefined) return;
     this.warnings.push(
       this.byId.get(splitId)?.kind === 'exclusiveGateway'
-        ? choiceFallbackConditionWarning(splitId, condition)
-        : forkFallbackConditionWarning(splitId, condition),
+        ? choiceFallbackConditionWarning(splitId, conditionSource(condition))
+        : forkFallbackConditionWarning(splitId, conditionSource(condition)),
     );
   }
 
@@ -2715,7 +2717,7 @@ class Emitter {
     if (flow.conditionExpression === undefined) return;
     const warning = this.droppedConditionWarning(
       flow,
-      flow.conditionExpression,
+      conditionSource(flow.conditionExpression),
     );
     if (warning !== undefined) this.warnings.push(warning);
   }
@@ -3080,7 +3082,11 @@ function crossBranchJumpWarning(target: string): PrintWarning {
 
 /** Quotes the condition when exactly one of `flows` carries one. */
 function quotedCondition(flows: readonly SequenceFlow[]): string {
-  const conditions = flows.flatMap((f) => f.conditionExpression ?? []);
+  const conditions = flows.flatMap((f) =>
+    f.conditionExpression === undefined
+      ? []
+      : [conditionSource(f.conditionExpression)],
+  );
   return conditions.length === 1 ? ` '${oneLine(conditions[0]!)}'` : '';
 }
 
@@ -3876,6 +3882,9 @@ function renderTrigger(
     case 'timer':
       return renderTimerTrigger(def);
     case 'conditional':
+      if (typeof def.condition !== 'string') {
+        throw new Error('renderTrigger: script condition');
+      }
       return {
         head: 'condition',
         items: [
@@ -4482,8 +4491,9 @@ function variableDecls(process: BpmnProcess): string[] {
   const typed = new Set<string>();
   let anyRepeats = false;
 
-  const read = (body: string | undefined, exempt?: string): void => {
-    if (body === undefined) return;
+  // A script's code is not JUEL and declares no variable.
+  const read = (body: ConditionValue | undefined, exempt?: string): void => {
+    if (typeof body !== 'string') return;
     const result = bareExpression(body);
     if (result === undefined) return;
     for (const name of varRoots(result.expr)) {
@@ -4627,6 +4637,9 @@ function cardinalityValue(body: string): string {
 
 /** The text inside a condition head's parentheses. */
 function renderCondition(flow: SequenceFlow): string {
+  if (typeof flow.conditionExpression === 'object') {
+    throw new Error('renderCondition: script condition');
+  }
   return documentedCondition(
     flow.conditionExpression ?? '',
     flow.conditionDocumentation,

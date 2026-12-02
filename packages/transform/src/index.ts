@@ -9,6 +9,8 @@ export type {
   ServiceTask,
   ScriptTask,
   ScriptSource,
+  ScriptValue,
+  ConditionValue,
   Task,
   ReceiveTask,
   ExclusiveGateway,
@@ -53,6 +55,7 @@ export type { BuiltinTaskType } from '@bpmn-script/language';
 export {
   isGateway,
   gatewayDefaultFlowId,
+  conditionSource,
   eventIdentities,
   repeats,
 } from './ir/types.js';
