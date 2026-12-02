@@ -3982,6 +3982,9 @@ function renderTrigger(
             VALUE_DOCUMENTATION_KEYS.condition,
             def.conditionDocumentation,
           ),
+          // Always quoted: an expression-shaped name reads back byte for byte.
+          ...documentationSetting('variableName', def.variableName),
+          ...documentationSetting('variableEvents', def.variableEvents),
         ],
       };
     case 'link':

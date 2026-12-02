@@ -5708,6 +5708,125 @@ describe('irToDsl: the history time to live', () => {
   });
 });
 
+describe('irToDsl: a conditional trigger prints its narrowing settings', () => {
+  const NO_EFFECT_ON_START =
+    "setting 'variableEvents' has no effect on a process start";
+  const body = (inner: string): string =>
+    `process p {\n  var amount: any\n${inner}\n}`;
+
+  it.each<
+    [
+      title: string,
+      source: string,
+      printedLines: string[],
+      validationWarnings: string[],
+    ]
+  >([
+    [
+      'a boundary prints both settings after the condition, ahead of alongside',
+      body(
+        '  start S\n  user T\n  on T: condition(amount > 100, variableName: amount, variableEvents: "create, update", alongside) { user B }',
+      ),
+      [
+        '  on T: condition(amount > 100, variableName: "amount", variableEvents: "create, update", alongside) {',
+      ],
+      [],
+    ],
+    [
+      'a boundary keeps its job setting after the settings',
+      body(
+        '  start S\n  user T\n  on T: condition(amount > 100, variableEvents: "delete", asyncBefore: true) { user B }',
+      ),
+      [
+        '  on T: condition(amount > 100, variableEvents: "delete", asyncBefore: true) {',
+      ],
+      [],
+    ],
+    [
+      'an event sub-process start prints them in the handler head',
+      body(
+        '  start S\n  on condition(amount > 100, variableName: "amount", variableEvents: "update", alongside) { user B }',
+      ),
+      [
+        '  on condition(amount > 100, variableName: "amount", variableEvents: "update", alongside) {',
+      ],
+      [],
+    ],
+    [
+      'an await prints them in its parens',
+      body(
+        '  start S\n  await condition(amount > 100, variableName: "amount", variableEvents: "delete,")',
+      ),
+      [
+        '  await condition(amount > 100, variableName: "amount", variableEvents: "delete,")',
+      ],
+      [],
+    ],
+    [
+      'a race branch prints them in its parens',
+      body(
+        '  start S\n  await { condition(amount > 100, variableEvents: "create") { user A } timer("PT1H") { user B } }',
+      ),
+      ['    condition(amount > 100, variableEvents: "create") {'],
+      [],
+    ],
+    [
+      'a process start prints them and draws the no-effect warning for the events',
+      body(
+        '  start S condition(amount > 100, variableName: "amount", variableEvents: "update")\n  user A',
+      ),
+      [
+        '  start S condition(amount > 100, variableName: "amount", variableEvents: "update")',
+      ],
+      [NO_EFFECT_ON_START],
+    ],
+    [
+      'an expression-shaped name prints escaped and reads back byte for byte',
+      body(
+        '  start S\n  await condition(amount > 100, variableName: "\\${x}")',
+      ),
+      ['  await condition(amount > 100, variableName: "\\${x}")'],
+      [],
+    ],
+    [
+      'the documentation stays ahead of the settings',
+      body(
+        '  start S\n  await condition(amount > 100, conditionDocumentation: "d", variableName: "amount")',
+      ),
+      [
+        '  await condition(amount > 100, conditionDocumentation: "d", variableName: "amount")',
+      ],
+      [],
+    ],
+  ])('%s', async (_title, source, printedLines, validationWarnings) => {
+    const process = await ir(source);
+    const { source: dsl, warnings } = printDsl([process]);
+
+    expect(
+      dsl.split('\n').filter((line) => /\bcondition\(/.test(line)),
+    ).toEqual(printedLines);
+    expect(warnings).toEqual([]);
+    expect(
+      (await validate(dsl)).diagnostics.map(
+        (d) =>
+          (typeof d.message === 'string' ? d.message : d.message.value).split(
+            '\n',
+          )[0],
+      ),
+    ).toEqual(validationWarnings);
+    expect(conditionalDefs(await ir(dsl))).toEqual(conditionalDefs(process));
+  });
+
+  function conditionalDefs(container: FlowContainer): EventDefinition[] {
+    return container.flowElements.flatMap((el) => [
+      ...('eventDefinition' in el && el.eventDefinition?.kind === 'conditional'
+        ? [el.eventDefinition]
+        : []),
+      ...(el.kind === 'subProcess' ? conditionalDefs(el) : []),
+    ]);
+  }
+});
+
 describe('irToDsl: a gateway prints its label and listeners on the statement that creates it', () => {
   it.each([
     [
