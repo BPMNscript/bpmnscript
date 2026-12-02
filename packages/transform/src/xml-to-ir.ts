@@ -3727,8 +3727,34 @@ function warnCatchCompensateFeatures(
 }
 
 /**
- * The engine evaluates every message and signal name as an expression, so it is
- * carried as written.
+ * `BpmnParse` never reads the `messageRef` of a thrown message: an
+ * implementation sends it, and without one the event passes the token on.
+ */
+function readThrownMessage(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): EventDefinition {
+  const ref = getEl(defEl, 'messageRef');
+  const written =
+    ref === undefined ? unresolvedRef(defEl, 'messageRef') : undefined;
+  if (written !== undefined) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'unmappedConstruct',
+      message:
+        `the thrown message's reference '${written}' was not imported\n` +
+        'note: Operaton never reads the reference of a thrown message',
+    });
+  }
+  const messageName = ref ? readString(ref, 'name') : undefined;
+  return { kind: 'message', ...defined({ messageName }) };
+}
+
+/**
+ * A catch position: the engine evaluates every message and signal name as an
+ * expression, so it is carried as written, and refuses to deploy a catch whose
+ * reference is missing, dangling, or points at a root without a name.
  */
 function resolveNamedRootRef(
   defEl: ModdleElement,
@@ -3750,6 +3776,13 @@ function resolveNamedRootRef(
     );
   }
   const name = ref ? readString(ref, 'name') : undefined;
+  if (name === undefined && label === 'message') {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      'the caught message has no name',
+      'note: Operaton refuses to deploy a message catch without one',
+    );
+  }
   if (name === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
@@ -3906,6 +3939,9 @@ function readThrowEventDefinition(
 
   if (defEl.$type === 'bpmn:CompensateEventDefinition') {
     return readThrowCompensation(defEl, ownerId, warnings);
+  }
+  if (defEl.$type === 'bpmn:MessageEventDefinition') {
+    return readThrownMessage(defEl, ownerId, warnings);
   }
   const shared = readSharedEventDefinition(defEl, ownerId);
   if (shared !== undefined) return shared;

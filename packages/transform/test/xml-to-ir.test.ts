@@ -3555,13 +3555,6 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
 
     it.each([
       [
-        'a ref-less message definition',
-        handlerDoc('<bpmn:messageEventDefinition id="d" />', { body: '' }),
-        'HStart',
-        "a message definition must reference a 'bpmn:Message' root with a non-empty name",
-        [],
-      ],
-      [
         'a prefixed messageRef, which the engine resolves and this tool does not',
         handlerDoc(
           '<bpmn:messageEventDefinition id="d" messageRef="tns:Message_1" />',
@@ -3742,6 +3735,218 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         },
       ]);
     });
+  });
+});
+
+describe('xmlToIr: a message without a name', () => {
+  const CAMUNDA_XMLNS = 'xmlns:camunda="http://camunda.org/schema/1.0/bpmn"';
+  const NAMELESS_ROOT = '  <bpmn:message id="M_Blank" />\n';
+  const NAMELESS_ROOT_WARNING: ImportWarning = {
+    elementId: 'M_Blank',
+    category: 'unreferencedRoot',
+    message:
+      "message root 'M_Blank' has no name and was not imported\n" +
+      'note: without a name it cannot be keyed or represented in the script',
+  };
+
+  const thrownDoc = (
+    tag: 'endEvent' | 'intermediateThrowEvent',
+    defAttrs: string,
+    roots = '',
+  ): string =>
+    rootedDoc(
+      roots,
+      `    <bpmn:${tag} id="T"><bpmn:messageEventDefinition ${defAttrs} /></bpmn:${tag}>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />${
+      tag === 'endEvent'
+        ? ''
+        : `
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />`
+    }`,
+      operatonDefs,
+    );
+
+  const end = (binding?: ServiceTaskBinding): FlowElement => ({
+    kind: 'endEvent',
+    id: 'T',
+    eventDefinition: { kind: 'message' },
+    ...(binding === undefined ? {} : { binding }),
+  });
+  const emit = (binding?: ServiceTaskBinding): FlowElement => ({
+    kind: 'intermediateThrowEvent',
+    id: 'T',
+    eventDefinition: { kind: 'message' },
+    ...(binding === undefined ? {} : { binding }),
+  });
+
+  it.each([
+    [
+      'an end without a reference, sent by a class',
+      thrownDoc('endEvent', 'operaton:class="com.example.Send"'),
+      end(classBinding('com.example.Send')),
+      [],
+    ],
+    [
+      'an end without a reference, sent by a delegate expression',
+      thrownDoc('endEvent', 'operaton:delegateExpression="${sender}"'),
+      end(delegateBinding('${sender}')),
+      [],
+    ],
+    [
+      'an intermediate throw without a reference, sent by an expression',
+      thrownDoc('intermediateThrowEvent', 'operaton:expression="${send()}"'),
+      emit(exprBinding('${send()}')),
+      [],
+    ],
+    [
+      'an end without a reference, sent by an external task',
+      thrownDoc('endEvent', 'operaton:type="external" operaton:topic="t"'),
+      end(externalBinding('t')),
+      [],
+    ],
+    [
+      'an intermediate throw without a reference or an implementation',
+      thrownDoc('intermediateThrowEvent', ''),
+      emit(),
+      [],
+    ],
+    [
+      'an intermediate throw referring to a nameless root, sent by an external task',
+      thrownDoc(
+        'intermediateThrowEvent',
+        'messageRef="M_Blank" operaton:type="external" operaton:topic="t"',
+        NAMELESS_ROOT,
+      ),
+      emit(externalBinding('t')),
+      [NAMELESS_ROOT_WARNING],
+    ],
+    [
+      "an end referring to a nameless root, sent by a class in the 'camunda' spelling",
+      thrownDoc(
+        'endEvent',
+        `messageRef="M_Blank" ${CAMUNDA_XMLNS} camunda:class="com.example.Send"`,
+        NAMELESS_ROOT,
+      ),
+      end(classBinding('com.example.Send')),
+      [CAMUNDA_ALIAS_WARNING, NAMELESS_ROOT_WARNING],
+    ],
+    [
+      'an intermediate throw whose reference resolves to no root',
+      thrownDoc('intermediateThrowEvent', 'messageRef="M_Missing"'),
+      emit(),
+      [
+        {
+          elementId: 'T',
+          category: 'unmappedConstruct',
+          message:
+            "the thrown message's reference 'M_Missing' was not imported\n" +
+            'note: Operaton never reads the reference of a thrown message',
+        },
+      ],
+    ],
+  ] as const)(
+    'a thrown message without a name imports with the implementation that sends it: %s',
+    async (_title, xml, node, expectedWarnings) => {
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
+      const printed = await validate(irToDsl([ir]).source);
+      const exported = await irToXml([ir]);
+      expect([
+        byId(ir, 'T'),
+        exported.match(/<bpmn:message |messageRef=/g),
+        warnings,
+        printed.diagnostics.filter((d) => d.severity === 1),
+      ]).toEqual([node, null, expectedWarnings, []]);
+    },
+  );
+
+  const CAUGHT = 'the caught message has no name';
+  const CAUGHT_NOTE = [
+    'note: Operaton refuses to deploy a message catch without one',
+  ];
+  const BLANK_REF = 'messageRef="M_Blank"';
+  const catchDoc = (body: string): string =>
+    rootedDoc(NAMELESS_ROOT, body, operatonDefs);
+
+  it.each([
+    [
+      'an intermediate catch without a reference',
+      catchDoc(`    <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Wait" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Wait" targetRef="E" />`),
+      'Wait',
+    ],
+    [
+      'a non-interrupting boundary without a reference',
+      catchDoc(`    <bpmn:userTask id="U" />
+    <bpmn:boundaryEvent id="B" attachedToRef="U" cancelActivity="false"><bpmn:messageEventDefinition /></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="EB" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="U" />
+    <bpmn:sequenceFlow id="F2" sourceRef="U" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="EB" />`),
+      'B',
+    ],
+    [
+      'a process start referring to a nameless root',
+      operatonDefs`${NAMELESS_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="MS"><bpmn:messageEventDefinition ${BLANK_REF} /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      'MS',
+    ],
+    [
+      'an event sub-process start without a reference',
+      handlerDoc('<bpmn:messageEventDefinition id="d" />', { body: '' }),
+      'HStart',
+    ],
+    [
+      'a receive task referring to a nameless root',
+      catchDoc(`    <bpmn:receiveTask id="R" ${BLANK_REF} />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="R" />
+    <bpmn:sequenceFlow id="F2" sourceRef="R" targetRef="E" />`),
+      'R',
+    ],
+    [
+      'an intermediate catch sharing its nameless root with a throw',
+      catchDoc(`    <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition ${BLANK_REF} /></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition ${BLANK_REF} /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="Wait" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Wait" targetRef="E" />`),
+      'Wait',
+    ],
+  ] as const)(
+    'a message catch without a name is refused as Operaton refuses its deployment: %s',
+    async (_title, xml, elementId) => {
+      await expectEventRefusal(xml, elementId, CAUGHT, CAUGHT_NOTE);
+    },
+  );
+
+  it('a connector on a thrown message without a name stays refused', async () => {
+    await expectEventRefusal(
+      rootedDoc(
+        '',
+        `    <bpmn:endEvent id="T"><bpmn:messageEventDefinition>${extensionElements(`          <operaton:connector>
+            <operaton:connectorId>http-connector</operaton:connectorId>
+          </operaton:connector>`)}</bpmn:messageEventDefinition></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />`,
+        operatonDefs,
+      ),
+      'T',
+      'a thrown message carries a connector',
+      [
+        'note: the connector is what makes the engine really send it, and BPMNscript has no place to keep it',
+        ...THROWN_MESSAGE_FORMS,
+      ],
+    );
   });
 });
 
