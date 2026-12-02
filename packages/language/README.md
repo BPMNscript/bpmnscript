@@ -240,6 +240,7 @@ process gym-membership {
 
 A `start` also names a form deployed elsewhere with `formKey` or `formRef`, with the keys and rules a `user` task has.
 The engine opens a start form on the process's default start only, its plain or timer start, so the same keys on another start of the process body draw a warning, and on a start inside a subprocess an error.
+On those other starts the binding rule and the rule against naming a form both ways give way to that warning, and the compiler writes the reference as authored.
 
 ```bpmnscript
 process claim-intake {

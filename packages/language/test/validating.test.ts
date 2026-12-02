@@ -4359,6 +4359,11 @@ checks('Validation - form references', [
     ],
   ]),
   [
+    'on a start other than the default one, a binding with no formRef and a binding word outside the modes stay errors',
+    `process p { start A start B message("M", binding: latest) start C message("N", formRef: "f", binding: newest) user T end E }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE), FORM_REF_MISSING_MESSAGE, BINDING_VALUE],
+  ],
+  [
     'after a body not opening with a start, an authored start never shows its form reference',
     `process p { user T end Done start S message("M", formRef: "f", binding: latest) }`,
     [warn(FORM_NEVER_OFFERED_MESSAGE)],

@@ -4589,3 +4589,16 @@ println 'bye'
     ]);
   });
 });
+
+it('a form reference on a start whose form Operaton never parses prints back as authored', async () => {
+  const source = `process P {
+  start S
+  start A message("MA", formRef: "a")
+  start B message("MB", formRef: "b", binding: latest, version: 2)
+  start C message("MC", formKey: "k", formRef: "c", binding: deployment)
+  end E
+}
+`;
+  const doc = await parse(source);
+  expect(await printed(astToIr(doc.parseResult.value))).toBe(source);
+});

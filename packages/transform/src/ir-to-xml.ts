@@ -893,7 +893,12 @@ function formReferenceAttrs(node: FormReference): Record<string, unknown> {
     ...(node.formRef !== undefined
       ? {
           'operaton:formRef': node.formRef.key,
-          ...versionBindingAttrs('operaton:formRef', node.formRef.binding),
+          ...(node.formRef.binding === undefined
+            ? {}
+            : versionBindingAttrs('operaton:formRef', node.formRef.binding)),
+          ...(node.formRef.version === undefined
+            ? {}
+            : { 'operaton:formRefVersion': node.formRef.version }),
         }
       : {}),
   };

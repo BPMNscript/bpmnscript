@@ -577,16 +577,30 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
 }
 
 /**
- * Dropped without a binding, which Operaton refuses to deploy; the validator
- * reports it.
+ * Written as authored. Where Operaton parses the form, the validator refuses
+ * a reference without a binding or with both a binding and a version; on
+ * another start the engine ignores the reference whatever its shape.
  */
 function readFormReference(attrs: KeyValueAttr[]): FormReference {
   const key = attrValue(attrs, 'formRef');
-  const binding = versionBinding(attrs);
+  const mode = bindingMode(attrs);
+  const versionAttr = attrs.find((a) => a.key === 'version');
+  const version =
+    versionAttr === undefined ? undefined : numericOrElValue(versionAttr.value);
+  const binding: VersionBinding | undefined =
+    mode ?? (version === undefined ? undefined : { kind: 'version', version });
   return defined({
     formKey: attrValue(attrs, 'formKey'),
     formRef:
-      key === undefined || binding === undefined ? undefined : { key, binding },
+      key === undefined
+        ? undefined
+        : {
+            key,
+            ...defined({
+              binding,
+              version: mode === undefined ? undefined : version,
+            }),
+          },
   });
 }
 
@@ -1461,6 +1475,13 @@ function versionBinding(attrs: KeyValueAttr[]): VersionBinding | undefined {
   if (versionAttr !== undefined) {
     return { kind: 'version', version: numericOrElValue(versionAttr.value) };
   }
+  return bindingMode(attrs);
+}
+
+/** The `binding: latest` or `binding: deployment` word, if written. */
+function bindingMode(
+  attrs: KeyValueAttr[],
+): { kind: (typeof CALL_BINDING_VALUES)[number] } | undefined {
   const bindingAttr = attrs.find((a) => a.key === 'binding');
   if (
     bindingAttr !== undefined &&

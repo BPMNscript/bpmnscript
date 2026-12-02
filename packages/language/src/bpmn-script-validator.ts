@@ -2823,18 +2823,12 @@ export class BpmnScriptValidator {
   /**
    * Operaton refuses an element naming a form both ways or with no binding, but
    * on a start only where it parses the form; elsewhere the never-shown
-   * diagnostic covers it.
+   * diagnostic covers it and the compiler writes the reference as authored.
    */
   private checkFormReference(
     owner: UserTask | StartEvent,
     accept: ValidationAcceptor,
   ): void {
-    if (
-      isStartEvent(owner) &&
-      !(isProcess(owner.$container) && formStartOf(owner.$container) === owner)
-    ) {
-      return;
-    }
     const attrs = settingsOf(owner.items);
     const writes = (key: string) => attrs.some((attr) => attr.key === key);
     const target = { node: owner, property: 'name' } as const;
@@ -2844,6 +2838,13 @@ export class BpmnScriptValidator {
       if (writes('binding') || writes('version')) {
         accept('error', FORM_REF_MISSING_MESSAGE, target);
       }
+      return;
+    }
+    if (
+      isStartEvent(owner) &&
+      !(isProcess(owner.$container) && formStartOf(owner.$container) === owner)
+    ) {
+      this.checkBindingWord(owner, accept);
       return;
     }
     if (writes('formKey')) {
@@ -4324,8 +4325,26 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     const settings = settingsOf(owner.items);
-    const binding = settings.find((a) => a.key === 'binding');
-    if (binding === undefined) return;
+    if (!this.checkBindingWord(owner, accept)) return;
+    if (settings.some((a) => a.key === 'version')) {
+      accept(
+        'error',
+        diagnosticText(
+          `${subject} combines 'binding' and 'version'`,
+          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
+        ),
+        { node: owner, property: 'name' },
+      );
+    }
+  }
+
+  /** Whether the element writes a `binding`; a word outside the modes is an error. */
+  private checkBindingWord(
+    owner: VersionPinnedElement,
+    accept: ValidationAcceptor,
+  ): boolean {
+    const binding = settingsOf(owner.items).find((a) => a.key === 'binding');
+    if (binding === undefined) return false;
     const value = bindingValueText(binding.value);
     if (value === undefined || !CALL_BINDING_VALUE_SET.has(value)) {
       accept(
@@ -4339,16 +4358,7 @@ export class BpmnScriptValidator {
         { node: binding, property: 'value' },
       );
     }
-    if (settings.some((a) => a.key === 'version')) {
-      accept(
-        'error',
-        diagnosticText(
-          `${subject} combines 'binding' and 'version'`,
-          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
-        ),
-        { node: owner, property: 'name' },
-      );
-    }
+    return true;
   }
 
   /** The engine's if/else-if would drop one of the two silently. */

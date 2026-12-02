@@ -7671,6 +7671,17 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       [['S', 'extensionAttribute', READ]],
     ],
     [
+      'a form property on a message start beside a plain start, whose form Operaton never parses',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS">${formProperty}<bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      [['MS', 'extensionAttribute']],
+    ],
+    [
       'a form property on a user task',
       oneNodeDoc('userTask', { children: formProperty }),
       [['T', 'extensionAttribute', READ]],
@@ -8426,6 +8437,26 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
         (error as { elementId?: string }).elementId,
         error.message,
       ]).toEqual([elementId, message]);
+    },
+  );
+
+  it.each(['', 'high'])(
+    'the priority "%s" on a user task is refused, since Operaton fails to create the task',
+    async (value) => {
+      const error = await expectRefusal(
+        xmlToIr(
+          oneNodeDoc('userTask', { attrs: `operaton:priority="${value}"` }),
+        ),
+        UnsupportedExtensionFormError,
+      );
+      expect([
+        (error as { elementId?: string }).elementId,
+        error.message,
+      ]).toEqual([
+        'T',
+        `the Operaton extension content on 'T' cannot be imported: 'operaton:priority="${value}"' is not a whole number or an expression\n` +
+          'note: Operaton deploys it and fails to create the task every time the process reaches it',
+      ]);
     },
   );
 });

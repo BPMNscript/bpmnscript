@@ -3938,7 +3938,12 @@ function formReferenceSettings(el: FormReference): string[] {
       ? []
       : [
           setting('formRef', quote(el.formRef.key)),
-          versionBindingSetting(el.formRef.binding),
+          ...(el.formRef.binding === undefined
+            ? []
+            : [versionBindingSetting(el.formRef.binding)]),
+          ...(el.formRef.version === undefined
+            ? []
+            : [setting('version', renderNumericValue(el.formRef.version))]),
         ]),
   ];
 }

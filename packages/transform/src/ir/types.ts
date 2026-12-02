@@ -512,8 +512,19 @@ export interface TaskListener {
 /** Shared by a user task and a start, the two owners Operaton opens a form on. */
 export interface FormReference {
   formKey?: string;
-  /** Operaton refuses to deploy a form reference without a binding. */
-  formRef?: { key: string; binding: VersionBinding };
+  formRef?: FormRef;
+}
+
+/**
+ * Operaton refuses a reference without a binding where it parses the form, on
+ * a user task and the initial start. On another start it ignores the
+ * reference, so the authored shape is kept: `binding` may be absent, and
+ * `version` holds a version written beside a `latest` or `deployment` binding.
+ */
+export interface FormRef {
+  key: string;
+  binding?: VersionBinding;
+  version?: string;
 }
 
 /**

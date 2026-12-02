@@ -40,6 +40,7 @@ import type {
   CatchEventDefinition,
   FlowElement,
   FormField,
+  FormReference,
   Gateway,
   IoMapped,
   LoopCharacteristics,
@@ -1621,6 +1622,54 @@ describe('irToXml: settings compiled from a script', () => {
         'operaton:formRef="review"',
         'operaton:formRefBinding="version"',
         'operaton:formRefVersion="3"',
+      ],
+    ],
+    [
+      'a form reference on a start whose form Operaton never parses is written as authored',
+      `process P {
+  start S
+  start A message("MA", formRef: "a")
+  start B message("MB", formRef: "b", binding: latest, version: 2)
+  start C message("MC", formKey: "k", formRef: "c", binding: deployment)
+  end E
+}`,
+      (p) =>
+        p.flowElements
+          .filter((fe) => fe.kind === 'startEvent')
+          .map((fe) => {
+            const { formKey, formRef } = fe as FormReference;
+            return Object.fromEntries(
+              Object.entries({ formKey, formRef }).filter(
+                ([, value]) => value !== undefined,
+              ),
+            );
+          }),
+      [
+        {},
+        { formRef: { key: 'a' } },
+        { formRef: { key: 'b', binding: { kind: 'latest' }, version: '2' } },
+        {
+          formKey: 'k',
+          formRef: { key: 'c', binding: { kind: 'deployment' } },
+        },
+      ],
+      (xml) =>
+        [...xml.matchAll(/<bpmn:startEvent [^>]*>/g)].map((m) =>
+          m[0].match(/operaton:form\w*="[^"]*"/g),
+        ),
+      [
+        null,
+        ['operaton:formRef="a"'],
+        [
+          'operaton:formRef="b"',
+          'operaton:formRefBinding="latest"',
+          'operaton:formRefVersion="2"',
+        ],
+        [
+          'operaton:formKey="k"',
+          'operaton:formRef="c"',
+          'operaton:formRefBinding="deployment"',
+        ],
       ],
     ],
     [

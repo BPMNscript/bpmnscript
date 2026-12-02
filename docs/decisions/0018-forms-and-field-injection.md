@@ -53,6 +53,7 @@ What is open for a form field is where its four parts and the business key mark 
 
 The three rest on the same kind of evidence: what Operaton's own parser reads off an element, not what its schema merely permits to be written there.
 Field injection reuses `IoParameter` as a direction, `formKey` and `formRef` sit on a user task and on every start of the process body with a binding required for a reference, and a form field takes constraints and the business key mark in its parens and members in its braces with every word soft, an ordered constraint list, and a closed key set.
+On the process's other starts the binding and single-form rules give way to the warning that the form is never shown, and the compiler writes the reference as authored, since Operaton parses a form on the initial start alone.
 
 `field greeting = "hello"` sits beside `input` and `output` inside the same member block a service task, a send task, and a business rule task open, and inside a listener's own block too.
 `IoParameter` already parses `direction=ID name=ID '=' value=IoValue` for any identifier in the direction position, so the grammar accepts `field` with no new rule at all, and it is the validator, not the parser, that checks which directions a given owner allows.

@@ -926,6 +926,7 @@ async function importDocument(
     warnings,
     reportedRootIds,
     recoveredPositions,
+    initialStartIds(processEl),
   );
   return { ir, warnings };
 }
@@ -1316,7 +1317,10 @@ interface FormPropertyOwner {
  * as unparsable content with no owner. The owner is read back from the source
  * by the element's position.
  */
-function formPropertyOwners(xml: string): Map<string, FormPropertyOwner> {
+function formPropertyOwners(
+  xml: string,
+  initialStarts: ReadonlySet<string>,
+): Map<string, FormPropertyOwner> {
   const owners = new Map<string, FormPropertyOwner>();
   const parser = new Parser();
   const stack: { local: string; id?: string }[] = [];
@@ -1334,7 +1338,7 @@ function formPropertyOwners(xml: string): Map<string, FormPropertyOwner> {
         owners.set(positionKey(line, column), {
           id: owner.id,
           type: `bpmn:${owner.local.charAt(0).toUpperCase()}${owner.local.slice(1)}`,
-          ...(owner.local === 'startEvent' && stack.at(-3)?.local === 'process'
+          ...(owner.local === 'startEvent' && initialStarts.has(owner.id)
             ? { qualifier: 'initial' as const }
             : {}),
         });
@@ -1546,6 +1550,7 @@ function collectUnparsableResidualDrops(
   warnings: ImportWarning[],
   reportedRootIds: ReadonlySet<string>,
   recoveredPositions: ReadonlySet<string>,
+  initialStarts: ReadonlySet<string>,
 ): void {
   const underReportedRoot = new Set([
     ...positionsUnderRoots(xml, reportedRootIds),
@@ -1566,7 +1571,7 @@ function collectUnparsableResidualDrops(
     if (at !== undefined && underReportedRoot.has(at)) continue;
     const owner =
       localNameOf(construct) === 'formProperty' && at !== undefined
-        ? (formPropertyAt ??= formPropertyOwners(xml)).get(at)
+        ? (formPropertyAt ??= formPropertyOwners(xml, initialStarts)).get(at)
         : undefined;
     if (owner !== undefined) {
       warnUnimportedSetting(
@@ -1904,6 +1909,15 @@ function isInitialStart(start: ModdleElement): boolean {
   return plainOrTimer === undefined
     ? starts.length === 1
     : plainOrTimer === start;
+}
+
+function initialStartIds(processEl: ModdleElement): Set<string> {
+  const children = (processEl.get('flowElements') ?? []) as ModdleElement[];
+  return new Set(
+    children
+      .filter((el) => el.$type === 'bpmn:StartEvent' && isInitialStart(el))
+      .flatMap((el) => (el.id === undefined ? [] : [el.id])),
+  );
 }
 
 const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
@@ -5592,7 +5606,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const taskListeners = readTaskListeners(el, id, warnings);
   const dueDate = readTaskDate(el, id, 'dueDate');
   const followUpDate = readTaskDate(el, id, 'followUpDate');
-  const priority = readNamespacedAttr(el, 'priority');
+  const priority = readTaskPriority(el, id);
 
   return {
     kind: 'userTask',
@@ -5611,6 +5625,26 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
   };
+}
+
+/**
+ * The engine parses a constant priority when it creates the task, so text
+ * other than a whole number, the empty text included, fails every run.
+ */
+function readTaskPriority(el: ModdleElement, id: string): string | undefined {
+  const value = readNamespacedText(el, 'priority');
+  if (
+    value === undefined ||
+    FORM_BOUND_TEXT.test(value) ||
+    EXPRESSION_OPEN.test(value)
+  ) {
+    return value;
+  }
+  throw new UnsupportedExtensionFormError(
+    id,
+    `'operaton:priority="${oneLine(value)}"' is not a whole number or an expression`,
+    'note: Operaton deploys it and fails to create the task every time the process reaches it',
+  );
 }
 
 /** The engine resolves the date when it creates the task, so a misfit fails every run. */
