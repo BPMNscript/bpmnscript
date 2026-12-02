@@ -1,7 +1,12 @@
 import { javaTrim } from '@bpmn-script/language';
 import { closure } from './cfg-analysis.js';
 import { bareExpression } from './juel.js';
-import type { ConditionValue, FlowContainer } from './ir/types.js';
+import { conditionsAreDisjoint } from './disjoint-conditions.js';
+import type {
+  ConditionValue,
+  FlowContainer,
+  SequenceFlow,
+} from './ir/types.js';
 
 /**
  * Whether a UEL condition body is the constant `true`, with or without
@@ -67,4 +72,29 @@ export function changesAJoin(
   const before = reaching(flows);
   const after = reaching(flows.filter((f) => !dropped.has(f.id)));
   return after.size !== before.size;
+}
+
+/**
+ * Whether routes with these flows pick the same one whether an exclusive chain
+ * or the step itself leaves through them: two or more conditioned routes no two
+ * of which can hold at once, beside a default that carries no condition (the
+ * engine ignores a default's condition at a step and refuses it at a gateway).
+ * `performOutgoingBehavior` takes every route whose condition holds, so only
+ * with at most one holding can the first-match chain agree with it.
+ */
+export function isDisjointChoice(
+  routes: readonly SequenceFlow[],
+  defaultFlowId: string | undefined,
+): boolean {
+  const chosen = routes.filter((f) => f.id !== defaultFlowId);
+  const fallback = routes.find((f) => f.id === defaultFlowId);
+  const conditions = chosen.flatMap((f) =>
+    f.conditionExpression === undefined ? [] : [f.conditionExpression],
+  );
+  return (
+    chosen.length >= 2 &&
+    conditions.length === chosen.length &&
+    fallback?.conditionExpression === undefined &&
+    conditionsAreDisjoint(conditions)
+  );
 }

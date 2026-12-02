@@ -81,7 +81,9 @@ export {
   changesAJoin,
   isAlwaysTaken,
   isConstantTrueBody,
+  isDisjointChoice,
 } from './route-semantics.js';
+export { conditionsAreDisjoint } from './disjoint-conditions.js';
 
 export { parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';

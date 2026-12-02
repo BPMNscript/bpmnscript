@@ -397,6 +397,45 @@ const oneRoute = (
     ],
   );
 };
+// A task leaving to B and C on the two conditions, and to D by default when
+// `hasDefault`, through an exclusive gateway, or directly when `viaGateway` is
+// false, where the default then sits on the task.
+const twoRoutes = (
+  [forB, forC]: [string, string],
+  viaGateway: boolean,
+  hasDefault = false,
+  host: Record<string, unknown> = {},
+): BpmnProcess => {
+  const from = viaGateway ? 'G' : 'A';
+  const defaultFlowId = hasDefault ? { defaultFlowId: 'f3' } : {};
+  return process(
+    [
+      {
+        kind: 'serviceTask',
+        id: 'A',
+        ...BUILTIN,
+        ...(viaGateway ? {} : defaultFlowId),
+        ...host,
+      } as FlowElement,
+      ...tasks('B', 'C', 'D'),
+      ...(viaGateway
+        ? [
+            {
+              kind: 'exclusiveGateway',
+              id: 'G',
+              ...defaultFlowId,
+            } as FlowElement,
+          ]
+        : []),
+    ],
+    [
+      ...(viaGateway ? [flow('f0', 'A', 'G')] : []),
+      { ...flow('f1', from, 'B'), conditionExpression: forB },
+      { ...flow('f2', from, 'C'), conditionExpression: forC },
+      ...(hasDefault ? [flow('f3', from, 'D')] : []),
+    ],
+  );
+};
 const BUILTIN = { binding: { kind: 'expression', expression: '${run}' } };
 const CLASS_TASK = { binding: { kind: 'class', className: 'Route' } };
 const DELEGATE_TASK = {
@@ -587,6 +626,18 @@ describe('normalizeIr switches', () => {
       'an inclusive gateway with one conditioned flow after a task against the task routing itself',
       oneRoute('inclusiveGateway', false),
       oneRoute(undefined, false),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'an exclusive gateway with disjoint conditioned routes after a task against the task routing itself',
+      twoRoutes(['${n == 1}', '${n == 2}'], true),
+      twoRoutes(['${n == 1}', '${n == 2}'], false),
+      ['uncontrolled-flow'],
+    ],
+    [
+      'an exclusive gateway with disjoint conditioned routes and a default after a task against the task routing itself',
+      twoRoutes(['${n < 1}', '${n > 5}'], true, true),
+      twoRoutes(['${n < 1}', '${n > 5}'], false, true),
       ['uncontrolled-flow'],
     ],
     [
@@ -1594,6 +1645,53 @@ describe('normalizeIr gateways that stay where selection could differ', () => {
       flows,
       defaults: ['exclusiveGateway: Flow_exclusiveGateway_D'],
     });
+  });
+
+  // The chain takes the first holding route where the task takes every one, so
+  // only conditions that cannot hold together fold. Revert: dropping the
+  // disjointness test from `isForkOrSingleRoute` folds the overlapping rows;
+  // dropping a host exclusion folds the last.
+  it.each([
+    {
+      title: 'routes that can hold together',
+      ir: twoRoutes(['${n > 1}', '${n > 2}'], true),
+    },
+    {
+      title: 'routes on different variables',
+      ir: twoRoutes(['${a == 1}', '${b == 2}'], true),
+    },
+    {
+      title: 'script routes',
+      ir: twoRoutes(
+        [{ kind: 'script', format: 'groovy', code: 'a' } as never, '${!a}'],
+        true,
+      ),
+    },
+    {
+      title: 'disjoint routes behind a task continuing after its job',
+      ir: twoRoutes(['${n == 1}', '${n == 2}'], true, false, {
+        asyncAfter: true,
+      }),
+    },
+    {
+      title: 'disjoint routes beside a default that carries a condition',
+      ir: {
+        ...twoRoutes(['${n == 1}', '${n == 2}'], true, true),
+        sequenceFlows: twoRoutes(
+          ['${n == 1}', '${n == 2}'],
+          true,
+          true,
+        ).sequenceFlows.map((sf) =>
+          sf.id === 'f3' ? { ...sf, conditionExpression: '${x}' } : sf,
+        ),
+      },
+    },
+  ])('an exclusive gateway with $title stays a gateway', ({ ir }) => {
+    expect(
+      normalizeIr(ir).flowElements.filter(
+        (fe) => fe.kind === 'exclusiveGateway',
+      ),
+    ).toHaveLength(1);
   });
 
   it('a gateway keeps its documentation while gateway-names is off', () => {

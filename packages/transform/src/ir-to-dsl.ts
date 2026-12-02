@@ -119,7 +119,7 @@ import {
 import { oneLine } from './errors.js';
 import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
-import { changesAJoin } from './route-semantics.js';
+import { changesAJoin, isDisjointChoice } from './route-semantics.js';
 import {
   bareExpression,
   escapeQuoted,
@@ -1846,6 +1846,11 @@ class Emitter {
       (f) => f.id !== fallbackId && f.conditionExpression !== undefined,
     );
     if (outs.length === 2 && fallbackId !== undefined && weighed.length === 1) {
+      return this.emitChoice(id, stop, lines, depth);
+    }
+    // At most one condition holds, so the first-match chain takes the route
+    // the step takes; only the error code differs when none holds.
+    if (isDisjointChoice(outs, fallbackId)) {
       return this.emitChoice(id, stop, lines, depth);
     }
     const kind =

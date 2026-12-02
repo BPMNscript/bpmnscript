@@ -11,13 +11,16 @@ import {
   changesAJoin,
   derivedName,
   isAlwaysTaken,
+  isDisjointChoice,
   isGateway,
+  renderRawFallback,
   repeats,
   type BpmnProcess,
   type ConditionValue,
   type EventDefinition,
   type FlowContainer,
   type FlowElement,
+  type JuelNode,
   type Gateway,
   type SequenceFlow,
 } from '@bpmn-script/transform';
@@ -422,9 +425,25 @@ function inlineImplicitSplits(
   return { ...ir, flowElements, sequenceFlows };
 }
 
+// The comparison canonicalizes a flow condition inside the subset to `$` and
+// the JSON of its parse tree; the disjointness check reads UEL text, so such a
+// condition is written back as `${...}` first.
+function readable(sf: SequenceFlow): SequenceFlow {
+  const text = sf.conditionExpression;
+  if (typeof text !== 'string' || !text.startsWith('${"')) return sf;
+  try {
+    const expr = JSON.parse(text.slice(1)) as JuelNode;
+    const body = renderRawFallback({ kind: 'structured', expr });
+    return { ...sf, conditionExpression: `\${${body}}` };
+  } catch {
+    return sf;
+  }
+}
+
 // A fork leaves through two or more flows. A single-route split is an
 // exclusive gateway with one conditioned route and a default, or an inclusive
-// one with a conditioned flow and no default.
+// one with a conditioned flow and no default. An exclusive gateway also folds
+// when its routes are conditioned and disjoint.
 function isForkOrSingleRoute(
   gateway: Gateway,
   outgoing: SequenceFlow[],
@@ -441,13 +460,14 @@ function isForkOrSingleRoute(
       );
     case 'exclusiveGateway':
       return (
-        outgoing.length === 2 &&
-        gateway.defaultFlowId !== undefined &&
-        outgoing.some(
-          (sf) =>
-            sf.id !== gateway.defaultFlowId &&
-            sf.conditionExpression !== undefined,
-        )
+        (outgoing.length === 2 &&
+          gateway.defaultFlowId !== undefined &&
+          outgoing.some(
+            (sf) =>
+              sf.id !== gateway.defaultFlowId &&
+              sf.conditionExpression !== undefined,
+          )) ||
+        isDisjointChoice(outgoing.map(readable), gateway.defaultFlowId)
       );
     default:
       return false;
