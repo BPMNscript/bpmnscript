@@ -3782,8 +3782,10 @@ function readTimerDefinition(
 
   const [childName] = present;
   const expressionEl = defEl.get(childName) as ModdleElement;
-  const expression = readString(expressionEl, 'body');
-  if (expression === undefined) {
+  // 'BpmnParse.parseExpression' trims the text of every timer kind at
+  // deployment, so the padding never reaches the engine.
+  const expression = readString(expressionEl, 'body')?.trim();
+  if (!expression) {
     throw new UnsupportedEventFeatureError(
       ownerId,
       `the '${childName}' of a timer definition has an empty body`,
@@ -3794,25 +3796,11 @@ function readTimerDefinition(
     ownerId,
     warnings,
   );
-  const timerKind = TIMER_CHILD_TO_KIND[childName];
   return {
-    timerKind,
-    expression: timerKind === 'cycle' ? cronCycleText(expression) : expression,
+    timerKind: TIMER_CHILD_TO_KIND[childName],
+    expression,
     ...defined({ expressionDocumentation }),
   };
-}
-
-/**
- * `CycleBusinessCalendar` reads a cycle opening with `R` as a repeat and hands
- * any other text to the cron parser, which collapses and trims whitespace. The
- * repeat reader and the nickname match see the text as written, and a template
- * is trimmed only after evaluation, so those keep it.
- */
-function cronCycleText(text: string): string {
-  const trimmed = text.trim();
-  return /^[^R@]/.test(trimmed) && !EXPRESSION_ANYWHERE.test(trimmed)
-    ? trimmed
-    : text;
 }
 
 /**
@@ -8731,6 +8719,13 @@ function readScriptSource(
   if (resource === undefined) {
     checkScriptBody(body, ownerId, where);
     return { code: body };
+  }
+  if (resource.trim() === '') {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${where} loads from a blank path`,
+      'note: Operaton finds no file under a blank path',
+    );
   }
   const dynamic = isDynamicScriptPath(format, resource);
   const scheme = scriptResourceScheme(resource);

@@ -30,7 +30,7 @@ How should a script that is loaded from a file be written, in every position a f
 
 ## Considered Options
 
-- An empty fence that names the language, followed by `from "<path>"`.
+- An empty fence tagged with the language, followed by `from "<path>"`.
 - A `resource` setting in the parens of the step: a parameter value has no parens, and the language would need a `format` key beside the fence tag.
 - A marker inside the fence: the fence text is opaque, and `juel` and `freemarker` read any text as code.
 - The language word first, `groovy from "<path>"`: in a value or a condition it reads as a variable reference, and it needs three tokens of lookahead and collides with the listener timer clause.
@@ -44,7 +44,7 @@ How should a script that is loaded from a file be written, in every position a f
 
 ## Decision Outcome
 
-Chosen option: an empty fence that names the language, followed by the soft word `from` and the path, because it leaves the fence as the one carrier of a script's language and costs no reserved word.
+Chosen option: an empty fence tagged with the language, followed by the soft word `from` and the path, because it leaves the fence as the one carrier of a script's language and costs no reserved word.
 
 ````bpmnscript
 process quote {
@@ -63,6 +63,7 @@ The field `code` stays a string, so a body can sit beside a path.
 A path is read by its text.
 A path with `classpath://` or `deployment://` in front, or with no scheme, is carried as written, with no diagnostic.
 A static path with any other scheme is an error in the validator and a refusal on import, since the engine throws whenever the script runs.
+The scheme is matched case-sensitively, as the engine does.
 A dynamic path is carried as written and checked for nothing.
 An empty or blank path is a validator error, since an empty one makes the engine use the body or refuse the deployment and a blank one is a classpath lookup that fails.
 A body beside a path warns (`script body never runs beside a path`), and the importer carries it with a `carriedAsWritten` warning, since the engine deploys it.
@@ -75,7 +76,7 @@ The editor gives `from` the keyword semantic token and offers a second `script` 
 
 ### Consequences
 
-- Good, because a model that loads its scripts from files imports, rebuilds and deploys, where the loaded script was refused before.
+- Good, because a model that loads its scripts from files imports, rebuilds and deploys.
 - Good, because the form is legal wherever a fence is, so a later position that takes a script takes the loaded form with no new rule, and a script condition on a flow or an event can use the same fragment.
 - Good, because the language tag, the aliases and the unknown-tag warning apply to a loaded script unchanged.
 - Good, because a path with no scheme and a dynamic path survive the round trip as written.

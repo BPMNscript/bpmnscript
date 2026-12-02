@@ -3724,7 +3724,7 @@ function renderCodeBinding(binding: CodeBinding): string {
  * body. A loaded script with no body is an empty fence on one line, and its
  * path is quoted like the other raw slots so `${...}` re-lexes as a template.
  */
-export function renderScript(source: ScriptSource): string {
+function renderScript(source: ScriptSource): string {
   const { format, code, resource } = source;
   if (resource === undefined) return `\`\`\`${format}\n${code}\`\`\``;
   const fence =

@@ -888,12 +888,8 @@ function toDecisionResultMapping(mapping: string) {
   return mapped;
 }
 
-/**
- * An empty fence compiles to `''`; `resource` is the path text, present only
- * when the script loads a file. A listener has a fence only when it is a
- * script, so the caller checks `body` first.
- */
-export function scriptSourceOf(
+/** A listener holds a fence only when it is a script, so callers check `body` first. */
+function scriptSourceOf(
   node: ScriptSourceNode & { body: string },
 ): ScriptSource {
   const { tag, code } = splitFencedScript(node.body);

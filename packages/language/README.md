@@ -450,7 +450,7 @@ An unknown tag draws a warning and is carried as written, since any JSR-223 engi
 An unterminated fence is an error, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
 
 A script can load its source from a file instead.
-An empty fence that names the language, followed by `from` and a quoted path, runs the file at that path:
+An empty fence tagged with the language, followed by `from` and a quoted path, runs the file at that path:
 
 ````bpmnscript
 process quote {
@@ -462,8 +462,9 @@ process quote {
 The same form is legal wherever a fence is, in a listener and in a parameter value or a list or map entry of one, and on a connector's `request` and `response` lines.
 The path starts with `classpath://` or `deployment://`, or has no scheme and then reads as classpath.
 Any other scheme is an error, since the engine throws whenever the script runs.
+The scheme is matched case-sensitively, as the engine does.
 A path that opens with `${` or `#{` is evaluated when the script runs and is not checked, except in a `juel` script, which loads a file named exactly that text and warns.
-The engine reads the file the first time the script runs, so a missing file fails the instance and not the deployment, and no check here looks for it.
+The engine reads the file the first time the script runs, so a missing file fails the instance when the script first runs, and no check here looks for it.
 A `deployment://` file has to ship in the same deployment as the process.
 A body written inside the fence beside a path never runs and draws a warning, and an empty path is an error ([ADR-0037](../../docs/decisions/0037-scripts-loaded-from-a-file.md)).
 

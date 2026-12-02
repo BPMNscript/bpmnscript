@@ -462,8 +462,6 @@ describe('irToDsl: scripts loaded from a file', () => {
     resource,
   });
 
-  // Reverting the path clause in renderScript turns every loaded row red; the
-  // last row pins the unchanged no-path output.
   it.each<[title: string, el: FlowElement, statement: string]>([
     [
       'a script task prints its empty fence and path after the result variable and members',

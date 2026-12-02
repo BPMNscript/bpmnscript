@@ -13,7 +13,6 @@ import {
 import type { ImportWarning } from '../src/xml-to-ir.js';
 import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
 import { irToDsl } from '../src/ir-to-dsl.js';
-import { EVERY_SHAPE_MESSAGE } from '@bpmn-script/language';
 import {
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
@@ -591,6 +590,13 @@ describe('xmlToIr: script task support', () => {
       '',
       "the script on 'ST' loads from unknown scheme 'http://'",
       'note: Operaton loads only classpath:// and deployment:// paths',
+    ],
+    [
+      'a whitespace-only path refuses',
+      'scriptFormat="groovy" operaton:resource="  "',
+      '',
+      "the script on 'ST' loads from a blank path",
+      'note: Operaton finds no file under a blank path',
     ],
     [
       'no script body and no resource refuses',
@@ -3587,10 +3593,10 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         [],
       ],
       [
-        'a timer definition with an empty body',
+        'a timer definition with a blank body',
         handlerDoc(
           `<bpmn:timerEventDefinition id="d">
-          <bpmn:timeDuration></bpmn:timeDuration>
+          <bpmn:timeDuration>   </bpmn:timeDuration>
         </bpmn:timerEventDefinition>`,
           { body: '' },
         ),
@@ -10312,41 +10318,27 @@ describe('xmlToIr: a script loaded from a file', () => {
   );
 });
 
-describe('xmlToIr: a timer cycle Operaton hands to its cron parser', () => {
+describe("xmlToIr: Operaton trims a timer's text before reading it", () => {
   it.each([
     [
-      'trailing whitespace after a cron is trimmed',
-      '0/10 0/1 * 1/1 * ? ',
-      '0/10 0/1 * 1/1 * ?',
-      [],
-    ],
-    [
-      'line breaks around a cron are trimmed',
+      'a cron with line breaks around it',
+      'timeCycle',
       '\n      0 0 9 * * MON-FRI\n    ',
       '0 0 9 * * MON-FRI',
-      [],
     ],
+    ['a repeat behind leading whitespace', 'timeCycle', ' R/PT10M', 'R/PT10M'],
+    ['a nickname with trailing whitespace', 'timeCycle', '@daily ', '@daily'],
+    ['a padded template', 'timeCycle', ' ${cycle} ', '${cycle}'],
+    ['a padded duration', 'timeDuration', ' PT5M ', 'PT5M'],
     [
-      'a repeat behind leading whitespace stays as written',
-      ' R/PT10M',
-      ' R/PT10M',
-      [EVERY_SHAPE_MESSAGE],
+      'a padded date',
+      'timeDate',
+      ' 2027-01-01T00:00:00 ',
+      '2027-01-01T00:00:00',
     ],
-    [
-      'a nickname with trailing whitespace stays as written',
-      '@daily ',
-      '@daily ',
-      [EVERY_SHAPE_MESSAGE],
-    ],
-    [
-      'a template, which Operaton trims only after evaluating it, stays as written',
-      ' ${cycle} ',
-      ' ${cycle} ',
-      [],
-    ],
-  ])('%s', async (_title, written, imported, messages) => {
+  ])('%s', async (_title, child, written, imported) => {
     const { processes } = await xmlToIr(
-      operatonDoc`    <bpmn:startEvent id="S"><bpmn:timerEventDefinition><bpmn:timeCycle>${written}</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:startEvent>
+      operatonDoc`    <bpmn:startEvent id="S"><bpmn:timerEventDefinition><bpmn:${child}>${written}</bpmn:${child}></bpmn:timerEventDefinition></bpmn:startEvent>
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
     );
@@ -10357,6 +10349,6 @@ describe('xmlToIr: a timer cycle Operaton hands to its cron parser', () => {
         : undefined,
     ).toBe(imported);
     const { diagnostics } = await validate(irToDsl(processes).source);
-    expect(diagnostics.map((d) => d.message)).toEqual(messages);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
   });
 });

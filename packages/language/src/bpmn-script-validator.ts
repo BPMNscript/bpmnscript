@@ -5681,9 +5681,10 @@ function checkScriptPath(
     accept('error', SCRIPT_PATH_EMPTY_MESSAGE, target);
     return;
   }
+  const dynamic = isDynamicScriptPath(format, path);
   const scheme = scriptResourceScheme(path);
   if (
-    !isDynamicScriptPath(format, path) &&
+    !dynamic &&
     scheme !== undefined &&
     !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
   ) {
@@ -5695,7 +5696,7 @@ function checkScriptPath(
       property: 'body',
     } as const);
   }
-  if (format.toLowerCase() === 'juel' && EXPRESSION_OPEN.test(path)) {
+  if (!dynamic && EXPRESSION_OPEN.test(path)) {
     accept('warning', JUEL_SCRIPT_PATH_MESSAGE, target);
   }
 }
