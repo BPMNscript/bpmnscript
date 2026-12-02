@@ -9058,3 +9058,66 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
     ]);
   });
 });
+
+describe('xmlToIr: a pinned version the engine cannot read as a version number is refused', () => {
+  it.each<
+    [
+      string,
+      string,
+      abstract new (...args: never[]) => UnsupportedConstructError,
+      string,
+    ]
+  >([
+    [
+      'a call pinned to a word',
+      oneNodeDoc('callActivity', {
+        attrs:
+          'calledElement="sub" operaton:calledElementBinding="version" operaton:calledElementVersion="abc"',
+      }),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'calledElementVersion=\"abc\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time the call is reached, and fails the instance on anything else',
+    ],
+    [
+      'a decision pinned to zero',
+      oneNodeDoc('businessRuleTask', {
+        attrs:
+          'operaton:decisionRef="d" operaton:decisionRefBinding="version" operaton:decisionRefVersion="0"',
+      }),
+      UnsupportedServiceTaskFormError,
+      "business rule task 'T' uses an unsupported execution form: 'decisionRefVersion=\"0\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time the decision is evaluated, and fails the instance on anything else',
+    ],
+    [
+      'a user task form pinned to a number past the integer range',
+      oneNodeDoc('userTask', {
+        attrs:
+          'operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="2147483648"',
+      }),
+      UnsupportedFormReferenceError,
+      "form reference on 'T' cannot be imported: 'formRefVersion=\"2147483648\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+    ],
+    [
+      'a default start form pinned to a padded number',
+      operatonDoc`    <bpmn:startEvent id="S" operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion=" 3" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      UnsupportedFormReferenceError,
+      "form reference on 'S' cannot be imported: 'formRefVersion=\" 3\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+    ],
+    [
+      'a default start form pinned to an expression',
+      operatonDoc`    <bpmn:startEvent id="S" operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="\${v}" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      UnsupportedFormReferenceError,
+      "form reference on 'S' cannot be imported: 'formRefVersion=\"${v}\"' on the default start is an expression\n" +
+        "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+    ],
+  ])('%s', async (_title, xml, errorClass, message) => {
+    const e = await expectRefusal(xmlToIr(xml), errorClass);
+    expect(e.message.split('\n').slice(0, 2).join('\n')).toBe(message);
+  });
+});

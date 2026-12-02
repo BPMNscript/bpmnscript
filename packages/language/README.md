@@ -203,6 +203,7 @@ A `user` task is a step a person performs in Tasklist.
   A `start` takes the same four keys, see [Forms](#forms).
 
 `version` is a positive whole number, quoted or not, or an expression yielding one, here and on a `call` or a `decide` step; `1.5` would deploy and fail when the step runs.
+On a `start` it is the number itself, since the engine reads a start form's version without evaluating it.
 `binding` and `version` are mutually exclusive in all three places.
 
 ### Forms

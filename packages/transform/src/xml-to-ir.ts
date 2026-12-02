@@ -24,6 +24,7 @@ import {
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
   isPlainName,
+  isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
   scriptFormatOf,
@@ -3843,6 +3844,14 @@ function tenantPinDetail(
   ];
 }
 
+/** Where the engine parses a pinned version, failing on text that is no number. */
+const VERSION_READ_POINT = {
+  calledElement: 'the call is reached, and fails the instance on anything else',
+  decisionRef:
+    'the decision is evaluated, and fails the instance on anything else',
+  formRef: 'it looks the form up, and fails there on anything else',
+} as const;
+
 /**
  * A word outside `parseBinding`'s four runs as latest; `parseFormDefinition`
  * refuses it on a form reference.
@@ -3874,6 +3883,12 @@ function readVersionBinding(
             ? 'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with ' +
                 `"No Operaton Form Definition was found" ('AbstractGetDeployedFormCmd')`
             : 'note: the engine cannot resolve which version to use',
+        );
+      }
+      if (!isVersionText(version)) {
+        throw refusal(
+          `'${prefix}Version="${version}"' is not a positive whole number or an expression`,
+          `note: the engine reads it as a version number each time ${VERSION_READ_POINT[prefix]}`,
         );
       }
       binding = { kind: 'version', version };
@@ -5958,6 +5973,17 @@ function readFormRef(
       "its 'operaton:formRef' carries no 'operaton:formRefBinding'",
       'note: the engine cannot resolve which deployed form to render',
       `note: Operaton refuses to deploy a ${owner.element} whose form reference has no binding`,
+    );
+  }
+  // A task form's version is evaluated, the start form's parsed as written.
+  if (
+    owner === START_FORM_OWNER &&
+    binding.kind === 'version' &&
+    !isVersionNumber(binding.version)
+  ) {
+    throw refusal(
+      `'formRefVersion="${binding.version}"' on the default start is an expression`,
+      "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
     );
   }
   return { key, binding };

@@ -162,6 +162,7 @@ import {
   VALIDATOR_EMPTY_MESSAGE,
   valuesOnNonEnumMessage,
   VERSION_SHAPE_MESSAGE,
+  START_FORM_VERSION_EXPRESSION_MESSAGE,
   VERSION_TAG_LENGTH_MESSAGE,
   VERSION_TAG_LITERAL_MESSAGE,
 } from '@bpmn-script/language';
@@ -1253,8 +1254,8 @@ const VALUE_SHAPES: ValueShape[] = [
   }).map(([carrier, at]): ValueShape => [
     `version on ${carrier}`,
     at,
-    ['2', '"2"', '"${v}"', '"0${v}"'],
-    ['1.5', '"abc"', '-1', '0', 'v'],
+    ['2', '"2"', '"+2"', '"007"', '"${v}"', '"0${v}"'],
+    ['1.5', '"abc"', '-1', '0', 'v', '" 3"', '"2147483648"'],
     VERSION_SHAPE_MESSAGE,
   ]),
   [
@@ -4507,6 +4508,16 @@ checks('Validation - form references', [
         'formRef: "start-form", binding: latest, version: 2',
         [bindingVersionClash('a start event')],
       ],
+      [
+        'a start form reference pinned to a version number is clean',
+        'formRef: "start-form", version: "007"',
+        [],
+      ],
+      ...['"${v}"', '"0${v}"'].map((version): [string, string, string[]] => [
+        `a start form reference pinned to the expression ${version} is refused, since the engine never evaluates it`,
+        `formRef: "start-form", version: ${version}`,
+        [START_FORM_VERSION_EXPRESSION_MESSAGE],
+      ]),
     ] as Array<[title: string, settings: string, expected: string[]]>
   ).map(([title, settings, expected]): Case => [
     title,

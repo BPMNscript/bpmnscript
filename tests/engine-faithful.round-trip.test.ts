@@ -437,6 +437,36 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           [],
         ] as const,
     ),
+    ...(
+      [
+        [
+          'a call pinned to a version with a plus sign',
+          '<bpmn:callActivity id="T" calledElement="sub" operaton:calledElementBinding="version" operaton:calledElementVersion="+3" />',
+        ],
+        [
+          'a decision pinned to a version with leading zeros',
+          '<bpmn:businessRuleTask id="T" operaton:decisionRef="d" operaton:decisionRefBinding="version" operaton:decisionRefVersion="007" />',
+        ],
+        [
+          'a user task form pinned to an expression',
+          '<bpmn:userTask id="T" operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="${formVersion}" />',
+        ],
+      ] as const
+    ).map(
+      ([title, element]) =>
+        [
+          `${title}, which the engine reads as a version number`,
+          oneStep('T', element),
+          [],
+        ] as const,
+    ),
+    [
+      'a default start form pinned to a version with leading zeros, which the engine reads as a version number',
+      startToEnd(
+        'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="007"',
+      ),
+      [],
+    ],
     [
       'a class beside a connector, which the Connect plugin runs in its place',
       oneStep(

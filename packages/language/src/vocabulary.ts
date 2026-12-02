@@ -618,13 +618,20 @@ export const nestsTemplate = (text: string): boolean =>
   );
 
 /**
- * Text a `version` setting may hold: a positive whole number, or a template
- * the engine evaluates and reads a version from, so "0${v}" counts. The
- * validator checks a written version with it and the importer drops a
- * version it cannot print.
+ * A version number as the engine parses it, a sign and leading zeros
+ * included, that can belong to a deployed definition: versions start at 1.
+ */
+export const isVersionNumber = (text: string): boolean =>
+  isJavaInt(text) && !text.startsWith('-') && /[1-9]/.test(text);
+
+/**
+ * Text a `version` setting may hold: a version number, or a template the
+ * engine evaluates and reads a version from, so "0${v}" counts. The validator
+ * checks a written version with it, and the importer refuses or drops a
+ * version that fails it.
  */
 export const isVersionText = (text: string): boolean =>
-  /^[1-9]\d*$/.test(text) ||
+  isVersionNumber(text) ||
   (EXPRESSION_ANYWHERE.test(text) && !nestsTemplate(text));
 
 /**

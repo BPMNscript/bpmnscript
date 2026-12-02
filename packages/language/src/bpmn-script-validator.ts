@@ -618,6 +618,12 @@ export const MAPPING_STRING_MESSAGE = diagnosticText(
   `help: write an expression, e.g. \`${ERROR_MAPPING_WHEN} code == "DECLINED"\``,
 );
 
+export const START_FORM_VERSION_EXPRESSION_MESSAGE = diagnosticText(
+  "the start form's 'version' is an expression",
+  "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+  'help: write the version number',
+);
+
 export const priorityShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not an integer or a "\${...}" expression`,
@@ -2914,6 +2920,19 @@ export class BpmnScriptValidator {
     }
     if (writes('formKey')) {
       accept('error', formKeyAndRefMessage(description), target);
+    }
+    const version = attrs.find((attr) => attr.key === 'version');
+    if (
+      isStartEvent(owner) &&
+      version !== undefined &&
+      (isRawExpr(version.value) ||
+        (isLiteralString(version.value) &&
+          EXPRESSION_ANYWHERE.test(version.value.value)))
+    ) {
+      accept('error', START_FORM_VERSION_EXPRESSION_MESSAGE, {
+        node: version,
+        property: 'value',
+      });
     }
     if (!writes('binding') && !writes('version')) {
       accept('error', FORM_REF_BINDING_MESSAGE, target);

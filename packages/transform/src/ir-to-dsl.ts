@@ -4248,8 +4248,9 @@ function renderCallActivity(
  * Operaton trims before detecting an expression, so trimming keeps the `${`
  * right after the quote.
  */
+/** Leading zeros are quoted, since the script reads a bare `007` as 7. */
 function renderNumericValue(value: string): string {
-  if (/^[0-9]+$/.test(value)) return value;
+  if (/^(0|[1-9]\d*)$/.test(value)) return value;
   return quote(EXPRESSION_OPEN.test(value) ? value.trim() : value);
 }
 
