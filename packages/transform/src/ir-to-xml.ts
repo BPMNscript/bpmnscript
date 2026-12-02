@@ -7,6 +7,7 @@
 import {
   ENGINE_KEYS,
   EXPRESSION_OPEN,
+  FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
   VARIABLE_EVENTS_KEY,
@@ -839,7 +840,7 @@ function buildContainerChildren(
   for (const flow of container.sequenceFlows) {
     sequenceFlowById.set(
       flow.id,
-      createSequenceFlow(moddle, flow, flowNodeById),
+      createSequenceFlow(moddle, flow, flowNodeById, roots),
     );
   }
 
@@ -1485,7 +1486,7 @@ function buildField(
 function buildListener(
   moddle: BpmnModdleInstance,
   type: 'operaton:ExecutionListener' | 'operaton:TaskListener',
-  listener: ExecutionListener | TaskListener,
+  listener: { event: string; binding: ListenerBinding } | TaskListener,
   roots: RootElementIndex,
   id?: string,
 ): ModdleElement {
@@ -1695,12 +1696,25 @@ function createSequenceFlow(
   moddle: BpmnModdleInstance,
   flow: SequenceFlow,
   flowNodeById: Map<string, ModdleElement>,
+  roots: RootElementIndex,
 ): ModdleElement {
   const attrs: Record<string, unknown> = {
     id: flow.id,
     sourceRef: requireById(flowNodeById, flow.sourceRef),
     targetRef: requireById(flowNodeById, flow.targetRef),
   };
+  if (flow.takeListeners !== undefined) {
+    attrs.extensionElements = moddle.create('bpmn:ExtensionElements', {
+      values: flow.takeListeners.map((binding) =>
+        buildListener(
+          moddle,
+          'operaton:ExecutionListener',
+          { event: FLOW_LISTENER_EVENT, binding },
+          roots,
+        ),
+      ),
+    });
+  }
   if (flow.conditionExpression !== undefined) {
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);

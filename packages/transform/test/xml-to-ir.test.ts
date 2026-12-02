@@ -6526,7 +6526,7 @@ describe('xmlToIr: input/output parameters', () => {
 });
 
 describe('xmlToIr: execution listeners', () => {
-  it('a gateway carries its start and end listeners like an activity, a flow listener is dropped naming the parser that runs it, and the process carries its own', async () => {
+  it('a gateway carries its start and end listeners like an activity, and the process carries its own', async () => {
     const listener = (event: string, body = ''): string =>
       extensionElements(
         body === ''
@@ -6544,7 +6544,7 @@ describe('xmlToIr: execution listeners', () => {
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Fork" />
     <bpmn:sequenceFlow id="F2" sourceRef="Fork" targetRef="G" />
-    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="E">${listener('take')}</bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="E" />
   </bpmn:process>`,
     );
     expect([ir.executionListeners, byId(ir, 'Fork'), byId(ir, 'G')]).toEqual([
@@ -6570,14 +6570,7 @@ describe('xmlToIr: execution listeners', () => {
         ],
       },
     ]);
-    expect(warnings).toEqual([
-      unread(
-        "'operaton:executionListener' named 'take'",
-        'F3',
-        "a 'bpmn:sequenceFlow'",
-        'runs it when the flow is taken, whatever its event says',
-      ),
-    ]);
+    expect(warnings).toEqual([]);
   });
 
   it.each([
@@ -6613,6 +6606,102 @@ describe('xmlToIr: execution listeners', () => {
     const { node: task, warnings } = await importServiceTask(children);
     expect(task.executionListeners).toEqual(listeners);
     expect(warnings).toEqual(expected);
+  });
+});
+
+describe('xmlToIr: flow take listeners', () => {
+  const flowDoc = (listeners: string, doc: XmlTag = operatonDoc): string =>
+    doc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E">${extensionElements(listeners)}</bpmn:sequenceFlow>`;
+  const REWRITTEN: ImportWarning = {
+    elementId: 'F',
+    category: 'rewritten',
+    message:
+      "listener on flow 'F' is written back with the event 'take'\n" +
+      "note: Operaton runs a flow's listener when the flow is taken, whatever its event says",
+  };
+
+  it.each([
+    [
+      'a take listener imports as written',
+      flowDoc(
+        '        <operaton:executionListener event="take" class="a.T" />',
+      ),
+      [classBinding('a.T')],
+      [],
+    ],
+    [
+      'a listener without an event is written back as a take listener',
+      flowDoc('        <operaton:executionListener class="a.T" />'),
+      [classBinding('a.T')],
+      [REWRITTEN],
+    ],
+    [
+      'a start listener on a flow is written back as a take listener',
+      flowDoc(
+        '        <operaton:executionListener event="start" class="a.T" />',
+      ),
+      [classBinding('a.T')],
+      [REWRITTEN],
+    ],
+    [
+      'listeners keep document order, and one warning covers every rewritten event on the flow',
+      flowDoc(`        <operaton:executionListener event="end" class="a.First" />
+        <operaton:executionListener event="take" expression="\${audit.took()}" />
+        <operaton:executionListener delegateExpression="\${last}" />`),
+      [
+        classBinding('a.First'),
+        exprBinding('${audit.took()}'),
+        delegateBinding('${last}'),
+      ],
+      [REWRITTEN],
+    ],
+    [
+      'the camunda spelling imports like the operaton one',
+      flowDoc(
+        '        <camunda:executionListener event="take" class="a.T" />',
+        camundaDoc,
+      ),
+      [classBinding('a.T')],
+      [CAMUNDA_ALIAS_WARNING],
+    ],
+    [
+      'a class listener carries its injected field',
+      flowDoc(`        <operaton:executionListener event="take" class="a.T">
+          <operaton:field name="level" stringValue="high" />
+        </operaton:executionListener>`),
+      [{ ...classBinding('a.T'), fields: [{ name: 'level', value: 'high' }] }],
+      [],
+    ],
+    [
+      'a script listener carries its script',
+      flowDoc(`        <operaton:executionListener event="take">
+          <operaton:script scriptFormat="groovy">x = 1</operaton:script>
+        </operaton:executionListener>`),
+      [{ kind: 'script', format: 'groovy', code: 'x = 1' }],
+      [],
+    ],
+  ] as const)('%s', async (_title, xml, takeListeners, expected) => {
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
+    expect(ir.sequenceFlows).toEqual([
+      { id: 'F', sourceRef: 'S', targetRef: 'E', takeListeners },
+    ]);
+    expect(warnings).toEqual(expected);
+  });
+
+  it('a flow listener the activity reader refuses is refused the same way', async () => {
+    await expectExtensionRefusal(
+      flowDoc('        <operaton:executionListener event="take" />'),
+      'F',
+      "an 'operaton:executionListener' carries no binding",
+      [
+        "note: it runs one of 'class', 'expression', 'delegateExpression', or an 'operaton:script' child",
+      ],
+    );
   });
 });
 
@@ -10170,9 +10259,6 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
 
 describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => {
   const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
-  const listener = extensionElements(
-    '        <operaton:executionListener event="start" class="com.example.L" />',
-  );
   const endOnly = `    <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
 
@@ -10240,13 +10326,6 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       'a mapping on a link catch',
       linkDoc('', mapping),
       [['AtL', 'extensionAttribute', READ]],
-    ],
-    [
-      'a take listener on a flow',
-      operatonDoc`    <bpmn:startEvent id="S" />
-    <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E">${listener}</bpmn:sequenceFlow>`,
-      [['F1', 'extensionAttribute', READ]],
     ],
     [
       'a mapping on a link throw, which Operaton never runs',

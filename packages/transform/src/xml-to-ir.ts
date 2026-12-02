@@ -20,6 +20,7 @@ import {
   END_TRIGGERS,
   ENGINE_ID_TEXT,
   EXECUTION_LISTENER_EVENTS,
+  FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
@@ -378,7 +379,10 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
       'bpmn:EndEvent',
     ],
   ],
-  ['operaton:ExecutionListener', [...ENGINE_ATTRIBUTE_OWNERS, 'bpmn:Process']],
+  [
+    'operaton:ExecutionListener',
+    [...ENGINE_ATTRIBUTE_OWNERS, 'bpmn:Process', 'bpmn:SequenceFlow'],
+  ],
   ['operaton:TaskListener', ['bpmn:UserTask']],
   ['operaton:Field', IMPLEMENTATION_OWNERS],
   ['operaton:Properties', [...SERVICE_TASK_LIKE_OWNERS, ...THROW_EVENT_TAGS]],
@@ -516,10 +520,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   [
     'initial:bpmn:StartEvent/formHandlerClass',
     "reads it on the process's own start",
-  ],
-  [
-    'bpmn:SequenceFlow/operaton:ExecutionListener',
-    'runs it when the flow is taken, whatever its event says',
   ],
   [
     'initial:bpmn:StartEvent/operaton:FormProperty',
@@ -7611,7 +7611,11 @@ function mapSequenceFlow(
     id,
     sourceRef,
     targetRef,
-    ...defined({ conditionExpression, conditionDocumentation }),
+    ...defined({
+      conditionExpression,
+      conditionDocumentation,
+      takeListeners: readTakeListeners(el, id, warnings),
+    }),
   };
 }
 
@@ -9032,6 +9036,43 @@ function readExecutionListeners(
     },
     () => ({}),
   );
+}
+
+/**
+ * `BpmnParse.parseExecutionListenersOnTransition` never reads `event` and runs
+ * every listener on a flow when the flow is taken, so any event imports and is
+ * written back as `take`.
+ */
+function readTakeListeners(
+  el: ModdleElement,
+  flowId: string,
+  warnings: ImportWarning[],
+): ListenerBinding[] | undefined {
+  const spec: ListenerSpec<string> = {
+    type: 'operaton:ExecutionListener',
+    tag: "'operaton:executionListener'",
+    events: [FLOW_LISTENER_EVENT],
+    ownerId: flowId,
+    warnings,
+  };
+  const found = extensionsOf(el, spec.type);
+  if (found.length === 0) return undefined;
+
+  const bindings = found.map((listener) => readListenerBinding(listener, spec));
+  if (
+    found.some(
+      (listener) => readString(listener, 'event') !== FLOW_LISTENER_EVENT,
+    )
+  ) {
+    warnings.push({
+      elementId: flowId,
+      category: 'rewritten',
+      message:
+        `listener on flow '${flowId}' is written back with the event '${FLOW_LISTENER_EVENT}'\n` +
+        "note: Operaton runs a flow's listener when the flow is taken, whatever its event says",
+    });
+  }
+  return bindings;
 }
 
 function readTaskListeners(

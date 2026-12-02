@@ -2497,6 +2497,41 @@ describe('irToXml: settings compiled from a script', () => {
       ],
     ],
     [
+      'take lines are written in order as take listeners on the flow they observe, where Operaton reads them',
+      `process P {
+  var x: boolean
+  start S
+  if (x) {
+    on take(class: "com.acme.Audit") { field level = "high" }
+    on take(expression: "\${audit.took()}")
+    user A
+  } else { user B }
+  end E
+}`,
+      (p) =>
+        p.sequenceFlows.flatMap(({ id, takeListeners }) =>
+          takeListeners === undefined ? [] : [[id, takeListeners]],
+        ),
+      [
+        [
+          'Flow_Gateway_P_1_split_A',
+          [
+            {
+              ...classBinding('com.acme.Audit'),
+              fields: [{ name: 'level', value: 'high' }],
+            },
+            classBindingExpression('${audit.took()}'),
+          ],
+        ],
+      ],
+      (xml) =>
+        extractNodeBlock(xml, 'Flow_Gateway_P_1_split_A').replace(
+          />\s+</g,
+          '><',
+        ),
+      '<bpmn:sequenceFlow id="Flow_Gateway_P_1_split_A" name="x" sourceRef="Gateway_P_1_split" targetRef="A"><bpmn:extensionElements><operaton:executionListener event="take" class="com.acme.Audit"><operaton:field name="level" stringValue="high" /></operaton:executionListener><operaton:executionListener event="take" expression="${audit.took()}" /></bpmn:extensionElements><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${x}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+    ],
+    [
       'process priorities become attributes of the process, verbatim',
       'process P(jobPriority: 5, taskPriority: "${prio}") { start S end E }',
       (p) => [p.jobPriority, p.taskPriority],

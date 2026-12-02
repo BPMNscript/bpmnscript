@@ -59,6 +59,8 @@ import {
   ERROR_MAPPING_HEAD,
   EXECUTION_LISTENER_EVENTS,
   EXPRESSION_OPEN,
+  FLOW_LISTENER_EVENT,
+  gatewayStatementRuleOf,
   FIELD_DIRECTION,
   FORM_FIELD_TYPES,
   INPUT_DIRECTION,
@@ -152,6 +154,7 @@ import type {
   ExecutionListener,
   ExtensionProperty,
   FieldInjection,
+  FlowContainer,
   FlowElement,
   FormConstraintName,
   FormField,
@@ -221,15 +224,26 @@ interface Frontier {
   waitingStarts?: string[];
 }
 
-/** `taken` is shared document-wide and seeded with every authored name. */
+/**
+ * `taken` is shared document-wide and seeded with every authored name.
+ * `takeBySource` holds a member block's take lines under the element whose
+ * outgoing flow runs them; it is shared per process, since an event
+ * sub-process's start sits in a nested container.
+ */
 interface Builder {
   readonly flowElements: FlowElement[];
   readonly sequenceFlows: IrSequenceFlow[];
   readonly taken: Set<string>;
+  readonly takeBySource: Map<string, ListenerBinding[]>;
 }
 
 function nestedBuilder(parent: Builder): Builder {
-  return { flowElements: [], sequenceFlows: [], taken: parent.taken };
+  return {
+    flowElements: [],
+    sequenceFlows: [],
+    taken: parent.taken,
+    takeBySource: parent.takeBySource,
+  };
 }
 
 /**
@@ -259,9 +273,11 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     flowElements: [],
     sequenceFlows: [],
     taken,
+    takeBySource: new Map(),
   };
 
   lowerContainerBody(builder, process.body, process.name, process.name);
+  attachTakeListeners(builder, builder.takeBySource);
 
   const settings = settingsOf(process.items);
   const { errorCodes, escalationCodes } = eventIdentities({
@@ -434,6 +450,10 @@ function lowerBlock(
 
     const frontier = lowerStatement(builder, stmt, x);
     const stmtEntry = frontier.entry!;
+    // A gateway statement's member block holds its gateways' listeners.
+    if (gatewayStatementRuleOf(stmt) === undefined && 'listeners' in stmt) {
+      registerTake(builder, stmtEntry, stmt.listeners);
+    }
 
     if (entry === null) {
       entry = stmtEntry;
@@ -1009,7 +1029,7 @@ function lowerForkBranches(
       builder,
       sourceId,
       lowered.entry ?? joinId,
-      branch.condition,
+      { ...branch.condition, ...headTake(branch.block) },
       branch.flowId,
     );
     joinContinuation(builder, lowered, joinId);
@@ -1042,7 +1062,10 @@ function lowerWhile(
   const body = lowerBlock(builder, stmt.body.statements, x);
 
   if (body.entry !== null) {
-    addFlow(builder, loopId, body.entry, condition);
+    addFlow(builder, loopId, body.entry, {
+      ...condition,
+      ...headTake(stmt.body),
+    });
   }
   if (body.exit !== null) {
     addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
@@ -1073,7 +1096,10 @@ function lowerDoWhile(
     addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
   }
   if (body.entry !== null) {
-    addFlow(builder, loopId, body.entry, condition);
+    addFlow(builder, loopId, body.entry, {
+      ...condition,
+      ...headTake(stmt.body),
+    });
   }
 
   return {
@@ -1181,6 +1207,7 @@ function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
       ...readEngineAttributes(branch),
     });
     addFlow(builder, raceId, catchId);
+    registerTake(builder, catchId, branch.listeners);
 
     const lowered = lowerBlock(builder, branch.body.statements, coord);
     addFlow(builder, catchId, lowered.entry ?? joinId);
@@ -1223,6 +1250,7 @@ function lowerOnHandler(builder: Builder, stmt: OnHandler, x: string): void {
   lowerContainerBody(nested, stmt.body.statements, x, id);
 
   const start = ensureHandlerStart(nested, id);
+  registerTake(builder, start.id, stmt.listeners);
   start.eventDefinition = handlerEventDefinition(stmt);
   if (hasFlag(stmt.items, 'alongside')) {
     start.isInterrupting = false;
@@ -1269,6 +1297,7 @@ function lowerBoundaryHandler(
     ...readEngineAttributes(stmt),
   };
   builder.flowElements.push(boundary);
+  registerTake(builder, id, stmt.listeners);
 
   const body = lowerBlock(builder, stmt.body.statements, x);
   if (eventDefinition.kind === 'compensation') {
@@ -2082,7 +2111,7 @@ function addFlow(
   builder: Builder,
   sourceRef: string,
   targetRef: string,
-  condition?: FlowCondition,
+  attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>,
   forcedId?: string,
 ): void {
   const id =
@@ -2090,10 +2119,59 @@ function addFlow(
 
   builder.sequenceFlows.push({
     id,
-    ...condition,
+    ...attrs,
     sourceRef,
     targetRef,
   });
+}
+
+function takeLines(listeners: AstListener[]): ListenerBinding[] {
+  return listeners
+    .filter((listener) => listener.event === FLOW_LISTENER_EVENT)
+    .map(listenerBinding);
+}
+
+function registerTake(
+  builder: Builder,
+  sourceId: string,
+  listeners: AstListener[],
+): void {
+  const take = takeLines(listeners);
+  if (take.length > 0) builder.takeBySource.set(sourceId, take);
+}
+
+/**
+ * The take lines before a branch block's first statement, for the flow the
+ * gateway takes into the branch. A take line after a statement is in no slot.
+ */
+function headTake(block: Block): Pick<IrSequenceFlow, 'takeListeners'> {
+  const firstStatement = block.statements[0]?.$cstNode?.offset;
+  const head = block.listeners.filter(
+    (listener) =>
+      firstStatement === undefined ||
+      (listener.$cstNode?.offset ?? 0) < firstStatement,
+  );
+  const take = takeLines(head);
+  return take.length > 0 ? { takeListeners: take } : {};
+}
+
+/**
+ * A member block's take lines go on every flow leaving their element. Most of
+ * those flows are created after the element is lowered, and an event
+ * sub-process's start is minted inside its body, so they are attached once
+ * the whole process is built.
+ */
+function attachTakeListeners(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+  bySource: ReadonlyMap<string, ListenerBinding[]>,
+): void {
+  for (const flow of container.sequenceFlows) {
+    const take = bySource.get(flow.sourceRef);
+    if (take !== undefined) flow.takeListeners = take;
+  }
+  for (const element of container.flowElements) {
+    if (element.kind === 'subProcess') attachTakeListeners(element, bySource);
+  }
 }
 
 function joinContinuation(
