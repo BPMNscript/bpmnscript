@@ -779,3 +779,38 @@ export async function evaluateStartConditions(
   );
   return ((await response.json()) as { id: string }[]).map((i) => i.id);
 }
+
+export interface TaskScope {
+  ownScope: boolean;
+  variables: Record<string, unknown>;
+}
+
+// A task runs in a scope execution of its own when something declares a
+// variable on it; otherwise it hangs on the process instance's execution.
+// The variables are every one the task sees: a declared property's value is
+// written with `setVariable`, which stops at the outermost scope when no
+// scope holds the name yet, so it is not local to the task's execution.
+export async function taskScope(
+  fixture: FixtureAdapter,
+  taskId: string,
+): Promise<TaskScope> {
+  const task = await engineGet<{
+    executionId: string;
+    processInstanceId: string;
+  }>(
+    fixture,
+    `/engine-rest/task/${encodeURIComponent(taskId)}`,
+    `taskScope(${taskId})`,
+  );
+  const variables = await engineGet<Record<string, { value: unknown }>>(
+    fixture,
+    `/engine-rest/task/${encodeURIComponent(taskId)}/variables`,
+    `taskScope(${taskId}) variables`,
+  );
+  return {
+    ownScope: task.executionId !== task.processInstanceId,
+    variables: Object.fromEntries(
+      Object.entries(variables).map(([name, { value }]) => [name, value]),
+    ),
+  };
+}
