@@ -671,11 +671,8 @@ function definitionAttrs(
         ...(owner.exclusive === false ? { 'operaton:exclusive': false } : {}),
       };
     case 'conditional':
-      if (typeof def.condition !== 'string') {
-        throw new Error('buildEventDefinition: script condition');
-      }
       return {
-        condition: formalExpression(
+        condition: conditionExpression(
           moddle,
           def.condition,
           def.conditionDocumentation,
@@ -709,6 +706,26 @@ function formalExpression(
 ): ModdleElement {
   return moddle.create('bpmn:FormalExpression', {
     body,
+    ...documentationChild(moddle, documentation),
+  });
+}
+
+/**
+ * `BpmnParse` runs a condition with a `language` attribute as a script and
+ * reads its path from `operaton:resource` on the same element.
+ */
+function conditionExpression(
+  moddle: BpmnModdleInstance,
+  condition: ConditionValue,
+  documentation?: string,
+): ModdleElement {
+  if (typeof condition === 'string') {
+    return formalExpression(moddle, condition, documentation);
+  }
+  return moddle.create('bpmn:FormalExpression', {
+    language: condition.format,
+    body: condition.code,
+    'operaton:resource': condition.resource,
     ...documentationChild(moddle, documentation),
   });
 }
@@ -1641,12 +1658,9 @@ function createSequenceFlow(
     targetRef: requireById(flowNodeById, flow.targetRef),
   };
   if (flow.conditionExpression !== undefined) {
-    if (typeof flow.conditionExpression !== 'string') {
-      throw new Error('createSequenceFlow: script condition');
-    }
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);
-    attrs.conditionExpression = formalExpression(
+    attrs.conditionExpression = conditionExpression(
       moddle,
       flow.conditionExpression,
       flow.conditionDocumentation,

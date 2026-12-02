@@ -905,3 +905,58 @@ describe('astToIr: scripts loaded from a file', () => {
     });
   });
 });
+
+describe('astToIr: script conditions', () => {
+  const groovy = (code: string, resource?: string) => ({
+    kind: 'script',
+    format: 'groovy',
+    code,
+    ...(resource === undefined ? {} : { resource }),
+  });
+  const flowConditions = (container: FlowContainer): unknown[] =>
+    container.sequenceFlows
+      .map((flow) => flow.conditionExpression)
+      .filter((c) => c !== undefined);
+  const conditionalDefs = (container: FlowContainer): unknown[] =>
+    container.flowElements.flatMap((fe) =>
+      'eventDefinition' in fe && fe.eventDefinition?.kind === 'conditional'
+        ? [fe.eventDefinition.condition]
+        : [],
+    );
+
+  it('a script condition compiles to the script Operaton runs, code trimmed and format canonical', async () => {
+    await expectLowering(
+      [
+        ['if (```groovy amount > 100```) { user A }', [groovy('amount > 100')]],
+        [
+          'if (x) { user A } else if (```JS  a < b ```) { user B }',
+          ['${x}', { kind: 'script', format: 'javascript', code: 'a < b' }],
+        ],
+        ['while (```groovy\n  n < 3\n```) { user A }', [groovy('n < 3')]],
+        ['do { user A } while (```groovy ok```)', [groovy('ok')]],
+        [
+          'parallel { if (```groovy a```) { user A } else { user B } }',
+          [groovy('a')],
+        ],
+        [
+          'if (```juel ${a}```) { user A }',
+          [{ kind: 'script', format: 'juel', code: '${a}' }],
+        ],
+        [
+          'if (```groovy``` from "deployment://c.groovy") { user A }',
+          [groovy('', 'deployment://c.groovy')],
+        ],
+        [
+          'user Check on Check: condition(```groovy ready```) { user B }',
+          [groovy('ready')],
+        ],
+        [
+          'await condition(```groovy\n  ready\n``` from "deployment://c.groovy")',
+          [groovy('ready', 'deployment://c.groovy')],
+        ],
+      ],
+      inProcess,
+      (process) => [...flowConditions(process), ...conditionalDefs(process)],
+    );
+  });
+});
