@@ -26,10 +26,9 @@ import {
   COMPENSATE_TYPO_MESSAGE,
   COMPENSATION_ALONGSIDE_MESSAGE,
   COMPENSATION_BINDINGS_MESSAGE,
-  COMPENSATION_DUPLICATE_MESSAGE,
-  COMPENSATION_HOST_MESSAGE,
   COMPENSATION_NO_CODE_MESSAGE,
   COMPENSATION_PLACEMENT_MESSAGE,
+  COMPENSATION_TARGET_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
   CONDITIONAL_TYPO_MESSAGE,
   CONNECTOR_ID_TEMPLATE_MESSAGE,
@@ -58,6 +57,7 @@ import {
   END_TRIGGER_NO_CODE_MESSAGES,
   endTriggerMessage,
   ENGINE_KEYS,
+  GOTO_UNDO_STEP_MESSAGE,
   enumDefaultMessage,
   ESCALATION_NO_MESSAGE_MESSAGE,
   escapedFieldLiteralMessage,
@@ -154,6 +154,9 @@ import {
   TIMER_PAYLOAD_MESSAGE,
   timerJobKeyTwiceMessage,
   topicBindingMessage,
+  twoUndoBlocksMessage,
+  UNDO_BLOCK_ONE_STEP_MESSAGE,
+  UNDO_STEP_HOST_MESSAGE,
   TYPE_VALUE_MESSAGE,
   unknownBuiltinFieldMessage,
   unknownDeclarationKindMessage,
@@ -553,11 +556,6 @@ const illegalHost = (name: string, kind: string) =>
 const escalationHost = (name: string, kind: string) =>
   `this escalation boundary attaches to '${name}', which is ${kind}\n` +
   'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task';
-
-const throwCompensationNames = (keyword: 'throw' | 'emit') =>
-  'compensation takes no name\n' +
-  'note: it undoes completed work, so there is nothing to name\n' +
-  `help: write '${keyword} compensation'`;
 
 const cancelHost = (name: string, kind: string) =>
   `this cancel handler attaches to '${name}', which is ${kind}\n` +
@@ -3118,7 +3116,7 @@ checks('Validation - boundary hosts', [
   subprocess S2 { user A2 on compensation { user Undo2 } }
   user A3 emit signal Sig("S3") on Sig: error(X) { user B }
 }`,
-    [COMPENSATION_HOST_MESSAGE, illegalHost('Sig', 'an emit statement')],
+    [illegalHost('Sig', 'an emit statement')],
   ],
   ...(
     [
@@ -3335,18 +3333,158 @@ checks('Validation - compensation', [
   [
     'two undo blocks in one subprocess merge into one',
     `process p { subprocess S { on compensation { user A } on compensation { user B } } }`,
-    [COMPENSATION_DUPLICATE_MESSAGE, blockNoFlowSteps('a subprocess', 'S')],
+    [twoUndoBlocksMessage('S'), blockNoFlowSteps('a subprocess', 'S')],
   ],
   [
     'two undo blocks in one attempt block merge the same way',
     `process p { attempt A { on compensation { user U1 } on compensation { user U2 } } }`,
-    [COMPENSATION_DUPLICATE_MESSAGE, blockNoFlowSteps('an attempt block', 'A')],
+    [twoUndoBlocksMessage('A'), blockNoFlowSteps('an attempt block', 'A')],
   ],
   ...(['throw', 'emit', 'await'] as const).map((keyword): Case => [
     `'${keyword} compensate' is a did-you-mean`,
     `process p { ${keyword} compensate }`,
     [COMPENSATE_TYPO_MESSAGE],
   ]),
+]);
+
+checks("Validation - a step's undo block and a compensation target", [
+  [
+    'a step at process level takes an undo step',
+    `process p {
+  start S
+  service BookCar(topic: "car")
+  end Done
+  on BookCar: compensation { service CancelCar(topic: "cancel-car") }
+}`,
+    [],
+  ],
+  [
+    'an empty undo block gives its step nothing to undo',
+    `process p { user BookCar on BookCar: compensation { } }`,
+    [],
+  ],
+  [
+    'an undo step that is a subprocess holds anything a subprocess holds',
+    `process p {
+  user BookCar
+  on BookCar: compensation {
+    subprocess Undo { user U1 user U2 on compensation { user U3 } }
+  }
+}`,
+    [],
+  ],
+  [
+    'a repeated step takes an undo step',
+    `process p {
+  var items: json
+  user BookCar for each item in items
+  on BookCar: compensation { user CancelCar }
+}`,
+    [],
+  ],
+  [
+    'a step inside an attempt block takes an undo step',
+    `process p { attempt A { user BookCar on BookCar: compensation { user CancelCar } } }`,
+    [],
+  ],
+  [
+    'a step inside a subprocess or a handler body takes an undo step',
+    `process p {
+  error X
+  subprocess S { user B1 on B1: compensation { user C1 } }
+  user B2
+  on error(X) { user B3 on B3: compensation { user C3 } }
+}`,
+    [],
+  ],
+  [
+    'a compensation target refers to a step, so no variable is read',
+    `process p {
+  user BookCar
+  emit compensation Undo(BookCar)
+  throw compensation(\`BookCar\`)
+  on BookCar: compensation { user CancelCar }
+}`,
+    [],
+  ],
+]);
+
+checks('Validation - an undo block refuses what Operaton refuses', [
+  [
+    'an undo block holds one step',
+    `process p { user A on A: compensation { user U1 user U2 } }`,
+    [UNDO_BLOCK_ONE_STEP_MESSAGE],
+  ],
+  [
+    'an undo block holds a step, never a branch',
+    `process p { var ok: boolean user A on A: compensation { if (ok) { user U } } }`,
+    [UNDO_BLOCK_ONE_STEP_MESSAGE],
+  ],
+  [
+    'a goto cannot enter an undo step',
+    `process p { user A goto Refund on A: compensation { user Refund } }`,
+    [GOTO_UNDO_STEP_MESSAGE],
+  ],
+  [
+    'an undo step cannot host a handler of any kind',
+    `process p {
+  error X
+  user A
+  on A: compensation { user Refund }
+  on Refund: error(X) { user F }
+  on Refund: compensation { user G }
+}`,
+    [UNDO_STEP_HOST_MESSAGE, UNDO_STEP_HOST_MESSAGE],
+  ],
+  [
+    'a subprocess with a host-less undo block takes no second one beside it',
+    `process p {
+  subprocess S { user A on compensation { user U1 } }
+  on S: compensation { user U2 }
+}`,
+    [twoUndoBlocksMessage('S')],
+  ],
+  [
+    'a step takes one undo block, repeated or not',
+    `process p {
+  var items: json
+  user A
+  user B for each item in items
+  on A: compensation { user U1 } on A: compensation { user U2 }
+  on B: compensation { user U3 } on B: compensation { user U4 }
+}`,
+    [twoUndoBlocksMessage('A'), twoUndoBlocksMessage('B')],
+  ],
+  [
+    'an undo step takes part in the file-wide name check',
+    `process p { user A user B on A: compensation { user B } }`,
+    [duplicateStepName('B', 'p')],
+  ],
+  [
+    "an undo block on a step cannot run 'alongside' either",
+    `process p { user A on A: compensation(alongside) { user U } }`,
+    [COMPENSATION_ALONGSIDE_MESSAGE],
+  ],
+  [
+    'a compensation target is a bare step name',
+    `process p {
+  var order: json
+  user BookCar
+  emit compensation("BookCar")
+  throw compensation(order.id)
+}`,
+    [COMPENSATION_TARGET_MESSAGE, COMPENSATION_TARGET_MESSAGE],
+  ],
+  [
+    'an undo block takes no target, the throw picks what to undo',
+    `process p { user A user BookCar on A: compensation(BookCar) { user U } }`,
+    [
+      warn(
+        "variable 'BookCar' is not declared\nhelp: add 'var BookCar: <type>' to the process",
+      ),
+      COMPENSATION_NO_CODE_MESSAGE,
+    ],
+  ],
 ]);
 
 checks('Validation - the cancel end and its handler', [
@@ -3507,9 +3645,9 @@ checks('Validation - throw and emit', [
     ],
   ],
   [
-    'a thrown compensation names nothing',
+    'a thrown compensation targets a step, never a quoted name',
     `process p { throw compensation("X") }`,
-    [throwCompensationNames('throw')],
+    [COMPENSATION_TARGET_MESSAGE],
   ],
   [
     'a thrown message with no code names the shape',
@@ -4009,10 +4147,10 @@ describe('Validation - paren items, reported in place', () => {
       codeRequired('a thrown', 'error', 'throw'),
     ],
     [
-      'a thrown compensation carries it on the payload it must not name',
+      'a thrown compensation carries it on the quoted target',
       `process p { start S throw compensation(asyncBefore: true, "X") }`,
       '"X"',
-      throwCompensationNames('throw'),
+      COMPENSATION_TARGET_MESSAGE,
     ],
   ])('%s', async (_title, source, item, message) => {
     expect(await placedDiagnosticsOf(source)).toEqual([

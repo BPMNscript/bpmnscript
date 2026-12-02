@@ -3676,7 +3676,7 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         'boundary',
         'bpmn:LinkEventDefinition',
         "boundary event 'Boundary_Review_link' carries an unsupported link definition 'bpmn:LinkEventDefinition'\n" +
-          "note: a boundary event supports 'error', 'escalation', 'message', 'signal', 'timer', or 'condition', plus 'cancel' on a block that can be given up",
+          "note: a boundary event supports 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation', plus 'cancel' on a block that can be given up",
       ],
       [
         'the abstract bpmn:eventDefinition tag on a start, named a "special" definition',

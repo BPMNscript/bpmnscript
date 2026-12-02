@@ -254,7 +254,7 @@ const REPEAT_FORMS: Item[] = [
   ['for', 'how often the preceding step runs', 'for ${1:3}'],
 ];
 
-/** `compensation` joins only inside a subprocess body, `cancel` only on an attempt host; a service task drops `escalation`. */
+/** `compensation` joins inside a subprocess body and after a host, `cancel` only on an attempt host; a service task drops `escalation`. */
 const ON_TRIGGERS: Item[] = [
   ['error', EVENT_WORD, 'error'],
   ['escalation', EVENT_WORD, 'escalation'],
@@ -733,9 +733,12 @@ describe('the completions offered at a caret', () => {
       ],
     ],
     [
-      'the position after the colon offers the triggers the host-less position does',
+      'the position after the colon offers the triggers the host-less position does, and an undo block',
       'process p {\n  user Review\n  on Review: |\n}',
-      ON_TRIGGERS,
+      [
+        ...ON_TRIGGERS,
+        ['compensation', 'the undo block of this subprocess', 'compensation'],
+      ],
     ],
     [
       'a user task offers the user-task settings and none of the service ones',
@@ -1558,20 +1561,23 @@ describe('offered is a subset of accepted', () => {
     ],
     [
       'a handler on a user task catches the boundary words and no cancel',
-      (x) => `process p {\n  user U\n  on U: ${x} {\n    end Failed\n  }\n}`,
-      labels(ON_TRIGGERS),
+      (x) => `process p {\n  user U\n  on U: ${x} {\n    user Caught\n  }\n}`,
+      [...labels(ON_TRIGGERS), 'compensation'],
     ],
     [
       'a handler on an attempt block catches a cancel too',
       (x) =>
-        `process p {\n  attempt A {\n    user B\n  }\n  on A: ${x} {\n    end Failed\n  }\n}`,
-      [...labels(ON_TRIGGERS), 'cancel'],
+        `process p {\n  attempt A {\n    user B\n  }\n  on A: ${x} {\n    user Caught\n  }\n}`,
+      [...labels(ON_TRIGGERS), 'compensation', 'cancel'],
     ],
     [
       'a handler on a service task catches no escalation',
       (x) =>
-        `process p {\n  service U(class: "c")\n  on U: ${x} {\n    end Failed\n  }\n}`,
-      labels(ON_TRIGGERS).filter((word) => word !== 'escalation'),
+        `process p {\n  service U(class: "c")\n  on U: ${x} {\n    user Caught\n  }\n}`,
+      [
+        ...labels(ON_TRIGGERS).filter((word) => word !== 'escalation'),
+        'compensation',
+      ],
     ],
   ])('%s', async (_title, program, expectedLabels) => {
     const { text, line, character } = caretAt(program('|'));

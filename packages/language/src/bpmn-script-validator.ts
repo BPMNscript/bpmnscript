@@ -68,6 +68,7 @@ import {
   hasFlag,
   hasQuotedPayload,
   isCodePosition,
+  isStepTarget,
   nameTriggerOf,
   payloadItemOf,
   payloadTextOf,
@@ -1678,7 +1679,7 @@ export const CANCEL_NOT_AWAITED_MESSAGE = diagnosticText(
 
 export const COMPENSATION_NO_CODE_MESSAGE = diagnosticText(
   'compensation takes no code or name',
-  "note: 'on compensation { }' is the undo block of the subprocess or attempt block it sits in",
+  "note: the throw picks what to undo, as in 'throw compensation(<step>)'",
   'help: leave the payload out',
 );
 
@@ -1693,21 +1694,43 @@ export const COMPENSATION_ALONGSIDE_MESSAGE = diagnosticText(
   "help: remove 'alongside'",
 );
 
+// Operaton accepts a compensation event sub-process only in an embedded
+// sub-process, never at process level.
 export const COMPENSATION_PLACEMENT_MESSAGE = diagnosticText(
   "this undo block is not directly inside a 'subprocess' or 'attempt'",
-  "note: an undo block belongs directly inside the 'subprocess' or 'attempt' whose work it undoes",
-  'note: a process cannot undo itself',
+  "note: an undo block without a step undoes the 'subprocess' or 'attempt' it sits directly in",
+  "help: attach it to a step with 'on <step>: compensation { ... }'",
 );
 
-export const COMPENSATION_DUPLICATE_MESSAGE = diagnosticText(
-  'this subprocess or attempt block already has an undo block',
-  'help: merge the steps into one undo block',
+/** A boundary, an event sub-process or a second of either all take the step's one handler slot. */
+export function twoUndoBlocksMessage(step: string): string {
+  return diagnosticText(
+    `'${step}' has two undo blocks`,
+    'note: Operaton allows one undo block per step',
+    'help: merge them into one undo block',
+  );
+}
+
+// The body becomes the compensation handler, which is one activity.
+export const UNDO_BLOCK_ONE_STEP_MESSAGE = diagnosticText(
+  'an undo block on a step holds one step',
+  'help: wrap several steps in a subprocess inside the block',
 );
 
-export const COMPENSATION_HOST_MESSAGE = diagnosticText(
-  'compensation cannot attach to a host',
-  "note: it undoes a subprocess's completed work through its own undo block, not through a boundary event",
-  "help: remove the host and write 'on compensation { ... }' directly inside the subprocess or attempt block it reverses",
+export const GOTO_UNDO_STEP_MESSAGE = diagnosticText(
+  'a goto cannot enter an undo step',
+  'note: Operaton refuses a flow into a compensation handler',
+);
+
+export const UNDO_STEP_HOST_MESSAGE = diagnosticText(
+  'an undo step cannot host a handler',
+  'note: Operaton cannot attach a boundary event to a compensation handler',
+);
+
+// The target compiles to `activityRef`, which holds an activity id.
+export const COMPENSATION_TARGET_MESSAGE = diagnosticText(
+  'compensation target must be a step name',
+  "help: write 'compensation(BookCar)'",
 );
 
 export const LINK_CATCH_FLOW_MESSAGE = diagnosticText(
@@ -4665,6 +4688,13 @@ export class BpmnScriptValidator {
     if (!target) {
       return;
     }
+    if (isUndoStep(target)) {
+      accept('error', GOTO_UNDO_STEP_MESSAGE, {
+        node: goto,
+        property: 'target',
+      });
+      return;
+    }
     const targetName = targetStatementName(target);
     if (isLinkCatch(target)) {
       accept(
@@ -4838,6 +4868,11 @@ export class BpmnScriptValidator {
 
     if (rule.parens === 'bindings') {
       this.checkHandlerBindings(handler, accept);
+    }
+
+    if (handler.host !== undefined && handler.trigger === 'compensation') {
+      checkUndoBlockBody(handler, accept);
+      return;
     }
 
     this.checkEmptyBlock(
@@ -5063,15 +5098,17 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     const container = handler.$container;
+    const hostlessUndo =
+      handler.trigger === 'compensation' && handler.host === undefined;
     if (isProcess(container)) {
-      if (handler.trigger === 'compensation') {
+      if (hostlessUndo) {
         accept('error', COMPENSATION_PLACEMENT_MESSAGE, { node: handler });
       }
       return;
     }
     const owner = container.$container;
     if (isSubProcess(owner) || isOnHandler(owner)) {
-      if (handler.trigger === 'compensation' && !isSubProcess(owner)) {
+      if (hostlessUndo && !isSubProcess(owner)) {
         accept('error', COMPENSATION_PLACEMENT_MESSAGE, { node: handler });
       }
       return;
@@ -5180,14 +5217,6 @@ export class BpmnScriptValidator {
       }
       return;
     }
-    if (!rule.boundary) {
-      accept('error', COMPENSATION_HOST_MESSAGE, {
-        node: handler,
-        property: 'host',
-      });
-      return;
-    }
-
     const host = handler.host.ref;
     if (host === undefined) {
       return;
@@ -5203,6 +5232,14 @@ export class BpmnScriptValidator {
 
     if (!isActivityStatement(host)) {
       accept('error', illegalHostMessage(host), {
+        node: handler,
+        property: 'host',
+      });
+      return;
+    }
+
+    if (isUndoStep(host)) {
+      accept('error', UNDO_STEP_HOST_MESSAGE, {
         node: handler,
         property: 'host',
       });
@@ -5262,7 +5299,7 @@ export class BpmnScriptValidator {
           accept(
             handler.trigger === 'error' ? 'warning' : 'error',
             handler.trigger === 'compensation'
-              ? COMPENSATION_DUPLICATE_MESSAGE
+              ? twoUndoBlocksMessage(scopeNameOf(scope) ?? '?')
               : handlerDuplicateMessage(handler, scope),
             { node: handler, property: 'trigger' },
           ),
@@ -5522,7 +5559,9 @@ export class BpmnScriptValidator {
 
 function isQuotedOutsideCode(ref: VarRef): boolean {
   return (
-    ref.ref.$refNode?.text.startsWith('`') === true && !isCodePosition(ref)
+    ref.ref.$refNode?.text.startsWith('`') === true &&
+    !isCodePosition(ref) &&
+    !isStepTarget(ref)
   );
 }
 
@@ -5662,8 +5701,8 @@ export function startTriggerMessage(word: string): string {
   if (word === 'compensation') {
     return diagnosticText(
       'a process cannot start on compensation',
-      "note: compensation undoes a subprocess's completed work",
-      "help: write it as an 'on compensation' block inside that subprocess",
+      "note: compensation undoes a step's completed work",
+      "help: write 'on <step>: compensation { ... }' beside the step it undoes",
     );
   }
   if (word === 'conditional') {
@@ -5761,7 +5800,7 @@ export function catchTriggerMessage(word: string): string {
     `unknown event kind '${word}' on an intermediate catch`,
     `note: an intermediate catch supports ${formatWordList(CATCH_TRIGGERS)}`,
     "note: an error or an escalation is raised with 'throw' or 'emit'",
-    "note: compensation is a subprocess's undo block",
+    'note: compensation is caught by an undo block',
     "note: a cancel is written on the end that gives up an 'attempt' block",
   );
 }
@@ -5778,6 +5817,21 @@ export function isActivityStatement(stmt: Statement): boolean {
     !isThrowStatement(stmt) &&
     !isEmitStatement(stmt) &&
     !isIntermediateCatchEvent(stmt)
+  );
+}
+
+/**
+ * The step of `on <host>: compensation { <step> }`, which compiles to a
+ * compensation handler: Operaton parses those after every flow and boundary
+ * event of their scope, so neither may refer to one.
+ */
+function isUndoStep(stmt: Statement): boolean {
+  const handler = stmt.$container?.$container;
+  return (
+    handler !== undefined &&
+    isOnHandler(handler) &&
+    handler.host !== undefined &&
+    handler.trigger === 'compensation'
   );
 }
 
@@ -5941,6 +5995,9 @@ function subscriptionScopeOf(handler: OnHandler): AstNode | undefined {
  */
 function catchKindOf(handler: OnHandler): string {
   if (handler.host?.ref === undefined) return 'body';
+  // Both forms register as the host's one compensation handler, and a
+  // compensation boundary's event scope is the host even when it repeats.
+  if (handler.trigger === 'compensation') return 'body';
   if (
     NAME_SCOPED_TRIGGERS.has(handler.trigger) &&
     !isRepeated(handler.host.ref)
@@ -5950,9 +6007,12 @@ function catchKindOf(handler: OnHandler): string {
   return 'boundary';
 }
 
+function scopeNameOf(scope: AstNode): string | undefined {
+  return isProcess(scope) || isNamedStatement(scope) ? scope.name : undefined;
+}
+
 function scopePhrase(scope: AstNode): string {
-  const name =
-    isProcess(scope) || isNamedStatement(scope) ? scope.name : undefined;
+  const name = scopeNameOf(scope);
   return name === undefined ? 'in this scope' : `on scope '${name}'`;
 }
 
@@ -6027,6 +6087,7 @@ export function isVariableUse(ref: VarRef): boolean {
       gatewayStatementRuleOf(container.$container) !== undefined
     ) &&
     !isCodePosition(ref) &&
+    !isStepTarget(ref) &&
     nameTriggerOf(ref) === undefined &&
     !readsExternalTask(ref)
   );
@@ -6273,21 +6334,20 @@ function checkThrowEmitCode(
   { subject, keyword }: RaisePhrasing,
   accept: ValidationAcceptor,
 ): void {
-  const code = payloadTextOf(stmt.items);
-  if (stmt.trigger === 'compensation') {
-    if (code !== undefined) {
-      accept(
-        'error',
-        diagnosticText(
-          'compensation takes no name',
-          'note: it undoes completed work, so there is nothing to name',
-          `help: write '${keyword} compensation'`,
-        ),
-        { node: payloadItemOf(stmt.items)!, property: 'value' },
-      );
+  if (TRIGGER_PAYLOAD[stmt.trigger]?.stepTarget === true) {
+    const target = payloadItemOf(stmt.items);
+    if (
+      target !== undefined &&
+      !(isVarRef(target.value) && target.value.accessors.length === 0)
+    ) {
+      accept('error', COMPENSATION_TARGET_MESSAGE, {
+        node: target,
+        property: 'value',
+      });
     }
     return;
   }
+  const code = payloadTextOf(stmt.items);
   const message = diagnosticText(
     `${subject} ${stmt.trigger} names no code`,
     `help: write '${keyword} ${stmt.trigger}(<CODE>)'`,
@@ -6299,6 +6359,20 @@ function checkThrowEmitCode(
       node: payloadItemOf(stmt.items)!,
       property: 'value',
     });
+  }
+}
+
+/** Empty is fine: Operaton deploys a compensation boundary without a handler. */
+function checkUndoBlockBody(
+  handler: OnHandler,
+  accept: ValidationAcceptor,
+): void {
+  const [step, second] = handler.body.statements;
+  const offender =
+    second ??
+    (step !== undefined && !isActivityStatement(step) ? step : undefined);
+  if (offender !== undefined) {
+    accept('error', UNDO_BLOCK_ONE_STEP_MESSAGE, { node: offender });
   }
 }
 
