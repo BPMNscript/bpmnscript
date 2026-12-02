@@ -69,13 +69,19 @@ A field is none of the three things a listener's block still refuses to nest: it
 
 A field's value has one DSL spelling regardless of which of Operaton's two XML slots it lowers to: a quoted string lowers to the `stringValue` attribute and a `"${...}"` raw expression to an `<operaton:expression>` child.
 The moddle already normalizes an `expression` attribute into a child element on its own, so a normalizing round trip is not new here.
-The one shape this rule cannot close is a `stringValue` that reads `${...}`: writing it back would turn a literal Operaton injects verbatim into an expression Operaton evaluates instead, so that shape keeps a drop warning naming the reason rather than being carried.
+A field keeps its slot through the round trip.
+A `stringValue` or an `operaton:string` that opens with `${` or `#{` is text Operaton injects as written, so the IR marks the field `literal`, the printer writes it with the escape of ADR-0032, `field template = "\${orderId}"`, and the compiler reads that back as the same literal.
+An `operaton:expression` child whose text holds no `${`, no `#{` and no backslash evaluates to that text, since JUEL returns such text unchanged, so the import carries it as a literal with a `rewritten` warning, and the delegate reads the same value.
+A shell task is the exception: its behaviour casts every field to a fixed value, so Operaton fails the deployment on an expression field there, and the import refuses it.
+An evaluated field without a DSL spelling stays a drop with a warning that the engine reads it.
+That is text opening with neither opener and holding a template later, such as `Hello ${name}`, or holding a backslash, and a template with whitespace before its opener, as a pretty-printer indents it.
 
 Where a field is legal follows the engine, not the schema.
 `BpmnParse.parseServiceTaskLike` hands `parseFieldDeclarations` to `ClassDelegateActivityBehavior`, to `ServiceTaskDelegateExpressionActivityBehavior`, and to the mail and shell behaviours it instantiates itself.
 Nothing else takes one.
 `ServiceTaskExpressionActivityBehavior` is built from an expression and a result variable with no field list, and `parseExternalServiceTask` is never handed one either.
 `parseExecutionListener` and `parseTaskListener` repeat the identical split for both listener kinds, neither of which binds a built-in type.
+`parseIntermediateThrowEvent` and `parseEndEvents` hand a thrown message's definition to `parseServiceTaskLike` as well, so `throw message` and `emit message` bound with `class` or `delegate` take `field` lines in their braces, and the compiler writes them on the message event definition.
 
 `formKey` and `formRef` are one key list, `FORM_REFERENCE_KEYS` in `vocabulary.ts`, that a user task and a start event both take.
 `start Received(formKey: "embedded:app:forms/start.html")` and `start Received(formRef: "claim", binding: latest)` are written as a user task writes them, and a start's form reference prints after its label keys and before its initiator.
@@ -88,7 +94,8 @@ The IR carries a form reference as a key and a binding with the binding required
 
 The business key is a flag on the field that holds it, `businessKey: true` in the field's parens beside the constraints, and it lowers to the `businessKey` attribute of the `operaton:formData` element, which names that field's id.
 The value is the literal `true`, as `required: true` is, and at most one field of a form carries it, since the attribute holds one id.
-The importer sets the flag on the field the attribute names, and an attribute naming no field of the form stays a drop with a warning.
+The importer sets the flag on the field the attribute names.
+An attribute naming no field of the form is dropped with a warning that carries no `engineReads`, since `DefaultFormHandler` only compares the stored key with each field id and no engine code or API reads it back, so the rebuilt document runs the same.
 
 A form field reads `id: type "label" = default (settings) { members }`, which is the bracket shape of ADR-0011 applied at no grammar cost.
 The grammar's type rule is `VarType | ID`, so `enum` costs no keyword, and the validator holds the word to the five types the engine registers.

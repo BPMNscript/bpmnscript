@@ -149,6 +149,23 @@ describe('a modeler-drawn saga with associations', () => {
           names: ['element-order'],
           elements: ['modeler-saga', 'modeler-saga/Trip'],
         },
+        {
+          names: ['derived-name'],
+          elements: [
+            'modeler-saga',
+            'modeler-saga/BookCar',
+            'modeler-saga/CancelCar',
+            'modeler-saga/Pay',
+            'modeler-saga/Pay/ChargeCard',
+            'modeler-saga/RefundCard',
+            'modeler-saga/ReleaseSeats',
+            'modeler-saga/ReserveSeats',
+            'modeler-saga/Trip',
+            'modeler-saga/Trip/BookHotel',
+            'modeler-saga/Trip/EventSubProcess_[trigger:compensation]_[code:<compensation>]_[interrupting]/RefundTrip',
+            'modeler-saga/Trip/ReleaseHotel',
+          ],
+        },
       ],
       differences: [],
     });

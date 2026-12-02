@@ -239,7 +239,7 @@ function buildProcess(
   const roots = { ...documentRoots, activityRefs: new Map() };
   const processElement = moddle.create('bpmn:Process', {
     id: process.id,
-    name: process.name ?? humanize(process.id),
+    name: process.name ?? derivedName(process),
     ...documentationChild(moddle, process.documentation),
     isExecutable: process.isExecutable,
     // Suppressing the default belongs on import: round-trip comparison spreads the
@@ -650,6 +650,8 @@ function definitionAttrs(
       }
       return attrs;
     }
+    // Operaton reads a thrown message's binding, its fields included, and a
+    // thrown signal's payload off the definition element.
     case 'message':
       return {
         ...(def.messageName === undefined
@@ -658,9 +660,21 @@ function definitionAttrs(
         ...(owner.binding === undefined
           ? {}
           : serviceTaskBindingAttrs(owner.binding)),
+        ...definitionExtensions(
+          moddle,
+          owner.binding === undefined
+            ? []
+            : codeBindingFields(owner.binding).map((field) =>
+                buildField(moddle, field),
+              ),
+        ),
       };
     case 'signal':
-      return { signalRef: roots.signalByName.get(def.signalName) };
+      return {
+        signalRef: roots.signalByName.get(def.signalName),
+        ...(def.async === true ? { 'operaton:async': true } : {}),
+        ...definitionExtensions(moddle, buildCallExtensionValues(moddle, def)),
+      };
     case 'timer':
       return {
         [TIMER_KIND_TO_CHILD[def.timerKind]]: formalExpression(
@@ -686,6 +700,17 @@ function definitionAttrs(
     case 'cancel':
       return {};
   }
+}
+
+function definitionExtensions(
+  moddle: BpmnModdleInstance,
+  values: ModdleElement[],
+): { extensionElements?: ModdleElement } {
+  return values.length === 0
+    ? {}
+    : {
+        extensionElements: moddle.create('bpmn:ExtensionElements', { values }),
+      };
 }
 
 function eventDefinitionAttrs(
@@ -1102,12 +1127,32 @@ function flowNodeDocumentation(
 }
 
 /**
- * Humanized from the id where the IR has no name, except for synthesized ids
- * (which humanize to noise) and surfaces without a label slot (`emit`,
- * `await`, `on`).
+ * The `name` the export writes on a process or an activity whose IR has none.
+ * Events, gateways and handlers get none: their ids are often synthesized
+ * and humanize to noise. The printer leaves out a label equal to it, so
+ * Operaton stores this name for an original that had none.
  */
+export function derivedName(
+  node: FlowElement | BpmnProcess,
+): string | undefined {
+  if (!('kind' in node)) return humanize(node.id);
+  if (isGateway(node)) return undefined;
+  switch (node.kind) {
+    case 'intermediateThrowEvent':
+    case 'intermediateCatchEvent':
+    case 'boundaryEvent':
+    case 'startEvent':
+    case 'endEvent':
+      return undefined;
+    case 'subProcess':
+      return node.triggeredByEvent === true ? undefined : humanize(node.id);
+    default:
+      return humanize(node.id);
+  }
+}
+
+/** Surfaces without a label slot (`emit`, `await`, `on`) write none. */
 function flowNodeName(node: FlowElement): string | undefined {
-  if (isGateway(node)) return node.name;
   switch (node.kind) {
     case 'intermediateThrowEvent':
     case 'intermediateCatchEvent':
@@ -1118,15 +1163,8 @@ function flowNodeName(node: FlowElement): string | undefined {
         : undefined;
     case 'boundaryEvent':
       return undefined;
-    case 'startEvent':
-    case 'endEvent':
-      return node.name;
-    case 'subProcess':
-      return node.triggeredByEvent === true
-        ? node.name
-        : (node.name ?? humanize(node.id));
     default:
-      return node.name ?? humanize(node.id);
+      return node.name ?? derivedName(node);
   }
 }
 
@@ -1268,7 +1306,7 @@ function buildExtensionElements(
 ): ModdleElement | undefined {
   const values: ModdleElement[] = [];
   // Fields and a connector configure the implementation, so they precede the
-  // io block. A thrown message's binding has no slot for either (ADR 0017).
+  // io block. A thrown message's fields sit on its definition instead.
   if (node.kind === 'serviceTask') {
     for (const field of codeBindingFields(node.binding)) {
       values.push(buildField(moddle, field));
@@ -1425,7 +1463,8 @@ function codeBindingFields(
 
 /**
  * `stringValue` is injected verbatim; `expression` (a value opening `${` or
- * `#{`) is evaluated per instantiation and serializes as a child.
+ * `#{` without `literal`) is evaluated per instantiation and serializes as a
+ * child.
  */
 function buildField(
   moddle: BpmnModdleInstance,
@@ -1433,7 +1472,7 @@ function buildField(
 ): ModdleElement {
   return moddle.create('operaton:Field', {
     name: field.name,
-    ...(EXPRESSION_OPEN.test(field.value)
+    ...(field.literal !== true && EXPRESSION_OPEN.test(field.value)
       ? { expression: field.value }
       : { stringValue: field.value }),
   });
@@ -1599,9 +1638,10 @@ function buildConstraint(
   });
 }
 
+/** A thrown signal's payload takes the call activity's `in` forms and order. */
 function buildCallExtensionValues(
   moddle: BpmnModdleInstance,
-  node: CallActivity,
+  node: Pick<CallActivity, 'businessKey' | 'inMappings' | 'outMappings'>,
 ): ModdleElement[] {
   const values: ModdleElement[] = [];
   if (node.businessKey !== undefined) {

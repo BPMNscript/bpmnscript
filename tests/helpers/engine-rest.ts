@@ -181,6 +181,7 @@ export interface HistoricProcessInstance {
   id: string;
   processDefinitionKey: string;
   processDefinitionId: string;
+  businessKey: string | null;
   endTime: string | null;
 }
 

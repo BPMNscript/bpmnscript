@@ -661,6 +661,51 @@ describe('astToIr: connector bindings', () => {
   });
 });
 
+describe('astToIr: thrown signal payloads', () => {
+  it('a thrown signal compiles its async flag, business key and in mappings onto its definition', async () => {
+    await expectLowering(
+      [
+        [
+          'emit signal Sent("S", async: true, businessKey: "${bk}")',
+          { ...signalDef('S'), async: true, businessKey: '${bk}' },
+        ],
+        ['throw signal Sent("S", async: false)', signalDef('S')],
+        [
+          'throw signal Sent("S") { in a  in b = a  in total = amount + tax  in local c = a  in *  in local * }',
+          {
+            ...signalDef('S'),
+            inMappings: [
+              { kind: 'variable', source: 'a', target: 'a' },
+              { kind: 'variable', source: 'a', target: 'b' },
+              {
+                kind: 'expression',
+                sourceExpression: '${amount + tax}',
+                target: 'total',
+              },
+              { kind: 'variable', source: 'a', target: 'c', local: true },
+              { kind: 'all' },
+              { kind: 'all', local: true },
+            ],
+          },
+        ],
+        [
+          'emit signal Sent("S", businessKey: "${bk}") { in * }',
+          {
+            ...signalDef('S'),
+            businessKey: '${bk}',
+            inMappings: [{ kind: 'all' }],
+          },
+        ],
+      ],
+      (written) => `process P { user A ${written} }`,
+      (process) => {
+        const node = byId(process, 'Sent');
+        return 'eventDefinition' in node ? node.eventDefinition : undefined;
+      },
+    );
+  });
+});
+
 describe('astToIr: thrown message without a name', () => {
   it('a throw or emit without a name lowers without messageName, and a written name is kept', async () => {
     await expectLowering(

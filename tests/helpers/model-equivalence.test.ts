@@ -89,7 +89,7 @@ const table: [title: string, a: string, b: string, want: ModelComparison][] = [
     'canonical',
   ],
   [
-    'two unnamed events printed in the other order are canonical',
+    'two unnamed events in swapped parallel branches are restructured',
     `process p {
   parallel {
     {
@@ -110,7 +110,7 @@ const table: [title: string, a: string, b: string, want: ModelComparison][] = [
     }
   }
 }`,
-    'canonical',
+    'restructured',
   ],
   [
     'two event handlers printed in the other order are canonical',
@@ -428,11 +428,17 @@ const choice = (gateway = 'G', condition = '${a}'): BpmnProcess =>
     },
     [`T -> ${gateway}`, `${gateway} -> A ? ${condition}`, `${gateway} -> B`],
   );
-const reversed = (ir: BpmnProcess): BpmnProcess => ({
-  ...ir,
-  flowElements: [...ir.flowElements].reverse(),
-  sequenceFlows: [...ir.sequenceFlows].reverse(),
-});
+// Each node keeps the order of its own flows, which the engine follows.
+const reversed = (ir: BpmnProcess): BpmnProcess => {
+  const flowElements = [...ir.flowElements].reverse();
+  return {
+    ...ir,
+    flowElements,
+    sequenceFlows: flowElements.flatMap((el) =>
+      ir.sequenceFlows.filter((f) => f.sourceRef === el.id),
+    ),
+  };
+};
 const merged = (merge: string): BpmnProcess =>
   model({ A: 'userTask', [merge]: 'exclusiveGateway', B: 'userTask' }, [
     `f1: A -> ${merge}`,
@@ -761,6 +767,7 @@ const reportTable: [
             'p/Flow_S_C',
             `p/Flow_S_${OUTER_FORK}`,
             `p/${OUTER_FORK}`,
+            'p/S',
           ],
         },
       ],
@@ -787,6 +794,7 @@ const reportTable: [
         'p/Flow_T_C',
         `p/Flow_T_${FORK}`,
         `p/${FORK}`,
+        'p/T',
       ],
     ),
   ],
@@ -1080,6 +1088,7 @@ const reportTable: [
         'p/Flow_T_C',
         `p/Flow_T_${FORK_OF_T}`,
         `p/${FORK_OF_T}`,
+        'p/T',
       ],
     ),
   ],
@@ -1207,6 +1216,53 @@ const builtTable: [
     }),
     'changed',
   ],
+  [
+    'the default moved between two conditioned flows to one target is changed',
+    withFields(
+      split(['f: G -> A ? ${c}', 'g: G -> A ? ${d}'], 'inclusiveGateway'),
+      'G',
+      { defaultFlowId: 'f' },
+    ),
+    withFields(
+      split(['f: G -> A ? ${c}', 'g: G -> A ? ${d}'], 'inclusiveGateway'),
+      'G',
+      { defaultFlowId: 'g' },
+    ),
+    'changed',
+  ],
+  [
+    'a fork leading first into a nested fork runs the nested branches first, as one flat fork listing them first does',
+    model(
+      {
+        S: 'startEvent',
+        F: 'parallelGateway',
+        G: 'parallelGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> G', 'F -> A', 'G -> B', 'G -> C'],
+    ),
+    model(
+      {
+        S: 'startEvent',
+        F: 'parallelGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> B', 'F -> C', 'F -> A'],
+    ),
+    'same',
+  ],
+  ...(['parallelGateway', 'inclusiveGateway', 'userTask'] as const).map(
+    (kind): [string, BpmnProcess, BpmnProcess, ModelComparison] => [
+      `swapped branches out of the ${kind} are restructured`,
+      split(['G -> A', 'G -> B'], kind),
+      split(['G -> B', 'G -> A'], kind),
+      'restructured',
+    ],
+  ),
   [
     'a fork with a job setting behind a fork against one flat fork is changed',
     withFields(innerFork(), 'G', { asyncBefore: true }),
@@ -1355,6 +1411,7 @@ describe('compareModels', () => {
       {
         names: ['uncontrolled-flow'],
         elements: [
+          'p/A',
           'p/Flow_A_B',
           'p/Flow_A_C',
           `p/Flow_A_${FORK_OF_A}`,
@@ -1366,6 +1423,7 @@ describe('compareModels', () => {
       {
         names: ['pass-through-gateways', 'nested-forks'],
         elements: [
+          'p/A',
           'p/Flow_A_B',
           'p/Flow_A_C',
           `p/Flow_A_${PASS_THROUGH}`,

@@ -106,6 +106,8 @@ The external variant alone carries `taskPriority` (`operaton:taskPriority`, an i
 The tagged union makes "more than one binding" unrepresentable at the type level and keeps every `switch (binding.kind)` exhaustive.
 A document naming more than one is resolved the way Operaton resolves it: `operaton:type` outranks the code attributes, then `class`, then `delegateExpression`, then `expression`, and on a business rule task an `operaton:decisionRef` outranks all of them.
 A `type` this surface cannot carry therefore refuses the document rather than falling back to a code attribute the engine would never reach, and whatever the winner shadows is dropped with a warning naming it.
+The `class`, `delegateExpression`, and `builtin` variants carry `fields`, a list of `FieldInjection` entries of a `name` and a `value`, and the first two carry them on a listener and a thrown message as well.
+A value opening with `${` or `#{` is exported as an `operaton:expression` child, unless `literal` is set, which marks text the engine injects as written and exports as a `stringValue` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 
 `SubProcess` is itself a `FlowContainer`, so the IR is recursive: a sub-process nests its own `flowElements` and `sequenceFlows` at any depth, and no sequence flow crosses a container boundary.
 `element` picks which of the two tags it serializes to, absent for `bpmn:subProcess` and `'transaction'` for `bpmn:transaction`, which the DSL writes with the `attempt` head.
@@ -121,6 +123,7 @@ On a boundary event, `compensationHandler` holds the id of the handler activity,
 `IntermediateCatchEvent` is restricted to message, signal, timer, condition, or link: the first four are the triggers a linear flow can block on and then continue past ([ADR-0026](../../docs/decisions/0026-intermediate-catch-events.md)), and link is the catching end of a pair added for the import direction ([ADR-0030](../../docs/decisions/0030-link-events-for-import-round-trip-symmetry.md)).
 The document-level `bpmn:Error`, `bpmn:Escalation`, `bpmn:Message`, and `bpmn:Signal` roots are synthesized rather than modeled ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md), [ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
 A message or signal root comes from the names in use, an error or escalation root from the codes in use together with `errorDecls` and `escalationDecls`, which is where a declared root's `name` and message text live.
+On a throw, the `signal` definition also carries `async`, `businessKey`, and `inMappings`, the payload the engine reads off the definition with the call activity's `operaton:in` reader, and a catch never carries them ([ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
 
 `IntermediateCatchEvent` is a one-in, one-out node on the main flow, the topological twin of `IntermediateThrowEvent` and differing only in whether the token fires forward immediately or waits.
 A link pair is the one exception: no flow leaves a link throw and none enters a link catch, and both carry `linkName`, the one fact that pairs them, since the engine matches the two ends by name in a table it keeps per deployed file.
@@ -215,10 +218,13 @@ The first three of those are refused by `refuseDocumentShapes` on the raw docume
 
 `UnsupportedServiceTaskFormError` covers a service, send, or business rule task that carries no execution binding the engine would reach, that carries an `operaton:type` outside `external`, `mail`, and `shell`, that carries two `<operaton:connector>` elements, or that carries an `<operaton:connector>` without a `connectorId` or with a blank one, which the Connect plugin refuses to deploy.
 A mail or shell task refuses when it misses a field its behaviour's parse requires, names a field its behaviour class does not declare, or carries a shell field as an expression or a flag outside `true`/`false`.
-A task also refuses on a class name that is empty or holds a `${` or `#{` expression, which `ClassDelegateUtil.instantiateDelegate` loads by the literal name, and on a delegate expression that is not exactly one template, which the engine evaluates to text and `ServiceTaskDelegateExpressionActivityBehavior.performExecution` refuses as a delegate.
-A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since a thrown message has no member block to carry the fields either requires ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
+A task also refuses on a class name that holds a `${` or `#{` expression, which `ClassDelegateUtil.instantiateDelegate` loads by the literal name, and on a delegate expression that is not exactly one template, which the engine evaluates to text and `ServiceTaskDelegateExpressionActivityBehavior.performExecution` refuses as a delegate.
+A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since BPMNscript carries a built-in type on a service, send, or business rule task alone ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A service, send, or business rule task without a decision reference refuses when it carries `operaton:resultVariable`, or the older `operaton:resultVariableName`, beside `operaton:class` or `operaton:delegateExpression`, which `BpmnParse.parseServiceTaskLike` refuses to deploy ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
-A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
+A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, empty included, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
+An empty `operaton:decisionRef` refuses as well: the engine still takes the decision path and fails to find a decision with the empty key whenever the step runs.
+An empty `operaton:type` is a type outside the three, and an empty `operaton:delegateExpression` is not one template.
+A blank `operaton:class` on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty: the next binding wins, the class is reported with an `extensionAttribute` warning, and a task or a thrown message with a blank class and no other binding refuses as one with no binding, since Operaton refuses to deploy either.
 
 `UnsupportedFormFieldTypeError` covers a form field typed outside `string`/`long`/`boolean`/`date`/`enum`.
 
@@ -243,7 +249,9 @@ And it covers an `operaton:in`/`out` carrying a `variables` other than `all`, a 
 The conditions below are the ones a reader meets most, and `src/xml-to-ir.ts` holds the full list.
 Among them, on the surface's side, is a process start carrying an error, escalation, or compensation trigger, which Operaton ignores, a message start whose name is an expression, a sub-process start carrying a trigger, and a second start event in a sub-process or transaction.
 A thrown message refuses when it carries a connector, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
+A thrown signal's `operaton:in` refuses in the shapes a call activity's does, since the engine reads both with one reader.
 A link definition naming no link refuses, and so does a sequence flow leaving a link throw or entering a link catch.
+An error catch whose code is empty (`errorRef=""`, or an error root with `errorCode=""`) refuses: `ErrorEventDefinition.catchesError` treats only a missing code as catch-all, so the original catches an error thrown with the empty code alone.
 A branch of a wait with several branches that leads to anything other than another wait refuses, and so does a branch-opening wait that another path also flows into.
 A compensation boundary event pairs with its handler through the associations of its own block or of a block around it, and imports as `on <step>: compensation { }` ([ADR-0028](../../docs/decisions/0028-compensation-as-subprocess-undo-block.md)).
 Without an association it imports as an empty undo block.
@@ -270,6 +278,7 @@ One conditioned flow beside one plain flow with no default imports, since the en
 
 `UnsupportedLoopCharacteristicsError` covers a multi-instance repetition on an event handler, which its trigger enters rather than repeats, and a multi-instance repetition anywhere in a shape this surface cannot write back.
 That is an `operaton:outputParameter` beside it, which `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on, a `bpmn:loopCardinality` body or an element name it cannot spell, or a combination Operaton refuses to deploy.
+An empty `bpmn:completionCondition` refuses too, since the engine reads the empty text as a string and fails when a run ends.
 A `bpmn:loopCardinality` template with a space or a line break before or after it refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
@@ -336,14 +345,16 @@ A caller can pick out the drops that change what runs without parsing the messag
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
 Where the owner is one the engine does read the setting on, the warning says what the engine does with it and that the document written back runs without it.
-The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, and `operaton:inputOutput` on an end, throw or catch event.
-The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`), `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
+The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, `operaton:inputOutput` on an end, throw or catch event, `async` and the `operaton:in` payload on a thrown signal, and the injected fields of a thrown message bound by class or delegate.
+The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`) and `formHandlerClass` on the process's own start (`parseStartFormHandlers`).
 A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.
-A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form, and a `formData` `businessKey` that names no field of its form, with the note that the engine reads it as the form field that holds the business key.
+A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form.
 Each of these carries `engineReads`.
+A `formData` `businessKey` that names no field of its form is dropped without it, with the note that Operaton marks only a field with that id, so the rebuilt document runs the same.
 A form reference on a start nested in a sub-process is dropped with the note that Operaton opens a start form on the default start alone, as is an invalid form key and form reference pair on a start of the process scope that is not the default start.
-An injected field dropped because the round trip would move its value to the other slot, or because it declares no name, carries it too.
+An injected field dropped because its evaluated text has no spelling the round trip keeps, or because it declares no name, carries `engineReads` too.
 A `failedJobRetryTimeCycle` written as an attribute is reported with its own sentence: the engine reads the element form alone.
+A timer event's `exclusive` that differs from its timer definition's (each true when absent) is reported, since the IR keeps one value for both jobs and takes the definition's; the warning carries `engineReads` when the event has an async continuation.
 A timer-started event sub-process's own `exclusive`, `jobPriority`, or `retryCycle` is dropped with a warning: that copy reaches only the sub-process's async continuation job, and the `on timer` head the handler prints as spells those keys for the timer job its start event creates.
 An `operaton:initiator` or an `operaton:formData` on a start nested in a sub-process is reported the same way: `parseScopeStartEvent` reads no `operaton:` attribute there and `parseStartFormHandlers` runs for a process start alone.
 It is asked again of every extension child the IR does read, so an unread attribute there is reported rather than leaving with the element that imports: an undeclared `operaton:` or foreign-namespace attribute on a listener or an input/output parameter, and the `id`/`name` decoration on an `operaton:value` list item.
@@ -351,13 +362,14 @@ An `operaton:taskListener`'s `id` is consumed without a word: on a `timeout` lis
 The same `operaton:value` tag on a form field is an enum value the IR reads, `id` and `name` included.
 An injected field drops in three shapes.
 The first rides a binding other than `class`, `delegate`, or a built-in `type`, since Operaton hands no field list to any other.
-The second has a stored value that disagrees with the `${` or `#{` opening that decides whether it is written back as a literal or as an expression.
-The third has an `operaton:expression` child that opens with whitespace before the `${`, as a pretty-printer indents it, since a raw template opens directly after its quote and a quoted literal opening with an expression is refused.
+The second has an `operaton:expression` child whose text opens with neither `${` nor `#{` and holds a template later, such as `Hello ${name}`, or holds a backslash, which written back as a `stringValue` would be injected as text instead of evaluated.
+The third has an `operaton:expression` child that opens with whitespace before the `${`, as a pretty-printer indents it, since a raw template opens directly after its quote, so the printed field would be a literal.
+A `stringValue` or `operaton:string` whose text opens with `${` or `#{` is carried with `literal` set, and the printer writes it escaped, `"\${...}"`.
 A form field drops three things the engine never reads, each warning naming the method that ignores it: a `datePattern` off a `date` field, `operaton:value` children off an `enum` field, and a `config` on a `required` or `readonly` constraint.
 An external task's `operaton:taskPriority`, `operaton:properties`, or `operaton:errorEventDefinition` on a service, send, or business rule task bound by class, expression, delegate expression, decision, or a built-in mail or shell type is reported here too, one warning per item, since `parseExternalServiceTask` alone reads them and the step runs without them either way.
-On a thrown message the same three, and an injected field, are reported by their reader: with `operaton:type="external"` the sentence says `parseExternalServiceTask` reads it off the message definition (or off the event, for `operaton:properties`) and this surface's throw has no position for it, so the document written back runs without it.
+On a thrown message the same three are reported by their reader, and so is an injected field unless the binding is a class or a delegate, which carries it: with `operaton:type="external"` the sentence says `parseExternalServiceTask` reads it off the message definition (or off the event, for `operaton:properties`) and this surface's throw has no position for it, so the document written back runs without it.
 With any other binding, the sentence says the engine never reads it there.
-A thrown message is a service task to the engine: `parseIntermediateThrowEvent` and `parseEndEvents` hand its message definition to `parseServiceTaskLike`, so every binding word, the injected fields, the result variable, the priority, and the error mappings are read off it, and a throw carrying the binding alone drops or refuses each of the rest.
+A thrown message is a service task to the engine: `parseIntermediateThrowEvent` and `parseEndEvents` hand its message definition to `parseServiceTaskLike`, so every binding word, the injected fields, the result variable, the priority, and the error mappings are read off it, and a throw carrying the binding and the fields of a class or a delegate drops or refuses each of the rest.
 A `resultVariable` beside `external` or no binding on a thrown message is dropped with a warning that `parseServiceTaskLike` hands it to an expression binding alone.
 The `errorCodeVariable` and `errorMessageVariable` on such a definition warn as they do on a thrown error: the engine stores them and reads them off the catching definition alone.
 A task's `operaton:property` is keyed by `name`, as `BpmnParseUtil.parseOperatonExtensionProperties` reads it, and a form field's by `id`, as `DefaultFormHandler.parseProperties` reads it, so each side reports the other attribute as unread.
@@ -376,7 +388,9 @@ An `operaton:in`/`out` on a call activity naming more than one shape keeps the o
 A second `businessKey` keeps the last, as `setBusinessKeyValueProvider` overwrites.
 Listeners repeat freely: several on one event import in document order, which is the order `CoreModelElement.addListenerToMap` and `TaskDefinition.addTaskListener` run them in.
 A listener naming two or more bindings keeps the first in the order `parseExecutionListener` and `parseTaskListener` read them (`class`, `expression`, `delegateExpression`, then an `operaton:script` child) and reports each loser.
-An empty `name`, `label`, `defaultValue`, or `operaton:assignee` is read as the empty text in the same way and carried as `""`, so the document written back spells the attribute as the source did.
+An empty `name`, `label`, `defaultValue`, `operaton:assignee`, `operaton:initiator`, or `operaton:resultVariable` is read as the empty text in the same way and carried as `""`, so the document written back spells the attribute as the source did.
+An empty `operaton:errorCodeVariable`, `errorMessageVariable`, `escalationCodeVariable`, or `elementVariable`, and an empty `bpmn:inputDataItem` name, are dropped with `engineReads`: the engine stores a value under the empty name, which the script cannot write.
+An empty attribute the engine refuses to deploy or fails on every run is refused ([Refusals](#refusals)).
 Every other reader folds an empty attribute into an absent one.
 A timer under a task listener that is not a `timeout` is dropped with a warning, since `parseTaskListener` reads no event definition there.
 An input/output parameter carrying body text beside one nested value keeps the nested value and reports the text, as `BpmnParseUtil.parseNestedParamValueProvider` reads it.
@@ -404,6 +418,7 @@ One carrying a code imports as a declaration whether or not anything raises it.
 `documentation` covers `bpmn:documentation` at every position where `label` above is warned, for the same reason: an event handler, a throw end event, an intermediate throw, an intermediate catch, a boundary event, and a start or an end whose id is the one the compiler mints for its container.
 It also covers a `bpmn:documentation` on a position that reads no `name` at all: the definitions root, an event definition, an external task's `operaton:errorEventDefinition`, an Error/Escalation/Message/Signal root, a multi-instance loop characteristics element, a `bpmn:inputDataItem` without a name, and a sequence flow.
 A second `bpmn:documentation` child on one element, or one whose `textFormat` is set to anything but plaintext, falls under the category regardless of position.
+On a user task that drop carries `engineReads`, since Operaton makes the documentation the description of each task.
 Everywhere else the text is carried onto the IR node alongside its `name` ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
 
 `unmappedConstruct` covers BPMN content no reader on this transform reads, one warning per construct.
@@ -439,12 +454,13 @@ The `camunda` namespace, when the document declares it, is reported once against
 A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualTaskActivityBehavior` and `TaskActivityBehavior` differ in nothing Operaton reads, so token flow, waiting, listeners, async, and job configuration are unchanged, but `HistoricActivityInstance.getActivityType()` reports `task` where the source wrote `manualTask`, and the warning names that rewrite.
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
 A spelling the engine reads as one of its own is imported under the spelling this tool writes, with a warning naming the rewrite.
-`operaton:async="true"` imports as `asyncBefore` (`BpmnParse.isAsyncBefore`), and `operaton:resultVariableName` as `resultVariable` (`parseResultVariable`).
+`operaton:async="true"` on a flow node imports as `asyncBefore` (`BpmnParse.isAsyncBefore`), and `operaton:resultVariableName` as `resultVariable` (`parseResultVariable`).
 A `calledElementBinding` or `decisionRefBinding` word outside the four `parseBinding` matches imports as `latest`, since `BaseCallableElement.isLatestBinding` reads no binding as latest.
 An `errorRef` naming no `bpmn:error` root imports as the error code spelled by its text, on a catch, a throw, and an external task's mapping alike: `parseBoundaryErrorEventDefinition`, `parseErrorStartEventDefinition`, `parseEndEvents`, and `parseOperatonErrorEventDefinitions` each take a dangling reference's text as the code, and the rebuilt document declares an error root carrying it.
 The warning reads `unresolved errorRef 'Declined'`, with the notes that Operaton uses it as the error code and that the rebuild adds a `bpmn:error` with that code.
 A script task with no `scriptFormat` is imported as `juel`, the `ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE` that `BpmnParse.parseScriptTaskElement` substitutes.
 An injected field's `operaton:string` child is written back as a `stringValue` attribute, whose text the engine injects the same way.
+An injected field's `operaton:expression` child whose text holds no `${`, no `#{` and no backslash is written back as a `stringValue` attribute too, since JUEL evaluates such text to itself and the delegate reads the same value.
 A repeated enum value id on a form field is kept the way `FormTypes.parseFormPropertyType` keeps it, once at its first position with its last `name`, and a repeated `operaton:property` key once at its first position with its last value, as `DefaultFormHandler.parseProperties` and `BpmnParseUtil.parseOperatonExtensionProperties` keep it.
 
 `behaviourChanged` covers content imported in a changed form that the engine deploys or runs differently from the source, where the warning names the difference.
@@ -456,7 +472,7 @@ A `bpmn:conditionExpression`, `bpmn:completionCondition`, or `bpmn:condition` bo
 The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail whenever they evaluate it.
 That holds where `${` plus the text plus `}` is one template, and a body such as `{a < 4}` cannot be wrapped and is refused ([Refusals](#refusals)).
 An error mapping `expression` with no opener is not rewrapped: it stays the literal string the engine reads.
-An empty condition body, which fails the same way, is dropped instead: the flow imports with no condition and the rebuild routes along it.
+An empty condition body, which fails the same way, is dropped instead, with `engineReads`: the flow imports with no condition and the rebuild routes along it.
 
 `carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a warning there.
 A shape that fails whenever it is evaluated and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
@@ -566,7 +582,7 @@ npm test
 | `src/ir-to-dsl.ts`           | `irToDsl`: restructure flat IR into `{ source, warnings }`, degrading to `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)) |
 | `src/juel.ts`                | `parseJuel`, `renderRawFallback`: the JUEL-subset parser and serializer for the import path                                                                                      |
 | `src/errors.ts`              | `UnsupportedConstructError` and its refusal subclasses, and `MalformedDocumentError`                                                                                             |
-| `src/humanize.ts`            | `humanize`: the label the export derives from a task or sub-process id                                                                                                           |
+| `src/humanize.ts`            | `humanize`: the label the export derives from a process or activity id                                                                                                           |
 | `src/host-messages.ts`       | Messages for files that cannot be converted, shared by the CLI and the extension                                                                                                 |
 | `src/bpmn-moddle.d.ts`       | Type declarations for `bpmn-moddle`, `bpmn-auto-layout` and `saxen`, which ship none                                                                                             |
 | `src/index.ts`               | Package barrel export                                                                                                                                                            |

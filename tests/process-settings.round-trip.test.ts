@@ -195,9 +195,13 @@ describe('each carried setting survives an XML-first round trip with the same mo
     const run = await rebuild(xml);
     expect(run.warnings).toEqual([]);
     expect((await validate(run.dsl)).diagnostics).toEqual([]);
-    expect(run.comparison).toEqual({
+    // Every original here leaves the process unnamed.
+    expect({
+      ...run.comparison,
+      normalizations: run.comparison.normalizations.map((n) => n.names),
+    }).toEqual({
       level: 'same',
-      normalizations: [],
+      normalizations: [['derived-name']],
       differences: [],
     });
     expect(
@@ -228,7 +232,11 @@ describe('each carried setting survives an XML-first round trip with the same mo
       run.comparison.level,
       run.comparison.normalizations.map((n) => n.names),
       run.comparison.differences,
-    ]).toEqual(['canonical', [['synthesized-ids'], ['element-order']], []]);
+    ]).toEqual([
+      'canonical',
+      [['synthesized-ids'], ['element-order'], ['derived-name']],
+      [],
+    ]);
     expect(run.rebuiltXml).toContain(
       '<operaton:inputParameter name="seed">1</operaton:inputParameter>',
     );

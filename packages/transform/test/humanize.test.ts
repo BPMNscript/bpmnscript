@@ -1,4 +1,4 @@
-// irToXml derives a `name` with humanize and xmlToIr drops a `name` equal to it, so the mapping is frozen.
+// irToXml derives a `name` with humanize and irToDsl leaves out a label equal to it, so the mapping is frozen.
 import { describe, expect, it } from 'vitest';
 
 import { humanize } from '../src/humanize.js';

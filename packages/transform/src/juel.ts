@@ -18,7 +18,8 @@ import {
 } from '@bpmn-script/language';
 
 export type JuelNode =
-  | { kind: 'int'; value: number }
+  /** Decimal digits: JUEL reads an integer as a Long, which a `number` cannot hold exactly. */
+  | { kind: 'int'; value: string }
   | { kind: 'decimal'; value: number }
   | { kind: 'string'; value: string }
   | { kind: 'bool'; value: 'true' | 'false' }
@@ -263,10 +264,12 @@ function readString(
   while (i < input.length) {
     const ch = input[i];
     if (ch === '\\') {
-      if (i + 1 >= input.length) {
+      // `Scanner.nextString` refuses any other escape.
+      const escaped = input[i + 1];
+      if (escaped !== '\\' && escaped !== quote) {
         return undefined;
       }
-      value += input[i + 1];
+      value += escaped;
       i += 2;
       continue;
     }
@@ -343,9 +346,13 @@ class Parser {
     }
 
     switch (tok.type) {
-      case 'int':
+      case 'int': {
         this.pos++;
-        return { kind: 'int', value: Number(tok.value) };
+        // `Parser.parseInteger` takes `Long.valueOf`, so JUEL refuses a larger one.
+        const value = BigInt(tok.value);
+        if (value > LONG_MAX) throw new ParseError('integer out of Long range');
+        return { kind: 'int', value: value.toString() };
+      }
       case 'decimal':
         this.pos++;
         return { kind: 'decimal', value: Number(tok.value) };
@@ -435,10 +442,12 @@ class Parser {
 
 class ParseError extends Error {}
 
+const LONG_MAX = 2n ** 63n - 1n;
+
 function renderNode(node: JuelNode): string {
   switch (node.kind) {
     case 'int':
-      return String(node.value);
+      return node.value;
     case 'decimal':
       return decimalLiteralText(node.value);
     case 'string':

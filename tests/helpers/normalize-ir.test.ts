@@ -248,9 +248,12 @@ describe('normalizeIr', () => {
           ],
         ),
       );
+      // Without a default both flows are routes, so their order is kept.
       expect(normalized.flowElements.find((fe) => fe.id === 'Triage')).toEqual({
         ...triage,
-        ...(expected === undefined ? {} : { defaultFlowId: expected }),
+        ...(expected === undefined
+          ? { routeOrder: ['Review ${big}', 'Skip <none>'] }
+          : { defaultFlowId: expected }),
       });
       expect(normalized.sequenceFlows.map((sf) => sf.id)).toEqual([
         'Flow_Triage_Review',
@@ -674,9 +677,16 @@ describe('normalizeIr switches', () => {
     ['a compensation boundary event', {}, [attached('compensation')], false],
     ['no scope of its own', {}, [], false],
     // Operaton calls leave() inside its error propagation for an expression
-    // service task and a script task, so a condition that throws there reaches
-    // any error catcher of the process; behind a gateway it does not.
+    // service task, a script task and a connector, so a condition that throws
+    // there reaches any error catcher of the process; behind a gateway it does
+    // not.
     ['an expression task beside an error boundary', {}, [catching], true],
+    [
+      'a connector task beside an error boundary',
+      { binding: { kind: 'connector', connectorId: 'http-connector' } },
+      [catching],
+      true,
+    ],
     [
       'a script task beside an error boundary',
       { kind: 'scriptTask', ...NO_BINDING },
@@ -735,7 +745,7 @@ describe('normalizeIr switches', () => {
     else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
   });
 
-  it('the normalizations end with the dangling error reference', () => {
+  it('the normalizations end with the derived name', () => {
     expect(NORMALIZATIONS).toEqual([
       'synthesized-ids',
       'gateway-names',
@@ -748,6 +758,7 @@ describe('normalizeIr switches', () => {
       'unconditioned-last-route',
       'nested-forks',
       'dangling-error-reference',
+      'derived-name',
     ]);
   });
 

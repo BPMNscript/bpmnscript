@@ -137,6 +137,7 @@ const SPLIT_NORMALIZATIONS: NormalizationName[][] = [
   ['synthesized-ids'],
   ['element-order'],
   ['uncontrolled-flow'],
+  ['derived-name'],
 ];
 
 const ROWS: Row[] = [

@@ -15,7 +15,7 @@
 // when the printed source reorders statements. Every chain that precedes a
 // catch ends on an authored `end`, a `goto` or an `emit link`, because an
 // end the printer elides would fall through into the catch. As in every
-// fixture, no label equals its humanized id (the import drops one as derived)
+// fixture, no label equals its humanized id (the printer leaves one out)
 // and the condition variables are declared on the start form so they survive
 // the import hop.
 

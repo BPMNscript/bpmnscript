@@ -2667,6 +2667,49 @@ describe('irToXml: settings compiled from a script', () => {
   });
 });
 
+describe('irToXml: signal payloads and injected fields compiled from a script', () => {
+  it('a thrown signal exports the async flag and the in children Operaton reads off its definition', async () => {
+    const xml = await irToXml([
+      await parseIr(
+        'process P { user A emit signal Sent("S", async: true, businessKey: "${bk}") { in b = a  in total = amount + tax  in local * } }',
+      ),
+    ]);
+    expect(tagBlock(xml, 'bpmn:signalEventDefinition')).toBe(
+      '<bpmn:signalEventDefinition signalRef="Signal_S" operaton:async="true"><bpmn:extensionElements><operaton:in businessKey="${bk}" /><operaton:in source="a" target="b" /><operaton:in sourceExpression="${amount + tax}" target="total" /><operaton:in variables="all" local="true" /></bpmn:extensionElements></bpmn:signalEventDefinition>',
+    );
+  });
+
+  it.each<readonly [title: string, source: string, tag: string, xml: string]>([
+    [
+      'an escaped opener is injected as text',
+      'process P { service S(class: "a.B") { field f = "\\${x}" } }',
+      'operaton:field',
+      '<operaton:field name="f" stringValue="${x}" />',
+    ],
+    [
+      'a raw template is evaluated',
+      'process P { service S(class: "a.B") { field f = "${x}" } }',
+      'operaton:field',
+      '<operaton:field name="f"><operaton:expression>${x}</operaton:expression></operaton:field>',
+    ],
+    [
+      "a field on an emitted message sits on the message's definition",
+      'process P { user A emit message Sent("M", class: "a.B") { field f = "x" } }',
+      'bpmn:messageEventDefinition',
+      '<bpmn:messageEventDefinition messageRef="Message_M" operaton:class="a.B"><bpmn:extensionElements><operaton:field name="f" stringValue="x" /></bpmn:extensionElements></bpmn:messageEventDefinition>',
+    ],
+    [
+      "a field on a thrown message sits on the message's definition",
+      'process P { user A throw message Sent("M", delegate: "${d}") { field f = "x" } }',
+      'bpmn:messageEventDefinition',
+      '<bpmn:messageEventDefinition messageRef="Message_M" operaton:delegateExpression="${d}"><bpmn:extensionElements><operaton:field name="f" stringValue="x" /></bpmn:extensionElements></bpmn:messageEventDefinition>',
+    ],
+  ])('%s', async (_title, source, tag, expected) => {
+    const xml = await irToXml([await parseIr(source)]);
+    expect(tagBlock(xml, tag)).toBe(expected);
+  });
+});
+
 describe('irToXml: scripts loaded from a file', () => {
   // Reverting the resource attribute or the empty-body omission in the
   // task case or in buildScript turns the matching rows red.

@@ -41,6 +41,7 @@ import {
   Listener,
   LiteralBool,
   OnHandler,
+  VariableMapping,
   VarRef,
   type Block,
   type ParenItem,
@@ -52,6 +53,7 @@ import {
   isEscalationLegalHost,
   isUndoStep,
   isVariableUse,
+  mappingDirectionsOf,
   NON_VARIABLE_ATTR_KEYS,
 } from './bpmn-script-validator.js';
 import {
@@ -118,6 +120,9 @@ import {
   SCRIPT_FORMAT_ALIASES,
   SCRIPT_RESOURCE_WORD,
   START_TRIGGERS,
+  SIGNAL_THROW_KEYS,
+  SIGNAL_THROW_TRIGGER,
+  THROW_BINDING_KEYS,
   THROW_BINDING_TRIGGER,
   THROW_TRIGGERS,
   TIMER_PARTICLE_BY_KIND,
@@ -300,6 +305,8 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   binding: 'binding: ${1|' + CALL_BINDING_VALUES.join(',') + '|}',
   version: 'version: ${1:1}',
   businessKey: 'businessKey: "${1:\\${execution.processBusinessKey}}"',
+  // A signal throw is synchronous unless written, so only `true` is worth scaffolding.
+  async: 'async: true',
   versionTag: 'versionTag: "${1:1.0.0}"',
   historyTimeToLive: 'historyTimeToLive: "${1:P30D}"',
   candidateStarterUsers: 'candidateStarterUsers: "${1:demo,manager}"',
@@ -510,11 +517,15 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   }
   const rule = attributeBlockRuleOf(node);
   if (!rule) return undefined;
-  // The implementation bindings belong to a thrown or emitted message alone.
+  // The implementation bindings belong to a thrown or emitted message alone,
+  // the payload settings to a thrown or emitted signal.
   const own =
-    (isThrowStatement(node) || isEmitStatement(node)) &&
-    node.trigger !== THROW_BINDING_TRIGGER
-      ? []
+    isThrowStatement(node) || isEmitStatement(node)
+      ? node.trigger === THROW_BINDING_TRIGGER
+        ? THROW_BINDING_KEYS
+        : node.trigger === SIGNAL_THROW_TRIGGER
+          ? SIGNAL_THROW_KEYS
+          : []
       : rule.own;
   return [
     ...catchBindingForms(node),
@@ -1214,6 +1225,15 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (keyword.value === 'form') {
       const owner = owningElement(context);
       if (owner && attributeBlockRuleOf(owner)?.forms) {
+        void super.completionForKeyword(context, keyword, acceptor);
+      }
+      return;
+    }
+    // Every member block admits a mapping; the rule, and on a throw the
+    // trigger, say which take one.
+    if (ruleNameOf(keyword) === VariableMapping.$type) {
+      const owner = owningElement(context);
+      if (owner && mappingDirectionsOf(owner).includes(keyword.value)) {
         void super.completionForKeyword(context, keyword, acceptor);
       }
       return;

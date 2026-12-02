@@ -178,13 +178,14 @@ describe('a file with several executable processes round-trips equivalent, proce
         forward.normalizations,
       ]).toEqual(['same', [], normalizations]);
 
-      // DSL -> XML -> DSL
+      // DSL -> XML -> DSL; the compiled XML names every unlabelled process
+      // and step after its id.
       const backward = compareDocuments(lowered, rebuilt.processes);
       expect([
         backward.level,
         backward.differences,
-        backward.normalizations,
-      ]).toEqual(['same', [], []]);
+        backward.normalizations.map((n) => n.names),
+      ]).toEqual(['same', [], [['derived-name']]]);
       expect(irToDsl(rebuilt.processes).source).toBe(dsl);
     },
   );

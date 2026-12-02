@@ -669,7 +669,11 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       run.comparison.level,
       run.comparison.normalizations.map((n) => n.names),
       run.comparison.differences,
-    ]).toEqual(['canonical', [['synthesized-ids'], ['element-order']], []]);
+    ]).toEqual([
+      'canonical',
+      [['synthesized-ids'], ['element-order'], ['derived-name']],
+      [],
+    ]);
   });
 });
 
@@ -931,6 +935,7 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
         'element-order',
         'expression-parse-trees',
         'uncontrolled-flow',
+        'derived-name',
       ],
     ],
     [
@@ -939,7 +944,12 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
       'on T: condition(a > 1) {',
       '>${a &gt; 1}</bpmn:condition>',
       'B',
-      ['synthesized-ids', 'element-order', 'expression-parse-trees'],
+      [
+        'synthesized-ids',
+        'element-order',
+        'expression-parse-trees',
+        'derived-name',
+      ],
     ],
     [
       'a loop count',
@@ -947,7 +957,7 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
       'user T for n',
       '>${n}</bpmn:loopCardinality>',
       'T',
-      ['expression-parse-trees'],
+      ['expression-parse-trees', 'derived-name'],
     ],
     [
       'a completion condition',
@@ -957,7 +967,7 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
       'user T for 3 until (done)',
       '>${done}</bpmn:completionCondition>',
       'T',
-      ['expression-parse-trees'],
+      ['expression-parse-trees', 'derived-name'],
     ],
     [
       'an error mapping',
@@ -965,7 +975,7 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
       'error DECLINED when externalTask.retries == 0',
       'expression="${externalTask.retries == 0}"',
       'T',
-      ['expression-parse-trees'],
+      ['expression-parse-trees', 'derived-name'],
     ],
   ] as const)('%s', async (_title, xml, line, rebuilt, owner, names) => {
     const run = await carried(xml);
@@ -1023,6 +1033,270 @@ describe('a hyphen between JUEL names is a subtraction and round-trips as one', 
     ).toEqual([head]);
     expect(lines.filter((l) => l.trim().startsWith('var '))).toEqual(vars);
     expect(run.diagnostics).toEqual([]);
+    expect(run.comparison.differences).toEqual([]);
+  });
+});
+
+/** `S -> T -> E` with an error boundary `B` on `T` leading to `EB`. */
+const errorBoundary = (definitionAttrs: string, roots = '') =>
+  bpmnDoc(
+    '    <bpmn:startEvent id="S" />\n' +
+      '    <bpmn:userTask id="T" />\n' +
+      `    <bpmn:boundaryEvent id="B" attachedToRef="T"><bpmn:errorEventDefinition ${definitionAttrs} /></bpmn:boundaryEvent>\n` +
+      '    <bpmn:endEvent id="E" />\n' +
+      '    <bpmn:endEvent id="EB" />\n' +
+      START_END_FLOWS('T') +
+      '\n    <bpmn:sequenceFlow id="F_B_EB" sourceRef="B" targetRef="EB" />',
+    roots,
+  );
+
+const timerCatch = (eventAttrs: string, definitionAttrs = '') =>
+  intermediate(
+    `<bpmn:intermediateCatchEvent id="Ev" ${eventAttrs}><bpmn:timerEventDefinition ${definitionAttrs}><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`,
+    '',
+  );
+
+// `attributeNS` and `getText` answer "" for an empty attribute or element,
+// which the engine tells apart from an absent one wherever it checks null.
+describe('an empty attribute the engine reads as present', () => {
+  it.each([
+    [
+      'an empty completion condition, which fails when a run ends',
+      multiInstance(
+        '<bpmn:loopCardinality>3</bpmn:loopCardinality><bpmn:completionCondition></bpmn:completionCondition>',
+      ),
+      UnsupportedLoopCharacteristicsError,
+      "repetition on 'T' cannot be imported: its 'bpmn:completionCondition' is empty",
+    ],
+    [
+      'an empty type, which the engine refuses to deploy',
+      oneStep(
+        'T',
+        '<bpmn:serviceTask id="T" operaton:type="" operaton:class="a.B" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      `service task 'T' uses an unsupported execution form: 'operaton:type=""'`,
+    ],
+    [
+      'an empty delegate expression ahead of an expression, which fails every run',
+      oneStep(
+        'T',
+        '<bpmn:serviceTask id="T" operaton:delegateExpression="" operaton:expression="${x}" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      `service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=""', which is not one expression`,
+    ],
+    [
+      'an empty decision key ahead of a class, which fails every run',
+      oneStep(
+        'T',
+        '<bpmn:businessRuleTask id="T" operaton:decisionRef="" operaton:class="a.B" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      `business rule task 'T' uses an unsupported execution form: 'operaton:decisionRef=""', an empty decision key`,
+    ],
+    [
+      'an empty decision result mapping, which the engine refuses to deploy',
+      oneStep(
+        'T',
+        '<bpmn:businessRuleTask id="T" operaton:decisionRef="d" operaton:mapDecisionResult="" operaton:resultVariable="r" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      `business rule task 'T' uses an unsupported execution form: 'operaton:mapDecisionResult=""'`,
+    ],
+    [
+      'an empty result variable beside a class, which the engine refuses to deploy',
+      oneStep(
+        'T',
+        '<bpmn:serviceTask id="T" operaton:class="a.B" operaton:resultVariable="" />',
+      ),
+      UnsupportedServiceTaskFormError,
+      "service task 'T' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
+    ],
+    [
+      'an empty error reference, which catches only the empty code',
+      errorBoundary('errorRef=""'),
+      UnsupportedEventFeatureError,
+      `element 'B' cannot be imported: its error reference ('errorRef=""') stands for the empty error code`,
+    ],
+    [
+      'an error root with an empty code, which catches only that code',
+      errorBoundary(
+        'errorRef="Err"',
+        '  <bpmn:error id="Err" errorCode="" />\n',
+      ),
+      UnsupportedEventFeatureError,
+      "element 'B' cannot be imported: its error 'Err' has the empty error code",
+    ],
+  ] as const)('%s is refused', async (_title, xml, errorClass, firstLine) => {
+    const error = await xmlToIr(xml).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(errorClass);
+    expect((error as Error).message.split('\n')[0]).toBe(firstLine);
+  });
+
+  it.each([
+    [
+      'an empty result variable on an expression is carried',
+      oneStep(
+        'T',
+        '<bpmn:serviceTask id="T" operaton:expression="${x}" operaton:resultVariable="" />',
+      ),
+      'operaton:resultVariable=""',
+    ],
+    [
+      'an empty initiator is carried',
+      startToEnd('operaton:initiator=""'),
+      'operaton:initiator=""',
+    ],
+    [
+      'an empty variable for the caught error code is reported',
+      errorBoundary('operaton:errorCodeVariable=""'),
+      ["'operaton:errorCodeVariable=\"\"' on 'B' was not imported"],
+    ],
+    [
+      'an empty variable for the caught error message is reported',
+      errorBoundary('operaton:errorMessageVariable=""'),
+      ["'operaton:errorMessageVariable=\"\"' on 'B' was not imported"],
+    ],
+    [
+      'an empty element variable is reported',
+      multiInstance('').replace(
+        '<bpmn:multiInstanceLoopCharacteristics>',
+        '<bpmn:multiInstanceLoopCharacteristics operaton:collection="items" operaton:elementVariable="">',
+      ),
+      ["'operaton:elementVariable=\"\"' on 'T' was not imported"],
+    ],
+    [
+      'an input data item with an empty name is reported',
+      multiInstance('<bpmn:inputDataItem name="" />').replace(
+        '<bpmn:multiInstanceLoopCharacteristics>',
+        '<bpmn:multiInstanceLoopCharacteristics operaton:collection="items">',
+      ),
+      ["'name=\"\"' on the 'bpmn:inputDataItem' of 'T' was not imported"],
+    ],
+    [
+      'an empty flow condition is reported',
+      branching('<bpmn:userTask id="A" />', ''),
+      ["condition on 'F_G_Big' has an empty body and was dropped"],
+    ],
+    [
+      'two documentation texts on a user task, which become its description, are reported',
+      oneStep(
+        'T',
+        '<bpmn:userTask id="T"><bpmn:documentation>A</bpmn:documentation><bpmn:documentation>B</bpmn:documentation></bpmn:userTask>',
+      ),
+      ["documentation on 'T' was not imported"],
+    ],
+    [
+      'an excluded async job of a timer catch with no async job keeps the timer job exclusive',
+      timerCatch('operaton:exclusive="false"'),
+      { absent: 'operaton:exclusive' },
+    ],
+    [
+      'an excluded async job of an async timer catch is reported, since one value governs both jobs',
+      timerCatch('operaton:asyncAfter="true" operaton:exclusive="false"'),
+      ["'operaton:exclusive=\"false\"' on the event 'Ev' was dropped"],
+    ],
+    [
+      'a non-exclusive timer job on an async timer catch is reported',
+      timerCatch('operaton:asyncAfter="true"', 'operaton:exclusive="false"'),
+      [
+        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also governs its async job in the rebuilt process",
+      ],
+    ],
+  ] as const)('%s', async (_title, xml, outcome) => {
+    const run = await carried(xml);
+    const engineRead = run.warnings
+      .filter((w) => w.engineReads === true)
+      .map((w) => w.message.split('\n')[0]);
+    if (typeof outcome === 'string') {
+      expect([engineRead, run.rebuiltXml.includes(outcome)]).toEqual([
+        [],
+        true,
+      ]);
+    } else if ('absent' in outcome) {
+      expect([engineRead, run.rebuiltXml.includes(outcome.absent)]).toEqual([
+        [],
+        false,
+      ]);
+    } else {
+      expect(engineRead).toEqual(outcome);
+    }
+  });
+});
+
+describe('the name the compiler derives from an id', () => {
+  // The rebuild names the process and the task, which Operaton stores and the
+  // task list shows, so a rebuild of an unnamed original needs `derived-name`.
+  it.each([
+    [
+      'is added to an unnamed process and task and reported as derived-name',
+      '',
+      [['derived-name']],
+    ],
+    [
+      'equals a name the original spells out, which prints no label and needs no normalization',
+      ' name="Approve Order"',
+      [],
+    ],
+  ] as const)('%s', async (_title, name, normalizations) => {
+    const xml = oneStep(
+      'approveOrder',
+      `<bpmn:userTask id="approveOrder"${name} />`,
+    ).replace(
+      '<bpmn:process id="p"',
+      `<bpmn:process id="p"${name && ' name="P"'}`,
+    );
+    const run = await carried(xml);
+    expect(run.dsl).toBe(
+      'process p {\n  start S\n  user approveOrder\n  end E\n}\n',
+    );
+    expect(run.comparison.level).toBe('same');
+    expect(
+      run.comparison.normalizations.map(({ names, elements }) =>
+        names[0] === 'derived-name' ? [names, elements] : names,
+      ),
+    ).toEqual(
+      normalizations.map((names) =>
+        names[0] === 'derived-name' ? [names, ['p', 'p/approveOrder']] : names,
+      ),
+    );
+  });
+});
+
+describe('a JUEL literal keeps the value the engine reads through the round trip', () => {
+  it.each([
+    [
+      'an integer above 2^53 keeps every digit',
+      '${n == 9007199254740993}',
+      'if (n == 9007199254740993) {',
+    ],
+    [
+      'an integer above the range of a Long stays raw text',
+      '${n == 9223372036854775808}',
+      'if ("${n == 9223372036854775808}") {',
+    ],
+    [
+      'an escaped closing quote is read as the quote',
+      "${s == 'a\\'b'}",
+      `if (s == "a'b") {`,
+    ],
+    [
+      'a backslash before another character stays raw text',
+      "${s == 'a\\\"b'}",
+      'if ("${s == \'a\\\\\\"b\'}") {',
+    ],
+  ] as const)('%s', async (_title, condition, head) => {
+    const run = await carried(branching('<bpmn:userTask id="A" />', condition));
+    expect(
+      run.dsl
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('if (')),
+    ).toEqual([head]);
     expect(run.comparison.differences).toEqual([]);
   });
 });

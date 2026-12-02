@@ -63,6 +63,7 @@ import type {
   Task,
   UserTask,
   EndEvent,
+  EventDefinition,
   ServiceTaskBinding,
   VersionBinding,
 } from '../src/ir/types.js';
@@ -776,6 +777,143 @@ describe('irToDsl: event layer', () => {
     expect(await printed(emitted)).toContain(
       'emit message Ping("Ack", topic: "send-ack")',
     );
+  });
+});
+
+// The statement opening on `line` (0-based), through its closing brace.
+function statementAt(dsl: string, line: number): string {
+  const lines = dsl.split('\n');
+  const end = lines[line]!.endsWith('{') ? lines.indexOf('  }', line) : line;
+  return lines.slice(line, end + 1).join('\n') + '\n';
+}
+
+const thrownEnd = (el: EndEvent): BpmnProcess =>
+  minimalProcess([start('S'), el], [edge('S', el.id, { id: 'F' })]);
+
+describe('irToDsl: a thrown signal carries its payload in the call step forms', () => {
+  const payload: Extract<EventDefinition, { kind: 'signal' }> = {
+    ...signalDef('S'),
+    async: true,
+    businessKey: '${bk}',
+    inMappings: [
+      { kind: 'all', local: true },
+      { kind: 'variable', source: 'amount', target: 'amount' },
+      { kind: 'variable', source: 'a', target: 'b' },
+      {
+        kind: 'expression',
+        sourceExpression: '${total * 2}',
+        target: 'doubled',
+      },
+    ],
+  };
+
+  it.each<[string, BpmnProcess, string, string[]]>([
+    [
+      'an emitted signal prints async and the business key after its name, then one line per mapping kind',
+      around(typedEvent('intermediateThrowEvent', 'Notify', payload)),
+      '  emit signal Notify("S", async: true, businessKey: "${bk}") {\n' +
+        '    in local *\n' +
+        '    in amount\n' +
+        '    in b = a\n' +
+        '    in doubled = "${total * 2}"\n' +
+        '  }\n',
+      ['a'],
+    ],
+    [
+      'a thrown signal end prints the same payload with its job settings after it',
+      thrownEnd({
+        ...typedEvent('endEvent', 'Done', payload),
+        asyncBefore: true,
+      }),
+      '  throw signal Done("S", async: true, businessKey: "${bk}", asyncBefore: true) {\n' +
+        '    in local *\n' +
+        '    in amount\n' +
+        '    in b = a\n' +
+        '    in doubled = "${total * 2}"\n' +
+        '  }\n',
+      ['a'],
+    ],
+    [
+      'a business key alone stays in the parens and opens no block',
+      around(
+        typedEvent('intermediateThrowEvent', 'Notify', {
+          ...signalDef('S'),
+          businessKey: '${bk}',
+        }),
+      ),
+      '  emit signal Notify("S", businessKey: "${bk}")\n',
+      [],
+    ],
+  ])('%s', async (_title, process, statement, declared) => {
+    const dsl = await printed(process);
+    // The `var` lines, then `start S`, then the statement.
+    expect(statementAt(dsl, declared.length + 2)).toBe(statement);
+    expect(dsl.split('\n').filter((line) => line.startsWith('  var '))).toEqual(
+      declared.map((name) => `  var ${name}: any`),
+    );
+  });
+});
+
+describe('irToDsl: a field prints in the slot it was injected from', () => {
+  const service = (field: FieldInjection): BpmnProcess =>
+    around({
+      kind: 'serviceTask',
+      id: 'T',
+      binding: { ...classBinding('com.example.D'), fields: [field] },
+    });
+  const binding = {
+    ...classBinding('com.example.Send'),
+    fields: [{ name: 'channel', value: 'mail' }],
+  };
+
+  it.each<[string, BpmnProcess, string, ...(keyof typeof MODEL_REFUSAL)[]]>([
+    [
+      'a literal holding an opener prints escaped, so it compiles back as text',
+      service({ name: 'f', value: '${x}', literal: true }),
+      '  service T(class: "com.example.D") {\n' +
+        '    field f = "\\${x}"\n' +
+        '  }\n',
+    ],
+    [
+      'an evaluated field prints its opener raw',
+      service({ name: 'f', value: '${x}' }),
+      '  service T(class: "com.example.D") {\n' +
+        '    field f = "${x}"\n' +
+        '  }\n',
+    ],
+    [
+      'plain text prints as written',
+      service({ name: 'f', value: 'hello' }),
+      '  service T(class: "com.example.D") {\n' +
+        '    field f = "hello"\n' +
+        '  }\n',
+    ],
+    [
+      'a field on a thrown message end prints as a member of the throw, ahead of its parameters as on a step',
+      thrownEnd({
+        ...typedEvent('endEvent', 'Sent', messageDef('Ack')),
+        binding,
+        inputParameters: [ioParam('to', textValue('ops'))],
+      }),
+      '  throw message Sent("Ack", class: "com.example.Send") {\n' +
+        '    field channel = "mail"\n' +
+        '    input to = "ops"\n' +
+        '  }\n',
+    ],
+    [
+      'a field on an emitted message prints as a member of the emit, ahead of its parameters as on a step',
+      around({
+        ...typedEvent('intermediateThrowEvent', 'Sent', messageDef('Ack')),
+        binding,
+        inputParameters: [ioParam('to', textValue('ops'))],
+      }),
+      '  emit message Sent("Ack", class: "com.example.Send") {\n' +
+        '    field channel = "mail"\n' +
+        '    input to = "ops"\n' +
+        '  }\n',
+    ],
+  ])('%s', async (_title, process, statement, ...refused) => {
+    expect(statementAt(await printed(process, ...refused), 2)).toBe(statement);
   });
 });
 
@@ -2866,12 +3004,7 @@ const REPORT = {
   },
   degradedSplit: {
     category: 'degradedSplit',
-    says: [
-      'leaves as a jump',
-      'or as a marker',
-      'a jump carrying its condition',
-      'at most one branch is left running',
-    ],
+    says: ['leaves as a jump', 'runs at most one branch'],
   },
   emptySplit: {
     category: 'degradedSplit',
@@ -2889,16 +3022,16 @@ const REPORT = {
       'takes the first to resolve',
       'the run is the same without it',
     ],
-    never: ['stops the original process'],
+    never: ['stops with an error'],
   },
   droppedFlowCondition: {
     category: 'droppedCondition',
-    says: ['stops the original process with an error', 'always continues'],
+    says: ['stops with an error', 'the rebuilt process continues'],
   },
   divertedRun: {
     category: 'droppedCondition',
     says: ['takes the fallback'],
-    never: ['stops the original process'],
+    never: ['stops with an error'],
   },
   unweighedBranch: {
     category: 'droppedCondition',
@@ -2917,7 +3050,7 @@ const REPORT = {
   },
   deadFallback: {
     category: 'defaultFlow',
-    says: ['nothing is ever left over', 'draws an error'],
+    says: ['always runs', 'draws an error'],
   },
   droppedSetting: {
     category: 'droppedSetting',

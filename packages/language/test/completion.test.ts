@@ -16,6 +16,9 @@ import {
   ENGINE_KEYS,
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_TYPES,
+  MAPPING_DIRECTIONS,
+  SIGNAL_THROW_KEYS,
+  THROW_BINDING_KEYS,
   TRIGGER_PAYLOAD,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
@@ -1356,9 +1359,14 @@ describe('an element offers exactly the settings it takes', () => {
         settings,
         'asyncBefore: true, ',
       );
-      // An emitted signal carries no implementation binding.
+      // The throw host sends a message, which takes the implementation
+      // bindings; the emit host is a signal, which takes its payload settings.
       expect(await labelsAt(text, line, character)).toEqual([
-        ...(kind === 'emit' ? [] : rule.own),
+        ...(kind === 'emit'
+          ? SIGNAL_THROW_KEYS
+          : kind === 'throw'
+            ? THROW_BINDING_KEYS
+            : rule.own),
         ...ENGINE_KEYS,
         ...rule.flags,
       ]);
@@ -1370,7 +1378,11 @@ const labels = (items: readonly Item[]): string[] =>
   items.map(([label]) => label);
 
 /** Each continues with a mandatory token, so it cannot parse alone. */
-const PREFIX_WORDS: ReadonlySet<string> = new Set(['goto', 'form']);
+const PREFIX_WORDS: ReadonlySet<string> = new Set([
+  'goto',
+  'form',
+  ...MAPPING_DIRECTIONS,
+]);
 
 describe('offered is a subset of accepted', () => {
   test.each<readonly [string, (inserted: string) => string, string[]]>([
@@ -1401,11 +1413,13 @@ describe('offered is a subset of accepted', () => {
       (x) => `process p {\n  user A\n  await message(${x})\n}`,
       [],
     ],
-    [
-      'an emitted signal takes engine settings alone',
-      (x) => `process p {\n  user A\n  emit signal("S", ${x})\n}`,
-      [...ENGINE_KEYS],
-    ],
+    ...(['emit', 'throw'] as const).map(
+      (keyword): readonly [string, (inserted: string) => string, string[]] => [
+        `${keyword === 'emit' ? 'an emitted' : 'a thrown'} signal takes its payload settings and engine settings`,
+        (x) => `process p {\n  user A\n  ${keyword} signal("S", ${x})\n}`,
+        [...SIGNAL_THROW_KEYS, ...ENGINE_KEYS],
+      ],
+    ),
     [
       'an error handler binds both fields after its code',
       (x) =>
@@ -1597,6 +1611,17 @@ describe('offered is a subset of accepted', () => {
       (x) =>
         `process p {\n  service S(expression: "\${e}") {\n    ${x}\n  }\n}`,
       [...labels(PARAMETERS), LISTENER_KEYWORD[0]],
+    ],
+    [
+      "a thrown signal's block takes an 'in' mapping and no 'out'",
+      (x) => `process p {\n  user A\n  emit signal("S") {\n    ${x}\n  }\n}`,
+      ['input', 'output', 'on', 'in'],
+    ],
+    [
+      "a class-bound thrown message's block takes a field and no mapping",
+      (x) =>
+        `process p {\n  user A\n  emit message("M", class: "c") {\n    ${x}\n  }\n}`,
+      ['input', 'output', 'field', 'on'],
     ],
     [
       'a user block takes a form and no field',

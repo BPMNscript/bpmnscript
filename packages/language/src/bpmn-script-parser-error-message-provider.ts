@@ -210,6 +210,14 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     ) {
       return stepKeywordMessage(word);
     }
+    // A block member opens with one of more tokens than read well as a list,
+    // so the member kinds are described instead.
+    if (rule === 'AttributeBlock' && actual && WORD_SHAPED.test(actual.image)) {
+      return blockMemberMessage(
+        actual.image,
+        SETTING_SEPARATORS.has(options.actual[1]?.image ?? ''),
+      );
+    }
     if (
       inName &&
       options.previous.tokenType.name === ID_TOKEN_NAME &&
@@ -307,6 +315,18 @@ function outsideProcessMessage(token: Token): string {
 
 function stepKeywordMessage(word: string): string {
   return diagnosticText(`'${word}' is not a step keyword`, STEP_KEYWORD_NOTE);
+}
+
+/** A setting written as `key = value` or `key: value` inside the block. */
+const SETTING_SEPARATORS: ReadonlySet<string> = new Set(['=', ':']);
+
+function blockMemberMessage(word: string, looksLikeSetting: boolean): string {
+  return diagnosticText(
+    `'${word}' does not open a block member`,
+    'note: a block holds parameters, fields, mappings, listeners and forms',
+    looksLikeSetting &&
+      `help: write a setting in the parens, as '(${word}: ...)'`,
+  );
 }
 
 function declarationOrStepMessage(word: string): string {

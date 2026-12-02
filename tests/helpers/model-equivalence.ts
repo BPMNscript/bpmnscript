@@ -613,14 +613,15 @@ function containerSignature(container: BpmnProcess): string[] {
       for (const f of outgoing.get(at) ?? []) {
         const route = [...labels];
         const rank = ranked.includes(f) ? `#${ranked.indexOf(f)} ` : '';
-        if (f.conditionExpression !== undefined) {
-          route.push(`if ${rank}${conditionKey(f.conditionExpression)}`);
-        } else if (
+        // The engine never evaluates the condition of a default flow.
+        if (
           source !== undefined &&
           'defaultFlowId' in source &&
           source.defaultFlowId === f.id
         ) {
           route.push('else');
+        } else if (f.conditionExpression !== undefined) {
+          route.push(`if ${rank}${conditionKey(f.conditionExpression)}`);
         }
         const target = byId.get(f.targetRef);
         if (target !== undefined && isGateway(target)) {

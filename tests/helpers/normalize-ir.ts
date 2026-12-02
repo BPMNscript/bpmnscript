@@ -8,6 +8,7 @@
 
 import { ENGINE_KEYS } from '@bpmn-script/language';
 import {
+  derivedName,
   isGateway,
   repeats,
   type BpmnProcess,
@@ -32,6 +33,7 @@ export const NORMALIZATIONS = [
   'unconditioned-last-route',
   'nested-forks',
   'dangling-error-reference',
+  'derived-name',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
@@ -62,7 +64,8 @@ export function normalizeIr(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
-  const normalized = normalizeContainer(ir, off, hasErrorCatch(ir));
+  const named = off.has('derived-name') ? ir : withoutDerivedNames(ir);
+  const normalized = normalizeContainer(named, off, hasErrorCatch(named));
   if (off.has('element-order')) return normalized;
   const byCode = (a: { code: string }, b: { code: string }): number =>
     a.code.localeCompare(b.code);
@@ -75,6 +78,19 @@ export function normalizeIr(
       escalationDecls: [...normalized.escalationDecls].sort(byCode),
     }),
   };
+}
+
+// The compiler writes the derived name on a process or an activity the
+// script gives no label, so only an original that had none compares
+// differently. Equal names drop on both sides.
+function withoutDerivedNames<T extends BpmnProcess | FlowElement>(el: T): T {
+  const own =
+    'name' in el && el.name !== undefined && el.name === derivedName(el)
+      ? { ...el, name: undefined }
+      : el;
+  return 'flowElements' in own
+    ? { ...own, flowElements: own.flowElements.map(withoutDerivedNames) }
+    : own;
 }
 
 export function hasOnly(x: object, keys: readonly string[]): boolean {
@@ -126,6 +142,7 @@ function normalizeContainer<T extends FlowContainer>(
       const normalized = {
         ...normalizeContainer(fe, off, errorCaught),
         ...reKeyedDefault(fe),
+        ...routeOrder(fe),
       };
       return fe.triggeredByEvent === true
         ? { ...normalized, id: handlerIdMap.get(fe.id) ?? fe.id }
@@ -136,7 +153,8 @@ function normalizeContainer<T extends FlowContainer>(
       return { ...fe, id: canonicalId(fe.id) };
     }
 
-    if (!isGateway(fe)) return { ...fe, ...reKeyedDefault(fe) };
+    if (!isGateway(fe))
+      return { ...fe, ...reKeyedDefault(fe), ...routeOrder(fe) };
     const id = canonicalId(fe.id);
 
     // The structured syntax has no slot for a gateway label.
@@ -152,12 +170,14 @@ function normalizeContainer<T extends FlowContainer>(
     flowElements.sort((a, b) => a.id.localeCompare(b.id));
 
   // Operaton takes the first non-default flow of an exclusive gateway that
-  // carries no condition or one that holds, in document order, so that order
-  // is compared.
+  // carries no condition or one that holds, in document order. Every other
+  // node but an event-based gateway takes its flows in document order too,
+  // and synchronous branches run in that order, so the order is compared.
   function routeOrder(fe: FlowElement): { routeOrder?: string[] } {
-    if (fe.kind !== 'exclusiveGateway') return {};
+    if (fe.kind === 'eventBasedGateway') return {};
+    const declared = 'defaultFlowId' in fe ? fe.defaultFlowId : undefined;
     const routes = inlined.sequenceFlows
-      .filter((sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId)
+      .filter((sf) => sf.sourceRef === fe.id && sf.id !== declared)
       .map(
         (sf) =>
           `${canonicalId(sf.targetRef)} ${flowConditionKey(sf, '<none>')}`,
@@ -169,11 +189,15 @@ function normalizeContainer<T extends FlowContainer>(
     const declared = 'defaultFlowId' in fe ? fe.defaultFlowId : undefined;
     if (declared === undefined) return {};
     const target = inlined.sequenceFlows.find((sf) => sf.id === declared);
+    if (target === undefined) return { defaultFlowId: declared };
+    // Flows between one pair of nodes share a key, so the condition tells
+    // which of them is the default.
+    const id = normalizeFlow(target, canonicalId, rekey).id;
     return {
       defaultFlowId:
-        target === undefined
-          ? declared
-          : normalizeFlow(target, canonicalId, rekey).id,
+        rekey && target.conditionExpression !== undefined
+          ? `${id} ${conditionKey(target.conditionExpression)}`
+          : id,
     };
   }
 
@@ -289,10 +313,10 @@ function inlinePassThroughJoins(
 // - a conditioned fork stays on any host the engine runs as its own scope
 //   (`evaluatesInOwnScope`). Flows without a condition evaluate nothing, so
 //   timing and scope cannot change a route.
-// - a conditioned fork stays behind a script task or an expression service
-//   task when the process has an error catcher anywhere: those hosts call
-//   `leave()` inside their error propagation, so a condition that throws
-//   reaches the catcher, which a gateway would not do.
+// - a conditioned fork stays behind a script task, an expression service
+//   task or a connector when the process has an error catcher anywhere:
+//   those hosts call `leave()` inside their error propagation, so a condition
+//   that throws reaches the catcher, which a gateway would not do.
 // Where no condition holds and there is no default, both refuse, though the
 // engine message then names the fork instead of the node.
 function inlineImplicitSplits(
@@ -380,7 +404,9 @@ function hasErrorCatch(container: FlowContainer): boolean {
 function leavesInErrorPropagation(host: FlowElement): boolean {
   return (
     host.kind === 'scriptTask' ||
-    (host.kind === 'serviceTask' && host.binding?.kind === 'expression')
+    (host.kind === 'serviceTask' &&
+      (host.binding?.kind === 'expression' ||
+        host.binding?.kind === 'connector'))
   );
 }
 
@@ -463,9 +489,19 @@ function mergeNestedForks(
   for (const id of cyclic) outerOf.delete(id);
   if (outerOf.size === 0) return ir;
 
+  // The inner fork's flows take the place of the flow into it: the engine
+  // starts the outer fork's branches in order, each running into the inner
+  // fork before the next one starts.
+  const spliced = (sf: SequenceFlow): SequenceFlow[] =>
+    outerOf.has(sf.targetRef)
+      ? ir.sequenceFlows
+          .filter((inner) => inner.sourceRef === sf.targetRef)
+          .flatMap(spliced)
+      : [sf];
   const flowElements = ir.flowElements.filter((fe) => !outerOf.has(fe.id));
   const sequenceFlows = ir.sequenceFlows
-    .filter((sf) => !outerOf.has(sf.targetRef))
+    .filter((sf) => !outerOf.has(sf.sourceRef))
+    .flatMap(spliced)
     .map((sf) =>
       outerOf.has(sf.sourceRef)
         ? { ...sf, sourceRef: resolve(sf.sourceRef)! }

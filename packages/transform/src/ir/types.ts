@@ -276,6 +276,13 @@ export type EventDefinition =
   | {
       kind: 'signal';
       signalName: string;
+      /**
+       * The payload settings exist only on a throw, where the engine reads
+       * them off the definition element; a catch never carries them.
+       */
+      async?: true;
+      businessKey?: string;
+      inMappings?: CallVariableMapping[];
     }
   | {
       kind: 'timer';
@@ -490,12 +497,17 @@ export type ScriptValue = { kind: 'script' } & ScriptSource;
 export type ConditionValue = string | ScriptValue;
 
 /**
- * A `value` opening with `${` is written as an `operaton:expression` child,
- * anything else as a `stringValue` attribute.
+ * A `value` opening with `${` is written as an `operaton:expression` child
+ * unless `literal` is set, anything else as a `stringValue` attribute.
  */
 export interface FieldInjection {
   name: string;
   value: string;
+  /**
+   * Set only when `value` opens with `${` or `#{` and the engine injects it as
+   * text (a `stringValue` attribute or an `operaton:string` child).
+   */
+  literal?: true;
 }
 
 /**

@@ -117,10 +117,12 @@ fragment ScriptSource:
 // body the block comes first, and the two never collide: no statement starts
 // with a plain identifier, so an identifier after the brace can only be a
 // member, and an empty block is told from an empty body by the brace that
-// follows it. A parameter and a mapping, the two members opening with an
-// identifier, are told apart at the third token.
+// follows it. A parameter and an error mapping, the two members opening with
+// an identifier, are told apart at the third token. A variable mapping opens
+// with the `in` or `out` keyword; it stands on a call and on a thrown signal,
+// and the validator places it.
 fragment AttributeBlock:
-    '{' (forms+=FormBlock | params+=IoParameter | listeners+=Listener | errorMappings+=ErrorMapping)* '}';
+    '{' (forms+=FormBlock | params+=IoParameter | listeners+=Listener | errorMappings+=ErrorMapping | mappings+=VariableMapping)* '}';
 
 // `error PaymentDeclined when <condition>`. Both words are soft: `when` is
 // told from a parameter's `=` at the third token, so the line costs no
@@ -293,9 +295,8 @@ SubProcess:
     (transactional?='attempt' | 'subprocess') name=Name RepeatClause? SettingsParens? AttributeBlock? body=Block;
 
 // The member block is inline rather than `AttributeBlock`, which admits a
-// `form` block and has no place for mappings. `in`/`out` are keyword tokens
-// while `input`/`output` lex as identifiers, so the two member kinds never
-// collide.
+// `form` block and error mappings. `in`/`out` are keyword tokens while
+// `input`/`output` lex as identifiers, so the two member kinds never collide.
 CallActivity:
     'call' name=Name RepeatClause? SettingsParens? ('{' (mappings+=VariableMapping | params+=IoParameter | listeners+=Listener)* '}')?;
 
@@ -451,7 +452,9 @@ terminal ID: /[_a-zA-Z]\w*(-\w+)*/;
 // DECIMAL must be declared before INT so the lexer prefers the longer match for
 // `1.5`; INT then handles whole numbers.
 terminal DECIMAL returns number: /[0-9]+\.[0-9]+/;
-terminal INT returns number: /[0-9]+/;
+// Text, not a number: JUEL reads an integer as a Long, which a `number`
+// cannot hold exactly above 2^53.
+terminal INT returns string: /[0-9]+/;
 
 // One token, so code-like text such as `if (a) { }` inside the fence is never
 // lexed as DSL; `[\s\S]*?` matches across newlines up to the first closing
