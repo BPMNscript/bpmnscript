@@ -5151,31 +5151,45 @@ process Second {
 });
 
 describe('irToDsl: script conditions', () => {
+  // Replaces every flow and conditional-event condition, sub-processes included.
+  function mapConditions(
+    container: FlowContainer,
+    f: (c: ConditionValue) => ConditionValue,
+  ): void {
+    for (const flow of container.sequenceFlows) {
+      if (flow.conditionExpression !== undefined) {
+        flow.conditionExpression = f(flow.conditionExpression);
+      }
+    }
+    for (const el of container.flowElements) {
+      if (
+        'eventDefinition' in el &&
+        el.eventDefinition?.kind === 'conditional'
+      ) {
+        el.eventDefinition.condition = f(el.eventDefinition.condition);
+      }
+      if (el.kind === 'subProcess') mapConditions(el, f);
+    }
+  }
+
+  const scriptConditionsOf = (process: BpmnProcess): ConditionValue[] => {
+    const found: ConditionValue[] = [];
+    mapConditions(process, (c) => {
+      if (typeof c !== 'string') found.push(c);
+      return c;
+    });
+    return found;
+  };
+
   // Compiles a UEL source, then swaps each listed body for its script.
   async function withScripts(
     source: string,
     scripts: Record<string, ConditionValue>,
   ): Promise<BpmnProcess> {
-    const swap = (c: ConditionValue): ConditionValue =>
-      typeof c === 'string' ? (scripts[c] ?? c) : c;
-    const visit = (container: FlowContainer): void => {
-      for (const flow of container.sequenceFlows) {
-        if (flow.conditionExpression !== undefined) {
-          flow.conditionExpression = swap(flow.conditionExpression);
-        }
-      }
-      for (const el of container.flowElements) {
-        if (
-          'eventDefinition' in el &&
-          el.eventDefinition?.kind === 'conditional'
-        ) {
-          el.eventDefinition.condition = swap(el.eventDefinition.condition);
-        }
-        if (el.kind === 'subProcess') visit(el);
-      }
-    };
     const process = await ir(source);
-    visit(process);
+    mapConditions(process, (c) =>
+      typeof c === 'string' ? (scripts[c] ?? c) : c,
+    );
     return process;
   }
 
@@ -5330,6 +5344,8 @@ describe('irToDsl: script conditions', () => {
 
     expect(dsl).toBe(printedLines.join('\n'));
     expect(await fenceBodies(dsl)).toEqual(bodies);
+    expect((await validate(dsl)).diagnostics).toEqual([]);
+    expect(scriptConditionsOf(await ir(dsl))).toEqual(Object.values(scripts));
   });
 
   it.each([

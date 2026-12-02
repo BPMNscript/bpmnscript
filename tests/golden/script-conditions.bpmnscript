@@ -1,0 +1,20 @@
+process parcel-routing {
+  start ParcelScanned
+  user WeighParcel(label: "Weigh the parcel", assignee: "clerk")
+  if (```groovy execution.getVariable("weight") > 30```) {
+    user BookFreight(label: "Book a freight slot", assignee: "dispatch")
+  } else if (```groovy
+def zone = execution.getVariable("zone")
+zone in ["EU", "CH"]```) {
+    service ShipInland(label: "Ship within Europe", class: "com.example.parcels.InlandDelegate")
+  } else if (```groovy``` from "deployment://scripts/express.groovy") {
+    service ShipExpress(label: "Ship by courier", class: "com.example.parcels.ExpressDelegate")
+  } else {
+    service ShipOverseas(label: "Ship overseas", class: "com.example.parcels.OverseasDelegate")
+  }
+  while (```javascript execution.getVariable("labelMissing") == true;```) {
+    user ReprintLabel(label: "Reprint the label", assignee: "clerk")
+  }
+  await condition(```groovy execution.getVariable("pickupReady")```)
+  end ParcelDispatched
+}

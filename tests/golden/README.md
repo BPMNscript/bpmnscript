@@ -37,6 +37,7 @@ A few stand alone as inputs for one direction only.
 | `mail-and-shell.{bpmnscript,bpmn}`     | The mail and shell behaviours, with their fields, on the three tags that take `type`     |
 | `connector.{bpmnscript,bpmn}`          | Connector bindings: request and response lines on service, send and decision steps       |
 | `review-loop.{bpmnscript,bpmn}`        | The approve-review loop, a split inside a loop body with a condition on every route      |
+| `script-conditions.{bpmnscript,bpmn}`  | Script conditions inline, in a block and loaded, on a split, a loop and a catch          |
 | `unstructured-goto.bpmn`               | The `goto` degradation path on import                                                    |
 
 The three invoice-approval files all describe the same process (review, then a gateway on `amount > 1000`, then senior approval or auto-approve) but come from different sources and pull the tests in different directions.
@@ -350,6 +351,15 @@ The frozen file's split carries a default flow to the join, which the compiled e
 That is why the import-first pin of the modeler's shape, with a condition on every route and no default anywhere, lives in `tests/goto-fallback.round-trip.test.ts` rather than here.
 
 Contract: one `bpmn:exclusiveGateway` split carrying `${approved}`, `${!approved}` and a `default` into the join, that join with two incoming flows, the loop gateway carrying the `${clarified}` back edge into `ApproveInvoice` and a default exit into `InvoiceNotProcessed`; the restructured DSL printing the `if`/`else if` chain inside the `do` body with the review call inline; an import of the frozen artifact that reports no warning at all; and every authored id.
+
+## `script-conditions.{bpmnscript,bpmn}`
+
+A parcel-routing narrative in which every condition is a script the engine runs.
+The `if` chain weighs the parcel with a one-line groovy fence, picks the European route with a multi-line groovy fence that defines a local, takes the courier route on a condition loaded from `deployment://scripts/express.groovy`, and falls back to the overseas route.
+The `while` repeats the reprint as long as a one-line JavaScript condition ending in `;` holds, and `await condition(...)` waits on a one-line groovy fence.
+The source carries no `var` line: the scripts read their variables through `execution.getVariable`, and the printer infers no declaration from code inside a fence.
+
+Contract: the `language` attribute on every `bpmn:conditionExpression` and on the catch's `bpmn:condition`, spelled as the fence tag; `operaton:resource` beside `language` and an empty body on the loaded route; each conditioned flow's `name` equal to its trimmed code, or to the path on the loaded route; the printed source equal to the authored one byte for byte; an import of the frozen artifact that reports no warning at all; and every authored id.
 
 ## `unstructured-goto.bpmn`
 

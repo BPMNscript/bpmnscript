@@ -175,6 +175,114 @@ const CONNECTOR_SHAPES = [
   ],
 ] as const;
 
+const scriptedFlow = (attrs: string, body: string) =>
+  branching('<bpmn:userTask id="A" />', body).replace(
+    '<bpmn:conditionExpression>',
+    `<bpmn:conditionExpression ${attrs}>`,
+  );
+
+const scriptedCondition = (attrs: string, body: string) =>
+  `<bpmn:conditionalEventDefinition id="d"><bpmn:condition ${attrs}>${body}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+
+/** The script conditions of the corpus, each in the smallest document that holds it. */
+const SCRIPT_CONDITION_SHAPES = [
+  [
+    'a groovy flow condition in CDATA reading a variable through the execution',
+    scriptedFlow(
+      'language="groovy"',
+      '<![CDATA[ execution.getVariable("orchestrationStatus") == "Created" ]]>',
+    ),
+  ],
+  [
+    'a groovy flow condition whose source is a template the engine evaluates to the script',
+    scriptedFlow('language="groovy"', '${routingScript}'),
+  ],
+  [
+    'a multi-line groovy flow condition with an import',
+    scriptedFlow(
+      'language="groovy"',
+      '<![CDATA[\nimport groovy.json.JsonSlurper\ndef order = new JsonSlurper().parseText(execution.getVariable("order"))\norder.total > 100\n]]>',
+    ),
+  ],
+  [
+    'a flow condition loaded from the deployment',
+    scriptedFlow(
+      'language="groovy" operaton:resource="deployment://route.groovy"',
+      '',
+    ),
+  ],
+  [
+    'a flow condition loaded from the classpath',
+    scriptedFlow(
+      'language="javascript" operaton:resource="classpath://route.js"',
+      '',
+    ),
+  ],
+  [
+    'a conditional boundary with a groovy condition',
+    bpmnDoc(
+      '    <bpmn:startEvent id="S" />\n' +
+        '    <bpmn:userTask id="T" />\n' +
+        `    <bpmn:boundaryEvent id="B" attachedToRef="T">${scriptedCondition('language="groovy"', 'execution.getVariable("stale") == true')}</bpmn:boundaryEvent>\n` +
+        '    <bpmn:endEvent id="E" />\n' +
+        '    <bpmn:endEvent id="E2" />\n' +
+        START_END_FLOWS('T') +
+        '\n    <bpmn:sequenceFlow id="Flow_B_E2" sourceRef="B" targetRef="E2" />',
+    ),
+  ],
+  [
+    'a conditional start with a groovy condition',
+    startToEnd(
+      '',
+      scriptedCondition('language="groovy"', 'execution.getVariable("go")'),
+    ),
+  ],
+  [
+    'a non-interrupting event sub-process started by a groovy condition',
+    bpmnDoc(
+      '    <bpmn:startEvent id="S" />\n' +
+        '    <bpmn:userTask id="T" />\n' +
+        '    <bpmn:endEvent id="E" />\n' +
+        START_END_FLOWS('T') +
+        '\n    <bpmn:subProcess id="H" triggeredByEvent="true">\n' +
+        `      <bpmn:startEvent id="HS" isInterrupting="false">${scriptedCondition('language="groovy"', 'x &gt; 1')}</bpmn:startEvent>\n` +
+        '      <bpmn:endEvent id="HE" />\n' +
+        '      <bpmn:sequenceFlow id="HF" sourceRef="HS" targetRef="HE" />\n' +
+        '    </bpmn:subProcess>',
+    ),
+  ],
+  [
+    'an inclusive split with a groovy route and an unconditioned one',
+    bpmnDoc(
+      '    <bpmn:startEvent id="S" />\n' +
+        '    <bpmn:inclusiveGateway id="G" />\n' +
+        '    <bpmn:userTask id="A" />\n' +
+        '    <bpmn:userTask id="B" />\n' +
+        '    <bpmn:inclusiveGateway id="J" />\n' +
+        '    <bpmn:endEvent id="E" />\n' +
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G" />\n' +
+        '    <bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="A"><bpmn:conditionExpression language="groovy">a == ")"</bpmn:conditionExpression></bpmn:sequenceFlow>\n' +
+        '    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="B" />\n' +
+        '    <bpmn:sequenceFlow id="F3" sourceRef="A" targetRef="J" />\n' +
+        '    <bpmn:sequenceFlow id="F4" sourceRef="B" targetRef="J" />\n' +
+        '    <bpmn:sequenceFlow id="F5" sourceRef="J" targetRef="E" />',
+    ),
+  ],
+  [
+    'a loop back edge with a multi-line groovy condition',
+    bpmnDoc(
+      '    <bpmn:startEvent id="S" />\n' +
+        '    <bpmn:userTask id="A" />\n' +
+        '    <bpmn:exclusiveGateway id="L" default="FX" />\n' +
+        '    <bpmn:endEvent id="E" />\n' +
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="A" />\n' +
+        '    <bpmn:sequenceFlow id="F1" sourceRef="A" targetRef="L" />\n' +
+        '    <bpmn:sequenceFlow id="FB" sourceRef="L" targetRef="A"><bpmn:conditionExpression language="groovy">again\n  &amp;&amp; more</bpmn:conditionExpression></bpmn:sequenceFlow>\n' +
+        '    <bpmn:sequenceFlow id="FX" sourceRef="L" targetRef="E" />',
+    ),
+  ],
+] as const;
+
 /** Imports, prints, validates, rebuilds through the XML writer and compares. */
 async function carried(xml: string) {
   const {
@@ -530,6 +638,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ),
       [],
     ],
+    ...SCRIPT_CONDITION_SHAPES.map(([title, xml]) => [title, xml, []] as const),
   ] as const)('%s', async (_title, xml, expectedWarnings) => {
     const run = await carried(xml);
     expect(run.warnings.filter((w) => w.engineReads === true)).toEqual([]);

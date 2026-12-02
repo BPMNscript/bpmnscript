@@ -39,6 +39,7 @@ const FIXTURE = bpmnDoc(
   '    <bpmn:startEvent id="S" />\n' +
     '    <bpmn:exclusiveGateway id="Decide" default="Flow_Decide_Review" />\n' +
     '    <bpmn:manualTask id="SignOff" />\n' +
+    '    <bpmn:userTask id="Escalate" operaton:assignee="demo" />\n' +
     '    <bpmn:userTask id="Review" operaton:assignee="demo">\n' +
     '      <bpmn:standardLoopCharacteristics />\n' +
     '    </bpmn:userTask>\n' +
@@ -51,8 +52,13 @@ const FIXTURE = bpmnDoc(
     // A free variable here would draw an unrelated "not declared" diagnostic.
     '      <bpmn:conditionExpression operaton:resource="deployment://check.groovy">${1 &lt; 2}</bpmn:conditionExpression>\n' +
     '    </bpmn:sequenceFlow>\n' +
+    // The same path beside a language is a loaded script and draws no warning.
+    '    <bpmn:sequenceFlow id="Flow_Decide_Escalate" sourceRef="Decide" targetRef="Escalate">\n' +
+    '      <bpmn:conditionExpression language="groovy" operaton:resource="deployment://check.groovy" />\n' +
+    '    </bpmn:sequenceFlow>\n' +
     '    <bpmn:sequenceFlow id="Flow_Decide_Review" sourceRef="Decide" targetRef="Review" />\n' +
     '    <bpmn:sequenceFlow id="Flow_SignOff_E" sourceRef="SignOff" targetRef="E" />\n' +
+    '    <bpmn:sequenceFlow id="Flow_Escalate_E" sourceRef="Escalate" targetRef="E" />\n' +
     '    <bpmn:sequenceFlow id="Flow_Review_E" sourceRef="Review" targetRef="E" />',
   GLOBAL_SCRIPT_TASK_ROOT,
 );
