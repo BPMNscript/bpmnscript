@@ -28,6 +28,9 @@ export interface FlowContainer {
   sequenceFlows: SequenceFlow[];
 }
 
+/** The executable processes of one file, in document order. */
+export type BpmnDocument = readonly [BpmnProcess, ...BpmnProcess[]];
+
 export interface BpmnProcess extends FlowContainer, Named {
   /** Operaton runs only executable processes. */
   isExecutable: true;

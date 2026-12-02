@@ -1,5 +1,6 @@
 export type {
   FlowContainer,
+  BpmnDocument,
   BpmnProcess,
   FlowElement,
   StartEvent,

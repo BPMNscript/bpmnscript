@@ -167,7 +167,10 @@ describe.skipIf(SKIP)('E2E: forms and external tasks on Operaton', () => {
   }, 60_000);
 
   it("a task assigned in BPMN's own words deploys with the identity links the engine resolves from the source", async () => {
-    const { ir, warnings } = await xmlToIr(ASSIGNMENT_BPMN);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(ASSIGNMENT_BPMN);
     expect(ir.flowElements.find((el) => el.id === 'Review')).toEqual({
       kind: 'userTask',
       id: 'Review',
@@ -183,7 +186,7 @@ describe.skipIf(SKIP)('E2E: forms and external tasks on Operaton', () => {
 
     const xmlPath = resolve(__dirname, `../../out/${ASSIGNMENT_KEY}.bpmn`);
     mkdirSync(dirname(xmlPath), { recursive: true });
-    writeFileSync(xmlPath, await irToXml(ir));
+    writeFileSync(xmlPath, await irToXml([ir]));
     await fixture.deploy(xmlPath, `${ASSIGNMENT_KEY}-test`);
 
     const { processInstanceId } = await fixture.startProcess(

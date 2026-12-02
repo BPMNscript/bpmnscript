@@ -47,6 +47,7 @@ import {
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
 import type {
+  BpmnDocument,
   BpmnProcess,
   CallVariableMapping,
   CodeBinding,
@@ -141,10 +142,18 @@ export interface PrintWarning {
   message: string;
 }
 
-export function irToDsl(model: BpmnProcess): {
+/**
+ * The validator refuses a second process in a file, so a document of several
+ * reaching this function is an internal error.
+ */
+export function irToDsl(document: BpmnDocument): {
   source: string;
   warnings: PrintWarning[];
 } {
+  const [model] = document;
+  if (document.length > 1) {
+    throw new Error(`irToDsl: expected one process, got ${document.length}.`);
+  }
   const warnings: PrintWarning[] = [];
   const process = withNestedForks(
     withoutUnreachable(model, warnings),

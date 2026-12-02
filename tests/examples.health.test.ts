@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
-import { parseToAst, validate } from './helpers/pipeline.js';
+import { onlyProcess, parseToAst, validate } from './helpers/pipeline.js';
 import { normalizeIr } from './helpers/normalize-ir.js';
 import { allOf } from './helpers/ir-query.js';
 
@@ -33,12 +33,13 @@ describe('every deployable example', () => {
     '%s is validator-clean and round-trips through its own output without a word',
     async (file) => {
       const source = readFileSync(resolve(PROCESSES_DIR, file), 'utf-8');
-      const ir1 = astToIr(await parseToAst(source));
-      const { ir: ir2, warnings: importWarnings } = await xmlToIr(
-        await irToXml(ir1),
-      );
-      const { source: dslPrime, warnings: printWarnings } = irToDsl(ir2);
-      const ir3 = astToIr(await parseToAst(dslPrime));
+      const ir1 = onlyProcess(astToIr(await parseToAst(source)));
+      const {
+        processes: [ir2],
+        warnings: importWarnings,
+      } = await xmlToIr(await irToXml([ir1]));
+      const { source: dslPrime, warnings: printWarnings } = irToDsl([ir2]);
+      const ir3 = onlyProcess(astToIr(await parseToAst(dslPrime)));
 
       // Mapped so a failure names the id and the message, not a range.
       const messages = async (dsl: string) =>
@@ -66,7 +67,9 @@ describe('every deployable example', () => {
 
 describe('construct shapes pinned only by a deployable example', () => {
   it('awaiting-confirmation desugars its one await into an intermediateCatchEvent carrying the message definition', async () => {
-    const ir = astToIr(await parseToAst(sourceOf('awaiting-confirmation')));
+    const ir = onlyProcess(
+      astToIr(await parseToAst(sourceOf('awaiting-confirmation'))),
+    );
     expect(
       allOf(ir, 'intermediateCatchEvent').map((el) => el.eventDefinition),
     ).toEqual([{ kind: 'message', messageName: 'ConfirmationReceived' }]);

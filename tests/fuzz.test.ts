@@ -30,7 +30,7 @@ import type {
 import type { Model } from '@bpmn-script/language';
 import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
-import { validate } from './helpers/pipeline.js';
+import { onlyProcess, validate } from './helpers/pipeline.js';
 import {
   compareModels,
   stable,
@@ -312,7 +312,7 @@ async function compile(text: string): Promise<BpmnProcess> {
   try {
     if (errors.length > 0)
       throw new Error('parse/validation errors: ' + errors[0]);
-    return astToIr(model);
+    return onlyProcess(astToIr(model));
   } finally {
     await dispose();
   }
@@ -368,7 +368,7 @@ async function runPipeline(
   // A layout failure still carries the complete, diagram-less model.
   const serialize = async (ir: BpmnProcess): Promise<string> => {
     try {
-      return await bounded(stage, () => irToXml(ir));
+      return await bounded(stage, () => irToXml([ir]));
     } catch (e) {
       if (!(e instanceof LayoutError)) throw e;
       o.layoutFallback = true;
@@ -416,16 +416,16 @@ async function runPipeline(
     stage = 'print';
     const forPrint =
       SHUFFLE === undefined
-        ? imported.ir
+        ? onlyProcess(imported.processes)
         : reorderContainer(
-            imported.ir,
+            onlyProcess(imported.processes),
             SHUFFLE,
             typeof SHUFFLE === 'number'
               ? permutationRng(programSeed, SHUFFLE)
               : () => 0,
             routesShuffled,
           );
-    const printed = irToDsl(forPrint);
+    const printed = irToDsl([forPrint]);
     const dsl1 = printed.source;
     const pw = printed.warnings ?? [];
     o.printWarningCategories = [...new Set(pw.map((w) => w.category))].sort();
@@ -441,7 +441,7 @@ async function runPipeline(
     stage = 'recompile';
     let ir3: BpmnProcess;
     try {
-      ir3 = astToIr(model);
+      ir3 = onlyProcess(astToIr(model));
     } finally {
       await dispose();
     }
@@ -454,7 +454,7 @@ async function runPipeline(
     if (imported2 === undefined) return o;
 
     stage = 'print2';
-    const dsl2 = irToDsl(imported2.ir).source;
+    const dsl2 = irToDsl(imported2.processes).source;
     o.secondPassStable = dsl2 === dsl1;
     if (!o.secondPassStable) o.unstableLines = firstLineDifference(dsl1, dsl2);
 

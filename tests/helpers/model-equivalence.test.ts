@@ -7,9 +7,10 @@ import {
   type ModelReport,
   type NormalizationName,
 } from './model-equivalence.js';
-import { parseToAst } from './pipeline.js';
+import { onlyProcess, parseToAst } from './pipeline.js';
 
-const compile = async (source: string) => astToIr(await parseToAst(source));
+const compile = async (source: string) =>
+  onlyProcess(astToIr(await parseToAst(source)));
 
 // Each `changed` row swaps one part of this baseline.
 const ifA = (then: string, otherwise: string): string => `  if (a) {

@@ -112,7 +112,7 @@ it('keeps each fork kind and the one default at every hop, printing every branch
   expect(rt.dslPrime).not.toContain(UNSTRUCTURED_MARKER);
   // Nameless gateways, and every fork names its default or has an unheaded
   // branch, so neither the elided-label nor the fallback warning applies.
-  expect(irToDsl(rt.ir2).warnings).toEqual([]);
+  expect(irToDsl([rt.ir2]).warnings).toEqual([]);
 });
 
 it('writes the gateway pairs, the one fallback onto its else branch, and each race waiting unweighed on one catch per branch', () => {
@@ -229,8 +229,10 @@ function inclusiveForkIr(fallbackTarget: string): BpmnProcess {
 }
 
 it('prints a fork fallback that can never fire as an else the validator refuses, and reports it; one running into the merge prints nothing', async () => {
-  const { ir } = await xmlToIr(await irToXml(inclusiveForkIr('TriageOrder')));
-  const { source, warnings } = irToDsl(ir);
+  const {
+    processes: [ir],
+  } = await xmlToIr(await irToXml([inclusiveForkIr('TriageOrder')]));
+  const { source, warnings } = irToDsl([ir]);
   // Leaving the `else` out would compile to a different model.
   expect(source).toBe(
     [
@@ -274,7 +276,8 @@ it('prints a fork fallback that can never fire as an else the validator refuses,
   ]);
 
   const merged = irToDsl(
-    (await xmlToIr(await irToXml(inclusiveForkIr('Gateway_1_join')))).ir,
+    (await xmlToIr(await irToXml([inclusiveForkIr('Gateway_1_join')])))
+      .processes,
   );
   expect(merged.source).toBe(
     source.replace('    else {\n      user TriageOrder\n    }\n', ''),

@@ -6,7 +6,7 @@ import { xmlToIr } from '../src/xml-to-ir.js';
 import { isGateway } from '../src/ir/types.js';
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { parse, validate } from './helpers/parse.js';
-import { byId, only } from './helpers/ir-query.js';
+import { byId, only, onlyProcess } from './helpers/ir-query.js';
 import {
   around,
   boundaryEvent,
@@ -71,7 +71,7 @@ const end = (id: string): EndEvent => ({ kind: 'endEvent', id });
 const chain = (...ids: string[]): SequenceFlow[] =>
   ids.slice(1).map((target, i) => edge(ids[i]!, target));
 
-const irToDsl = (process: BpmnProcess): string => printDsl(process).source;
+const irToDsl = (process: BpmnProcess): string => printDsl([process]).source;
 
 // Round trips compare up to the ids the compiler mints.
 const SYNTH_GATEWAY = /^Gateway_.*_(split|join|fork|loop)$/;
@@ -111,7 +111,7 @@ async function reDesugar(dsl: string): Promise<BpmnProcess> {
       .map((e) => e.message)
       .join('\n')}`,
   ).toHaveLength(0);
-  return astToIr(doc.parseResult.value);
+  return onlyProcess(astToIr(doc.parseResult.value));
 }
 
 // Errors the model itself draws; a fixture feeding one names it.
@@ -799,7 +799,10 @@ describe('irToDsl: boundary events', () => {
 describe('irToDsl: synthesized terminal omission', () => {
   // Only the exact minted id is synthesized; `StartEvent_1` is authored.
   it("prints a modelling tool's default start and end under their own ids, label and initiator kept", async () => {
-    const { ir, warnings } = await xmlToIr(bpmnDoc`
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="StartEvent_1" name="Order Received" operaton:initiator="who" />
     <bpmn:userTask id="Approve" />
     <bpmn:endEvent id="EndEvent_1" name="Order Filed" />
@@ -807,7 +810,7 @@ describe('irToDsl: synthesized terminal omission', () => {
     <bpmn:sequenceFlow id="F2" sourceRef="Approve" targetRef="EndEvent_1" />`);
     expect(warnings).toEqual([]);
 
-    const { source, warnings: printWarnings } = printDsl(ir);
+    const { source, warnings: printWarnings } = printDsl([ir]);
     expect(printWarnings).toEqual([]);
     expect(source).toBe(
       `process p {
@@ -837,7 +840,10 @@ describe('irToDsl: synthesized terminal omission', () => {
   ] as const)(
     "an event handler's trigger start carries %s",
     async (_title, startId, expectedWarnings, handler) => {
-      const { ir, warnings } = await xmlToIr(bpmnDoc`
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="S" />
     <bpmn:subProcess id="Handler" triggeredByEvent="true">
       <bpmn:startEvent id="${startId}" name="Restock Heard">
@@ -874,7 +880,7 @@ describe('irToDsl: ids the plain form cannot spell print in backticks', () => {
   );
 
   it('prints every site in backticks, reports nothing, and the source compiles back to the same ids', async () => {
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(source).toBe(
       `process \`WFP-6-\` {
   start S
@@ -1038,7 +1044,7 @@ describe("irToDsl: a synthesized plain end that is not its block's tail", () => 
         ? renamed(await reDesugar(fixture), 'Done', 'EndEvent_p')
         : fixture;
     expect(await expectIdempotent(ir, 'mintedId')).toEqual(source);
-    expectReports(printDsl(ir).warnings, ...reports);
+    expectReports(printDsl([ir]).warnings, ...reports);
   });
 });
 
@@ -1112,7 +1118,7 @@ describe('irToDsl: an authored chain a branch owns', () => {
   ])('%s', async (_title, source) => {
     const ir = await reDesugar(source);
     expect(await expectIdempotent(ir)).toBe(source);
-    expect(printDsl(ir).warnings).toEqual([]);
+    expect(printDsl([ir]).warnings).toEqual([]);
   });
 });
 
@@ -1174,7 +1180,7 @@ describe('irToDsl: routes leaving a loop beside the two it is built from', () =>
     'writes the loop settings on the %s loop once, and none on the choice its surplus route becomes',
     async (_title, plain, loopId, plainHead, head) => {
       const ir = withJobSettings(plain, { [loopId]: { asyncBefore: true } });
-      const { source, warnings } = printDsl(ir);
+      const { source, warnings } = printDsl([ir]);
 
       expect(source).toBe(irToDsl(plain).replace(plainHead, head));
       expect(warnings).toEqual([]);
@@ -1241,7 +1247,7 @@ describe('irToDsl: a loop head whose exit is listed before its route into the bo
         ...exitSteps.map((id) => edge(id, `E${id}`)),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(bodyOf(source)).toBe(
       ['process p {', '  start S', ...body, '}', ''].join('\n'),
@@ -1367,7 +1373,7 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
     ],
   ])('%s', async (_, elements, flows, body, reports, runs) => {
     const ir = minimalProcess(elements, flows);
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(bodyOf(source)).toBe(
       ['process p {', '  start S', ...body, '}', ''].join('\n'),
@@ -1466,7 +1472,7 @@ describe('irToDsl: a split inside a loop body whose every route is conditioned',
         '}\n',
     ],
   ])('%s', async (_title, ir, expected) => {
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(source).toBe(expected);
     expectReports(warnings, ['droppedFlowCondition', 'G2']);
     await printed(ir);
@@ -2629,8 +2635,8 @@ describe('warnings: text the script has nowhere to write', () => {
   };
 
   it('reports the documentation on every gateway kind, at any depth, and leaves the printed source alone', async () => {
-    const carried = printDsl(gatewayTextIr(true));
-    const plain = printDsl(gatewayTextIr(false));
+    const carried = printDsl([gatewayTextIr(true)]);
+    const plain = printDsl([gatewayTextIr(false)]);
 
     expect(carried.source).toBe(await printed(gatewayTextIr(false)));
     expect(plain.warnings).toEqual([]);
@@ -2658,7 +2664,7 @@ describe('warnings: edges with no form in the script', () => {
         ...chain('Ring1', 'Ring2', 'Ring1'),
       ],
     );
-    const ring = printDsl(ir);
+    const ring = printDsl([ir]);
 
     expect(ring.source).toContain(
       `${UNSTRUCTURED_MARKER} (dropped edge into Ring1)`,
@@ -2682,7 +2688,7 @@ describe('warnings: a split the script has no form for', () => {
       [...chain('S', 'T1', 'T1', 'Cont', 'E')],
     );
 
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     const again = await reDesugar(await printed(ir));
 
     expect(source).toBe(
@@ -2733,7 +2739,7 @@ describe('irToDsl: a split degraded to jumps keeps its conditions on them', () =
         edge('B', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toContain(
       `${UNSTRUCTURED_MARKER} (split Race degraded to jumps; was event-based)`,
@@ -2773,7 +2779,7 @@ describe('irToDsl: a split with no route out', () => {
       [start('S'), { kind, id: 'G' }],
       [edge('S', 'G')],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toBe('process p {\n  start S\n}\n');
     expectReports(warnings, ['emptySplit', 'G']);
@@ -2855,7 +2861,7 @@ describe('irToDsl: a route with no condition at an exclusive split', () => {
       [start('S'), split, ...steps.map(user), end('E')],
       [edge('S', 'G'), ...routes, ...steps.map((id) => edge(id, 'E'))],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(bodyOf(source)).toBe(
       ['process p {', '  start S', ...body, '}', ''].join('\n'),
@@ -2896,7 +2902,7 @@ describe('irToDsl: a split that routes back into itself', () => {
         [start('S'), split, user('A'), end('E')],
         [edge('S', 'G'), ...routes, edge('A', 'E')],
       );
-      const { source, warnings } = printDsl(ir);
+      const { source, warnings } = printDsl([ir]);
 
       expect(bodyOf(source)).toBe(
         'process p {\n  start S\n' + chain + '  user A\n  end E\n}\n',
@@ -2928,7 +2934,7 @@ describe('irToDsl: a jump into a branch of a fork or a race', () => {
         ...chain('Fork', 'B', 'Join', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(bodyOf(source)).toBe(
       'process p {\n' +
@@ -2980,7 +2986,7 @@ describe('irToDsl: a jump into a branch of a fork or a race', () => {
         ...chain('Fork', 'B', 'Join', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toContain('        user Retry\n        goto A\n');
     expect(warnings).toEqual([]);
@@ -3277,7 +3283,7 @@ describe('irToDsl: a branch walk stops where the block comes back together', () 
   ] as const)('%s', async (_title, source) => {
     const ir = await reDesugar(source);
     expect(bodyOf(await expectIdempotent(ir))).toEqual(source);
-    expect(printDsl(ir).warnings).toEqual([]);
+    expect(printDsl([ir]).warnings).toEqual([]);
   });
 
   // `P` is upstream of the split, so it is no merge of it.
@@ -3329,7 +3335,7 @@ describe('irToDsl: a branch walk stops where the block comes back together', () 
 }
 `,
       );
-      expect(printDsl(ir).warnings).toEqual([]);
+      expect(printDsl([ir]).warnings).toEqual([]);
       expect(realReachability(await reDesugar(source))).toEqual(
         realReachability(ir),
       );
@@ -3344,7 +3350,7 @@ describe('irToDsl: an event sub-process a flow edge leads into', () => {
       [edge('S', 'H')],
     );
 
-    expect(() => printDsl(ir)).toThrow(/flow edge/);
+    expect(() => printDsl([ir])).toThrow(/flow edge/);
   });
 });
 
@@ -3390,7 +3396,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
     'reports the condition on the one route out of %s',
     async (_title, node, report) => {
       const ir = oneWeighedRouteIr(node);
-      const { source, warnings } = printDsl(ir);
+      const { source, warnings } = printDsl([ir]);
 
       expect(bodyOf(source)).not.toContain('approved');
       expectReports(warnings, [report, node.id]);
@@ -3414,7 +3420,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
         { id: 'Flow_again' },
         { condition: '${settled}' },
       );
-      const { source, warnings } = printDsl(ir);
+      const { source, warnings } = printDsl([ir]);
 
       expect(source).toContain('while (again) {');
       expect(bodyOf(source).includes('settled')).toBe(keepsIf);
@@ -3424,13 +3430,13 @@ describe('warnings: a condition the script has nowhere to write', () => {
   );
 
   it('keeps the run that goes on elsewhere off a split whose fallback is weighed', () => {
-    const { warnings } = printDsl(
+    const { warnings } = printDsl([
       loopIntoSplitIr(
         gateway('Split', 'Flow_again'),
         { id: 'Flow_again', condition: '${retry}' },
         { condition: '${settled}' },
       ),
-    );
+    ]);
 
     expectReports(
       warnings,
@@ -3447,7 +3453,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
         edge('Detached', 'A', { condition: '${approved}' }),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toContain('goto A');
     expect(bodyOf(source)).not.toContain('approved');
@@ -3610,7 +3616,7 @@ describe('irToDsl: conditioned parallel branches', () => {
       ['deadElse'],
     ],
   ])('%s', async (_title, ir, source, reports, lowersTo, refused) => {
-    const print = printDsl(ir);
+    const print = printDsl([ir]);
     expect(print.source).toBe(source);
     expectReports(print.warnings, ...reports);
 
@@ -3807,7 +3813,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
       [],
     ],
   ])('%s', async (_, ir, body, reports) => {
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
     expectReports(warnings, ...reports);
     await printed(ir);
@@ -3816,7 +3822,10 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
   it('reads the fallback an imported step carries, and reports only the condition on it that is weighed nowhere', async () => {
     const condition = (body: string): string =>
       `<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${body}</bpmn:conditionExpression>`;
-    const { ir, warnings: imported } = await xmlToIr(bpmnDoc`
+    const {
+      processes: [ir],
+      warnings: imported,
+    } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="S" />
     <bpmn:userTask id="Triage" default="F2" />
     <bpmn:endEvent id="E1" />
@@ -3836,7 +3845,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
       defaultFlowId: 'F2',
     });
 
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(
       'process p {\n' +
         '  start S\n' +
@@ -3854,7 +3863,10 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
   it('an empty condition body leaves two routes unconditioned, so none is resumed', async () => {
     // The import refusal counts the empty body as a condition, as Operaton
     // does, but the flow imports without one.
-    const { ir, warnings: imported } = await xmlToIr(bpmnDoc`
+    const {
+      processes: [ir],
+      warnings: imported,
+    } = await xmlToIr(bpmnDoc`
     <bpmn:startEvent id="S" />
     <bpmn:exclusiveGateway id="G" />
     <bpmn:userTask id="A" />
@@ -3876,7 +3888,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     <bpmn:sequenceFlow id="FC" sourceRef="C" targetRef="EC" />`);
 
     expect(imported.map((w) => w.elementId)).toEqual(['F1']);
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(
       [
         'process p {',
@@ -3925,7 +3937,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
         edge('Settle', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toContain('while (again) {');
     expectReports(warnings, ['degradedSplit', 'Review']);
@@ -3973,7 +3985,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
       [['choiceFallbackCondition', 'Pick']],
     ],
   ])('%s', (_title, ir, reports) => {
-    expectReports(printDsl(ir).warnings, ...reports);
+    expectReports(printDsl([ir]).warnings, ...reports);
   });
 });
 
@@ -4033,7 +4045,7 @@ describe('irToDsl: race', () => {
           : f,
       ),
     };
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(bodyOf(source)).toBe(bodyOf(irToDsl(RACE_IR)));
     expectReports(warnings, [report, sourceRef]);
@@ -4063,7 +4075,7 @@ describe('irToDsl: race', () => {
         ...chain('Gateway_p_1_race', 'Catch_p_1_b1', 'Chase', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(source).toBe(
       'process p {\n' +
         '  start S\n' +
@@ -4099,7 +4111,7 @@ describe('irToDsl: race', () => {
         ...chain('Gateway_p_1_race', 'Chase', 'E'),
       ],
     );
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
 
     expect(source).toBe(
       'process p {\n' +
@@ -4198,9 +4210,9 @@ describe('irToDsl: gateway settings', () => {
   ] as const)(
     'reports the settings of %s once and writes none of them',
     async (_title, ir, id, reports) => {
-      const { source, warnings } = printDsl(
+      const { source, warnings } = printDsl([
         withJobSettings(ir, { [id]: { asyncBefore: true, jobPriority: '7' } }),
-      );
+      ]);
 
       expect(source).toBe(await printed(ir));
       expectReports(warnings, ...reports);
@@ -4398,7 +4410,7 @@ describe('irToDsl: splits whose routes reconverge on a step that is already prin
       [],
     ],
   ])('%s', async (_, ir, body, reports) => {
-    const { source, warnings } = printDsl(ir);
+    const { source, warnings } = printDsl([ir]);
     expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
     expectReports(warnings, ...reports);
     // The reported fallbacks add no-match routes; every route of the model stays.
@@ -4713,5 +4725,7 @@ it('a form reference on a start whose form Operaton never parses prints back as 
 }
 `;
   const doc = await parse(source);
-  expect(await printed(astToIr(doc.parseResult.value))).toBe(source);
+  expect(await printed(onlyProcess(astToIr(doc.parseResult.value)))).toBe(
+    source,
+  );
 });

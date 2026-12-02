@@ -102,9 +102,9 @@ export async function compileDslToBpmn(
         return { ok: false, kind: 'error', message: NO_PROCESS_MESSAGE };
       }
 
-      let ir;
+      let processes;
       try {
-        ir = astToIr(doc.parseResult.value);
+        processes = astToIr(doc.parseResult.value);
       } catch (err) {
         return {
           ok: false,
@@ -114,7 +114,10 @@ export async function compileDslToBpmn(
       }
 
       try {
-        return { ok: true, output: await irToXml(ir, { exporterVersion }) };
+        return {
+          ok: true,
+          output: await irToXml(processes, { exporterVersion }),
+        };
       } catch (err) {
         if (err instanceof LayoutError) {
           return { ok: true, output: err.xml, layoutWarning: err.message };
@@ -143,10 +146,10 @@ export async function decompileBpmnToDsl(
     return { ok: false, kind: 'error', message: problem };
   }
 
-  let ir;
+  let processes;
   let warnings: ImportWarning[];
   try {
-    ({ ir, warnings } = await xmlToIr(xml));
+    ({ processes, warnings } = await xmlToIr(xml));
   } catch (err) {
     if (err instanceof UnsupportedConstructError) {
       return { ok: false, kind: 'unsupported', message: err.message };
@@ -162,7 +165,7 @@ export async function decompileBpmnToDsl(
   let output: string;
   let printWarnings: PrintWarning[];
   try {
-    ({ source: output, warnings: printWarnings } = irToDsl(ir));
+    ({ source: output, warnings: printWarnings } = irToDsl(processes));
   } catch (err) {
     return {
       ok: false,

@@ -22,6 +22,7 @@ import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
+  BpmnDocument,
   BpmnProcess,
   CallActivity,
   CallVariableMapper,
@@ -88,10 +89,18 @@ interface IrToXmlOptions {
   exporterVersion?: string;
 }
 
+/**
+ * The validator refuses a second process in a file, so a document of several
+ * reaching this function is an internal error.
+ */
 export async function irToXml(
-  process: BpmnProcess,
+  document: BpmnDocument,
   options?: IrToXmlOptions,
 ): Promise<string> {
+  const [process] = document;
+  if (document.length > 1) {
+    throw new Error(`irToXml: expected one process, got ${document.length}.`);
+  }
   const moddle = createModdle();
 
   // Before the process, so each catch and throw can wire its ref as it is created.

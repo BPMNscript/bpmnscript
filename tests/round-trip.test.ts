@@ -73,10 +73,14 @@ const CORRUPTIONS: [string, (ir: BpmnProcess) => BpmnProcess][] = [
 
 describe('round trip: BPMN -> IR -> DSL -> IR -> XML -> IR', () => {
   it('the hand-named gateway prints as if/else, comes back with a synthesized default flow, and IR3 equals IR1 but for any structural corruption', async () => {
-    const { ir: ir1 } = await xmlToIr(HANDWRITTEN_BPMN);
+    const {
+      processes: [ir1],
+    } = await xmlToIr(HANDWRITTEN_BPMN);
     const dslSource = printDsl(ir1);
     const xml2 = await irToXml(astToIr(await parseToAst(dslSource)));
-    const { ir: ir3 } = await xmlToIr(xml2);
+    const {
+      processes: [ir3],
+    } = await xmlToIr(xml2);
 
     expect(normalizeIr(ir3)).toEqual(normalizeIr(ir1));
     expect(dslSource).toBe(

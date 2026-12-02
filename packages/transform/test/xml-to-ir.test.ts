@@ -80,7 +80,7 @@ import {
   operatonDoc,
 } from './helpers/bpmn-doc.js';
 import { importById, importOnly } from './helpers/import-node.js';
-import { byId, subProcess } from './helpers/ir-query.js';
+import { byId, onlyProcess, subProcess } from './helpers/ir-query.js';
 import { ir as parseIr, parse, validate } from './helpers/parse.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -213,7 +213,10 @@ describe('xmlToIr: canonical handwritten file', () => {
   ])(
     'the %s spelling imports to the canonical IR, without diagram shapes, wiring or a derivable process name',
     async (_prefix, xml, expected) => {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(ir).toEqual(HANDWRITTEN_IMPORT_IR);
       expect(warnings).toEqual(expected);
     },
@@ -261,9 +264,10 @@ describe('xmlToIr: canonical handwritten file', () => {
   };
 
   it('a camunda: file carrying an assignee, a task listener, an inputOutput, a call activity in mapping and a retry cycle imports every one of them, with exactly the one namespace warning', async () => {
-    const { ir, warnings } = await xmlToIr(
-      camundaDoc`${constructsBody('camunda')}`,
-    );
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(camundaDoc`${constructsBody('camunda')}`);
     expectConstructsImported(ir);
     expect(warnings).toEqual([CAMUNDA_ALIAS_WARNING]);
   });
@@ -467,7 +471,10 @@ describe('xmlToIr: a document spelling one setting under both prefixes', () => {
       warnings: [CAMUNDA_ALIAS_WARNING, shadowed('<camunda:inputOutput>')],
     },
   ])('$title', async ({ attrs, children, node, warnings: expected }) => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       oneNodeDoc('serviceTask', { attrs, children, doc: dualDoc }),
     );
     expect(byId(ir, 'T')).toEqual({ kind: 'serviceTask', id: 'T', ...node });
@@ -558,13 +565,15 @@ describe('xmlToIr: script task support', () => {
   );
 
   it('a URI scriptFormat prints a fence whose warning names the whole format', async () => {
-    const { ir } = await xmlToIr(
+    const {
+      processes: [ir],
+    } = await xmlToIr(
       scriptTask(
         'scriptFormat="http://www.java.com/java"',
         '<bpmn:script>x = 1;</bpmn:script>',
       ),
     );
-    const { diagnostics } = await validate(irToDsl(ir).source);
+    const { diagnostics } = await validate(irToDsl([ir]).source);
     expect(diagnostics.map((d) => [d.severity, d.message])).toEqual([
       [
         2,
@@ -864,7 +873,10 @@ ${EXECUTABLE}`,
       expect(e.message).toBe(expected.message);
       return;
     }
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     expect(ir.id).toBe(expected.imports);
     expect(warnings).toEqual(expected.warnings);
   });
@@ -904,11 +916,14 @@ ${EXECUTABLE}`,
   ])(
     'an element without an id, which the engine deploys: %s',
     async (_title, content, nodes, flows, leftOut) => {
-      const { ir, warnings } = await xmlToIr(
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(
         bpmnDefs`${process(' isExecutable="true"', 'p', `    <bpmn:startEvent id="S" />\n    <bpmn:userTask id="A" />\n    <bpmn:endEvent id="E" />\n${content}`)}`,
       );
       // Nothing can flow into a node without an id, so the print leaves it out.
-      const printed = irToDsl(ir);
+      const printed = irToDsl([ir]);
       const { diagnostics } = await validate(printed.source);
       expect([
         ir.flowElements.map((n) => n.id),
@@ -1351,7 +1366,10 @@ ${content}
   });
 
   it('a bpmn:transaction with no start event imports and warns that the engine fails it on entry', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       subWith(
         'bpmn:transaction',
         `      <bpmn:userTask id="In" />
@@ -1542,7 +1560,10 @@ ${content}
       ],
     },
   ])('$case', async ({ xml, id, binding, warnings: expected }) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const node = byId(ir, id);
     expect('binding' in node ? node.binding : undefined).toEqual(binding);
     expect(warnings.map((w) => w.message)).toEqual(expected);
@@ -1817,7 +1838,10 @@ describe('xmlToIr: imports a repetition', () => {
   });
 
   it('an event handler carrying a standard loop imports as a step that runs once, same as any other host', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       loopedHandler(
         '<bpmn:standardLoopCharacteristics />',
         '  <bpmn:signal id="Signal_Escalate" name="Escalate" />\n',
@@ -1990,7 +2014,10 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       EMPTY_BODY,
     ],
   ])('%s', async (_title, xml, imported, message) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     expect(conditionOf(ir)).toBe(imported);
     expect(warnings).toEqual(
       message === undefined
@@ -2089,7 +2116,10 @@ describe('xmlToIr: warns for dropped extension attributes', () => {
       ],
     ],
   ])('%s', async (_title, authored, expected, expectedWarnings) => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       operatonDefs`  <bpmn:process id="p" isExecutable="true"${authored === undefined ? '' : ` operaton:historyTimeToLive="${authored}"`}>
     <bpmn:startEvent id="S" />
     <bpmn:endEvent id="E" />
@@ -2104,8 +2134,10 @@ describe('xmlToIr: warns for dropped extension attributes', () => {
 
   it('isStartableInTasklist imports as BpmnParse.isStartable reads it, true only for a case-insensitive "true"', async () => {
     const read = async (value: string) =>
-      (await xmlToIr(headerDoc(`operaton:isStartableInTasklist="${value}"`))).ir
-        .isStartableInTasklist;
+      onlyProcess(
+        (await xmlToIr(headerDoc(`operaton:isStartableInTasklist="${value}"`)))
+          .processes,
+      ).isStartableInTasklist;
     expect(
       await Promise.all(['TRUE', 'true', 'false', 'no'].map(read)),
     ).toEqual([true, true, false, false]);
@@ -2170,9 +2202,10 @@ ${children}
   ])(
     '$title',
     async ({ processAttrs, children, header, warnings: expected }) => {
-      const { ir, warnings } = await xmlToIr(
-        starterDoc(processAttrs, children),
-      );
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(starterDoc(processAttrs, children));
       expect([ir.candidateStarterUsers, ir.candidateStarterGroups]).toEqual([
         header.candidateStarterUsers,
         header.candidateStarterGroups,
@@ -2392,8 +2425,10 @@ describe('xmlToIr: bpmn:documentation', () => {
   };
 
   it('every position that holds documentation carries it verbatim, and every other one reports it', async () => {
-    const { ir, warnings } =
-      await xmlToIr(operatonDefs`  ${doc('Exported by hand.')}
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(operatonDefs`  ${doc('Exported by hand.')}
   <bpmn:error id="Err" name="Boom" errorCode="BOOM">${doc('Raised by the vendor.')}</bpmn:error>
   <bpmn:escalation id="Esc" name="Late" escalationCode="LATE">${doc('Raised on day three.')}</bpmn:escalation>
   <bpmn:message id="Msg" name="Paid">${doc('Sent by billing.')}</bpmn:message>
@@ -2476,7 +2511,10 @@ ${KINDS.filter(([tag]) => tag.endsWith('Gateway'))
   });
 
   it('a start and an end whose ids this tool writes for itself carry it and report that no script can spell it back', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       bpmnDoc`    <bpmn:startEvent id="StartEvent_p">${doc('Where it begins.')}</bpmn:startEvent>
     <bpmn:endEvent id="EndEvent_p">${doc('Where it stops.')}</bpmn:endEvent>
     <bpmn:sequenceFlow id="F1" sourceRef="StartEvent_p" targetRef="EndEvent_p" />`,
@@ -2511,9 +2549,10 @@ ${KINDS.filter(([tag]) => tag.endsWith('Gateway'))
       "documentation on 'T' was not imported\nnote: BPMNscript holds plain text and its 'textFormat' is 'text/html'",
     ],
   ])('%s', async (_title, children, detail) => {
-    const { ir, warnings } = await xmlToIr(
-      oneNodeDoc('userTask', { children }),
-    );
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(oneNodeDoc('userTask', { children }));
     expect(documented(ir)).toEqual([]);
     expect(warnings).toEqual([warning('T', detail, 'documentation')]);
   });
@@ -2612,7 +2651,10 @@ describe('xmlToIr: warns for unmapped BPMN content', () => {
       ],
     ],
   ])('%s', async (_title, xml, expected) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     expect(ir.isExecutable).toBe(true);
     expect(warnings).toEqual(expected);
   });
@@ -2993,7 +3035,10 @@ describe('xmlToIr: event layer import', () => {
   };
 
   it('imports an interrupting error handler, an alongside escalation handler (camunda: binding alias), a typed end, and an emit, sharing their roots, into the exact expected IR (deep equality)', async () => {
-    const { ir, warnings } = await xmlToIr(fullEventXml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(fullEventXml);
     expect(ir).toEqual(EXPECTED_EVENT_IR);
     expect(warnings).toEqual([CAMUNDA_ALIAS_WARNING]);
   });
@@ -3225,7 +3270,10 @@ describe('xmlToIr: event layer import', () => {
     });
 
     it("an error end whose errorRef names no root imports the reference text as the code, the engine's reading, with one warning", async () => {
-      const { ir, warnings } = await xmlToIr(
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(
         throwDoc('<bpmn:errorEventDefinition errorRef="Error_Missing" />'),
       );
       const owner = byId(ir, 'Throw');
@@ -3234,7 +3282,7 @@ describe('xmlToIr: event layer import', () => {
       );
       expect(warnings).toEqual([danglingErrorRef('Throw', 'Error_Missing')]);
       expect(ir.errorDecls).toBeUndefined();
-      expect(await irToXml(ir)).toContain(
+      expect(await irToXml([ir])).toContain(
         '<bpmn:error id="Error_Error_Missing" name="Error_Missing" errorCode="Error_Missing" />',
       );
     });
@@ -3411,7 +3459,10 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         },
       );
 
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       const start = byId(subProcess(ir, 'Handler'), 'HStart');
       expect(start.kind === 'startEvent' && start.eventDefinition).toEqual(
         messageDef('X'),
@@ -3753,7 +3804,10 @@ describe('xmlToIr: boundary event import', () => {
   );
 
   it('imports all six boundary triggers with the right attachedToRef, cancelActivity, and an escalation boundary on a sub-process host, with zero warnings', async () => {
-    const { ir, warnings } = await xmlToIr(boundaryXml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(boundaryXml);
     expect(ir).toEqual({
       ...EXPECTED_BOUNDARY_IR,
       historyTimeToLive: HISTORY_TIME_TO_LIVE,
@@ -3951,7 +4005,10 @@ describe('xmlToIr: link events', () => {
 ${extraFlows}  </bpmn:process>`;
 
   it('engine settings and listeners on a link throw are reported one each and reach the IR on the catch alone', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       pairDoc({
         throwAttrs:
           'name="Retry" operaton:asyncBefore="true" operaton:jobPriority="5"',
@@ -4069,7 +4126,10 @@ describe('xmlToIr: a label on an event the surface gives no label to', () => {
   ] as const)(
     'on %s the label, %s, is dropped, and that is the only thing reported',
     async (surface, _which, id, label, xml) => {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(byId(ir, id)).not.toHaveProperty('name');
       expect(warnings).toEqual([
         {
@@ -4241,7 +4301,10 @@ ${role('potentialOwner', 'Owner_1', 'managers')}
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Review" />
     <bpmn:sequenceFlow id="F2" sourceRef="Review" targetRef="Svc" />
     <bpmn:sequenceFlow id="F3" sourceRef="Svc" targetRef="E" />`;
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     expect(byId(ir, 'Review')).toEqual({
       kind: 'userTask',
       id: 'Review',
@@ -4385,7 +4448,10 @@ describe('xmlToIr: flat engine settings on every carrying node kind', () => {
   </bpmn:process>`;
 
   it('every kind carries its own asyncBefore, alongside the process versionTag and the two resultVariables', async () => {
-    const { ir, warnings } = await xmlToIr(everyKindXml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(everyKindXml);
     const asyncById = Object.fromEntries(
       ir.flowElements.map((fe) => [
         fe.id,
@@ -4561,7 +4627,10 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
   ])('%s', async (_title, id, { tag = '', def = '', sub = '' }, expected) => {
     const xml =
       id === 'B' ? boundaryTimerDoc(tag, def) : handlerTimerDoc(tag, def, sub);
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const node =
       id === 'Handler'
         ? subProcess(ir, id)
@@ -4590,9 +4659,10 @@ const gatewayDoc = (tag: string, attrs: string, children = ''): string =>
 
 describe('xmlToIr: the job settings on a gateway', () => {
   it('a split written with the older async spelling carries asyncBefore and names the respelling', async () => {
-    const { ir, warnings } = await xmlToIr(
-      gatewayDoc('exclusiveGateway', 'operaton:async="true"'),
-    );
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(gatewayDoc('exclusiveGateway', 'operaton:async="true"'));
     expect(byId(ir, 'G')).toEqual({
       kind: 'exclusiveGateway',
       id: 'G',
@@ -4657,7 +4727,10 @@ describe('xmlToIr: input/output parameters', () => {
     <bpmn:sequenceFlow id="F7" sourceRef="Wait" targetRef="End" />
   </bpmn:process>`;
 
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const carried = ir.flowElements
       .filter(
         (fe) => 'inputParameters' in fe && fe.inputParameters !== undefined,
@@ -4837,7 +4910,10 @@ describe('xmlToIr: execution listeners', () => {
       extensionElements(
         `        <operaton:executionListener event="${event}" class="com.example.L" />`,
       );
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>${listener('start')}
     <bpmn:startEvent id="S" />
     <bpmn:exclusiveGateway id="G">${listener('end')}</bpmn:exclusiveGateway>
@@ -6107,7 +6183,10 @@ describe('xmlToIr: an initiator and a form on a start that is not the process ow
   ];
 
   it('a handler start drops both with one warning each, naming the reader that never runs there', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       handlerDoc(`${START_FORM}\n        <bpmn:errorEventDefinition />`, {
         startAttrs: 'operaton:initiator="who"',
         defs: operatonDefs,
@@ -6583,7 +6662,10 @@ ${errorMapping('errorRef="Err_Declined" expression="${true}"')}`)}</bpmn:service
 ${body}
     <bpmn:endEvent id="E" />
   </bpmn:process>`;
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const node = ir.flowElements.find(
       (fe) => fe.kind === 'serviceTask' && fe.id !== 'Clean',
     );
@@ -6942,7 +7024,10 @@ describe('xmlToIr: task kinds', () => {
   });
 
   it('an intermediate throw with no definition (the Modeler milestone) imports as a plain step carrying its io mapping, prints and re-parses, warning that history will report it as a task', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       oneNodeDoc('intermediateThrowEvent', {
         id: 'M',
         attrs: 'name="Milestone reached" operaton:asyncBefore="true"',
@@ -6972,7 +7057,7 @@ describe('xmlToIr: task kinds', () => {
       },
     ]);
 
-    const { source } = irToDsl(ir);
+    const { source } = irToDsl([ir]);
     expect(source).toContain(
       'step M(label: "Milestone reached", asyncBefore: true)',
     );
@@ -7107,7 +7192,10 @@ ${beside}    <bpmn:endEvent id="E" />
       'unmappedConstruct',
     ],
   ])('%s', async (_title, xml, elementId, message, category) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const book = subProcess(ir, 'Book');
     expect(book.element).toBe('transaction');
     expect(book).not.toHaveProperty('method');
@@ -7435,7 +7523,10 @@ describe('xmlToIr: error and message roots', () => {
   ])(
     'two bpmn:Error roots sharing a code, %s, merge into one declaration',
     async (_shape, first, second, decl) => {
-      const { ir, warnings } = await xmlToIr(
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(
         rootsDoc(
           `  <bpmn:error id="Error_A" errorCode="DUP" ${first} />\n` +
             `  <bpmn:error id="Error_B" errorCode="DUP" ${second} />\n`,
@@ -7464,7 +7555,10 @@ describe('xmlToIr: error and message roots', () => {
   ])(
     '%s warns that it cannot be keyed, and is dropped',
     async (_title, roots, id, message) => {
-      const { ir, warnings } = await xmlToIr(rootsDoc(roots));
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(rootsDoc(roots));
       expect([ir.errorDecls, ir.escalationDecls, warnings]).toEqual([
         undefined,
         undefined,
@@ -7756,7 +7850,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
   });
 
   const printedErrors = async (ir: BpmnProcess) =>
-    (await validate(irToDsl(ir).source)).diagnostics
+    (await validate(irToDsl([ir]).source)).diagnostics
       .filter((d) => d.severity === 1)
       .map((d) => d.message);
 
@@ -7834,7 +7928,10 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
   ])(
     '%s is carried, and the printed script draws no error',
     async (_title, xml, messages) => {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect([warnings.map((w) => w.message), await printedErrors(ir)]).toEqual(
         [messages, []],
       );
@@ -7961,7 +8058,7 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   ];
 
   const printedErrors = async (ir: BpmnProcess) =>
-    (await validate(irToDsl(ir).source)).diagnostics
+    (await validate(irToDsl([ir]).source)).diagnostics
       .filter((d) => d.severity === 1)
       .map((d) => d.message);
 
@@ -7983,13 +8080,19 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     );
     const [elementId, subject] = slot.warnedAt;
     if ((shape === 'wrapped' || shape === 'bare') && slot.bareIsLiteral) {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(warnings).toEqual([]);
       expect(await printedErrors(ir)).toEqual([]);
       return;
     }
     if (shape === 'rewritten') {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(warnings).toEqual([
         {
           elementId,
@@ -8001,7 +8104,10 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
       return;
     }
     if (shape === 'wrapped') {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(warnings).toEqual([
         {
           elementId,
@@ -8019,11 +8125,14 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     const printsAsWritten =
       shape === 'one' || (shape === 'composite' && slot.keepsOpeningComposite);
     if (printsAsWritten) {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       expect(warnings).toEqual([]);
       expect(await printedErrors(ir)).toEqual([]);
       if (slot.keepsOpeningComposite) {
-        const printed = irToDsl(ir).source;
+        const printed = irToDsl([ir]).source;
         const back = await parseIr(printed);
         const node = byId(back, 'T');
         const mappings =
@@ -8779,7 +8888,10 @@ describe('xmlToIr: process settings, start form references, business key fields 
       { inputParameters: [ioParam('seed', textValue('1'))] },
     ],
   ])('%s', async (_title, xml, ownerId, expected, expectedWarnings = []) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     const owner = ownerId === ir.id ? ir : byId(ir, ownerId);
     expect(pick(owner, Object.keys(expected))).toEqual(expected);
     expect(warnings).toEqual(expectedWarnings);
@@ -8855,7 +8967,10 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       ),
     ],
   ])('%s', async (_title, xml, expected) => {
-    const { ir, warnings } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
     expect(warnings).toEqual([expected]);
     const node = byId(
       expected.elementId === 'SubStart' ? subProcess(ir, 'Sub') : ir,
@@ -9035,7 +9150,10 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
   );
 
   it('priorities at the bounds of the integer range import as written', async () => {
-    const { ir, warnings } = await xmlToIr(
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
       operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} operaton:jobPriority="2147483647">
     <bpmn:startEvent id="S" />
     <bpmn:userTask id="U" operaton:priority="-2147483648" />

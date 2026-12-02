@@ -219,7 +219,7 @@ describe.skipIf(SKIP)('E2E: job settings, shell and mail tasks', () => {
 
     const xmlPath = resolve(__dirname, `../../out/${BODYLESS_MAIL_KEY}.bpmn`);
     mkdirSync(dirname(xmlPath), { recursive: true });
-    writeFileSync(xmlPath, await irToXml(BODYLESS_MAIL));
+    writeFileSync(xmlPath, await irToXml([BODYLESS_MAIL]));
 
     // BpmnParse.validateFieldDeclarationsForEmail, the check the validator
     // mirrors for a script.

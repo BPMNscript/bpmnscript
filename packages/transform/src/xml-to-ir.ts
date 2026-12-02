@@ -45,6 +45,7 @@ import { bareExpression, writtenBackBody } from './juel.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
+  BpmnDocument,
   BpmnProcess,
   CallActivity,
   CallVariableMapper,
@@ -802,7 +803,7 @@ function warnShadowedSpellings(
 
 export async function xmlToIr(
   xml: string,
-): Promise<{ ir: BpmnProcess; warnings: ImportWarning[] }> {
+): Promise<{ processes: BpmnDocument; warnings: ImportWarning[] }> {
   const minted = new Map<string, string>();
   try {
     return await importDocument(xml, minted);
@@ -839,7 +840,7 @@ function withoutMintedIds(
 async function importDocument(
   xml: string,
   minted: Map<string, string>,
-): Promise<{ ir: BpmnProcess; warnings: ImportWarning[] }> {
+): Promise<{ processes: BpmnDocument; warnings: ImportWarning[] }> {
   const moddle = createModdle();
   refuseDocumentShapes(xml);
 
@@ -935,7 +936,7 @@ async function importDocument(
     recoveredPositions,
     initialStartIds(processEl),
   );
-  return { ir, warnings };
+  return { processes: [ir], warnings };
 }
 
 /** Every other entity needs a DOCTYPE. */
@@ -2143,7 +2144,7 @@ function describeCompensationRewrite(
   };
 
   // Strip the `process Preview { ... }` shell and its indent.
-  const lines = irToDsl(preview).source.split('\n').slice(1, -2);
+  const lines = irToDsl([preview]).source.split('\n').slice(1, -2);
   return [
     'help: write it by hand instead',
     ...lines.map((line) => `    ${line.slice(INDENT.length)}`),

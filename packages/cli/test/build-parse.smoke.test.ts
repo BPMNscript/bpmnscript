@@ -331,7 +331,9 @@ describe('bpmns build', () => {
       expect(run.output).toBeUndefined();
       return;
     }
-    expect((await xmlToIr(run.output!)).ir.id).toBe(reimportsAs);
+    expect((await xmlToIr(run.output!)).processes.map((p) => p.id)).toEqual([
+      reimportsAs,
+    ]);
     expect(run.output!.match(/exporterVersion="[^"]*"/g)).toEqual([
       `exporterVersion="${PACKAGE_VERSION}"`,
     ]);

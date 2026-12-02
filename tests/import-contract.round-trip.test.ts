@@ -21,7 +21,12 @@ import type { ImportWarning } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { normalizeIr } from './helpers/normalize-ir.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import {
+  onlyProcess,
+  parseToAst,
+  printDsl,
+  validate,
+} from './helpers/pipeline.js';
 
 // moddle declares `GlobalScriptTask.script` an attribute where the XSD has an
 // element; the root's unparsable child must not be reported again on the process.
@@ -101,12 +106,17 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
 ];
 
 it('a document holding every construct the import converts warns exactly per the contract and prints a clean, equivalent script', async () => {
-  const { ir, warnings } = await xmlToIr(FIXTURE);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(FIXTURE);
   expect(warnings).toEqual(EXPECTED_WARNINGS);
   const dsl = printDsl(ir);
   const { diagnostics } = await validate(dsl);
   expect(diagnostics).toEqual([]);
-  expect(normalizeIr(astToIr(await parseToAst(dsl)))).toEqual(normalizeIr(ir));
+  expect(normalizeIr(onlyProcess(astToIr(await parseToAst(dsl))))).toEqual(
+    normalizeIr(ir),
+  );
 });
 
 // Labels equal to the id in words are the ones an import may wrongly treat as
@@ -139,7 +149,10 @@ it('every label written on a surface that carries one survives XML -> script -> 
         ([, id, name]) => [id, name],
       ),
     );
-  const { ir, warnings } = await xmlToIr(LABELLED);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(LABELLED);
   expect(warnings).toEqual([]);
   const rebuilt = await irToXml(astToIr(await parseToAst(printDsl(ir))));
   const kept = names(rebuilt);

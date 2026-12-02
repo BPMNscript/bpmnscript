@@ -16,9 +16,9 @@ describe('irToXml: layoutProcess guard', () => {
   // The pre-layout document of a process holding a sub-process carries the
   // bounds-less expansion hint, which must not survive into the fallback.
   it('wraps a layoutProcess throw in LayoutError carrying the document without its diagram', async () => {
-    const err = await irToXml(
+    const err = await irToXml([
       minimalProcess([chainedSub('Sub', [{ kind: 'task', id: 'Sub_X' }])]),
-    ).catch((e: unknown) => e);
+    ]).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(LayoutError);
     const { message, xml } = err as LayoutError;

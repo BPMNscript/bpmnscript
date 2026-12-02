@@ -128,6 +128,7 @@ import type {
   ErrorMapping as AstErrorMapping,
 } from '@bpmn-script/language';
 import type {
+  BpmnDocument,
   BpmnProcess,
   CallVariableMapper,
   CallVariableMapping,
@@ -220,13 +221,24 @@ function nestedBuilder(parent: Builder): Builder {
   return { flowElements: [], sequenceFlows: [], taken: parent.taken };
 }
 
-/** Only the first `process` block is read. */
-export function astToIr(model: Model): BpmnProcess {
-  const process = model.processes[0];
+/**
+ * Lowers the file's `process` block. The validator refuses a second block, so
+ * one reaching this function is an internal error.
+ */
+export function astToIr(model: Model): BpmnDocument {
+  const [process, ...others] = model.processes;
   if (!process) {
     throw new Error('astToIr: the model contains no process definitions.');
   }
+  if (others.length > 0) {
+    throw new Error(
+      `astToIr: expected one process, got ${model.processes.length}.`,
+    );
+  }
+  return [lowerProcess(process)];
+}
 
+function lowerProcess(process: Process): BpmnProcess {
   const builder: Builder = {
     flowElements: [],
     sequenceFlows: [],

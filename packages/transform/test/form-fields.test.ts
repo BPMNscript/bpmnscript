@@ -53,7 +53,7 @@ describe('form fields', () => {
       },
     ]);
 
-    const xml = await irToXml(process);
+    const xml = await irToXml([process]);
     expect(
       xml.match(/<operaton:formData>[\s\S]*?<\/operaton:formData>/g),
     ).toEqual([
@@ -66,9 +66,12 @@ describe('form fields', () => {
         '        </operaton:formData>',
     ]);
 
-    const { ir: reimported, warnings } = await xmlToIr(xml);
+    const {
+      processes: [reimported],
+      warnings,
+    } = await xmlToIr(xml);
     expect(warnings.filter((w) => /form/i.test(w.message))).toEqual([]);
-    const reparsed = await ir(irToDsl(process).source);
+    const reparsed = await ir(irToDsl([process]).source);
     for (const back of [reimported, reparsed]) {
       expect(startOf(back).formFields).toEqual(startOf(process).formFields);
       expect(userOf(back).formFields).toEqual(userOf(process).formFields);
@@ -76,7 +79,7 @@ describe('form fields', () => {
   });
 
   it('refuse on import a type the script cannot express, naming the five it takes', async () => {
-    const xml = await irToXml(await ir(SOURCE));
+    const xml = await irToXml([await ir(SOURCE)]);
     const err = await expectRefusal<UnsupportedFormFieldTypeError>(
       xmlToIr(xml.replace('type="long"', 'type="double"')),
       UnsupportedFormFieldTypeError,

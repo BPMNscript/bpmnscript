@@ -12,7 +12,11 @@ import {
   LayoutError,
   xmlToIr,
 } from '@bpmn-script/transform';
-import type { BpmnProcess, ImportWarning } from '@bpmn-script/transform';
+import type {
+  BpmnDocument,
+  BpmnProcess,
+  ImportWarning,
+} from '@bpmn-script/transform';
 
 const services = createBpmnScriptServices(EmptyFileSystem);
 
@@ -26,8 +30,16 @@ export async function validationErrors(source: string): Promise<string[]> {
     .map((d) => Diagnostic.getMessageString(d));
 }
 
+/** Unwraps a document a single-process fixture produced. */
+export function onlyProcess(document: BpmnDocument): BpmnProcess {
+  if (document.length !== 1) {
+    throw new Error(`expected one process, got ${document.length}`);
+  }
+  return document[0];
+}
+
 export function printDsl(ir: BpmnProcess): string {
-  return irToDsl(ir).source;
+  return irToDsl([ir]).source;
 }
 
 // Throws: DSL that will not re-parse is itself a round-trip failure.
@@ -70,14 +82,15 @@ export interface RoundTripRun {
 // Like the cli and the extension, a layout failure keeps the diagram-less XML,
 // since the model it carries is complete.
 export async function roundTrip(source: string): Promise<RoundTripRun> {
-  const ir1 = astToIr(await parseToAst(source));
-  const xml = await irToXml(ir1).catch((e: unknown) => {
+  const ir1 = onlyProcess(astToIr(await parseToAst(source)));
+  const xml = await irToXml([ir1]).catch((e: unknown) => {
     if (e instanceof LayoutError) return e.xml;
     throw e;
   });
-  const { ir: ir2, warnings } = await xmlToIr(xml);
+  const { processes, warnings } = await xmlToIr(xml);
+  const ir2 = onlyProcess(processes);
   const dsl = printDsl(ir2);
-  const ir3 = astToIr(await parseToAst(dsl));
+  const ir3 = onlyProcess(astToIr(await parseToAst(dsl)));
   return {
     ir1,
     xml,

@@ -6,6 +6,7 @@ import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { compareModels } from './helpers/model-equivalence.js';
 import { normalizeIr } from './helpers/normalize-ir.js';
 import {
+  onlyProcess,
   parseToAst,
   printDsl,
   roundTrip,
@@ -21,7 +22,9 @@ const rt = roundTripFixture('process-settings', {
 });
 
 it('the import prints the frozen XML back to the source unchanged', async () => {
-  expect(printDsl((await xmlToIr(rt.frozenXml)).ir)).toBe(rt.fixtureSrc);
+  expect(printDsl(onlyProcess((await xmlToIr(rt.frozenXml)).processes))).toBe(
+    rt.fixtureSrc,
+  );
 });
 
 // `S -> E`, with the start's attributes and children and the process's leading children.
@@ -61,9 +64,9 @@ const between = (element: string, roots: string) =>
 
 async function rebuild(xml: string) {
   const imported = await xmlToIr(xml);
-  const dsl = printDsl(imported.ir);
-  const rebuilt = astToIr(await parseToAst(dsl));
-  const rebuiltXml = await irToXml(rebuilt).catch((e: unknown) => {
+  const dsl = printDsl(onlyProcess(imported.processes));
+  const rebuilt = onlyProcess(astToIr(await parseToAst(dsl)));
+  const rebuiltXml = await irToXml([rebuilt]).catch((e: unknown) => {
     if (e instanceof LayoutError) return e.xml;
     throw e;
   });
@@ -72,8 +75,11 @@ async function rebuild(xml: string) {
     warnings: imported.warnings,
     dsl,
     rebuiltXml,
-    secondDsl: printDsl(reimported.ir),
-    comparison: compareModels(imported.ir, reimported.ir),
+    secondDsl: printDsl(onlyProcess(reimported.processes)),
+    comparison: compareModels(
+      onlyProcess(imported.processes),
+      onlyProcess(reimported.processes),
+    ),
   };
 }
 

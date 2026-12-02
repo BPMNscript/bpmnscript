@@ -3,10 +3,17 @@
 import { expect } from 'vitest';
 
 import type {
+  BpmnDocument,
+  BpmnProcess,
   FlowContainer,
   FlowElement,
   SubProcess,
 } from '../../src/ir/types.js';
+
+export function onlyProcess(document: BpmnDocument): BpmnProcess {
+  expect(document).toHaveLength(1);
+  return document[0];
+}
 
 export function only<K extends FlowElement['kind']>(
   container: FlowContainer,

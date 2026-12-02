@@ -52,7 +52,9 @@ ${extra}${process}
 }
 
 async function rebuild(xml: string): Promise<string> {
-  const { ir } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(await validationErrors(dsl)).toEqual([]);
   return irToXml(astToIr(await parseToAst(dsl)));

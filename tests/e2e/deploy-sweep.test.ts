@@ -121,7 +121,9 @@ describe.skipIf(SKIP)('E2E: every golden, fixture and example deploys', () => {
         await expect(xmlToIr(xml)).rejects.toThrow();
         return;
       }
-      const { ir } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+      } = await xmlToIr(xml);
       const rebuilt = await irToXml(astToIr(await parseToAst(printDsl(ir))));
       const rebuiltPath = resolve(OUT_DIR, 'rebuilt', `${key}.bpmn`);
       mkdirSync(dirname(rebuiltPath), { recursive: true });

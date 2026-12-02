@@ -75,16 +75,16 @@ export async function buildAction(
     );
   }
 
-  let ir;
+  let processes;
   try {
-    ir = astToIr(ast);
+    processes = astToIr(ast);
   } catch (err) {
     failInternal(err);
   }
 
   let xml: string;
   try {
-    xml = await irToXml(ir, { exporterVersion: CLI_VERSION });
+    xml = await irToXml(processes, { exporterVersion: CLI_VERSION });
   } catch (err) {
     if (!(err instanceof LayoutError)) failInternal(err);
     // Operaton deploys the document without a diagram.
