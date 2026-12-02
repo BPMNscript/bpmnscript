@@ -610,6 +610,10 @@ function containerSignature(container: BpmnProcess): string[] {
         } else if (f.conditionExpression !== undefined) {
           route.push(`if ${rank}${conditionKey(f.conditionExpression)}`);
         }
+        // Listeners run on this route only, so they label it like a condition.
+        if (f.takeListeners !== undefined) {
+          route.push(`take ${stable(f.takeListeners)}`);
+        }
         const target = byId.get(f.targetRef);
         if (target !== undefined && isGateway(target)) {
           if (onPath.has(target.id)) continue;
