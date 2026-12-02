@@ -34,6 +34,7 @@ Chosen option: "Ship a trimmed fork", because it avoids namespace collisions, el
 The fork is based on `camunda-bpmn-moddle/resources/camunda.json` from the `camunda/camunda-bpmn-moddle` repository on GitHub, with the prefix and namespace URI replaced, cut down to what the compiler writes and the importer has to recognize, and adjusted where the importer must see what a document carries.
 A parameter holds its nested value in a list, since `bpmn-moddle` keeps only the last of two children in a single-valued property without a warning, and `isStartableInTasklist` is text, since Operaton accepts any capitalization of `true`.
 Types the compiler never writes stay so that the importer recognizes and refuses or reports them.
+The type that extends `bpmn:ScriptTask` declares `resource` too, since the compiler writes the path of a script loaded from a file there, as `operaton:Script` already does.
 
 ### Consequences
 
