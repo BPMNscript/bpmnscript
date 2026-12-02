@@ -38,6 +38,7 @@ describe('parseJuel: structured classification', () => {
     ['${null}', 'null'],
     ['${42}', '42'],
     ['${3.14}', '3.14'],
+    ['${x < 5.00}', 'x < 5.0'],
     ['${"hello"}', '"hello"'],
     ['${!done}', '!done'],
     ['${-balance}', '-balance'],

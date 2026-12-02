@@ -82,7 +82,7 @@ Input and output parameters reach the event kinds that create an activity for th
 `BpmnParse.parseActivityInputOutput` reads an `operaton:inputOutput` off an intermediate throw, an intermediate catch and an end event, so `emit`, `await` and a branch of `await { }` take `input` and `output` lines in their attribute block, and `end` and `throw` take `input` alone, since `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on an output parameter on an end event.
 The IR types make that visible: `EndEvent` carries `inputParameters` and an `outputParameters?: never`, while `IntermediateThrowEvent` and `IntermediateCatchEvent` extend `IoMapped`.
 A branch's parameters sit in the attribute block between the head and the body, `signal("L") { input seed = "1" } { user LeftTask }`, and lower to the extension elements of the catch event the branch creates.
-Link events take none: Operaton creates no activity for a link throw, and the surface's link pair has no block to hold a mapping (ADR-0030).
+A parameter on `emit link` draws a warning and is left out of the XML, since Operaton creates no activity for a link throw, and a parameter on `await link` is an error, since a link catch carries no mapping in BPMNscript (ADR-0030).
 An imported document that carries an output parameter on an end event is refused, and a mapping on either link event is dropped with a warning.
 
 ### Consequences

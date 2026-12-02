@@ -39,6 +39,7 @@ import {
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
   TYPE_BINDING_KEY,
+  USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
@@ -3895,11 +3896,10 @@ function renderUserTask(
   names: PrintNames,
 ): Lines {
   const settings = namedSettings(el);
-  for (const key of USER_TASK_VERBATIM_KEYS) {
-    if (key === 'formKey') {
-      settings.push(...formReferenceSettings(el));
-      continue;
-    }
+  for (const key of USER_TASK_SETTING_KEYS) {
+    // One slot prints the whole reference, `binding` and `version` included.
+    if (key === 'formKey') settings.push(...formReferenceSettings(el));
+    if (!isVerbatimUserTaskKey(key)) continue;
     const value = el[key];
     if (value === undefined) continue;
     settings.push(
@@ -3918,10 +3918,17 @@ function renderUserTask(
   ]);
 }
 
-/**
- * On a user task these take `formKey`'s slot, where the vocabulary puts
- * `formRef` and its binding in print order.
- */
+const USER_TASK_VERBATIM_KEY_SET: ReadonlySet<string> = new Set(
+  USER_TASK_VERBATIM_KEYS,
+);
+
+function isVerbatimUserTaskKey(
+  key: string,
+): key is (typeof USER_TASK_VERBATIM_KEYS)[number] {
+  return USER_TASK_VERBATIM_KEY_SET.has(key);
+}
+
+/** On a user task these take `formKey`'s slot in the vocabulary's print order. */
 function formReferenceSettings(el: FormReference): string[] {
   return [
     ...(el.formKey === undefined

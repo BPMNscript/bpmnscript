@@ -145,7 +145,7 @@ A few rules hold for every body:
 
 ## The process header
 
-The parens after `process X` hold settings the engine stores as written and never evaluates, so none of them takes a `"${...}"` template:
+The parens after `process X` hold settings the engine stores as written, so a text setting takes no `"${...}"` template, and only `jobPriority` and `taskPriority` take an expression:
 
 ```bpmnscript
 process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTimeToLive: "P90D", candidateStarterGroups: "accounting, management", isStartableInTasklist: false, jobPriority: 10, taskPriority: 5) {
@@ -256,15 +256,15 @@ Field ids are unique within a form.
 
 The parens take the engine's form constraints, checked in the order written, plus `pattern` and `businessKey`, and nothing else:
 
-| Setting                            | What the engine checks                                                        | Fits     | Value                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------ |
-| `required: true`                   | a value was submitted, or the variable or default holds one; empty text fails | any type | the literal `true`                                                       |
-| `readonly: true`                   | no value was submitted for the field                                          | any type | the literal `true`                                                       |
-| `min: <n>`, `max: <n>`             | the number is at least `n`, or below `n` (`max` is exclusive)                 | `number` | an integer, or a quoted integer such as `"-5"`                           |
-| `minlength: <n>`, `maxlength: <n>` | the text has at least, or at most, `n` characters                             | `string` | an integer, or a quoted integer                                          |
-| `validator: "..."`                 | whatever the named class or expression decides                                | any type | a non-empty class name or a `"${...}"` expression                        |
-| `pattern: "..."`                   | nothing; it is the format a submitted date is parsed with                     | `date`   | `SimpleDateFormat` letters, quoted runs, and non-letters: `"dd/MM/yyyy"` |
-| `businessKey: true`                | nothing, the form uses the field's value as the instance's business key       | any type | the literal `true`                                                       |
+| Setting                            | What the engine checks                                                                                       | Fits     | Value                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------ |
+| `required: true`                   | a value was submitted, or the variable or default holds one; empty text fails                                | any type | the literal `true`                                                       |
+| `readonly: true`                   | no value was submitted for the field                                                                         | any type | the literal `true`                                                       |
+| `min: <n>`, `max: <n>`             | the number is at least `n`, or below `n` (`max` is exclusive)                                                | `number` | an integer, or a quoted integer such as `"-5"`                           |
+| `minlength: <n>`, `maxlength: <n>` | the text has at least, or at most, `n` characters                                                            | `string` | an integer, or a quoted integer                                          |
+| `validator: "..."`                 | whatever the named class or expression decides                                                               | any type | a non-empty class name or a `"${...}"` expression                        |
+| `pattern: "..."`                   | nothing; it is the format a submitted date is parsed with                                                    | `date`   | `SimpleDateFormat` letters, quoted runs, and non-letters: `"dd/MM/yyyy"` |
+| `businessKey: true`                | skips the field's type conversion, validation and default on submit and still stores the value as a variable | any type | the literal `true`                                                       |
 
 A flag is on when written and off otherwise, so `required: false` is an error telling you to leave it out.
 At most one field of a form carries `businessKey: true`.
@@ -439,7 +439,8 @@ They are legal on events too, where the engine runs the mapping as it does on a 
 
 An `output` on `end` or `throw` is an error, since the engine refuses to deploy an end event with an output parameter.
 A branch's lines sit between its trigger and its body: `signal("Go") { input seed = "1" } { user Left }`.
-`emit link` and `await link` take none.
+A line on `emit link` has no effect and draws a warning, since the engine creates no activity for a link throw, and the compiler leaves it out.
+A line on `await link` is an error, since a link catch carries no mapping in BPMNscript.
 An `on` handler takes none, since the engine refuses to deploy a boundary event or an event sub-process with one.
 
 ```bpmnscript

@@ -1284,7 +1284,8 @@ function thrownMessageBinding(
 
 /**
  * A link ends the chain: `BpmnParse.parseSequenceFlow` refuses a flow out of a
- * link throw.
+ * link throw. Operaton creates no activity for a link throw, so its mapping
+ * never runs and is not written.
  */
 function lowerEmit(builder: Builder, stmt: EmitStatement, x: string): Frontier {
   const id = stmt.name ?? makeThrowEventId(x);
@@ -1294,7 +1295,7 @@ function lowerEmit(builder: Builder, stmt: EmitStatement, x: string): Frontier {
     id,
     eventDefinition,
     ...thrownMessageBinding(eventDefinition, settingsOf(stmt.items)),
-    ...readIoParameters(stmt.params),
+    ...(eventDefinition.kind === 'link' ? {} : readIoParameters(stmt.params)),
     ...readEngineAttributes(stmt),
   });
   return eventDefinition.kind === 'link'

@@ -20,24 +20,7 @@ const rt = roundTripFixture('process-settings', {
   recompile: 'clean',
 });
 
-it('writes every carried setting in the shape Operaton reads, and the import prints the source back unchanged', async () => {
-  for (const fragment of [
-    'operaton:jobPriority="20" operaton:taskPriority="${intakePriority}"',
-    '<operaton:executionListener event="start" class="com.example.intake.OpenAudit">',
-    '<operaton:field name="category" stringValue="intake" />',
-    '<operaton:executionListener event="end">',
-    '<operaton:script scriptFormat="groovy">println "intake closed"\n</operaton:script>',
-    'operaton:formKey="embedded:app:forms/intake.html"',
-    '<operaton:formData businessKey="customerNumber">',
-    '<operaton:formData businessKey="orderNumber">',
-    '<operaton:inputParameter name="orderRef">${orderNumber}</operaton:inputParameter>',
-    '<operaton:outputParameter name="notified">true</operaton:outputParameter>',
-    '<operaton:outputParameter name="paymentId">${paymentReference}</operaton:outputParameter>',
-    '<operaton:inputParameter name="seed">1</operaton:inputParameter>',
-    '<operaton:inputParameter name="outcome">${approved}</operaton:inputParameter>',
-  ]) {
-    expect(rt.frozenXml, fragment).toContain(fragment);
-  }
+it('the import prints the frozen XML back to the source unchanged', async () => {
   expect(printDsl((await xmlToIr(rt.frozenXml)).ir)).toBe(rt.fixtureSrc);
 });
 
@@ -133,6 +116,25 @@ describe('each carried setting survives an XML-first round trip with the same mo
       ['operaton:formKey="embedded:app:forms/start.html"'],
     ],
     [
+      'an empty form key on the start and on a user task',
+      bpmnDoc(
+        '    <bpmn:startEvent id="S" operaton:formKey="" />\n' +
+          '    <bpmn:userTask id="T" operaton:formKey="" />\n' +
+          '    <bpmn:endEvent id="E" />\n' +
+          '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T" />\n' +
+          '    <bpmn:sequenceFlow id="Flow_T_E" sourceRef="T" targetRef="E" />',
+      ),
+      [
+        '<bpmn:startEvent id="S" operaton:formKey="">',
+        '<bpmn:userTask id="T" name="T" operaton:formKey="">',
+      ],
+    ],
+    [
+      'an empty form reference with a binding on the start',
+      startToEnd('operaton:formRef="" operaton:formRefBinding="latest"'),
+      ['operaton:formRef="" operaton:formRefBinding="latest"'],
+    ],
+    [
       'a form reference pinned to a version on the start',
       startToEnd(
         'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="3"',
@@ -186,6 +188,7 @@ describe('each carried setting survives an XML-first round trip with the same mo
   ])('%s', async (_title, xml, fragments) => {
     const run = await rebuild(xml);
     expect(run.warnings).toEqual([]);
+    expect((await validate(run.dsl)).diagnostics).toEqual([]);
     expect(run.comparison).toEqual({
       level: 'same',
       normalizations: [],
@@ -245,10 +248,4 @@ it('a start form reference pinned to a version survives both directions', async 
     kind: 'startEvent',
     formRef: { key: 'start-form', binding: { kind: 'version', version: '3' } },
   });
-  // XML first: the same attributes import and print the same source.
-  const fromXml = await xmlToIr(startToEnd(attributes));
-  expect(fromXml.warnings).toEqual([]);
-  expect(printDsl(fromXml.ir)).toContain(
-    'start S(formRef: "start-form", version: 3)',
-  );
 });

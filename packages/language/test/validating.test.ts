@@ -107,6 +107,7 @@ import {
   noPropertyHostMessage,
   numberDefaultMessage,
   onTriggerMessage,
+  processListenerEventMessage,
   outputParameterRefusedMessage,
   ELSE_FAIL_BESIDE_ELSE_MESSAGE,
   ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE,
@@ -4331,6 +4332,32 @@ checks('Validation - form references', [
     `process p { start A start B message("M", formKey: "k") user T end E }`,
     [warn(FORM_NEVER_OFFERED_MESSAGE)],
   ],
+  // Operaton parses a form on the initial start alone, so a reference it never
+  // reads draws only the never-shown diagnostic.
+  ...(
+    [
+      ['both ways', 'formKey: "k", formRef: "f", binding: latest', 2],
+      ['without a binding', 'formRef: "f"', 1],
+      [
+        'pinned by binding and version',
+        'formRef: "f", binding: latest, version: 2',
+        1,
+      ],
+    ] as const
+  ).flatMap(([shape, settings, references]): Case[] => [
+    [
+      `a start form named ${shape} on a start other than the default one draws only the never-shown warning`,
+      `process p { start A start B message("M", ${settings}) user T end E }`,
+      Array.from({ length: references }, () =>
+        warn(FORM_NEVER_OFFERED_MESSAGE),
+      ),
+    ],
+    [
+      `a start form named ${shape} on a nested start draws only the never-shown error`,
+      `process p { subprocess S { start In(${settings}) user A } }`,
+      Array.from({ length: references }, () => NESTED_START_FORM_MESSAGE),
+    ],
+  ]),
   [
     'after a body not opening with a start, an authored start never shows its form reference',
     `process p { user T end Done start S message("M", formRef: "f", binding: latest) }`,
@@ -4344,7 +4371,7 @@ const handlerParsedFromListener = (event: string) => [
   "expected '}' before the end of the file\nnote: a block is still open",
   "process 'p' has no flow steps\nnote: a process needs at least one step on its main flow, and handlers alone do not start it",
   notValidOn('class', 'an event handler'),
-  onTriggerMessage(event),
+  processListenerEventMessage(event),
 ];
 
 describe('Validation - process listeners', () => {
@@ -4485,9 +4512,9 @@ checks('Validation - event parameters', [
     [],
   ],
   [
-    "an 'emit link' takes no parameters",
-    `process p { user T emit link("L") { input a = 1 } await link("L") user U }`,
-    [LINK_EMIT_PARAMETERS_MESSAGE],
+    "an 'emit link' parameter has no effect",
+    `process p { user T emit link("L") { input a = 1 output b = 2 } await link("L") user U }`,
+    [warn(LINK_EMIT_PARAMETERS_MESSAGE), warn(LINK_EMIT_PARAMETERS_MESSAGE)],
   ],
   [
     "an 'await link' takes no parameters",

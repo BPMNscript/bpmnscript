@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { EmptyFileSystem } from 'langium';
+import { AstUtils, EmptyFileSystem, GrammarAST } from 'langium';
 import {
   CATCH_TRIGGERS,
   ELSE_FAIL_WORD,
@@ -75,6 +75,20 @@ describe('lists that must not drift apart', () => {
       ...TASK_LISTENER_EVENTS,
     ];
     expect(listenerEvents.filter((event) => triggers.has(event))).toEqual([]);
+  });
+
+  test('a process listener takes exactly the execution listener events', () => {
+    const grammar =
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.Grammar;
+    const rule = grammar.rules.find((r) => r.name === 'ProcessListener');
+    const event = AstUtils.streamAst(rule!)
+      .filter(GrammarAST.isAssignment)
+      .find((assignment) => assignment.feature === 'event');
+    const words = AstUtils.streamAst(event!)
+      .filter(GrammarAST.isKeyword)
+      .map((keyword) => keyword.value)
+      .toArray();
+    expect(words).toEqual([...EXECUTION_LISTENER_EVENTS]);
   });
 
   test('the completion provider names datatype rules the grammar has', () => {

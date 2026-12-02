@@ -303,7 +303,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ),
   ['exclusive', [...JOB_SETTING_OWNERS, 'bpmn:TimerEventDefinition']],
   ...ownedRows(
-    [...USER_TASK_VERBATIM_KEYS, 'formRef', ...FORM_REF_MODIFIER_ATTRS],
+    [...USER_TASK_VERBATIM_KEYS, ...FORM_REFERENCE_ATTRS],
     ['bpmn:UserTask'],
   ),
   ...ownedRows(FORM_REFERENCE_ATTRS, ['bpmn:StartEvent']),
@@ -1667,7 +1667,7 @@ function mapProcess(
   const [jobPriority, taskPriority] = (
     ['jobPriority', 'taskPriority'] as const
   ).map((attr) =>
-    requireIntegerOrExpression(readNamespacedAttr(processEl, attr), id, attr),
+    requireIntegerOrExpression(readNamespacedText(processEl, attr), id, attr),
   );
 
   return {
@@ -2186,12 +2186,13 @@ function mapContainerChildren(
     }
     if (child.id !== undefined) {
       warnIgnoredQuantityAttrs(child, child.id, warnings);
-      // `parseStartFormHandlers` runs for the process's own start alone.
       collectExtensionDrops(
         child,
         child.id,
         warnings,
-        hostKind === 'process' && child.$type === 'bpmn:StartEvent'
+        hostKind === 'process' &&
+          child.$type === 'bpmn:StartEvent' &&
+          isInitialStart(child)
           ? 'initial'
           : undefined,
       );
@@ -3849,7 +3850,10 @@ function readVersionBinding(
       if (version === undefined) {
         throw refusal(
           `'${prefix}Binding="version"' is set without a '${prefix}Version'`,
-          'note: the engine cannot resolve which version to use',
+          prefix === 'formRef'
+            ? 'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with ' +
+                `"No Operaton Form Definition was found" ('AbstractGetDeployedFormCmd')`
+            : 'note: the engine cannot resolve which version to use',
         );
       }
       binding = { kind: 'version', version };
@@ -4575,7 +4579,7 @@ function readStartAttributes(
   }
   if (
     FORM_REFERENCE_ATTRS.some(
-      (attr) => readNamespacedAttr(el, attr) !== undefined,
+      (attr) => readNamespacedText(el, attr) !== undefined,
     )
   ) {
     warnStartFormReferenceDrop(id, warnings);
@@ -4619,14 +4623,18 @@ function readStartFormReference(
   id: string,
   warnings: ImportWarning[],
 ): FormReference {
-  const read = (): FormReference =>
+  const read = (sink: ImportWarning[]): FormReference =>
     defined({
-      formKey: readNamespacedAttr(el, 'formKey'),
-      formRef: readFormRef(el, id, START_FORM_OWNER, warnings),
+      formKey: readNamespacedText(el, 'formKey'),
+      formRef: readFormRef(el, id, START_FORM_OWNER, sink),
     });
-  if (isInitialStart(el)) return read();
+  if (isInitialStart(el)) return read(warnings);
+  // A dropped reference takes its partial warnings with it.
+  const local: ImportWarning[] = [];
   try {
-    return read();
+    const formReference = read(local);
+    warnings.push(...local);
+    return formReference;
   } catch (error) {
     if (!(error instanceof UnsupportedFormReferenceError)) throw error;
     warnStartFormReferenceDrop(id, warnings);
@@ -5108,7 +5116,7 @@ function readThrownMessageBinding(
 
   const external = binding?.kind === 'external';
   const readOff = external ? 'the message definition' : undefined;
-  const taskPriority = readNamespacedAttr(defEl, 'taskPriority');
+  const taskPriority = readNamespacedText(defEl, 'taskPriority');
   if (taskPriority !== undefined) {
     if (external) requireIntegerOrExpression(taskPriority, id, 'taskPriority');
     warnThrownMessageExtraDrop(id, "setting 'taskPriority'", readOff, warnings);
@@ -5578,7 +5586,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const id = requireId(el);
   const named = readNamed(el, id, warnings);
   const assignment = readAssignment(el, id, warnings);
-  const formKey = readNamespacedAttr(el, 'formKey');
+  const formKey = readNamespacedText(el, 'formKey');
   const formRef = readFormRef(el, id, USER_TASK_FORM_OWNER, warnings);
   const formFields = readFormFields(el, id, warnings);
   const taskListeners = readTaskListeners(el, id, warnings);
@@ -5837,7 +5845,7 @@ function readFormRef(
   owner: FormOwner,
   warnings: ImportWarning[],
 ): FormReference['formRef'] {
-  const key = readNamespacedAttr(el, 'formRef');
+  const key = readNamespacedText(el, 'formRef');
   if (key === undefined) {
     warnDanglingModifiers(
       el,
@@ -5851,7 +5859,7 @@ function readFormRef(
 
   const refusal: Refusal = (detail, ...notes) =>
     new UnsupportedFormReferenceError(id, detail, ...notes);
-  if (readNamespacedAttr(el, 'formKey') !== undefined) {
+  if (readNamespacedText(el, 'formKey') !== undefined) {
     throw refusal(
       "it names an 'operaton:formKey' beside the 'operaton:formRef'",
       `note: a ${owner.short} renders one form`,
@@ -6173,7 +6181,7 @@ function withExternalExtras(
   id: string,
   warnings: ImportWarning[],
 ): ServiceTaskBinding {
-  const taskPriority = readNamespacedAttr(el, 'taskPriority');
+  const taskPriority = readNamespacedText(el, 'taskPriority');
   const definitions = extensionsOf(el, 'operaton:ErrorEventDefinition');
 
   if (binding.kind !== 'external') {
@@ -7133,6 +7141,17 @@ function readNamespacedAttr(
   return readString(el, `operaton:${localName}`);
 }
 
+/**
+ * For attributes the engine reads whenever present: `attributeNS` returns `""`
+ * for an empty one, never null.
+ */
+function readNamespacedText(
+  el: ModdleElement,
+  localName: string,
+): string | undefined {
+  return readText(el, `operaton:${localName}`);
+}
+
 function extensionValues(el: ModdleElement): ModdleElement[] {
   const extensionElements = el.get('extensionElements') as
     ModdleElement | undefined;
@@ -7255,7 +7274,7 @@ function readJobSettings(
           ),
         }),
     jobPriority: requireIntegerOrExpression(
-      readNamespacedAttr(el, 'jobPriority'),
+      readNamespacedText(el, 'jobPriority'),
       ownerId,
       'jobPriority',
     ),
@@ -7343,12 +7362,14 @@ function readFormFields(
     businessKey !== undefined &&
     !fields.some((field) => field.id === businessKey)
   ) {
-    // Only a start of the process and a user task read a form.
+    // Only the process's initial start and a user task read a form.
     warnBusinessKeyDrop(
       el,
       ownerId,
       warnings,
-      el.$type === 'bpmn:StartEvent' ? 'initial' : undefined,
+      el.$type === 'bpmn:StartEvent' && isInitialStart(el)
+        ? 'initial'
+        : undefined,
     );
   }
   if (fields.length === 0) {

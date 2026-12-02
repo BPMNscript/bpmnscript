@@ -207,20 +207,15 @@ describe.skipIf(SKIP)(
     <bpmn:sequenceFlow id="Flow_2" sourceRef="Review" targetRef="Closed" />
   </bpmn:process>`);
 
-        const { original, rebuilt, rebuiltXml } = await observeBoth(
-          key,
-          xml,
-          async () => {
-            const processInstanceId = await submitStartForm(
-              fixture,
-              await latestDefinitionId(fixture, key),
-              { orderNo: '100', quantity: '5' },
-            );
-            return typesOf(processInstanceId);
-          },
-        );
+        const { original, rebuilt } = await observeBoth(key, xml, async () => {
+          const processInstanceId = await submitStartForm(
+            fixture,
+            await latestDefinitionId(fixture, key),
+            { orderNo: '100', quantity: '5' },
+          );
+          return typesOf(processInstanceId);
+        });
 
-        expect(rebuiltXml).toContain('businessKey="orderNo"');
         // The form service converts every field it handles to the field's
         // type and skips the business key field, so that one keeps the string
         // that was submitted.

@@ -7652,6 +7652,20 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       [['SubStart', 'extensionAttribute']],
     ],
     [
+      'a form handler class and a business key naming no field on a message start beside a plain start, whose form Operaton never parses',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS" operaton:formHandlerClass="com.example.Forms">${danglingKey}<bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      [
+        ['MS', 'extensionAttribute'],
+        ['MS', 'extensionAttribute'],
+      ],
+    ],
+    [
       'a form property on the start',
       startDoc('', formProperty),
       [['S', 'extensionAttribute', READ]],
@@ -8077,6 +8091,24 @@ describe('xmlToIr: process settings, start form references, business key fields 
       { formKey: 'embedded:app:forms/start.html' },
     ],
     [
+      'an empty form key on the start, which Operaton hands out as the empty key',
+      startDoc('operaton:formKey=""'),
+      'S',
+      { formKey: '' },
+    ],
+    [
+      'an empty form key on a user task',
+      oneNodeDoc('userTask', { attrs: 'operaton:formKey=""' }),
+      'T',
+      { formKey: '' },
+    ],
+    [
+      'an empty form reference with a binding on the start',
+      startDoc('operaton:formRef="" operaton:formRefBinding="latest"'),
+      'S',
+      { formRef: { key: '', binding: { kind: 'latest' } } },
+    ],
+    [
       'a form reference pinned to a version on the start',
       startDoc(
         'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="3"',
@@ -8199,6 +8231,35 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       ),
     ],
     [
+      'a form reference with a version and no binding on a message start beside a plain start is dropped with one warning',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS" operaton:formRef="b" operaton:formRefVersion="3"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      warning(
+        'MS',
+        `form reference on start 'MS' was not imported\n${NOT_SHOWN}`,
+      ),
+    ],
+    [
+      'a form key beside a form reference on one of two message starts is dropped, since neither is the initial start',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:message id="M2" name="m2" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="MS1"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:startEvent id="MS2" operaton:formKey="app:a" operaton:formRef="b"><bpmn:messageEventDefinition messageRef="M2" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="MS1" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS2" targetRef="E" />
+  </bpmn:process>`,
+      warning(
+        'MS2',
+        `form reference on start 'MS2' was not imported\n${NOT_SHOWN}`,
+      ),
+    ],
+    [
       'a mapping on a link catch is dropped and flagged, since Operaton runs it',
       operatonDoc`    <bpmn:startEvent id="S" />
     <bpmn:intermediateThrowEvent id="ToL" name="L"><bpmn:linkEventDefinition name="L" /></bpmn:intermediateThrowEvent>
@@ -8266,6 +8327,21 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
         'note: Operaton refuses to deploy a start event that names both a form key and a form reference',
     ],
     [
+      "a form key beside a form reference on a timer start beside a message start, the process's initial start",
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="MS"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:startEvent id="TS" operaton:formKey="app:a" operaton:formRef="b"><bpmn:timerEventDefinition><bpmn:timeCycle>R/PT1H</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="MS" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="TS" targetRef="E" />
+  </bpmn:process>`,
+      UnsupportedFormReferenceError,
+      'TS',
+      "form reference on 'TS' cannot be imported: it names an 'operaton:formKey' beside the 'operaton:formRef'\n" +
+        'note: a start renders one form\n' +
+        'note: Operaton refuses to deploy a start event that names both a form key and a form reference',
+    ],
+    [
       "a form reference without a binding on a lone message start, the process's initial start",
       loneMessageStart('operaton:formRef="b"'),
       UnsupportedFormReferenceError,
@@ -8275,12 +8351,59 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
         'note: Operaton refuses to deploy a start event whose form reference has no binding',
     ],
     [
+      'a form reference bound to a version without one, which Operaton deploys but never renders',
+      plainStart('operaton:formRef="b" operaton:formRefBinding="version"'),
+      UnsupportedFormReferenceError,
+      'S',
+      "form reference on 'S' cannot be imported: 'formRefBinding=\"version\"' is set without a 'formRefVersion'\n" +
+        'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with "No Operaton Form Definition was found" (\'AbstractGetDeployedFormCmd\')',
+    ],
+    [
       'a job priority on the process that is no number',
       processWith('operaton:jobPriority="high"'),
       UnsupportedExtensionFormError,
       'p',
       "the Operaton extension content on 'p' cannot be imported: 'operaton:jobPriority=\"high\"' is not a whole number or an expression\n" +
         "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value 'high' for attribute 'jobPriority' is not a valid number\")",
+    ],
+    ...(['jobPriority', 'taskPriority'] as const).map(
+      (
+        attr,
+      ): [
+        string,
+        string,
+        typeof UnsupportedExtensionFormError,
+        string,
+        string,
+      ] => [
+        `an empty ${attr} on the process`,
+        processWith(`operaton:${attr}=""`),
+        UnsupportedExtensionFormError,
+        'p',
+        `the Operaton extension content on 'p' cannot be imported: 'operaton:${attr}=""' is not a whole number or an expression\n` +
+          `note: 'BpmnParse.parsePriority' refuses to deploy it ("Value '' for attribute '${attr}' is not a valid number")`,
+      ],
+    ),
+    [
+      'an empty job priority on an async step',
+      oneNodeDoc('task', {
+        attrs: 'operaton:asyncBefore="true" operaton:jobPriority=""',
+      }),
+      UnsupportedExtensionFormError,
+      'T',
+      "the Operaton extension content on 'T' cannot be imported: 'operaton:jobPriority=\"\"' is not a whole number or an expression\n" +
+        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '' for attribute 'jobPriority' is not a valid number\")",
+    ],
+    [
+      'an empty task priority on an external task',
+      oneNodeDoc('serviceTask', {
+        attrs:
+          'operaton:type="external" operaton:topic="t" operaton:taskPriority=""',
+      }),
+      UnsupportedExtensionFormError,
+      'T',
+      "the Operaton extension content on 'T' cannot be imported: 'operaton:taskPriority=\"\"' is not a whole number or an expression\n" +
+        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '' for attribute 'taskPriority' is not a valid number\")",
     ],
     [
       'a process listener on the take event',

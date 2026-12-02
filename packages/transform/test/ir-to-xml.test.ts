@@ -41,6 +41,7 @@ import type {
   FlowElement,
   FormField,
   Gateway,
+  IoMapped,
   LoopCharacteristics,
   ServiceTask,
 } from '../src/ir/types.js';
@@ -1576,8 +1577,8 @@ describe('irToXml: settings compiled from a script', () => {
       ['operaton:jobPriority="5"', 'operaton:taskPriority="${prio}"'],
     ],
     [
-      'process listeners sit in the process extension elements in source order',
-      `process P {
+      'process listeners sit in the process extension elements in source order, after the documentation',
+      `process P(documentation: "Audited") {
   on start(class: "com.example.Started") { field greeting = "hi" }
   on end(expression: "\${audit.done()}")
   start S end E
@@ -1594,8 +1595,11 @@ describe('irToXml: settings compiled from a script', () => {
         },
         { event: 'end', binding: classBindingExpression('${audit.done()}') },
       ],
-      (xml) => tagBlock(xml, 'bpmn:extensionElements'),
-      '<bpmn:extensionElements><operaton:executionListener event="start" class="com.example.Started"><operaton:field name="greeting" stringValue="hi" /></operaton:executionListener><operaton:executionListener event="end" expression="${audit.done()}" /></bpmn:extensionElements>',
+      (xml) =>
+        /<bpmn:process [\s\S]*?<\/bpmn:extensionElements>/
+          .exec(xml)![0]
+          .replace(/>\s+</g, '><'),
+      '<bpmn:process id="P" name="P" isExecutable="true" operaton:historyTimeToLive="P30D"><bpmn:documentation>Audited</bpmn:documentation><bpmn:extensionElements><operaton:executionListener event="start" class="com.example.Started"><operaton:field name="greeting" stringValue="hi" /></operaton:executionListener><operaton:executionListener event="end" expression="${audit.done()}" /></bpmn:extensionElements>',
     ],
     [
       'a start formKey is an attribute of the start event',
@@ -1661,6 +1665,40 @@ describe('irToXml: settings compiled from a script', () => {
       (xml) => tagBlock(xml, 'bpmn:extensionElements'),
       '<bpmn:extensionElements><operaton:inputOutput><operaton:inputParameter name="reason">done</operaton:inputParameter></operaton:inputOutput></bpmn:extensionElements>',
     ],
+    ...(
+      [
+        ['an end event', 'end E', 'endEvent'],
+        ['a throw', 'throw signal Sent("S")', 'endEvent'],
+        ['an emitted link', 'emit link ToL("L")', 'intermediateThrowEvent'],
+      ] as const
+    ).map(
+      ([owner, head, kind]): [
+        string,
+        string,
+        (process: BpmnProcess) => unknown,
+        unknown,
+        (xml: string) => unknown,
+        unknown,
+      ] => [
+        `${owner} writes ${kind === 'endEvent' ? 'its input and no output' : 'no mapping'}, whatever the validator lets through`,
+        `process P { start S ${head} { input a = "1" output b = "2" } }`,
+        (p) => {
+          const event = firstOfKind(p, kind) as IoMapped;
+          return [event.inputParameters, event.outputParameters];
+        },
+        [
+          kind === 'endEvent'
+            ? [{ name: 'a', value: { kind: 'text', text: '1' } }]
+            : undefined,
+          undefined,
+        ],
+        (xml) =>
+          [...xml.matchAll(/<operaton:(\w+Parameter) name="(\w+)"/g)].map(
+            (m) => [m[1], m[2]],
+          ),
+        kind === 'endEvent' ? [['inputParameter', 'a']] : [],
+      ],
+    ),
     [
       'an emitted message keeps its binding on the definition and its output mapping on the event',
       'process P { start S emit message("Ping", class: "com.example.Send") { output sent = "yes" } end E }',

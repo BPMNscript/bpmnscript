@@ -568,8 +568,8 @@ export async function startFormOf(
   );
 }
 
-// Starts through the form service, so the definition's form data decides which
-// submitted fields become variables. Returns the new instance's id.
+// Starts through the form service, so the definition's form data decides how
+// each submitted field is converted. Returns the new instance's id.
 export async function submitStartForm(
   fixture: FixtureAdapter,
   processDefinitionId: string,

@@ -1956,6 +1956,8 @@ describe('irToDsl: members inside the braces', () => {
         },
         {
           ...user('Latest'),
+          assignee: 'ana',
+          candidateGroups: 'ops',
           formRef: { key: 'f', binding: { kind: 'latest' } },
         },
         {
@@ -2068,7 +2070,7 @@ println 'bye'
       field role = "clerk"
     }
   }
-  user Latest(formRef: "f", binding: latest)
+  user Latest(assignee: "ana", formRef: "f", binding: latest, candidateGroups: "ops")
   user Deployed(formRef: "f", binding: deployment)
   await signal("Ping") {
     on start(class: "com.example.W")

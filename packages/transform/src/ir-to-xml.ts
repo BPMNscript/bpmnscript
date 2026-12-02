@@ -641,7 +641,7 @@ function createFlowNode(
       };
       for (const key of USER_TASK_VERBATIM_KEYS) {
         const value = node[key];
-        if (key !== 'formKey' && value !== undefined) {
+        if (value !== undefined) {
           attrs[`operaton:${key}`] = value;
         }
       }

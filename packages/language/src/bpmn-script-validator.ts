@@ -167,6 +167,7 @@ import {
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
   EXECUTION_LISTENER_EVENTS,
+  FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
@@ -200,7 +201,7 @@ import {
   printName,
   PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
-  PROCESS_PRIORITY_KEYS,
+  PROCESS_NON_PRIORITY_HEADER_KEYS,
   PROPERTY_DIRECTION,
   type RequiredFieldGroup,
   RUN_ENGINE_KEYS,
@@ -296,9 +297,8 @@ type GatewayStatement =
  * keys and `businessKey` stay out because a bareword there lowers to `${...}`.
  */
 export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
-  ...PROCESS_HEADER_KEYS.filter(
-    (key) => !(PROCESS_PRIORITY_KEYS as readonly string[]).includes(key),
-  ),
+  ...PROCESS_NON_PRIORITY_HEADER_KEYS,
+  'formKey',
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,
@@ -463,13 +463,13 @@ export const outputParameterRefusedMessage = (description: string) =>
   );
 
 export const LINK_EMIT_PARAMETERS_MESSAGE = diagnosticText(
-  "an 'emit link' takes no parameters",
-  'note: Operaton creates no activity for a link throw, so it never runs the mapping',
+  "an 'emit link' parameter has no effect",
+  'note: Operaton creates no activity for a link throw, so it never runs the mapping, and BPMNscript does not write it',
 );
 
 export const LINK_AWAIT_PARAMETERS_MESSAGE = diagnosticText(
   "an 'await link' takes no parameters",
-  'note: BPMNscript writes a link catch without a mapping',
+  'note: Operaton would run it, but a link catch carries no mapping in BPMNscript',
   'help: map the value on the step after it',
 );
 
@@ -1824,6 +1824,21 @@ function businessKeyFlagsOf(form: FormBlock): Setting[] {
   );
 }
 
+/**
+ * The start whose form Operaton parses (`BpmnParse.selectInitial`): the plain or
+ * timer start, else a process's only start. A body not opening with `start`
+ * gets a minted one, which has no form.
+ */
+function formStartOf(process: Process): StartEvent | undefined {
+  if (!isStartEvent(process.body[0])) return undefined;
+  const starts = process.body.filter(isStartEvent);
+  return starts.length === 1
+    ? starts[0]
+    : starts.find(
+        (start) => start.trigger === undefined || start.trigger === 'timer',
+      );
+}
+
 /** The settings that pick a start's form; `binding` and `version` only qualify `formRef`. */
 function formReferenceSettingsOf(start: StartEvent): Setting[] {
   return settingsOf(start.items).filter(
@@ -2081,7 +2096,7 @@ export class BpmnScriptValidator {
       ),
     );
 
-    const defaultStart = hasImplicitStart ? undefined : defaultCandidates[0];
+    const defaultStart = formStartOf(process);
     for (const start of starts) {
       if (start === defaultStart) continue;
       for (const form of start.forms) {
@@ -2805,11 +2820,21 @@ export class BpmnScriptValidator {
     this.checkFormReference(task, accept);
   };
 
-  /** Operaton refuses an element naming a form both ways or with no binding. */
+  /**
+   * Operaton refuses an element naming a form both ways or with no binding, but
+   * on a start only where it parses the form; elsewhere the never-shown
+   * diagnostic covers it.
+   */
   private checkFormReference(
     owner: UserTask | StartEvent,
     accept: ValidationAcceptor,
   ): void {
+    if (
+      isStartEvent(owner) &&
+      !(isProcess(owner.$container) && formStartOf(owner.$container) === owner)
+    ) {
+      return;
+    }
     const attrs = settingsOf(owner.items);
     const writes = (key: string) => attrs.some((attr) => attr.key === key);
     const target = { node: owner, property: 'name' } as const;
@@ -3616,14 +3641,16 @@ export class BpmnScriptValidator {
           ),
           { node: param, property: 'direction' },
         );
-      } else if (isLinkThrow(owner) || isLinkCatch(owner)) {
-        accept(
-          'error',
-          isLinkThrow(owner)
-            ? LINK_EMIT_PARAMETERS_MESSAGE
-            : LINK_AWAIT_PARAMETERS_MESSAGE,
-          { node: param, property: 'direction' },
-        );
+      } else if (isLinkThrow(owner)) {
+        accept('warning', LINK_EMIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
+      } else if (isLinkCatch(owner)) {
+        accept('error', LINK_AWAIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
       } else if (
         rule.parameters === INPUT_DIRECTION &&
         param.direction === OUTPUT_DIRECTION
@@ -4369,10 +4396,18 @@ export class BpmnScriptValidator {
     if (handler.trigger === undefined) return;
 
     if (!ON_TRIGGERS_SET.has(handler.trigger)) {
-      accept('error', onTriggerMessage(handler.trigger), {
-        node: handler,
-        property: 'trigger',
-      });
+      // The grammar admits only `on start` and `on end` as a process listener,
+      // so any other listener event there parses as a handler.
+      const misplacedListener =
+        isProcess(handler.$container) &&
+        MISPLACED_LISTENER_EVENTS.has(handler.trigger);
+      accept(
+        'error',
+        misplacedListener
+          ? processListenerEventMessage(handler.trigger)
+          : onTriggerMessage(handler.trigger),
+        { node: handler, property: 'trigger' },
+      );
       return;
     }
 
@@ -5186,6 +5221,17 @@ export function unknownDeclarationKindMessage(word: string): string {
     `help: write ${formatWordList([...DECLARED_CODE_TRIGGERS])}, or a step keyword if a step was meant`,
   );
 }
+
+export const processListenerEventMessage = (word: string) =>
+  diagnosticText(
+    `a process listener fires on 'start' or 'end', and '${word}' is a listener event of a ${word === FLOW_LISTENER_EVENT ? 'sequence flow' : 'user task'}`,
+    `help: write 'on start(...)' or 'on end(...)' at the top of the process`,
+  );
+
+const MISPLACED_LISTENER_EVENTS: ReadonlySet<string> = new Set([
+  FLOW_LISTENER_EVENT,
+  ...TASK_LISTENER_EVENTS,
+]);
 
 export function onTriggerMessage(word: string): string {
   if (word === 'conditional') {

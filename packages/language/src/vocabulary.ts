@@ -319,14 +319,19 @@ export const PROCESS_PRIORITY_KEYS = [
   TASK_PRIORITY_KEY,
 ] as const;
 
+/** The header keys besides the priorities, whose barewords name no variable. */
+export const PROCESS_NON_PRIORITY_HEADER_KEYS: readonly string[] = [
+  ...LABEL_KEYS,
+  ...PROCESS_ENGINE_HEADER_KEYS,
+  STARTABLE_KEY,
+];
+
 /**
  * In offer and print order. The process's listeners go in its body; the
  * `potentialStarter` Operaton also reads off a process is left out on purpose.
  */
 export const PROCESS_HEADER_KEYS: readonly string[] = [
-  ...LABEL_KEYS,
-  ...PROCESS_ENGINE_HEADER_KEYS,
-  STARTABLE_KEY,
+  ...PROCESS_NON_PRIORITY_HEADER_KEYS,
   ...PROCESS_PRIORITY_KEYS,
 ];
 
@@ -352,14 +357,25 @@ export const FORM_REFERENCE_KEYS = [
   'version',
 ] as const;
 
-/** Written verbatim as the `operaton:` attribute of the same name, in print order. */
-export const USER_TASK_VERBATIM_KEYS = [
-  'assignee',
-  'formKey',
+const USER_TASK_ASSIGNEE_KEY = 'assignee';
+const USER_TASK_KEYS_AFTER_FORM = [
   'candidateGroups',
   'candidateUsers',
   ...USER_TASK_DUE_DATE_KEYS,
   USER_TASK_PRIORITY_KEY,
+] as const;
+
+/** Written verbatim as the `operaton:` attribute of the same name, in print order. */
+export const USER_TASK_VERBATIM_KEYS = [
+  USER_TASK_ASSIGNEE_KEY,
+  ...USER_TASK_KEYS_AFTER_FORM,
+] as const;
+
+/** A user task's own settings in print order, the form reference after `assignee`. */
+export const USER_TASK_SETTING_KEYS = [
+  USER_TASK_ASSIGNEE_KEY,
+  ...FORM_REFERENCE_KEYS,
+  ...USER_TASK_KEYS_AFTER_FORM,
 ] as const;
 
 /** Set once on the bound implementation; reads and writes no process variable. */
@@ -421,6 +437,9 @@ export function eventBindingFieldsFor(trigger: string): readonly string[] {
 }
 
 export const EXECUTION_LISTENER_EVENTS = ['start', 'end'] as const;
+
+/** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
+export const FLOW_LISTENER_EVENT = 'take';
 
 /** User tasks alone, spelled as `BpmnParse.parseTaskListeners` accepts them. */
 export const TASK_LISTENER_EVENTS = [
@@ -622,9 +641,9 @@ export const JUEL_LITERAL_WORDS = ['true', 'false', 'null'] as const;
 export const DATE_PATTERN_KEY = 'pattern';
 
 /**
- * Marks the field whose submitted value becomes the instance's business key
- * (`formData businessKey`), at most one per form; the engine stores no
- * variable for it.
+ * Marks the field named by the form's businessKey attribute, at most one per
+ * form. On submit the engine skips that field's type conversion, validation
+ * and default but still stores the value as a variable.
  */
 export const BUSINESS_KEY_FIELD_KEY = 'businessKey';
 
@@ -958,14 +977,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
   }),
   UserTask: withKeys({
     description: 'a user task',
-    // In print order; `formKey` is written verbatim, the rest of the form
-    // reference is not.
-    own: [
-      ...LABEL_KEYS,
-      ...USER_TASK_VERBATIM_KEYS.flatMap((key): readonly string[] =>
-        key === FORM_REFERENCE_KEYS[0] ? FORM_REFERENCE_KEYS : [key],
-      ),
-    ],
+    own: [...LABEL_KEYS, ...USER_TASK_SETTING_KEYS],
     forms: true,
     repeats: true,
     parameters: true,

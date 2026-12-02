@@ -215,7 +215,8 @@ export interface FormField {
   properties?: ExtensionProperty[];
   /**
    * Serialized as the owning `operaton:formData`'s `businessKey`, naming this
-   * field's id; the engine stores no variable for it on submit.
+   * field's id; on submit the engine skips that field's conversion and
+   * validation and still stores the value.
    */
   businessKey?: true;
 }
