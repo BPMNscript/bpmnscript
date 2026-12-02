@@ -16,7 +16,15 @@ import {
   formFieldVariableType,
   LOOP_VARIABLES,
   PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
 } from './vocabulary.js';
+
+/** Their names are keys the engine writes elsewhere, never process variables. */
+const KEY_DIRECTIONS: ReadonlySet<string> = new Set([
+  FIELD_DIRECTION,
+  PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
+]);
 
 export interface VariableSymbol {
   name: string;
@@ -101,11 +109,7 @@ export class DefaultVariableSymbolProvider implements VariableSymbolProvider {
         }
       }
       if (isIoParameter(node)) {
-        // A field or property is not a process variable.
-        if (
-          node.direction !== FIELD_DIRECTION &&
-          node.direction !== PROPERTY_DIRECTION
-        ) {
+        if (!KEY_DIRECTIONS.has(node.direction)) {
           mapped.push({ node, property: 'name', name: node.name, type: 'any' });
         }
       } else if (isRepeated(node) && node.element !== undefined) {

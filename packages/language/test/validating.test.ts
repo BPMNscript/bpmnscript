@@ -32,6 +32,9 @@ import {
   COMPENSATION_PLACEMENT_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
   CONDITIONAL_TYPO_MESSAGE,
+  CONNECTOR_ID_TEMPLATE_MESSAGE,
+  connectorBindingMessage,
+  connectorHostMessage,
   compositeDelegateMessage,
   constraintMisfitMessage,
   createBpmnScriptServices,
@@ -45,6 +48,7 @@ import {
   ELEMENT_FIELD_BINDINGS,
   emitTriggerMessage,
   EMPTY_CODE_MESSAGE,
+  EMPTY_CONNECTOR_ID_MESSAGE,
   EMPTY_STRING_VALUE_MESSAGE,
   emptyEnumMessage,
   emptyFieldMessage,
@@ -4169,14 +4173,7 @@ checks('Validation - injected fields', [
       fieldBinding('a service task', 'topic'),
       fieldBinding('a decision step', 'decision'),
       fieldValueMessage('greeting'),
-      unknownDirectionMessage('fld', [
-        'input',
-        'output',
-        'field',
-        'property',
-        'request',
-        'response',
-      ]),
+      unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
       noFieldHostMessage('a user task'),
       fieldValueMessage('retries'),
       fieldValueMessage('greeting'),
@@ -4184,14 +4181,7 @@ checks('Validation - injected fields', [
       fieldValueMessage('text'),
       fieldValueMessage('body'),
       duplicateParameter('field', 'greeting'),
-      unknownDirectionMessage('fld', [
-        'input',
-        'output',
-        'field',
-        'property',
-        'request',
-        'response',
-      ]),
+      unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
       fieldBindingMessage(
         `the 'on start' listener`,
         ['expression'],
@@ -4251,6 +4241,185 @@ checks('Validation - external task extras', [
   ],
 ]);
 
+checks('Validation - connector bindings', [
+  ...(
+    [
+      [
+        'a connector-bound service step with request and response lines',
+        `service S(connector: "http-connector") { input base = "http://x" request url = "\${base}/v" request method = "GET" request headers = { Accept: "application/json" } response status = statusCode response body = "\${response}" output ok = "\${status == 200}" }`,
+      ],
+      [
+        'a connector-bound send step',
+        'send N(connector: "mail-send") { request to = "a@b.c" response sent = "${response}" }',
+      ],
+      [
+        'a connector-bound decision step',
+        'decide D(connector: "http-connector") { request url = "http://x" response risk = response }',
+      ],
+      [
+        'a repeated connector step with a response line',
+        'service S for 3 (connector: "http-connector") { response status = statusCode }',
+      ],
+      [
+        'a request name in backticks',
+        'service S(connector: "http-connector") { request `in` = "x" request `Content-Type` = "text/plain" }',
+      ],
+    ] as Array<[title: string, steps: string]>
+  ).map(([title, steps]): Case => [
+    `${title} validates clean`,
+    `process p { ${steps} }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'a request line on a user task is refused for its host',
+        'user U { request url = "x" }',
+        [connectorHostMessage('a user task', 'request')],
+      ],
+      [
+        'a response line on a script task is refused for its host',
+        `script T { response r = "x" } ${FENCE}js\nx = 1\n${FENCE}`,
+        [connectorHostMessage('a script task', 'response')],
+      ],
+      [
+        'a request line beside a class binding names that binding',
+        'service S(class: "com.acme.D") { request url = "x" }',
+        [connectorBindingMessage('a service task', 'request', ['class'])],
+      ],
+      [
+        'a response line on an unbound step has no binding to name',
+        'send N { response r = "x" }',
+        [
+          connectorBindingMessage('a send task', 'response', []),
+          bindingRequired(`send task 'N'`, SERVICE_BINDINGS),
+        ],
+      ],
+      [
+        'an empty connector id is refused',
+        'service S(connector: "")',
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        'a blank connector id is refused',
+        'service S(connector: "  ")',
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        'a template connector id is looked up as written',
+        'service S(connector: "${name}")',
+        [warn(CONNECTOR_ID_TEMPLATE_MESSAGE)],
+      ],
+      [
+        'text around a template in a connector id is looked up as written',
+        'service S(connector: "http-${name}")',
+        [warn(CONNECTOR_ID_TEMPLATE_MESSAGE)],
+      ],
+      [
+        'a connector on an emit is not a key there',
+        'start S emit message M("X", connector: "x")',
+        [
+          notValidOn('connector', 'an emit statement'),
+          unboundSend('emit message M'),
+        ],
+      ],
+      [
+        'a connector on a listener is not a key there',
+        'service S(class: "c.D") { on start(class: "c.L", connector: "x") }',
+        [notValidOn('connector', 'a listener')],
+      ],
+      [
+        'a class beside a connector is two bindings and nothing else',
+        'service S(class: "c.D", connector: "x") { request url = "x" }',
+        [
+          bindingConflict(
+            `service task 'S'`,
+            'class, connector',
+            SERVICE_BINDINGS,
+          ),
+        ],
+      ],
+      [
+        'a field beside a connector names the connector',
+        'service S(connector: "x") { field f = "v" }',
+        [fieldBinding('a service task', 'connector')],
+      ],
+      [
+        'a property beside a connector names the connector',
+        'service S(connector: "x") { property k = "v" }',
+        [
+          topicBindingMessage('a service task', 'a property line', [
+            'connector',
+          ]),
+        ],
+      ],
+      [
+        'a task priority beside a connector names the connector',
+        'service S(connector: "x", taskPriority: 5)',
+        [
+          topicBindingMessage('a service task', "'taskPriority'", [
+            'connector',
+          ]),
+        ],
+      ],
+      [
+        'a result variable beside a connector is never written',
+        'service S(connector: "x", resultVariable: "r")',
+        [warn(resultVariableUnreadMessage('connector'))],
+      ],
+      [
+        'a response name in backticks is not a variable',
+        'service S(connector: "x") { response `r` = "x" }',
+        [
+          "'r' in backticks is not a variable\n" +
+            "note: a 'response' parameter names the variable it sets\n" +
+            'note: backticks spell a key, or the name of a step, a process or a code',
+        ],
+      ],
+      [
+        "a connector line's value is shape-checked like an input",
+        'service S(connector: "x") { request q = { "": 1 } response r = "  " }',
+        [EMPTY_MAP_KEY, warn(EMPTY_STRING_VALUE_MESSAGE)],
+      ],
+      [
+        'a request name written twice is a duplicate',
+        'service S(connector: "x") { request url = "a" request url = "b" }',
+        [duplicateParameter('request', 'url')],
+      ],
+      [
+        'an unknown direction on a step without a connector suggests no connector line',
+        'service S(class: "c.D") { reqest url = "x" }',
+        [
+          unknownDirectionMessage('reqest', [
+            'input',
+            'output',
+            'field',
+            'property',
+          ]),
+        ],
+      ],
+      [
+        'an unknown direction on a connector step suggests the connector lines',
+        'service S(connector: "x") { reqest url = "x" }',
+        [
+          unknownDirectionMessage('reqest', [
+            'input',
+            'output',
+            'field',
+            'property',
+            'request',
+            'response',
+          ]),
+        ],
+      ],
+    ] as Array<[title: string, steps: string, expected: string[]]>
+  ).map(([title, steps, expected]): Case => [
+    title,
+    `process p { ${steps} }`,
+    expected,
+  ]),
+]);
+
 checks(
   'Validation - a priority is an integer or an expression',
   (
@@ -4265,6 +4434,14 @@ checks(
       ['taskPriority', '"${p}"', []],
       ['jobPriority', '"7"', []],
       ['taskPriority', 'prio', [warn(undeclared('prio'))]],
+      ['taskPriority', '2147483647', []],
+      ['taskPriority', '-2147483648', []],
+      ['taskPriority', '"+2147483647"', []],
+      ['jobPriority', '"-2147483648"', []],
+      ['taskPriority', '2147483648', [priorityShapeMessage('taskPriority')]],
+      ['taskPriority', '-2147483649', [priorityShapeMessage('taskPriority')]],
+      ['jobPriority', '"2147483648"', [priorityShapeMessage('jobPriority')]],
+      ['jobPriority', '"+-1"', [priorityShapeMessage('jobPriority')]],
     ] as Array<[key: string, value: string, expected: string[]]>
   ).map(([key, value, expected]) => [
     `${key}: ${value}`,

@@ -550,6 +550,16 @@ export const FORM_CONSTRAINT_TYPES: Readonly<
  */
 export const FORM_BOUND_TEXT = /^[-+]?\d+$/;
 
+/**
+ * What `Integer.parseInt` accepts: a sign, digits, and a value inside the
+ * 32-bit range, which a digits-only pattern lets overflow.
+ */
+export function isJavaInt(text: string): boolean {
+  if (!FORM_BOUND_TEXT.test(text)) return false;
+  const value = BigInt(text);
+  return value >= -2147483648n && value <= 2147483647n;
+}
+
 function terminalNamed(name: string): RegExp {
   return GrammarUtils.terminalRegex(
     BpmnScriptGrammar().rules.find(
