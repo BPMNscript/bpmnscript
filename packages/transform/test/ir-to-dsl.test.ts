@@ -58,6 +58,7 @@ import type {
   FlowContainer,
   FlowElement,
   FormField,
+  FormProperty,
   JobSettings,
   LoopCharacteristics,
   Repeatable,
@@ -2114,6 +2115,186 @@ describe('irToDsl: form fields print their parens and block only with something 
       around({ kind: 'userTask', id: 'T', formFields: [field] }),
     );
     expect(formBlockLines(dsl)).toEqual(expected);
+  });
+});
+
+describe('irToDsl: form properties', () => {
+  /** The lines between `<head> {` and its closing brace, trimmed. */
+  function blockLinesOf(dsl: string, head: string): string[] {
+    const lines = dsl.split('\n');
+    const start = lines.findIndex((line) => line.trim() === `${head} {`);
+    if (start < 0) return [];
+    const body: string[] = [];
+    let depth = 1;
+    for (let i = start + 1; depth > 0; i++) {
+      const line = lines[i]!;
+      depth +=
+        (line.match(/{/g)?.length ?? 0) - (line.match(/}/g)?.length ?? 0);
+      if (depth > 0) body.push(line.trim());
+    }
+    return body;
+  }
+
+  const ALL_ATTRIBUTES: FormProperty = {
+    id: 'amount',
+    name: 'Amount',
+    type: 'number',
+    defaultValue: '10',
+    required: true,
+    readable: false,
+    writable: false,
+    variable: 'total',
+    expression: '#{bean.amount}',
+  };
+
+  const ROWS: [string, FormProperty[], string[]][] = [
+    [
+      'every attribute prints in the settings order with the default bare',
+      [ALL_ATTRIBUTES],
+      [
+        'amount: number "Amount" = 10 (required: true, readable: false, writable: false, variable: total, expression: "#{bean.amount}")',
+      ],
+    ],
+    [
+      'a property without a type prints any and no parens',
+      [{ id: 'note' }],
+      ['note: any'],
+    ],
+    [
+      'a variable that is not a plain identifier prints quoted',
+      [
+        { id: 'a', type: 'string', variable: 'order.total' },
+        { id: 'b', type: 'string', variable: 'if' },
+      ],
+      ['a: string (variable: "order.total")', 'b: string (variable: "if")'],
+    ],
+    [
+      'a name, a default and a variable that look like expressions print as text',
+      [
+        {
+          id: 'x',
+          name: '${name}',
+          type: 'string',
+          defaultValue: '${d}',
+          variable: '${v}',
+        },
+      ],
+      ['x: string "\\${name}" = "${d}" (variable: "\\${v}")'],
+    ],
+    [
+      'a date property prints its pattern before the flags',
+      [
+        {
+          id: 'due',
+          type: 'date',
+          datePattern: 'dd/MM/yyyy',
+          required: false,
+        },
+      ],
+      ['due: date (pattern: "dd/MM/yyyy", required: false)'],
+    ],
+    [
+      'an enum prints its labelled and bare values in order',
+      [
+        {
+          id: 'plan',
+          name: 'Plan',
+          type: 'enum',
+          defaultValue: 'basic',
+          values: [{ id: 'basic', label: 'Basic' }, { id: 'plus' }],
+        },
+      ],
+      ['plan: enum "Plan" = "basic" {', 'basic "Basic"', 'plus', '}'],
+    ],
+  ];
+
+  const HOSTS: [
+    string,
+    'userTask' | 'startEvent',
+    (props: FormProperty[]) => BpmnProcess,
+  ][] = [
+    [
+      'a user task',
+      'userTask',
+      (formProperties) => around({ kind: 'userTask', id: 'T', formProperties }),
+    ],
+    [
+      "the process's initial start",
+      'startEvent',
+      (formProperties) =>
+        minimalProcess(
+          [{ kind: 'startEvent', id: 'S', formProperties }, end('E')],
+          chain('S', 'E'),
+        ),
+    ],
+  ];
+
+  const CASES = HOSTS.flatMap(([host, kind, build]) =>
+    ROWS.map(
+      ([title, properties, expected]) =>
+        [
+          `${title} on ${host}`,
+          kind,
+          build(properties),
+          properties,
+          expected,
+        ] as const,
+    ),
+  );
+
+  async function expectClean(dsl: string): Promise<void> {
+    await reDesugar(dsl);
+    const diagnostics = (await validate(dsl)).diagnostics.map((d) =>
+      typeof d.message === 'string' ? d.message : d.message.value,
+    );
+    expect(diagnostics, `Diagnostics for:\n${dsl}`).toEqual([]);
+  }
+
+  async function formPropertiesOf(
+    dsl: string,
+    host: 'userTask' | 'startEvent',
+  ): Promise<FormProperty[] | undefined> {
+    const back = (await reDesugar(dsl)).flowElements.find(
+      (el) => el.kind === host,
+    );
+    return back !== undefined && 'formProperties' in back
+      ? back.formProperties
+      : undefined;
+  }
+
+  it.each(CASES)(
+    '%s prints the block and re-parses to the same properties',
+    async (_title, kind, process, properties, expected) => {
+      const dsl = irToDsl(process);
+      await expectClean(dsl);
+      expect(blockLinesOf(dsl, 'form properties')).toEqual(expected);
+      expect(await formPropertiesOf(dsl, kind)).toEqual(properties);
+    },
+  );
+
+  it('form properties print after form fields on the same element', async () => {
+    const dsl = irToDsl(
+      around({
+        kind: 'userTask',
+        id: 'T',
+        formFields: [{ id: 'amount', type: 'number' }],
+        formProperties: [ALL_ATTRIBUTES],
+      }),
+    );
+    await expectClean(dsl);
+    expect(blockLinesOf(dsl, 'form')).toEqual(['amount: number']);
+    expect(blockLinesOf(dsl, 'form properties')).toEqual([
+      'amount: number "Amount" = 10 (required: true, readable: false, writable: false, variable: total, expression: "#{bean.amount}")',
+    ]);
+    expect(dsl.indexOf('form {')).toBeLessThan(
+      dsl.indexOf('form properties {'),
+    );
+  });
+
+  it('an empty list prints no block', () => {
+    expect(
+      irToDsl(around({ kind: 'userTask', id: 'T', formProperties: [] })),
+    ).not.toContain('form properties');
   });
 });
 

@@ -22,6 +22,9 @@ import {
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
   fenceFor,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_VARIABLE_KEY,
   FIELD_DIRECTION,
   FLOW_LISTENER_EVENT,
   formatPlainWordList,
@@ -70,8 +73,8 @@ import type {
   FlowElement,
   FormField,
   FormFieldConstraint,
-  FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   Gateway,
   IoMapped,
@@ -3757,11 +3760,8 @@ function startOrEndMembers(
   el: Extract<FlowElement, { kind: 'startEvent' | 'endEvent' }>,
   take: Lines[] = [],
 ): Lines[] {
-  const form =
-    el.kind === 'startEvent' && el.formFields !== undefined
-      ? [renderFormBlock(el.formFields)]
-      : [];
-  return [...form, ...structuredMembers(el, take)];
+  const forms = el.kind === 'startEvent' ? formBlocks(el) : [];
+  return [...forms, ...structuredMembers(el, take)];
 }
 
 /** `take` holds the take lines of the flow the element starts, after its own listeners. */
@@ -4291,11 +4291,9 @@ function renderUserTask(
     );
   }
   settings.push(...engineSettings(el));
-  const form =
-    el.formFields === undefined ? [] : [renderFormBlock(el.formFields)];
   return bracketed(`user ${printName(el.id)}${repeatClause(el)}`, settings, [
     ...(el.variableDeclarations ?? []).map(renderVariableDeclaration),
-    ...form,
+    ...formBlocks(el),
     ...structuredMembers(el, take),
   ]);
 }
@@ -4346,13 +4344,29 @@ function formReferenceSettings(el: FormReference): string[] {
   ];
 }
 
-/** Braces even with no fields: `form` alone does not parse. */
-function renderFormBlock(formFields: FormField[]): Lines {
+/** `form { }` for the fields, then `form properties { }`; the engine reads both. */
+function formBlocks(el: {
+  formFields?: FormField[];
+  formProperties?: FormProperty[];
+}): Lines[] {
   return [
-    'form {',
-    ...formFields.flatMap(renderFormField).map((line) => INDENT + line),
-    '}',
+    ...(el.formFields === undefined
+      ? []
+      : [renderFormBlock('form', el.formFields.flatMap(renderFormField))]),
+    ...(el.formProperties === undefined || el.formProperties.length === 0
+      ? []
+      : [
+          renderFormBlock(
+            `form ${FORM_PROPERTIES_WORD}`,
+            el.formProperties.flatMap(renderFormProperty),
+          ),
+        ]),
   ];
+}
+
+/** Braces even with no fields: `form` alone does not parse. */
+function renderFormBlock(head: string, fieldLines: Lines): Lines {
+  return [`${head} {`, ...fieldLines.map((line) => INDENT + line), '}'];
 }
 
 function renderFormField(field: FormField): Lines {
@@ -4362,12 +4376,60 @@ function renderFormField(field: FormField): Lines {
     field.defaultValue !== undefined
       ? ` = ${renderFormDefault(field.defaultValue, field.type)}`
       : '';
-  const head = `${field.id}: ${field.type}${label}${def}`;
-  const settings = fieldSettings(field);
-  // Unlike statement heads, a field puts a space before its parens.
-  const headWithSettings =
-    settings.length === 0 ? head : `${head} ${parens(settings)}`;
-  return withMembers(headWithSettings, fieldBlockMembers(field));
+  return renderFieldHead(
+    `${field.id}: ${field.type}${label}${def}`,
+    fieldSettings(field),
+    fieldBlockMembers(field),
+  );
+}
+
+/** A property's `name` is plain text and its `default` an expression, as on a field. */
+function renderFormProperty(property: FormProperty): Lines {
+  const type = property.type ?? FORM_PROPERTY_UNTYPED;
+  const label =
+    property.name !== undefined ? ` ${quoteLiteral(property.name)}` : '';
+  const def =
+    property.defaultValue !== undefined
+      ? ` = ${renderFormDefault(property.defaultValue, type)}`
+      : '';
+  const settings = [
+    ...optionalSetting(DATE_PATTERN_KEY, property.datePattern, quote),
+    ...optionalSetting('required', property.required, String),
+    ...optionalSetting('readable', property.readable, String),
+    ...optionalSetting('writable', property.writable, String),
+    ...optionalSetting(FORM_PROPERTY_VARIABLE_KEY, property.variable, (name) =>
+      isPlainName(name) ? name : quoteLiteral(name),
+    ),
+    ...optionalSetting('expression', property.expression, quote),
+  ];
+  const values = (property.values ?? []).map((value) => [
+    renderFormValue(value),
+  ]);
+  return renderFieldHead(
+    `${property.id}: ${type}${label}${def}`,
+    settings,
+    values,
+  );
+}
+
+function optionalSetting<T>(
+  key: string,
+  value: T | undefined,
+  render: (value: T) => string,
+): string[] {
+  return value === undefined ? [] : [setting(key, render(value))];
+}
+
+/** Unlike statement heads, a field puts a space before its parens. */
+function renderFieldHead(
+  head: string,
+  settings: string[],
+  members: Lines[],
+): Lines {
+  return withMembers(
+    settings.length === 0 ? head : `${head} ${parens(settings)}`,
+    members,
+  );
 }
 
 /**
@@ -4375,7 +4437,7 @@ function renderFormField(field: FormField): Lines {
  * Operaton evaluates a default as an expression, so anything else bare
  * (`maybe`, `1 + 1`, `-3`) would change meaning.
  */
-function renderFormDefault(value: string, type: FormFieldType): string {
+function renderFormDefault(value: string, type: string): string {
   const bare =
     (type === 'number' || type === 'boolean') &&
     FORM_DEFAULT_LITERAL.test(value) &&
