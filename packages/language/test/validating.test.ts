@@ -569,12 +569,17 @@ const codeRequired = (
 ) =>
   `${subject} ${trigger} names no code\n` +
   `help: write '${keyword} ${trigger}(<CODE>)'`;
+const emptyThrownMessage =
+  "the thrown message's name is empty\n" +
+  'help: remove the empty name, or write one';
 const noImplementation = (key: string, subject: string) =>
   `setting '${key}' is not valid on ${subject}\n` +
   'note: an implementation is what makes the engine send a message, so only a message carries one';
-const awaitNameRequired = (kind: string) =>
-  `an awaited ${kind} has no ${kind} name\n` +
+const nameRequired = (subject: string, kind = 'message') =>
+  `${subject} has no ${kind} name\n` +
   `note: the engine matches ${kind}s by name`;
+const awaitNameRequired = (kind: string) =>
+  nameRequired(`an awaited ${kind}`, kind);
 const AWAIT_CONDITION_REQUIRED =
   'an awaited condition has no condition\n' +
   "help: write 'await condition(amount > 100)'";
@@ -3834,13 +3839,28 @@ checks('Validation - throw and emit', [
     `process p { throw compensation("X") }`,
     [COMPENSATION_TARGET_MESSAGE],
   ],
-  [
-    'a thrown message with no code names the shape',
-    `process p { start S throw message }`,
+  ...(
     [
-      codeRequired('a thrown', 'message', 'throw'),
-      unboundSend('throw message'),
-    ],
+      ['throw message Done(class: "a.B")', []],
+      ['emit message Notify(expression: "${x}")', []],
+      ['throw message Done', [unboundSend('throw message Done')]],
+      ['throw message', [unboundSend('throw message')]],
+      ['throw message("")', [emptyThrownMessage, unboundSend('throw message')]],
+      ['emit message("", class: "a.B")', [emptyThrownMessage]],
+      ['throw signal', [codeRequired('a thrown', 'signal', 'throw')]],
+      ['emit escalation', [codeRequired('an emitted', 'escalation', 'emit')]],
+      ['await message', [awaitNameRequired('message')]],
+      ['on message { end E }', [nameRequired('a message handler')]],
+    ] satisfies Array<[string, string[]]>
+  ).map(([statement, expected]): Case => [
+    `'${statement}' ${expected.length === 0 ? 'is clean' : 'draws exactly its own diagnostics'}`,
+    `process p { start S ${statement} }`,
+    expected,
+  ]),
+  [
+    'a message start without a name draws the same error as before',
+    'process p { start S message end E }',
+    [nameRequired('a message start')],
   ],
   [
     'a message emitted or thrown without an implementation warns that it sends nothing',

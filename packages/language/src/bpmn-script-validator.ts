@@ -158,6 +158,7 @@ import {
   DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
   DECLARED_CODE_TRIGGERS,
+  NAMELESS_RAISE_TRIGGERS,
   diagnosticText,
   DOCUMENTATION_KEY,
   DUE_DATE_TEXT,
@@ -6446,6 +6447,11 @@ const RAISE_PHRASING = {
 
 type RaisePhrasing = (typeof RAISE_PHRASING)[keyof typeof RAISE_PHRASING];
 
+const EMPTY_THROWN_NAME_MESSAGE = diagnosticText(
+  "the thrown message's name is empty",
+  'help: remove the empty name, or write one',
+);
+
 /** No throw-side catch-all, so an omitted and an empty code are the same mistake. */
 function checkThrowEmitCode(
   stmt: ThrowStatement | EmitStatement,
@@ -6473,6 +6479,15 @@ function checkThrowEmitCode(
     return;
   }
   const code = payloadTextOf(stmt.items);
+  if (NAMELESS_RAISE_TRIGGERS.has(stmt.trigger)) {
+    if (code?.length === 0) {
+      accept('error', EMPTY_THROWN_NAME_MESSAGE, {
+        node: payloadItemOf(stmt.items)!,
+        property: 'value',
+      });
+    }
+    return;
+  }
   const message = diagnosticText(
     `${subject} ${stmt.trigger} names no code`,
     `help: write '${keyword} ${stmt.trigger}(<CODE>)'`,

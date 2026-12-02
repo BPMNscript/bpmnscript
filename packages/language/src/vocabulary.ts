@@ -908,6 +908,11 @@ export const DECLARED_CODE_TRIGGERS: ReadonlySet<string> = new Set([
   'escalation',
 ]);
 
+/** Operaton never reads the reference of a thrown message, so its name is optional. */
+export const NAMELESS_RAISE_TRIGGERS: ReadonlySet<string> = new Set([
+  'message',
+]);
+
 export function namesACode(trigger: string): boolean {
   const code = TRIGGER_PAYLOAD[trigger]?.code;
   return code === 'required' || code === 'optional';
