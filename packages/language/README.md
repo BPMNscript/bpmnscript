@@ -80,7 +80,8 @@ The backticks are not part of the name, so `` `Review` `` and `Review` are one n
 A step's name becomes its BPMN id, so even in backticks it holds only letters, digits, `_`, `-` and `.`, starting with a letter or `_`.
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
-A variable read has no backtick form ([Variables](#variables)).
+So does the variable name in an `input`, `output` or `response` line, in either side of an `in` or `out` mapping, and in a catch binding: ``input `a b` = 1``, ``in `Content-Type` = `a.b` ``, ``on error(code: `a b`)``.
+An expression has no backtick form to read a variable with ([Variables](#variables)).
 A step name is unique within the process, a step can't share the process's id, and a name can't match a pattern the compiler synthesizes ids from, its own or the diagram's `_di`, `BPMNDiagram_`, and `BPMNPlane_` ids ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 A step, a call and a sub-process take their diagram name from their id, so `ReviewInvoice` shows as "Review Invoice".
@@ -112,7 +113,7 @@ The importer declares `var x: any` for every variable a printed script reads and
 A variable named like a reserved word, such as `process`, is written as the raw expression `"${process}"`.
 A name that ends up in an engine expression can't be a JUEL reserved word or contain a hyphen.
 The reserved words are `empty`, `div`, `mod`, `not`, `and`, `or`, `le`, `lt`, `eq`, `ne`, `ge`, `gt`, and `instanceof`, plus the literals `true`, `false`, and `null`.
-A catch binding's variable is the exception to both rules: the engine receives it by name and never renders it into an expression, so a hyphenated or reserved name is accepted there.
+A catch binding's variable and a mapping's bare source are the exception to both rules: the engine receives each by name and never renders it into an expression, so a hyphenated or reserved name is accepted there, and one in backticks reads the name as written.
 The same words are refused as a property read inside a `"${...}"` template, such as `"${order.and}"`.
 
 ## Expressions
@@ -620,7 +621,8 @@ A setting written in the braces, such as `user T { assignee = "demo" }`, is a pa
 
 `input <name> = <value>` and `output <name> = <value>` in an element's braces map data into and out of the step.
 `request` and `response` lines on a [connector](#connector-tasks) step map the connector's own request and response and sit beside the step's `input` and `output` lines.
-A `request` name is a key of the request and declares no variable, and a `response` name sets a process variable and must be a plain name, as an `output` name must.
+A `request` name is a key of the request and declares no variable, and a `response` name sets a process variable, as an `output` name does.
+Each takes backticks when the plain form cannot spell the name, and an expression reaches such a variable with `"${execution.getVariable('a b')}"`.
 They are legal on every activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, and a `call`.
 They are legal on events too, where the engine runs the mapping as it does on a step:
 
@@ -965,6 +967,7 @@ Its body uses the same statements as a process body, including another `subproce
 
 `call X(process: "<id>") { }` starts another process and waits for it to finish ([ADR-0019](../../docs/decisions/0019-a-call-activitys-variable-mapping.md)).
 In the braces, `in target = source` passes a value into it and `out target = source` reads one back, the left side naming the variable in the receiving process; `in x` and `out x` copy a variable under its own name, and `in *` and `out *` copy every variable.
+A name the plain form cannot spell goes in backticks on either side, as in ``in `Content-Type` = `a.b` ``, and the compiled attribute holds the bare text.
 `in local x = y` reads from or writes to variables of the call step itself rather than the whole process, which is mostly useful for imported diagrams.
 A mapping repeated within one direction draws a warning, since the engine applies each in order and the later one wins.
 A mapping stands only on a `call` and on a thrown signal, see [The event layer](#the-event-layer), and anywhere else it is an error.
@@ -1063,6 +1066,7 @@ process payment {
 ```
 
 A catch binding pairs a field of the event (`code`, and for `error` also `message`) with the variable that receives it, like the `e` in `catch (Exception e)`.
+The variable goes in backticks when the plain form cannot spell it: ``on error(code: `a b`)``.
 Leaving the code out, as in `on error { }`, catches any event of that kind.
 A second `on error` handler for one code draws a warning, since the engine sorts its error handlers and runs the first match, so the later one never runs.
 `alongside`, written as a bare word in the trigger's parens as in `on Review: timer("PT1H", alongside) { ... }`, makes a handler non-interrupting, so the guarded body keeps running beside it.

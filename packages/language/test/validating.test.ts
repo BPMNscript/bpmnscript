@@ -932,23 +932,54 @@ checks('Validation - a template cannot nest another', [
   ],
 ]);
 
-checks('Validation - quoted parameter names', [
+checks('Validation - variable names in backticks', [
   [
-    "a key in backticks is a field or property key, never the variable an 'input' or 'output' sets",
+    'a parameter, a mapping and a catch binding take a name no plain form spells',
     `process p {
-  service S(class: "a.B") { field \`true\` = "x" }
+  var \`c d\`: any
+  start S
+  call C(process: "q") {
+    in \`a b\` = \`c d\`
+    in \`true\` = \`c d\`
+    out \`inputs.b\` = \`e f\`
+  }
   user U {
-    form { f: string { property \`true\` = "yes" } }
     input \`a b\` = 1
     output \`true\` = 2
-    input plain = 3
   }
+  service V(connector: "x") { response \`r.s\` = "x" }
+  end E
+  on U: error(code: \`x y\`, message: \`"1"\`) { goto E }
 }`,
-    ['input', 'output'].map(
-      (direction, i) =>
-        `'${['a b', 'true'][i]}' in backticks is not a variable\n` +
-        `note: backticks spell a key, or the name of a step, a process or a code, and an '${direction}' parameter names the variable it sets`,
-    ),
+    [],
+  ],
+  [
+    'a mapping source in backticks that no variable declares is declared with backticks in the help',
+    `process p {
+  start S
+  call C(process: "q") { in t = \`c d\` }
+  end E
+}`,
+    [
+      warn(
+        "variable 'c d' is not declared\n" +
+          "help: add 'var `c d`: <type>' to the process",
+      ),
+    ],
+  ],
+  [
+    'a mapping source in backticks with an accessor is an expression, which reads no such name',
+    `process p {
+  var \`c d\`: any
+  start S
+  call C(process: "q") { in t = \`c d\`.e }
+  end E
+}`,
+    [
+      "'c d' in backticks is not a variable\n" +
+        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        `help: to refer to a variable named 'c d', write the quoted raw expression "\${execution.getVariable('c d')}"`,
+    ],
   ],
 ]);
 
@@ -5712,14 +5743,6 @@ checks('Validation - connector bindings', [
         'a result variable beside a connector is never written',
         'service S(connector: "x", resultVariable: "r")',
         [warn(resultVariableUnreadMessage('connector'))],
-      ],
-      [
-        'a response name in backticks is not a variable',
-        'service S(connector: "x") { response `r` = "x" }',
-        [
-          "'r' in backticks is not a variable\n" +
-            "note: backticks spell a key, or the name of a step, a process or a code, and a 'response' parameter names the variable it sets",
-        ],
       ],
       [
         "a connector line's value is shape-checked like an input",

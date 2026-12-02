@@ -195,12 +195,12 @@ export class UnsupportedElementError extends UnsupportedConstructError {
   }
 }
 
-export const PLAIN_NAME_RULE =
-  "BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword";
+export const VARIABLE_NAME_RULE =
+  'BPMNscript writes a variable name in backticks when the plain form cannot spell it, and a name with a line break has no spelling';
 
 /**
  * The engine reads and writes a variable under its exact name, and the script
- * writes one only as a plain name, with no backtick form.
+ * writes any name in backticks except an empty one or one with a line break.
  */
 export class UnsupportedVariableNameError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -212,7 +212,7 @@ export class UnsupportedVariableNameError extends UnsupportedConstructError {
     const detail = `${attribute} names the variable '${oneLine(variableName)}', which BPMNscript cannot write back unchanged`;
     super(
       `element '${elementId}' cannot be imported: ${detail}`,
-      [`note: ${PLAIN_NAME_RULE}`],
+      [`note: ${VARIABLE_NAME_RULE}`],
       { elementId, attribute, variableName, detail },
     );
   }

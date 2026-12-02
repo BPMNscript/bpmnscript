@@ -249,8 +249,9 @@ It is also a `validator` or a bound with no `config`, and a name repeated on one
 
 `UnsupportedFormReferenceError` covers a user task or the process's default start naming both a form key and a form reference, and a form reference with no binding, one outside `latest`, `deployment`, and `version`, or a `version` binding naming no version.
 
-`UnsupportedVariableNameError` covers a call activity's `operaton:in` or `operaton:out` whose `source` or `target` names a variable the script cannot write as a plain name (letters, digits, `_`, an inner `-`, no keyword), since a variable has no backtick form.
-It also covers a user task's `bpmn:property` whose name, or id when it has no name, holds a line break, which backticks cannot carry.
+`UnsupportedVariableNameError` covers a call activity's `operaton:in` or `operaton:out` whose `source` or `target` holds a line break, which backticks cannot carry.
+Any other name imports and prints in backticks where the plain form cannot spell it, so `<operaton:in source="1610" .../>` prints as ``in t = `1610` ``.
+It also covers a user task's `bpmn:property` whose name, or id when it has no name, holds a line break.
 
 `UnsupportedCallActivityError` covers a call activity naming neither a `calledElement` nor an `operaton:caseRef`, or both, which `BpmnParse.parseCallActivity` refuses to deploy.
 It covers one naming a `caseRef` alone, which the engine runs through `CaseCallActivityBehavior` and this surface has no form for.
@@ -265,6 +266,7 @@ The conditions below are the ones a reader meets most, and `src/xml-to-ir.ts` ho
 Among them, on the surface's side, is a process start carrying an error, escalation, or compensation trigger, which Operaton ignores, a message start whose name is an expression, a sub-process start carrying a trigger, and a second start event in a sub-process or transaction.
 A thrown message refuses when it carries a connector, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
 A thrown signal's `operaton:in` refuses in the shapes a call activity's does, since the engine reads both with one reader.
+A caught error or escalation variable (`operaton:errorCodeVariable` and its two siblings) holding a line break refuses, since backticks cannot carry it; any other name prints in backticks where the plain form cannot spell it.
 A link definition naming no link refuses, and so does a sequence flow leaving a link throw or entering a link catch.
 An error catch whose code is empty (`errorRef=""`, or an error root with `errorCode=""`) refuses: `ErrorEventDefinition.catchesError` treats only a missing code as catch-all, so the original catches an error thrown with the empty code alone.
 A branch of a wait with several branches that leads to anything other than another wait refuses, and so does a branch-opening wait that another path also flows into.
@@ -301,7 +303,7 @@ A `bpmn:loopCardinality` template with a space or a line break before or after i
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's (such as `take` on a gateway, which `parseExecutionListenersOnScope` refuses to deploy as well), a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
-It is an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
+It is an input/output parameter `name` holding a line break, which backticks cannot carry, since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
 It is a script language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `my lang` or `${day<3}`, which no known script engine has, so the engine deploys it and fails whenever the script runs.
 It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body ending in a backtick, which the closing run of any fence would join.

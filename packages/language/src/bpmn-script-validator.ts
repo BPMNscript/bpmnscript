@@ -6,7 +6,6 @@
 
 import {
   AstUtils,
-  GrammarUtils,
   type AstNode,
   type ValidationAcceptor,
   type ValidationChecks,
@@ -324,7 +323,6 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     ParenItem: validator.checkConditionItem,
     ScriptLiteral: validator.checkScriptLiteral,
     Block: validator.checkBlock,
-    IoParameter: validator.checkIoParameterName,
   };
   registry.register(checks, validator);
 }
@@ -484,11 +482,6 @@ const GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT: Readonly<Record<string, string>> =
     GATEWAY_LISTENER_EVENTS.map((event) => [joinSettingKey(event), event]),
   );
 const IO_DIRECTION_SET: ReadonlySet<string> = new Set(IO_DIRECTIONS);
-const VARIABLE_DIRECTION_SET: ReadonlySet<string> = new Set([
-  INPUT_DIRECTION,
-  OUTPUT_DIRECTION,
-  RESPONSE_DIRECTION,
-]);
 const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
   CONNECTOR_DIRECTIONS,
 );
@@ -3433,7 +3426,7 @@ export class BpmnScriptValidator {
             'warning',
             diagnosticText(
               `variable '${expr.ref.$refText}' is not declared`,
-              `help: add 'var ${expr.ref.$refText}: <type>' to the process`,
+              `help: add 'var ${printName(expr.ref.$refText)}: <type>' to the process`,
             ),
             { node: expr, property: 'ref' },
           );
@@ -5932,30 +5925,6 @@ export class BpmnScriptValidator {
     }
   }
 
-  /**
-   * A field, property or request key is any string to the engine, but an
-   * 'input', 'output' or 'response' name is the variable it sets, which an
-   * expression reads plain.
-   */
-  checkIoParameterName(param: IoParameter, accept: ValidationAcceptor): void {
-    if (
-      !VARIABLE_DIRECTION_SET.has(param.direction) ||
-      GrammarUtils.findNodeForProperty(param.$cstNode, 'name')?.text.startsWith(
-        '`',
-      ) !== true
-    ) {
-      return;
-    }
-    accept(
-      'error',
-      diagnosticText(
-        `'${param.name}' in backticks is not a variable`,
-        `note: backticks spell a key, or the name of a step, a process or a code, and ${param.direction === RESPONSE_DIRECTION ? 'a' : 'an'} '${param.direction}' parameter names the variable it sets`,
-      ),
-      { node: param, property: 'name' },
-    );
-  }
-
   private checkHandlerBindings(
     handler: OnHandler,
     accept: ValidationAcceptor,
@@ -6346,11 +6315,22 @@ export class BpmnScriptValidator {
   }
 }
 
+/** A name the engine takes as a variable key and never evaluates: a mapping's bare source and a catch binding. */
+function isVariableKeyPosition(ref: VarRef): boolean {
+  return (
+    isCatchBindingTarget(ref) ||
+    (ref.accessors.length === 0 &&
+      ref.$containerProperty === 'source' &&
+      isVariableMapping(ref.$container))
+  );
+}
+
 function isQuotedOutsideCode(ref: VarRef): boolean {
   return (
     ref.ref.$refNode?.text.startsWith('`') === true &&
     !isCodePosition(ref) &&
-    !isStepTarget(ref)
+    !isStepTarget(ref) &&
+    !isVariableKeyPosition(ref)
   );
 }
 

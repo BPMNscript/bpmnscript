@@ -111,7 +111,8 @@ Operaton validates every file against `BPMN20.xsd`, which types an id as `xs:ID`
 The import refuses a document with an id outside the same set, such as one with a `:`, which moddle-xml reads as a qualified name and the schema refuses.
 The reserved forms above stay reserved in backticks too, because what collides is the id the compiler mints, not its spelling.
 A code declaration's name is the root's `name` attribute rather than an id, so in backticks it takes any text on one line, and import keeps the root's `name` as written.
-A code is referenced inside a trigger's parens, which the grammar parses as an expression, so a name in backticks is read there and refused anywhere else in an expression, since a variable has no backtick form.
+A code is referenced inside a trigger's parens, which the grammar parses as an expression, so a name in backticks is read there and refused anywhere else in an expression, since an expression has no backtick form to read a variable with.
+A variable name in a parameter, a mapping or a catch binding is a key the engine takes verbatim and never evaluates, so backticks spell it there.
 
 An element the document gives no id gets one on import, before anything keys it.
 A sequence flow gets `Flow_<source>_<target>`, and any other element `<Type>_<container>`, from the local name of its BPMN type and the id of the process or sub-process holding it, such as `UserTask_invoice`.
@@ -123,7 +124,8 @@ An error, escalation, cancel or conditional boundary event without an id refuses
 A minted id would make the rebuilt document deploy and run where the source does not.
 A compensation boundary event deploys and runs without an id, so it takes a minted one like a task and imports with its handler like every other compensation boundary event ([ADR-0028](0028-compensation-as-subprocess-undo-block.md)).
 
-An `operaton:inputParameter` or `operaton:outputParameter` name outside the terminal refuses the import, and so does a form field id holding a line break, which backticks cannot carry.
+An `operaton:inputParameter` or `operaton:outputParameter` name, an `operaton:in` or `operaton:out` source or target, and a caught error or escalation variable print in backticks like any other name the terminal cannot spell.
+One holding a line break refuses the import, and so does a form field id with a line break, since backticks cannot carry it.
 The engine sets the variable under that exact name (`FormFieldHandler.handleSubmit`, `InputParameter.execute`, `OutputParameter.execute`), so a minted name would change which variable is set rather than how it is written.
 
 ### Consequences

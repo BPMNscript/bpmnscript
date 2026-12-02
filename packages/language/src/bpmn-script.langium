@@ -329,9 +329,11 @@ CallActivity:
 
 // The left side is the receiving name in the receiving scope; omitting
 // `source` copies a variable under the same name and `all='*'` copies every
-// variable. The `*` keyword reuses the multiplication token below.
+// variable. The `*` keyword reuses the multiplication token below. Both sides
+// are variable keys the engine takes verbatim, so a name the plain `ID` cannot
+// spell goes in backticks, as `in t = `a b`` does.
 VariableMapping:
-    direction=('in'|'out') (local?='local')? (all?='*' | target=ID ('=' source=Expr)?);
+    direction=('in'|'out') (local?='local')? (all?='*' | target=Name ('=' source=Expr)?);
 
 // A catch block for one event kind. Any payload parses with any trigger, and a
 // catch binding, `error(X, code: c)`, is a setting carrying a bare name that

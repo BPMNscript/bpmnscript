@@ -31,7 +31,6 @@ import {
   formFieldVariableType,
   formPropertyVariableSource,
   HISTORY_TIME_TO_LIVE_NONE,
-  ID_TEXT,
   isPlainName,
   INPUT_DIRECTION,
   isReservedName,
@@ -4686,10 +4685,10 @@ function eventBindingSettings(
 ): string[] {
   const parts: string[] = [];
   if (def.codeVariable !== undefined) {
-    parts.push(setting('code', def.codeVariable));
+    parts.push(setting('code', printName(def.codeVariable)));
   }
   if (def.kind === 'error' && def.messageVariable !== undefined) {
-    parts.push(setting('message', def.messageVariable));
+    parts.push(setting('message', printName(def.messageVariable)));
   }
   return parts;
 }
@@ -5212,11 +5211,11 @@ function renderCallMapping(
     case 'variable':
       body =
         mapping.source === mapping.target
-          ? mapping.target
-          : `${mapping.target} = ${mapping.source}`;
+          ? printName(mapping.target)
+          : `${printName(mapping.target)} = ${printName(mapping.source)}`;
       break;
     case 'expression':
-      body = `${mapping.target} = ${quote(mapping.sourceExpression)}`;
+      body = `${printName(mapping.target)} = ${quote(mapping.sourceExpression)}`;
       break;
     default: {
       const exhaustive: never = mapping;
@@ -5368,11 +5367,7 @@ function variableDecls(process: BpmnProcess): string[] {
     mappings: readonly CallVariableMapping[] | undefined,
   ): void => {
     for (const mapping of mappings ?? []) {
-      if (
-        mapping.kind === 'variable' &&
-        mapping.source !== mapping.target &&
-        ID_TEXT.test(mapping.source)
-      ) {
+      if (mapping.kind === 'variable' && mapping.source !== mapping.target) {
         reads.add(mapping.source);
       }
     }
@@ -5441,7 +5436,7 @@ function variableDecls(process: BpmnProcess): string[] {
   return [...reads]
     .filter((name) => !typed.has(name))
     .sort()
-    .map((name) => `${INDENT}var ${name}: any`);
+    .map((name) => `${INDENT}var ${printName(name)}: any`);
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   UnsupportedLoopCharacteristicsError,
   SUPPORTED_KINDS_MESSAGE,
   UnsupportedServiceTaskFormError,
+  VARIABLE_NAME_RULE,
 } from '../src/errors.js';
 import type { AlwaysFailingShape } from '../src/errors.js';
 import type {
@@ -3558,75 +3559,64 @@ describe('xmlToIr: callActivity import', () => {
     await expectRefusal(xmlToIr(xml), UnsupportedCallActivityError, detail);
   });
 
-  // The script writes a mapped variable as a plain name, which has no
-  // backtick form.
+  // Backticks carry any name but a line break, which the engine reads verbatim.
   it.each([
     [
       'an operaton:out target',
-      '<operaton:out sourceExpression="${bean.value}" target="var" />',
+      '<operaton:out sourceExpression="${bean.value}" target="a&#10;b" />',
       "its 'operaton:out' target",
-      'var',
     ],
     [
       'an operaton:in source',
-      '<operaton:in source="end" target="total" />',
+      '<operaton:in source="a&#10;b" target="total" />',
       "its 'operaton:in' source",
-      'end',
     ],
     [
       'an operaton:in target',
-      '<operaton:in source="total" target="a b" />',
+      '<operaton:in source="total" target="a&#10;b" />',
       "its 'operaton:in' target",
-      'a b',
     ],
   ])(
-    'a call activity mapping %s no plain name spells is refused',
-    async (_title, mapping, attribute, name) => {
+    'a call activity mapping %s holding a line break is refused',
+    async (_title, mapping, attribute) => {
       const e = await expectRefusal(
         xmlToIr(callDoc('', mapping)),
         UnsupportedVariableNameError,
-        `${attribute} names the variable '${name}', which BPMNscript cannot write back unchanged`,
+        `${attribute} names the variable 'a\\nb', which BPMNscript cannot write back unchanged`,
       );
       expect(e.message.split('\n').slice(1)).toEqual([
-        "note: BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword",
+        `note: ${VARIABLE_NAME_RULE}`,
       ]);
     },
   );
 });
 
-// The engine stores the caught value under any name, but the script writes a
-// catch binding as an identifier.
+// The engine stores the caught value under any name; backticks carry all but
+// one with a line break.
 it.each([
-  ['error code', 'errorEventDefinition', 'errorCodeVariable', 'code', '208'],
-  [
-    'error message',
-    'errorEventDefinition',
-    'errorMessageVariable',
-    'message',
-    'var',
-  ],
+  ['error code', 'errorEventDefinition', 'errorCodeVariable', 'code'],
+  ['error message', 'errorEventDefinition', 'errorMessageVariable', 'message'],
   [
     'escalation code',
     'escalationEventDefinition',
     'escalationCodeVariable',
     'code',
-    'a b',
   ],
 ] as const)(
-  'a caught %s stored in a variable no plain name spells is refused',
-  async (_title, definition, attr, caught, name) => {
+  'a caught %s stored in a variable name with a line break is refused',
+  async (_title, definition, attr, caught) => {
     const xml = rootedDoc(
       '',
       `    <bpmn:userTask id="A" />
-    <bpmn:boundaryEvent id="B" attachedToRef="A"><bpmn:${definition} operaton:${attr}="${name}" /></bpmn:boundaryEvent>`,
+    <bpmn:boundaryEvent id="B" attachedToRef="A"><bpmn:${definition} operaton:${attr}="a&#10;b" /></bpmn:boundaryEvent>`,
     );
     const e = await expectRefusal(
       xmlToIr(xml),
       UnsupportedEventFeatureError,
-      `it stores the caught ${caught} in '${name}', which BPMNscript cannot write back unchanged`,
+      `it stores the caught ${caught} in 'a\\nb', which BPMNscript cannot write back unchanged`,
     );
     expect(e.message.split('\n').slice(1)).toEqual([
-      `note: 'operaton:${attr}' holds a variable name, and BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword`,
+      `note: 'operaton:${attr}' holds a variable name, and ${VARIABLE_NAME_RULE}`,
     ]);
   },
 );
@@ -8352,16 +8342,16 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
     );
   });
 
-  it('a response name is a variable, so one the script cannot spell is refused', async () => {
+  it('a response name is a variable, so one with a line break is refused', async () => {
     await expectExtensionRefusal(
       connectorTask(
         'serviceTask',
-        connector('http-connector', ioOf(response('out', '${statusCode}'))),
+        connector('http-connector', ioOf(response('a&#10;b', '${statusCode}'))),
       ),
       'T',
-      "'operaton:outputParameter' 'out' names a variable the script cannot spell",
+      "'operaton:outputParameter' 'a\\nb' names a variable the script cannot spell",
       [
-        "note: the engine sets the variable under that name, so writing another would change what runs, and the script spells a name with letters, digits and '_', with '-' between them, and no keyword",
+        `note: the engine sets the variable under that name, so writing another would change what runs, and ${VARIABLE_NAME_RULE}`,
       ],
     );
   });
@@ -9125,15 +9115,15 @@ ${body}
       ],
     },
     {
-      case: 'an input parameter whose name the script cannot spell',
+      case: 'an input parameter whose name holds a line break',
       on: 'Svc',
       children: ioBlock(
-        `          <operaton:inputParameter name="my.param">1</operaton:inputParameter>`,
+        `          <operaton:inputParameter name="my&#10;param">1</operaton:inputParameter>`,
       ),
       detail:
-        "'operaton:inputParameter' 'my.param' names a variable the script cannot spell",
+        "'operaton:inputParameter' 'my\\nparam' names a variable the script cannot spell",
       notes: [
-        "note: the engine sets the variable under that name, so writing another would change what runs, and the script spells a name with letters, digits and '_', with '-' between them, and no keyword",
+        `note: the engine sets the variable under that name, so writing another would change what runs, and ${VARIABLE_NAME_RULE}`,
       ],
     },
     {

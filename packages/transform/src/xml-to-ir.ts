@@ -135,7 +135,6 @@ import {
   HANDLER_TRIGGER_NOTE,
   MalformedDocumentError,
   oneLine,
-  PLAIN_NAME_RULE,
   SERVICE_TASK_FORM_LINES,
   THROW_CODE_HELP,
   THROWN_MESSAGE_FORM_LINES,
@@ -156,6 +155,7 @@ import {
   UnsupportedLoopCharacteristicsError,
   UnsupportedVariableNameError,
   UnsupportedServiceTaskFormError,
+  VARIABLE_NAME_RULE,
 } from './errors.js';
 import { humanize } from './humanize.js';
 import {
@@ -4733,7 +4733,7 @@ function refuseUnspellableMappingName(
   attr: 'source' | 'target',
   name: string,
 ): void {
-  if (isPlainName(name)) return;
+  if (isSpellableName(name)) return;
   throw new UnsupportedVariableNameError(ownerId, `its '${tag}' ${attr}`, name);
 }
 
@@ -8310,7 +8310,7 @@ function documentationChildren(el: ModdleElement): ModdleElement[] {
   return el.get('documentation') as ModdleElement[];
 }
 
-/** A catch binding prints as a plain name, so another name would not parse back. */
+/** A catch binding prints in backticks when needed, so only a name with a line break would not parse back. */
 function readCatchVariable(
   defEl: ModdleElement,
   ownerId: string,
@@ -8325,11 +8325,11 @@ function readCatchVariable(
     );
     return undefined;
   }
-  if (name !== undefined && !isPlainName(name)) {
+  if (name !== undefined && !isSpellableName(name)) {
     throw new UnsupportedEventFeatureError(
       ownerId,
       `it stores the caught ${caught} in '${oneLine(name)}', which BPMNscript cannot write back unchanged`,
-      `note: 'operaton:${attr}' holds a variable name, and ${PLAIN_NAME_RULE}`,
+      `note: 'operaton:${attr}' holds a variable name, and ${VARIABLE_NAME_RULE}`,
     );
   }
   return name;
@@ -8636,11 +8636,11 @@ function refuseUnspellableVariable(
   what: string,
   ownerId: string,
 ): void {
-  if (isPlainName(name)) return;
+  if (isSpellableName(name)) return;
   throw new UnsupportedExtensionFormError(
     ownerId,
-    `${what} '${name}' names a variable the script cannot spell`,
-    "note: the engine sets the variable under that name, so writing another would change what runs, and the script spells a name with letters, digits and '_', with '-' between them, and no keyword",
+    `${what} '${oneLine(name)}' names a variable the script cannot spell`,
+    `note: the engine sets the variable under that name, so writing another would change what runs, and ${VARIABLE_NAME_RULE}`,
   );
 }
 
