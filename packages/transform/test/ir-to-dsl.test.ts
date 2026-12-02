@@ -802,8 +802,7 @@ describe('irToDsl: per-step compensation', () => {
     ...boundaryEvent(`Boundary_${host}_compensation`, host, compensation),
     compensationHandler: handler,
   });
-  // The printed script must parse without errors and validate; a target the
-  // linker cannot yet resolve is the only diagnostic allowed.
+  // The printed script must parse without errors and validate.
   const printedClean = async (ir: BpmnProcess): Promise<string> => {
     const { source: dsl, warnings } = printDsl([ir]);
     expect(warnings).toEqual([]);
@@ -811,8 +810,9 @@ describe('irToDsl: per-step compensation', () => {
     expect(doc.parseResult.parserErrors, dsl).toEqual([]);
     const errors = (await validate(dsl)).diagnostics
       .filter((d) => d.severity === 1)
-      .map((d) => (typeof d.message === 'string' ? d.message : d.message.value))
-      .filter((m) => !m.startsWith('Could not resolve reference'));
+      .map((d) =>
+        typeof d.message === 'string' ? d.message : d.message.value,
+      );
     expect(errors, dsl).toEqual([]);
     return dsl;
   };

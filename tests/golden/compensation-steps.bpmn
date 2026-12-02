@@ -1,0 +1,367 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_car-hotel-flight" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+  <bpmn:process id="car-hotel-flight" name="Car Hotel Flight" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="TripRequested">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="cardDeclined" label="Whether the card issuer declined the charge" type="boolean" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_TripRequested_BookCar</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="BookCar" name="Book the rental car" operaton:class="com.example.saga.BookCarDelegate">
+      <bpmn:incoming>Flow_TripRequested_BookCar</bpmn:incoming>
+      <bpmn:outgoing>Flow_BookCar_BookHotel</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="BookHotel" name="Book a room per guest" operaton:class="com.example.saga.BookHotelDelegate">
+      <bpmn:incoming>Flow_BookCar_BookHotel</bpmn:incoming>
+      <bpmn:outgoing>Flow_BookHotel_ReserveRoom</bpmn:outgoing>
+      <bpmn:multiInstanceLoopCharacteristics operaton:collection="guests" operaton:elementVariable="guest" />
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ReserveRoom" name="Reserve the room block" operaton:class="com.example.saga.ReserveRoomDelegate">
+      <bpmn:incoming>Flow_BookHotel_ReserveRoom</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReserveRoom_BookFlight</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:transaction id="BookFlight" name="Try to book and pay for the flight">
+      <bpmn:incoming>Flow_ReserveRoom_BookFlight</bpmn:incoming>
+      <bpmn:outgoing>Flow_BookFlight_SendReceipt</bpmn:outgoing>
+      <bpmn:startEvent id="FlightOpened">
+        <bpmn:outgoing>Flow_FlightOpened_ReserveSeat</bpmn:outgoing>
+      </bpmn:startEvent>
+      <bpmn:serviceTask id="ReserveSeat" name="Reserve the seat" operaton:class="com.example.saga.ReserveSeatDelegate">
+        <bpmn:incoming>Flow_FlightOpened_ReserveSeat</bpmn:incoming>
+        <bpmn:outgoing>Flow_ReserveSeat_ChargeCard</bpmn:outgoing>
+      </bpmn:serviceTask>
+      <bpmn:serviceTask id="ChargeCard" name="Charge the card" operaton:class="com.example.saga.ChargeCardDelegate">
+        <bpmn:incoming>Flow_ReserveSeat_ChargeCard</bpmn:incoming>
+        <bpmn:outgoing>Flow_ChargeCard_Gateway_car-hotel-flight_4_3_split</bpmn:outgoing>
+      </bpmn:serviceTask>
+      <bpmn:exclusiveGateway id="Gateway_car-hotel-flight_4_3_split" default="Flow_Gateway_car-hotel-flight_4_3_split_default">
+        <bpmn:incoming>Flow_ChargeCard_Gateway_car-hotel-flight_4_3_split</bpmn:incoming>
+        <bpmn:outgoing>Flow_Gateway_car-hotel-flight_4_3_split_FlightAbandoned</bpmn:outgoing>
+        <bpmn:outgoing>Flow_Gateway_car-hotel-flight_4_3_split_default</bpmn:outgoing>
+      </bpmn:exclusiveGateway>
+      <bpmn:exclusiveGateway id="Gateway_car-hotel-flight_4_3_join">
+        <bpmn:incoming>Flow_Gateway_car-hotel-flight_4_3_split_default</bpmn:incoming>
+        <bpmn:outgoing>Flow_Gateway_car-hotel-flight_4_3_join_FlightBooked</bpmn:outgoing>
+      </bpmn:exclusiveGateway>
+      <bpmn:endEvent id="FlightAbandoned" name="Give up the flight">
+        <bpmn:incoming>Flow_Gateway_car-hotel-flight_4_3_split_FlightAbandoned</bpmn:incoming>
+        <bpmn:cancelEventDefinition />
+      </bpmn:endEvent>
+      <bpmn:endEvent id="FlightBooked">
+        <bpmn:incoming>Flow_Gateway_car-hotel-flight_4_3_join_FlightBooked</bpmn:incoming>
+      </bpmn:endEvent>
+      <bpmn:boundaryEvent id="Boundary_ReserveSeat_compensation" attachedToRef="ReserveSeat">
+        <bpmn:compensateEventDefinition />
+      </bpmn:boundaryEvent>
+      <bpmn:serviceTask id="ReleaseSeat" name="Release the seat" isForCompensation="true" operaton:class="com.example.saga.ReleaseSeatDelegate" />
+      <bpmn:sequenceFlow id="Flow_FlightOpened_ReserveSeat" sourceRef="FlightOpened" targetRef="ReserveSeat" />
+      <bpmn:sequenceFlow id="Flow_ReserveSeat_ChargeCard" sourceRef="ReserveSeat" targetRef="ChargeCard" />
+      <bpmn:sequenceFlow id="Flow_Gateway_car-hotel-flight_4_3_split_FlightAbandoned" name="cardDeclined" sourceRef="Gateway_car-hotel-flight_4_3_split" targetRef="FlightAbandoned">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${cardDeclined}</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Gateway_car-hotel-flight_4_3_split_default" sourceRef="Gateway_car-hotel-flight_4_3_split" targetRef="Gateway_car-hotel-flight_4_3_join" />
+      <bpmn:sequenceFlow id="Flow_ChargeCard_Gateway_car-hotel-flight_4_3_split" sourceRef="ChargeCard" targetRef="Gateway_car-hotel-flight_4_3_split" />
+      <bpmn:sequenceFlow id="Flow_Gateway_car-hotel-flight_4_3_join_FlightBooked" sourceRef="Gateway_car-hotel-flight_4_3_join" targetRef="FlightBooked" />
+      <bpmn:association id="Association_Boundary_ReserveSeat_compensation" associationDirection="One" sourceRef="Boundary_ReserveSeat_compensation" targetRef="ReleaseSeat" />
+    </bpmn:transaction>
+    <bpmn:serviceTask id="SendReceipt" name="Send the receipt" operaton:class="com.example.saga.SendReceiptDelegate">
+      <bpmn:incoming>Flow_BookFlight_SendReceipt</bpmn:incoming>
+      <bpmn:outgoing>Flow_SendReceipt_TripConfirmed</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="TripConfirmed">
+      <bpmn:incoming>Flow_SendReceipt_TripConfirmed</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:boundaryEvent id="Boundary_BookCar_compensation" attachedToRef="BookCar">
+      <bpmn:compensateEventDefinition />
+    </bpmn:boundaryEvent>
+    <bpmn:serviceTask id="CancelCar" name="Cancel the rental car" isForCompensation="true" operaton:class="com.example.saga.CancelCarDelegate" />
+    <bpmn:boundaryEvent id="Boundary_BookHotel_compensation" attachedToRef="BookHotel">
+      <bpmn:compensateEventDefinition />
+    </bpmn:boundaryEvent>
+    <bpmn:serviceTask id="ReleaseRoom" name="Release the room" isForCompensation="true" operaton:class="com.example.saga.ReleaseRoomDelegate" />
+    <bpmn:boundaryEvent id="Boundary_ReserveRoom_compensation" attachedToRef="ReserveRoom">
+      <bpmn:compensateEventDefinition />
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="ReturnRooms" name="Return the room block" isForCompensation="true">
+      <bpmn:startEvent id="ReturnOpened">
+        <bpmn:outgoing>Flow_ReturnOpened_RefundDeposit</bpmn:outgoing>
+      </bpmn:startEvent>
+      <bpmn:serviceTask id="RefundDeposit" name="Refund the deposit" operaton:class="com.example.saga.RefundDepositDelegate">
+        <bpmn:incoming>Flow_ReturnOpened_RefundDeposit</bpmn:incoming>
+        <bpmn:outgoing>Flow_RefundDeposit_NotifyHotel</bpmn:outgoing>
+      </bpmn:serviceTask>
+      <bpmn:serviceTask id="NotifyHotel" name="Tell the hotel" operaton:class="com.example.saga.NotifyHotelDelegate">
+        <bpmn:incoming>Flow_RefundDeposit_NotifyHotel</bpmn:incoming>
+        <bpmn:outgoing>Flow_NotifyHotel_ReturnDone</bpmn:outgoing>
+      </bpmn:serviceTask>
+      <bpmn:endEvent id="ReturnDone">
+        <bpmn:incoming>Flow_NotifyHotel_ReturnDone</bpmn:incoming>
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_ReturnOpened_RefundDeposit" sourceRef="ReturnOpened" targetRef="RefundDeposit" />
+      <bpmn:sequenceFlow id="Flow_RefundDeposit_NotifyHotel" sourceRef="RefundDeposit" targetRef="NotifyHotel" />
+      <bpmn:sequenceFlow id="Flow_NotifyHotel_ReturnDone" sourceRef="NotifyHotel" targetRef="ReturnDone" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_SendReceipt_compensation" attachedToRef="SendReceipt">
+      <bpmn:compensateEventDefinition />
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Boundary_BookFlight_cancel" attachedToRef="BookFlight">
+      <bpmn:outgoing>Flow_Boundary_BookFlight_cancel_ApologizeToTraveler</bpmn:outgoing>
+      <bpmn:cancelEventDefinition />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="ApologizeToTraveler" name="Apologize to the traveler" operaton:assignee="demo">
+      <bpmn:incoming>Flow_Boundary_BookFlight_cancel_ApologizeToTraveler</bpmn:incoming>
+      <bpmn:outgoing>Flow_ApologizeToTraveler_FlightCancelled</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="FlightCancelled">
+      <bpmn:incoming>Flow_ApologizeToTraveler_FlightCancelled</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:subProcess id="EventSubProcess_car-hotel-flight_12" triggeredByEvent="true">
+      <bpmn:startEvent id="CaughtFailure">
+        <bpmn:outgoing>Flow_CaughtFailure_Undo</bpmn:outgoing>
+        <bpmn:errorEventDefinition errorRef="Error_BOOKING_FAILED" operaton:errorCodeVariable="c" operaton:errorMessageVariable="m" />
+      </bpmn:startEvent>
+      <bpmn:intermediateThrowEvent id="Undo">
+        <bpmn:incoming>Flow_CaughtFailure_Undo</bpmn:incoming>
+        <bpmn:outgoing>Flow_Undo_ReviewFailure</bpmn:outgoing>
+        <bpmn:compensateEventDefinition activityRef="BookHotel" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:userTask id="ReviewFailure" name="Review the failure" operaton:assignee="demo">
+        <bpmn:incoming>Flow_Undo_ReviewFailure</bpmn:incoming>
+        <bpmn:outgoing>Flow_ReviewFailure_CancelAll</bpmn:outgoing>
+      </bpmn:userTask>
+      <bpmn:endEvent id="CancelAll">
+        <bpmn:incoming>Flow_ReviewFailure_CancelAll</bpmn:incoming>
+        <bpmn:compensateEventDefinition />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_CaughtFailure_Undo" sourceRef="CaughtFailure" targetRef="Undo" />
+      <bpmn:sequenceFlow id="Flow_Undo_ReviewFailure" sourceRef="Undo" targetRef="ReviewFailure" />
+      <bpmn:sequenceFlow id="Flow_ReviewFailure_CancelAll" sourceRef="ReviewFailure" targetRef="CancelAll" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_TripRequested_BookCar" sourceRef="TripRequested" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="Flow_BookCar_BookHotel" sourceRef="BookCar" targetRef="BookHotel" />
+    <bpmn:sequenceFlow id="Flow_BookHotel_ReserveRoom" sourceRef="BookHotel" targetRef="ReserveRoom" />
+    <bpmn:sequenceFlow id="Flow_ReserveRoom_BookFlight" sourceRef="ReserveRoom" targetRef="BookFlight" />
+    <bpmn:sequenceFlow id="Flow_BookFlight_SendReceipt" sourceRef="BookFlight" targetRef="SendReceipt" />
+    <bpmn:sequenceFlow id="Flow_SendReceipt_TripConfirmed" sourceRef="SendReceipt" targetRef="TripConfirmed" />
+    <bpmn:sequenceFlow id="Flow_ApologizeToTraveler_FlightCancelled" sourceRef="ApologizeToTraveler" targetRef="FlightCancelled" />
+    <bpmn:sequenceFlow id="Flow_Boundary_BookFlight_cancel_ApologizeToTraveler" sourceRef="Boundary_BookFlight_cancel" targetRef="ApologizeToTraveler" />
+    <bpmn:association id="Association_Boundary_BookCar_compensation" associationDirection="One" sourceRef="Boundary_BookCar_compensation" targetRef="CancelCar" />
+    <bpmn:association id="Association_Boundary_BookHotel_compensation" associationDirection="One" sourceRef="Boundary_BookHotel_compensation" targetRef="ReleaseRoom" />
+    <bpmn:association id="Association_Boundary_ReserveRoom_compensation" associationDirection="One" sourceRef="Boundary_ReserveRoom_compensation" targetRef="ReturnRooms" />
+  </bpmn:process>
+  <bpmn:error id="Error_BOOKING_FAILED" name="BOOKING_FAILED" errorCode="BOOKING_FAILED" operaton:errorMessage="A booking could not be completed" />
+  <bpmndi:BPMNDiagram id="BPMNDiagram_car-hotel-flight">
+    <bpmndi:BPMNPlane id="BPMNPlane_car-hotel-flight" bpmnElement="car-hotel-flight">
+      <bpmndi:BPMNShape id="TripRequested_di" bpmnElement="TripRequested">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BookCar_di" bpmnElement="BookCar">
+        <dc:Bounds x="775" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_BookCar_compensation_di" bpmnElement="Boundary_BookCar_compensation">
+        <dc:Bounds x="807" y="92" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BookHotel_di" bpmnElement="BookHotel">
+        <dc:Bounds x="925" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_BookHotel_compensation_di" bpmnElement="Boundary_BookHotel_compensation">
+        <dc:Bounds x="957" y="92" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReserveRoom_di" bpmnElement="ReserveRoom">
+        <dc:Bounds x="1075" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_ReserveRoom_compensation_di" bpmnElement="Boundary_ReserveRoom_compensation">
+        <dc:Bounds x="1107" y="92" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BookFlight_di" bpmnElement="BookFlight" isExpanded="true">
+        <dc:Bounds x="1225" y="30" width="1150" height="360" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_BookFlight_cancel_di" bpmnElement="Boundary_BookFlight_cancel">
+        <dc:Bounds x="1782" y="372" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SendReceipt_di" bpmnElement="SendReceipt">
+        <dc:Bounds x="2425" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_SendReceipt_compensation_di" bpmnElement="Boundary_SendReceipt_compensation">
+        <dc:Bounds x="2457" y="92" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TripConfirmed_di" bpmnElement="TripConfirmed">
+        <dc:Bounds x="2607" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ApologizeToTraveler_di" bpmnElement="ApologizeToTraveler">
+        <dc:Bounds x="2425" y="450" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FlightCancelled_di" bpmnElement="FlightCancelled">
+        <dc:Bounds x="2607" y="472" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReturnRooms_di" bpmnElement="ReturnRooms" isExpanded="true">
+        <dc:Bounds x="1225" y="590" width="700" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReleaseRoom_di" bpmnElement="ReleaseRoom">
+        <dc:Bounds x="1075" y="870" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EventSubProcess_car-hotel-flight_12_di" bpmnElement="EventSubProcess_car-hotel-flight_12" isExpanded="true">
+        <dc:Bounds x="25" y="1010" width="700" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="CancelCar_di" bpmnElement="CancelCar">
+        <dc:Bounds x="925" y="1010" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_TripRequested_BookCar_di" bpmnElement="Flow_TripRequested_BookCar">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="775" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_BookCar_BookHotel_di" bpmnElement="Flow_BookCar_BookHotel">
+        <di:waypoint x="875" y="70" />
+        <di:waypoint x="925" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_Boundary_BookCar_compensation_di" bpmnElement="Association_Boundary_BookCar_compensation">
+        <di:waypoint x="825" y="128" />
+        <di:waypoint x="825" y="1050" />
+        <di:waypoint x="925" y="1050" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_BookHotel_ReserveRoom_di" bpmnElement="Flow_BookHotel_ReserveRoom">
+        <di:waypoint x="1025" y="70" />
+        <di:waypoint x="1075" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_Boundary_BookHotel_compensation_di" bpmnElement="Association_Boundary_BookHotel_compensation">
+        <di:waypoint x="975" y="128" />
+        <di:waypoint x="975" y="910" />
+        <di:waypoint x="1075" y="910" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReserveRoom_BookFlight_di" bpmnElement="Flow_ReserveRoom_BookFlight">
+        <di:waypoint x="1175" y="70" />
+        <di:waypoint x="1225" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_Boundary_ReserveRoom_compensation_di" bpmnElement="Association_Boundary_ReserveRoom_compensation">
+        <di:waypoint x="1125" y="128" />
+        <di:waypoint x="1125" y="700" />
+        <di:waypoint x="1225" y="700" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_BookFlight_SendReceipt_di" bpmnElement="Flow_BookFlight_SendReceipt">
+        <di:waypoint x="2375" y="70" />
+        <di:waypoint x="2425" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Boundary_BookFlight_cancel_ApologizeToTraveler_di" bpmnElement="Flow_Boundary_BookFlight_cancel_ApologizeToTraveler">
+        <di:waypoint x="1800" y="408" />
+        <di:waypoint x="1800" y="490" />
+        <di:waypoint x="2425" y="490" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_SendReceipt_TripConfirmed_di" bpmnElement="Flow_SendReceipt_TripConfirmed">
+        <di:waypoint x="2525" y="70" />
+        <di:waypoint x="2607" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ApologizeToTraveler_FlightCancelled_di" bpmnElement="Flow_ApologizeToTraveler_FlightCancelled">
+        <di:waypoint x="2525" y="490" />
+        <di:waypoint x="2607" y="490" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="CaughtFailure_di" bpmnElement="CaughtFailure">
+        <dc:Bounds x="132" y="1102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Undo_di" bpmnElement="Undo">
+        <dc:Bounds x="282" y="1102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReviewFailure_di" bpmnElement="ReviewFailure">
+        <dc:Bounds x="400" y="1080" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="CancelAll_di" bpmnElement="CancelAll">
+        <dc:Bounds x="582" y="1102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_CaughtFailure_Undo_di" bpmnElement="Flow_CaughtFailure_Undo">
+        <di:waypoint x="168" y="1120" />
+        <di:waypoint x="282" y="1120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Undo_ReviewFailure_di" bpmnElement="Flow_Undo_ReviewFailure">
+        <di:waypoint x="318" y="1120" />
+        <di:waypoint x="400" y="1120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReviewFailure_CancelAll_di" bpmnElement="Flow_ReviewFailure_CancelAll">
+        <di:waypoint x="500" y="1120" />
+        <di:waypoint x="582" y="1120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="ReturnOpened_di" bpmnElement="ReturnOpened">
+        <dc:Bounds x="1332" y="682" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="RefundDeposit_di" bpmnElement="RefundDeposit">
+        <dc:Bounds x="1450" y="660" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NotifyHotel_di" bpmnElement="NotifyHotel">
+        <dc:Bounds x="1600" y="660" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReturnDone_di" bpmnElement="ReturnDone">
+        <dc:Bounds x="1782" y="682" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ReturnOpened_RefundDeposit_di" bpmnElement="Flow_ReturnOpened_RefundDeposit">
+        <di:waypoint x="1368" y="700" />
+        <di:waypoint x="1450" y="700" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_RefundDeposit_NotifyHotel_di" bpmnElement="Flow_RefundDeposit_NotifyHotel">
+        <di:waypoint x="1550" y="700" />
+        <di:waypoint x="1600" y="700" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_NotifyHotel_ReturnDone_di" bpmnElement="Flow_NotifyHotel_ReturnDone">
+        <di:waypoint x="1700" y="700" />
+        <di:waypoint x="1782" y="700" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="FlightOpened_di" bpmnElement="FlightOpened">
+        <dc:Bounds x="1332" y="122" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReserveSeat_di" bpmnElement="ReserveSeat">
+        <dc:Bounds x="1450" y="100" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Boundary_ReserveSeat_compensation_di" bpmnElement="Boundary_ReserveSeat_compensation">
+        <dc:Bounds x="1482" y="162" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ChargeCard_di" bpmnElement="ChargeCard">
+        <dc:Bounds x="1600" y="100" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_car-hotel-flight_4_3_split_di" bpmnElement="Gateway_car-hotel-flight_4_3_split" isMarkerVisible="true">
+        <dc:Bounds x="1775" y="115" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FlightAbandoned_di" bpmnElement="FlightAbandoned">
+        <dc:Bounds x="1932" y="122" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_car-hotel-flight_4_3_join_di" bpmnElement="Gateway_car-hotel-flight_4_3_join" isMarkerVisible="true">
+        <dc:Bounds x="2075" y="115" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FlightBooked_di" bpmnElement="FlightBooked">
+        <dc:Bounds x="2232" y="122" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReleaseSeat_di" bpmnElement="ReleaseSeat">
+        <dc:Bounds x="1600" y="240" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_FlightOpened_ReserveSeat_di" bpmnElement="Flow_FlightOpened_ReserveSeat">
+        <di:waypoint x="1368" y="140" />
+        <di:waypoint x="1450" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReserveSeat_ChargeCard_di" bpmnElement="Flow_ReserveSeat_ChargeCard">
+        <di:waypoint x="1550" y="140" />
+        <di:waypoint x="1600" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_Boundary_ReserveSeat_compensation_di" bpmnElement="Association_Boundary_ReserveSeat_compensation">
+        <di:waypoint x="1500" y="198" />
+        <di:waypoint x="1500" y="280" />
+        <di:waypoint x="1600" y="280" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ChargeCard_Gateway_car-hotel-flight_4_3_split_di" bpmnElement="Flow_ChargeCard_Gateway_car-hotel-flight_4_3_split">
+        <di:waypoint x="1700" y="140" />
+        <di:waypoint x="1775" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_car-hotel-flight_4_3_split_FlightAbandoned_di" bpmnElement="Flow_Gateway_car-hotel-flight_4_3_split_FlightAbandoned">
+        <di:waypoint x="1825" y="140" />
+        <di:waypoint x="1932" y="140" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_car-hotel-flight_4_3_split_default_di" bpmnElement="Flow_Gateway_car-hotel-flight_4_3_split_default">
+        <di:waypoint x="1800" y="165" />
+        <di:waypoint x="1800" y="140" />
+        <di:waypoint x="2100" y="140" />
+        <di:waypoint x="2100" y="165" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_car-hotel-flight_4_3_join_FlightBooked_di" bpmnElement="Flow_Gateway_car-hotel-flight_4_3_join_FlightBooked">
+        <di:waypoint x="2125" y="140" />
+        <di:waypoint x="2232" y="140" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

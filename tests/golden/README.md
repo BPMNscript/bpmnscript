@@ -15,6 +15,7 @@ A few stand alone as inputs for one direction only.
 | `event-handlers.{bpmnscript,bpmn}`     | The error and escalation layer                                                           |
 | `event-triggers.{bpmnscript,bpmn}`     | The message, signal, timer, and conditional triggers                                     |
 | `compensation.{bpmnscript,bpmn}`       | The compensation (undo-block) layer                                                      |
+| `compensation-steps.{bpmnscript,bpmn}` | Per-step undo blocks, with a targeted and an untargeted compensation throw               |
 | `boundary-events.{bpmnscript,bpmn}`    | Host-attached handlers, every boundary trigger but `cancel`                              |
 | `intermediate-catch.{bpmnscript,bpmn}` | `await` on the four triggers a token blocks on and continues past                        |
 | `engine-attributes.{bpmnscript,bpmn}`  | The flat engine settings, and both ways of naming a form                                 |
@@ -127,6 +128,16 @@ Contract: the deduped name-keyed roots and their order, the shared `signalRef`, 
 A trip-booking saga exercising the whole undo surface in one program: two sub-processes each owning an `on compensation` undo block (the flight reverses in one step, the hotel through an `if` reading a declared form variable, so the undo logic is more than a single step); an `error` declaration carrying a message and a process-level `on error` handler whose body raises a named `emit compensation Undo` and then continues to notify the traveler; a matching `emit escalation Overspend` in the main flow and a process-level `on escalation` handler that gives up, recording the abandonment and ending its path with a named `throw compensation CancelAll`, for the cross-kind interplay; and a `var compensation: number` read in a service expression, pinning that the compensation word coexists with a same-named variable.
 
 Contract: the absence of any compensation root, the bare compensate definitions, the `triggeredByEvent` undo blocks with interrupting starts, each undo-block shape inside its host's bounds, and every authored id.
+
+## `compensation-steps.{bpmnscript,bpmn}`
+
+A car, hotel and flight booking saga where each step carries its own undo step.
+`BookCar` and a step inside `attempt BookFlight` each hang a one-step `on <step>: compensation` block; `BookHotel` repeats once per guest; `ReserveRoom` holds a `subprocess` as its undo step; and `SendReceipt` carries an empty undo block, which marks the step compensable without saying how to reverse it.
+A guard on the declined card ends the `attempt` with a cancel end, and `on BookFlight: cancel` catches it.
+The process-level `on error` handler raises `emit compensation Undo(BookHotel)` to undo the hotel alone, continues, and ends with an untargeted `throw compensation CancelAll`.
+The suite also imports a hand-written modeler-shaped file with the same constructs (association direction `One` kept in the process artifacts for handlers inside a sub-process and a transaction, a repeated host, a targeted throw inside an event sub-process) and rebuilds it.
+
+Contract: each undo step is a flow-less `isForCompensation="true"` element beside its step, joined to that step's compensation boundary by exactly one `bpmn:association` with `associationDirection="One"` in the container artifacts, and the empty undo block is a boundary with no association; the targeted throw carries `activityRef="BookHotel"` and the untargeted one carries none; and every authored id.
 
 ## `boundary-events.{bpmnscript,bpmn}`
 
