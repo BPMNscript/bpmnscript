@@ -36,6 +36,8 @@ const INVOICE_APPROVAL_SRC = path.resolve(
   'examples/spring-boot/processes/invoice-approval.bpmnscript',
 );
 
+const TWO_POOLS_BPMN = path.resolve(REPO_ROOT, 'tests/fixtures/two-pools.bpmn');
+
 const GOLDEN_GENERATED_BPMN = path.resolve(
   REPO_ROOT,
   'tests/golden/invoice-approval-generated.bpmn',
@@ -337,6 +339,23 @@ describe('bpmns build', () => {
     expect(run.output!.match(/exporterVersion="[^"]*"/g)).toEqual([
       `exporterVersion="${PACKAGE_VERSION}"`,
     ]);
+  });
+});
+
+describe('bpmns parse then bpmns build on a file of several processes', () => {
+  test('one script holds every process, and the build writes them back into one file', async () => {
+    const parsed = await runParse({ file: TWO_POOLS_BPMN });
+    expect(parsed.exit).toBeUndefined();
+    expect(parsed.output!.match(/^process [\w-]+/gm)).toEqual([
+      'process order-fulfilment',
+      'process billing',
+    ]);
+
+    const built = await runBuild({ text: parsed.output! });
+    expect([built.exit, built.stderr]).toEqual([undefined, []]);
+    const { processes } = await xmlToIr(built.output!);
+    expect(processes.map((p) => p.id)).toEqual(['order-fulfilment', 'billing']);
+    expect(built.output!.match(/<bpmn:collaboration /g)).toHaveLength(1);
   });
 });
 

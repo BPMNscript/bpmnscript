@@ -90,7 +90,7 @@ export async function buildAction(
     // Operaton deploys the document without a diagram.
     xml = err.xml;
     warn(
-      'Warning: no diagram could be drawn for this process\n' +
+      'Warning: no diagram could be drawn for this file\n' +
         `  note: ${err.message}\n` +
         '  note: the file deploys, but opens without shapes in a modeler',
     );
