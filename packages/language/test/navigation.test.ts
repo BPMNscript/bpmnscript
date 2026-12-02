@@ -255,6 +255,85 @@ describe('definition', () => {
   });
 });
 
+const CALLS = 'process orders {\n  call Bill(process: <|"bi<|>lling"|>)\n}\n';
+const BILLING = 'process <|billing|> {\n  user Pay\n}\n';
+
+/**
+ * Each row marks the caret with `<|>`, the string literal under it and, when a
+ * link is expected, the target name with `<|...|>`; the literal is the range
+ * that starts with a quote.
+ */
+const CALL_KEYS: Row[] = [
+  ['a key naming the process below goes to its name', CALLS + BILLING],
+  ['a key naming the process above goes to its name', BILLING + CALLS],
+  [
+    'a key naming the calling process goes to its own name',
+    'process <|billing|> {\n  call Again(process: <|"bi<|>lling"|>)\n}\n',
+  ],
+  [
+    'a single-quoted key goes to the process',
+    "process orders {\n  call Bill(process: <|'bi<|>lling'|>)\n}\n" + BILLING,
+  ],
+  [
+    'a key between two processes goes to the one of that name',
+    BILLING + 'process shipping {\n  user Ship\n}\n' + CALLS,
+  ],
+  [
+    'a key naming no process has no link',
+    CALLS + 'process shipping {\n  user Ship\n}\n',
+  ],
+  [
+    'a raw template key has no link',
+    'process orders {\n  call Bill(process: "<|>${billing}")\n}\n' +
+      BILLING.replace(/<\|(\w+)\|>/, '$1'),
+  ],
+  [
+    'another setting of the call has no link',
+    'process orders {\n  call Bill(process: "x", binding: "bi<|>lling")\n}\n' +
+      'process billing {\n  user Pay\n}\n',
+  ],
+  [
+    'a string under another key of a non-call has no link',
+    'process orders {\n  service S(topic: "bi<|>lling")\n}\n' +
+      'process billing {\n  user Pay\n}\n',
+  ],
+];
+
+describe('call process key', () => {
+  test.each(CALL_KEYS)('%s', async (_title, text) => {
+    const { output, indices, ranges } = replaceIndices({ text });
+    const document = await parse(output);
+    const links = await services.lsp.DefinitionProvider!.getDefinition(
+      document,
+      {
+        textDocument: { uri: document.textDocument.uri },
+        position: document.textDocument.positionAt(indices[0]!),
+      },
+    );
+    const toRange = ([start, end]: [number, number]) => ({
+      start: document.textDocument.positionAt(start),
+      end: document.textDocument.positionAt(end),
+    });
+    const [literal, target] = [...ranges].sort(
+      (a, b) =>
+        Number(output[b[0]] === '"' || output[b[0]] === "'") -
+        Number(output[a[0]] === '"' || output[a[0]] === "'"),
+    );
+    expect(links ?? []).toEqual(
+      target === undefined
+        ? []
+        : [
+            {
+              originSelectionRange: toRange(literal!),
+              targetUri: document.textDocument.uri,
+              targetRange: expect.anything(),
+              targetSelectionRange: toRange(target),
+            },
+          ],
+    );
+  });
+});
+
 describe('references', () => {
   test.each(REFERENCES)('%s', async (_title, text) => {
     await references({ text, includeDeclaration: true });
