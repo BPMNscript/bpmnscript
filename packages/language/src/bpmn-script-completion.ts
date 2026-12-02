@@ -328,6 +328,8 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   message: 'message: "${1:MessageName}"',
   resultVariable: 'resultVariable: "${1:result}"',
   process: 'process: "${1:process-id}"',
+  case: 'case: "${1:case-key}"',
+  tenant: 'tenant: "${1:tenant-id}"',
   binding: 'binding: ${1|' + CALL_BINDING_VALUES.join(',') + '|}',
   version: 'version: ${1:1}',
   businessKey: 'businessKey: "${1:\\${execution.processBusinessKey}}"',

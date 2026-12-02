@@ -49,7 +49,7 @@ const printOf = (...steps: string[]): string =>
   );
 
 const UNBOUND =
-  "'emit message T' sends nothing without a 'class', 'expression', 'delegate', or 'topic'";
+  "'emit message T' sends nothing without a 'class', 'expression', 'delegate', 'topic', or 'connector'";
 
 const CAMUNDA_WARNING = {
   elementId: 'p',

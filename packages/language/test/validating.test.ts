@@ -230,7 +230,7 @@ const rangeOf = (source: string, text: string) => ({
 const warn = (message: string) => `warning: ${message}`;
 const unboundSend = (statement: string) =>
   warn(
-    `'${statement}' sends nothing without a 'class', 'expression', 'delegate', or 'topic'`,
+    `'${statement}' sends nothing without a 'class', 'expression', 'delegate', 'topic', or 'connector'`,
   );
 
 type Case = [title: string, source: string, expected: string[]];
@@ -361,7 +361,7 @@ const unquotedText = (key: string) =>
 const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'connector'`;
 const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', 'connector', or 'decision'`;
 /** No `type` or `connector`: a thrown message has no member block for a built-in behaviour's fields or a connector's parameters. */
-const THROW_BINDINGS = `'class', 'expression', 'delegate', or 'topic'`;
+const THROW_BINDINGS = `'class', 'expression', 'delegate', 'topic', or 'connector'`;
 const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
   `${subject} declares more than one binding: 'class' and a fenced script body\n` +
@@ -2342,10 +2342,10 @@ checks("Validation - 'else fail'", [
     "a word other than 'fail' after 'else' is refused on both heads",
     `process p {
   var a: boolean
-  if (a) { user A } else stop
-  parallel { if (a) { user B } if (!a) { user C } else stop }
+  if (a) { user A } else halt
+  parallel { if (a) { user B } if (!a) { user C } else halt }
 }`,
-    [elseFailWordMessage('stop'), elseFailWordMessage('stop')],
+    [elseFailWordMessage('halt'), elseFailWordMessage('halt')],
   ],
   [
     "'else fail' needs a conditioned branch to fail from",
@@ -5693,12 +5693,9 @@ checks('Validation - connector bindings', [
         [warn(CONNECTOR_ID_TEMPLATE_MESSAGE)],
       ],
       [
-        'a connector on an emit is not a key there',
+        'a connector on an emit is a key there and binds the message',
         'start S emit message M("X", connector: "x")',
-        [
-          notValidOn('connector', 'an emit statement'),
-          unboundSend('emit message M'),
-        ],
+        [],
       ],
       [
         'a connector on a listener is not a key there',

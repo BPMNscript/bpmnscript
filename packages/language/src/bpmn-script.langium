@@ -64,7 +64,28 @@ Statement:
     | GenericTask | SendTask | ReceiveTask | BusinessRuleTask
     | IfStatement | WhileStatement | DoWhileStatement
     | ParallelStatement | GotoStatement | SubProcess | CallActivity
-    | OnHandler | ThrowStatement | EmitStatement | AwaitStatement;
+    | OnHandler | ThrowStatement | EmitStatement | AwaitStatement
+    | StopStatement;
+
+// Ends the path where it stands and writes no element: the step before it has
+// no outgoing flow, which the engine ends exactly as it ends a path at a none
+// end event. A keyword with no name, so no `goto` can target it; `stop` is
+// reserved like every statement-opening word.
+StopStatement:
+    {infer StopStatement} 'stop';
+
+// Conditions on the outgoing flows of a step itself, with no gateway: the
+// engine leaves an activity through every flow whose condition holds, so the
+// branches are `parallel`'s (a condition, or `else` last, on a block). `then`
+// is a keyword and not a soft word: as an `ID` it would sit in the follow set
+// of every member block's closing brace, so the parser's recovery for a block
+// left open would read the next word of the block as the start of routes, and
+// completion after a head word such as `error` would stop finding its slot.
+StepRoutes:
+    word='then' '{' branches+=ParallelBranch+ '}';
+
+fragment OptionalRoutes:
+    (routes=StepRoutes)?;
 
 // The process body is an implicit block with no braces, handled by `Process`.
 // The head of a gateway's branch block holds the take listeners of the flow
@@ -91,27 +112,27 @@ EndEvent:
     'end' name=Name (trigger=ID)? SettingsParens? AttributeBlock?;
 
 UserTask:
-    'user' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'user' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 // One shape for every execution form; the validator requires exactly one
 // binding attribute.
 ServiceTask:
-    'service' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'service' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 GenericTask:
-    'step' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'step' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 SendTask:
-    'send' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'send' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 ReceiveTask:
-    'receive' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'receive' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 BusinessRuleTask:
-    'decide' name=Name RepeatClause? SettingsParens? AttributeBlock?;
+    'decide' name=Name RepeatClause? SettingsParens? AttributeBlock? OptionalRoutes;
 
 ScriptTask:
-    'script' name=Name RepeatClause? SettingsParens? AttributeBlock? ScriptSource;
+    'script' name=Name RepeatClause? SettingsParens? AttributeBlock? ScriptSource OptionalRoutes;
 
 // The fence is one token; the language tag and the script text are split
 // downstream. A fence followed by `from "<path>"` loads the script from that
@@ -143,11 +164,13 @@ ErrorMapping:
 // `for each line in lines`, `for 3`, or both together with the count driving
 // the runs. The four words are hard: the clause sits between a statement's
 // name and its optional settings, a position nothing else occupies, so only a
-// keyword can tell the parser a clause has started. `in` is already hard.
+// keyword can tell the parser a clause has started. `in` is already hard. The
+// element is the name of an engine variable, so a word the plain `ID` cannot
+// spell (`user`, `${invoice}`) goes in backticks.
 fragment RepeatClause:
     'for' (
-        cardinality=Expr ('each' (element=ID)? 'in' collection=Expr)?
-      | 'each' (element=ID)? 'in' collection=Expr
+        cardinality=Expr ('each' (element=Name)? 'in' collection=Expr)?
+      | 'each' (element=Name)? 'in' collection=Expr
     )
     (sequential?='sequentially')?
     ('until' '(' completion=Expr (',' completionItems+=ParenItem)* ')')?;
@@ -307,6 +330,9 @@ DoWhileStatement:
 ParallelStatement:
     'parallel' SettingsParens? '{' listeners+=Listener* branches+=ParallelBranch (branches+=ParallelBranch)+ ('else' fail=ID)? '}';
 
+// A branch of a `parallel` statement, and of the routes on a step, where a
+// condition guards the flow into the branch and `else` marks the one taken
+// when no condition holds.
 ParallelBranch:
     ('if' '(' condition=ConditionValue ConditionItems ')' | otherwise?='else')? body=Block;
 
@@ -319,13 +345,13 @@ GotoStatement:
 // as an embedded sub-process, so the two heads share one rule and one node
 // type.
 SubProcess:
-    (transactional?='attempt' | 'subprocess') name=Name RepeatClause? SettingsParens? AttributeBlock? body=Block;
+    (transactional?='attempt' | 'subprocess') name=Name RepeatClause? SettingsParens? AttributeBlock? body=Block OptionalRoutes;
 
 // The member block is inline rather than `AttributeBlock`, which admits a
 // `form` block and error mappings. `in`/`out` are keyword tokens while
 // `input`/`output` lex as identifiers, so the two member kinds never collide.
 CallActivity:
-    'call' name=Name RepeatClause? SettingsParens? ('{' (mappings+=VariableMapping | params+=IoParameter | listeners+=Listener)* '}')?;
+    'call' name=Name RepeatClause? SettingsParens? ('{' (mappings+=VariableMapping | params+=IoParameter | listeners+=Listener)* '}')? OptionalRoutes;
 
 // The left side is the receiving name in the receiving scope; omitting
 // `source` copies a variable under the same name and `all='*'` copies every
@@ -340,9 +366,12 @@ VariableMapping:
 // nothing in the shape marks as a declaration; which shapes pair and which
 // settings bind are the validator's job. The colon after an optional `host`
 // decides at token 2 that the first word is a host rather than the trigger,
-// before either reading of `on Pack error` has to be committed to.
+// before either reading of `on Pack error` has to be committed to. A name
+// after the trigger, where `await` and `throw` take theirs, gives a handler
+// with no host the id a boundary's host reference points at; a handler with a
+// host is a boundary and takes none (the validator refuses it).
 OnHandler:
-    'on' (host=[Statement:Name] ':')? trigger=ID
+    'on' (host=[Statement:Name] ':')? trigger=ID (name=Name)?
     SettingsParens? AttributeBlock? body=Block;
 
 // `name` is the optional goto-target id, synthesized when omitted. `ID`
@@ -470,7 +499,9 @@ Paren:
 // The escape hatch for expressions outside the JUEL subset and for variables
 // colliding with a keyword, told from a LiteralString by content alone: a
 // quoted string opening with `${` or `#{`, the two openers the engine
-// evaluates.
+// evaluates. A string with an opener further in stays a LiteralString: the
+// lexer cannot know the slot, so each slot reads such a string as text or as
+// the composite template the engine would evaluate.
 RawExpr:
     raw=RAW_TEMPLATE;
 

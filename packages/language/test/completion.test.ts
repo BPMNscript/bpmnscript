@@ -13,6 +13,7 @@ import {
   CALL_BINDING_VALUES,
   CONDITION_TRIGGER_KEYS,
   createBpmnScriptServices,
+  DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
   ENGINE_KEYS,
   FORM_CONSTRAINT_TYPES,
@@ -225,6 +226,7 @@ const STATEMENTS: Item[] = [
     CONSTRUCT,
     'await {\n\t${1|message,signal|}("${2:NAME}") {\n\t\t$3\n\t}\n\t${4|message,signal|}("${5:OTHER}") {\n\t\t$6\n\t}\n}',
   ],
+  ['stop', KEYWORD, 'stop'],
 ];
 
 const HEADER_DECLS: Item[] = [
@@ -267,6 +269,7 @@ const REPEAT_FORMS: Item[] = [
     'for each ${1:item} in ${2:collection}',
   ],
   ['for', 'how often the preceding step runs', 'for ${1:3}'],
+  ['then', KEYWORD, 'then'],
 ];
 
 /** `compensation` joins inside a subprocess body and after a host, `cancel` only on an attempt host; a service task drops `escalation`. */
@@ -482,6 +485,8 @@ const RESULT_VARIABLE: Item = [
 const BINDING: Item = ['binding', SETTING, 'binding: ${1|latest,deployment|}'];
 const TASK_PRIORITY: Item = ['taskPriority', SETTING, 'taskPriority: ${1:50}'];
 const VERSION: Item = ['version', SETTING, 'version: ${1:1}'];
+const VERSION_TAG: Item = ['versionTag', SETTING, 'versionTag: "${1:1.0.0}"'];
+const TENANT: Item = ['tenant', SETTING, 'tenant: "${1:tenant-id}"'];
 const FORM_KEY: Item = ['formKey', SETTING, 'formKey: "${1:form-key}"'];
 const FORM_REF: Item = ['formRef', SETTING, 'formRef: "${1:form-id}"'];
 
@@ -527,8 +532,11 @@ const CALL_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
   ['process', SETTING, 'process: "${1:process-id}"'],
+  ['case', SETTING, 'case: "${1:case-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'businessKey',
     SETTING,
@@ -556,6 +564,8 @@ const DECIDE_PARENS: Item[] = [
   ['decision', SETTING, 'decision: "${1:decision-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'mapDecisionResult',
     SETTING,
@@ -1334,7 +1344,7 @@ const pinsAForm = ([label]: Item) => FORM_REFERENCE_MODIFIERS.has(label);
 const namesAForm = ([label]: Item) => label === 'formRef';
 
 /** Legal only beside `decision`, so their host binds one. */
-const DECISION_MODIFIERS = new Set(['binding', 'version', 'mapDecisionResult']);
+const DECISION_MODIFIERS = new Set(DECISION_MODIFIER_KEYS);
 
 const pinsADecision = ([label]: Item) => DECISION_MODIFIERS.has(label);
 
@@ -1610,12 +1620,12 @@ describe('offered is a subset of accepted', () => {
     [
       'a thrown message keeps its bindings',
       (x) => `process p {\n  user A\n  throw message("M", ${x})\n}`,
-      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
     [
       'a thrown message offers its settings without waiting for a name',
       (x) => `process p {\n  user A\n  throw message Done(${x})\n}`,
-      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
     [
       'an awaited message offers nothing until its name is written',
