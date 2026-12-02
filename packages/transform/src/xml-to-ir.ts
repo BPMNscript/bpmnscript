@@ -7135,14 +7135,26 @@ function readCodeOrExternalBinding(
     });
   }
 
-  const className = readNamespacedAttr(el, 'class');
-  if (className !== undefined) {
+  // parseServiceTaskLike binds a class only when its trimmed text is non-empty,
+  // so an empty attribute is present here but absent for the engine.
+  const className = readNamespacedText(el, 'class');
+  const blankClass = className !== undefined && className.trim() === '';
+  if (className !== undefined && !blankClass) {
     return resolve('class', ['class'], { kind: 'class', className });
+  }
+  if (blankClass) {
+    warnings.push({
+      elementId: id,
+      category: 'extensionAttribute',
+      message:
+        `setting 'operaton:class' on '${id}' was not imported\n` +
+        'note: it is blank, and Operaton binds a class only when it holds a name',
+    });
   }
 
   const delegate = readNamespacedText(el, 'delegateExpression');
   if (delegate !== undefined) {
-    return resolve('delegateExpression', ['delegateExpression'], {
+    return resolve('delegateExpression', ['delegateExpression', 'class'], {
       kind: 'delegateExpression',
       expression: delegate,
     });
@@ -7150,7 +7162,7 @@ function readCodeOrExternalBinding(
 
   const expression = readNamespacedAttr(el, 'expression');
   if (expression !== undefined) {
-    return resolve('expression', ['expression'], {
+    return resolve('expression', ['expression', 'class'], {
       kind: 'expression',
       expression,
     });

@@ -6774,6 +6774,55 @@ describe('xmlToIr: a mail or shell task imports with its fields on the three tag
   });
 });
 
+describe('xmlToIr: a blank operaton:class counts as absent', () => {
+  const BLANK_WARNING: ImportWarning = {
+    elementId: 'T',
+    category: 'extensionAttribute',
+    message:
+      "setting 'operaton:class' on 'T' was not imported\n" +
+      'note: it is blank, and Operaton binds a class only when it holds a name',
+  };
+  const thrown = (attrs: string): string =>
+    rootedDoc(
+      '',
+      `    <bpmn:endEvent id="T"><bpmn:messageEventDefinition ${attrs} /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />`,
+    );
+
+  it.each([
+    [
+      'a service task with a whitespace class falls through to its delegate expression',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="  " operaton:delegateExpression="${svc}"',
+      }),
+      delegateBinding('${svc}'),
+    ],
+    [
+      'a service task with an empty class falls through to its expression',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="" operaton:expression="${svc.run()}"',
+      }),
+      exprBinding('${svc.run()}'),
+    ],
+    [
+      'a thrown message with a whitespace class falls through to its delegate expression',
+      thrown('operaton:class="  " operaton:delegateExpression="${svc}"'),
+      delegateBinding('${svc}'),
+    ],
+    [
+      'a thrown message with an empty class falls through to its expression',
+      thrown('operaton:class="" operaton:expression="${svc.run()}"'),
+      exprBinding('${svc.run()}'),
+    ],
+  ])('%s', async (_title, xml, binding) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    const node = byId(onlyProcess(processes), 'T');
+    expect(node.kind === 'endEvent' || node.kind === 'serviceTask').toBe(true);
+    expect('binding' in node ? node.binding : undefined).toEqual(binding);
+    expect(warnings).toEqual([BLANK_WARNING]);
+  });
+});
+
 const connector = (id: string, io = ''): string =>
   `        <operaton:connector><operaton:connectorId>${id}</operaton:connectorId>${io}</operaton:connector>`;
 const DEPLOY_REFUSED = 'note: Operaton refuses to deploy it';
@@ -6881,6 +6930,14 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       "'decisionRefBinding=\"versionTag\"' is set without a 'decisionRefVersionTag'",
       [DEPLOY_REFUSED],
+    ],
+    [
+      'a blank class alone, which Operaton skips and then finds no binding',
+      oneNodeDoc('serviceTask', { attrs: 'operaton:class="  "' }),
+      'Service task',
+      'T',
+      'no execution discriminator',
+      SUPPORTED_FORMS,
     ],
     [
       'a send task with no binding, named as a send task',
