@@ -888,6 +888,11 @@ async function importDocument(
   minted: Map<string, string>,
 ): Promise<{ processes: BpmnDocument; warnings: ImportWarning[] }> {
   const moddle = createModdle();
+  // XML 1.0 section 2.11: a processor turns CRLF and a lone CR into LF before
+  // parsing, and Operaton's SAX parser does, so script code, text and
+  // documentation reach the engine without a literal CR. A `&#13;` reference
+  // is not a line end and stays.
+  xml = xml.replace(/\r\n?/g, '\n');
   refuseDocumentShapes(xml);
 
   // Operaton reads `camunda:` as `operaton:`. moddle binds prefixes by URI, so

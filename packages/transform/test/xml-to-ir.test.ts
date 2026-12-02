@@ -3050,6 +3050,77 @@ describe('xmlToIr: undeclared operaton extension element residual', () => {
   });
 });
 
+describe('xmlToIr: line ends', () => {
+  it.each([
+    {
+      title: 'CRLF in a script task body imports as LF',
+      tag: 'scriptTask',
+      attrs: 'scriptFormat="javascript"',
+      children: '<bpmn:script>a = 1;\r\nb = 2;</bpmn:script>',
+      pick: (n: Record<string, unknown>) => n.code,
+      expected: 'a = 1;\nb = 2;',
+    },
+    {
+      title: 'CRLF in a text input parameter imports as LF',
+      tag: 'serviceTask',
+      attrs: 'operaton:class="org.A"',
+      children: extensionElements(
+        '<operaton:inputOutput><operaton:inputParameter name="p">x\r\ny</operaton:inputParameter></operaton:inputOutput>',
+      ),
+      pick: (n: Record<string, unknown>) => n.inputParameters,
+      expected: [ioParam('p', textValue('x\ny'))],
+    },
+    {
+      title: 'CRLF in documentation imports as LF',
+      tag: 'userTask',
+      attrs: '',
+      children: '<bpmn:documentation>one\r\ntwo</bpmn:documentation>',
+      pick: (n: Record<string, unknown>) => n.documentation,
+      expected: 'one\ntwo',
+    },
+    {
+      title: 'a lone CR in a script task body imports as LF',
+      tag: 'scriptTask',
+      attrs: 'scriptFormat="javascript"',
+      children: '<bpmn:script>a = 1;\rb = 2;</bpmn:script>',
+      pick: (n: Record<string, unknown>) => n.code,
+      expected: 'a = 1;\nb = 2;',
+    },
+    {
+      title: 'a character reference to CR stays a CR, as a parser keeps it',
+      tag: 'scriptTask',
+      attrs: 'scriptFormat="javascript"',
+      children:
+        '<bpmn:script>a = 1;&#13;b = 2;&#xD;c = 3;\r\nd = 4;</bpmn:script>',
+      pick: (n: Record<string, unknown>) => n.code,
+      expected: 'a = 1;\rb = 2;\rc = 3;\nd = 4;',
+    },
+  ])('$title', async ({ tag, attrs, children, pick, expected }) => {
+    const { processes } = await xmlToIr(oneNodeDoc(tag, { attrs, children }));
+    expect(pick(byId(processes[0]!, 'T') as never)).toEqual(expected);
+  });
+
+  it('a refusal on a CRLF file reports the line it reports on the LF file', async () => {
+    const lf = operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T">
+      <bpmn:extensionElements>
+        <operaton:unknownSetting />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />`;
+    const messages = async (xml: string) =>
+      (await xmlToIr(xml)).warnings.map((w) => w.message);
+
+    const expected = await messages(lf);
+    expect(expected).toHaveLength(1);
+    expect(expected[0]).toContain('at line ');
+    expect(await messages(lf.replaceAll('\n', '\r\n'))).toEqual(expected);
+    expect(await messages(lf.replaceAll('\n', '\r'))).toEqual(expected);
+  });
+});
+
 describe('xmlToIr: bpmn:documentation', () => {
   const doc = (text: string): string =>
     `<bpmn:documentation>${text}</bpmn:documentation>`;
