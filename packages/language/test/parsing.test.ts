@@ -1038,6 +1038,15 @@ describe('Parsing - sources the parser rejects', () => {
       ["expected a value after ','"],
     ],
     [
+      'a lone word in a block is no member, and no setting either',
+      `process p { user U { assignee } }`,
+      [
+        "'assignee' does not open a block member\n" +
+          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms",
+        "unexpected '}' outside any process",
+      ],
+    ],
+    [
       'a trailing comma in a map is rejected',
       `process p { service S { input a = { k: 1, } } }`,
       ["expected a name or a quoted string after ','"],
@@ -1229,7 +1238,12 @@ describe('Parsing - a slot has one spelling', () => {
       'an element setting is written in the parens, not in the block',
       `process p { user U { assignee = "demo" } }`,
       `process p { user U(assignee: "demo") }`,
-      ["unexpected 'assignee' after '{'", "unexpected '}' outside any process"],
+      [
+        "'assignee' does not open a block member\n" +
+          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms\n" +
+          "help: write a setting in the parens, as '(assignee: ...)'",
+        "unexpected '}' outside any process",
+      ],
     ],
     [
       'a call setting is written in the parens, not in the block',

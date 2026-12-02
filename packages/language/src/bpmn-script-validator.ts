@@ -129,6 +129,7 @@ import {
   isUserTask,
   isVarDecl,
   isVariableMapping,
+  type VariableMapping,
   isVarRef,
   isWhileStatement,
 } from './generated/ast.js';
@@ -154,6 +155,7 @@ import {
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
+  MAPPING_DIRECTIONS,
   CATCH_TRIGGERS,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
@@ -232,6 +234,9 @@ import {
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
   splitFencedScript,
+  SIGNAL_MAPPING_DIRECTIONS,
+  SIGNAL_THROW_KEYS,
+  SIGNAL_THROW_TRIGGER,
   START_TRIGGERS,
   STARTABLE_KEY,
   TASK_LISTENER_EVENTS,
@@ -442,6 +447,7 @@ const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
 const FIELD_BINDING_KEY_SET: ReadonlySet<string> = new Set(FIELD_BINDING_KEYS);
 const FIELDLESS_BINDING_KEYS: readonly string[] =
   BUSINESS_RULE_BINDING_KEYS.filter((key) => !FIELD_BINDING_KEY_SET.has(key));
+const SIGNAL_THROW_KEY_SET: ReadonlySet<string> = new Set(SIGNAL_THROW_KEYS);
 const LISTENER_BINDING_KEY_SET: ReadonlySet<string> = new Set(
   LISTENER_BINDING_KEYS,
 );
@@ -545,6 +551,20 @@ export const LISTENER_FIELD_BINDINGS = {
   keys: LISTENER_FIELD_BINDING_KEYS,
   targets: 'the class or the delegate',
 };
+
+/** A throw never writes a built-in `type`, so only a class or a delegate receives its fields. */
+export const THROW_FIELD_BINDINGS = {
+  keys: FIELD_BINDING_KEYS.filter((key) => THROW_BINDING_KEYS.includes(key)),
+  targets: 'the class or the delegate',
+};
+
+export const MAPPING_PLACEMENT_MESSAGE =
+  'a mapping stands only on a call or a thrown signal';
+
+export const SIGNAL_IN_ONLY_MESSAGE = diagnosticText(
+  `a thrown signal takes ${formatWordList(SIGNAL_MAPPING_DIRECTIONS)} mappings only`,
+  'note: Operaton hands the payload to the catching side and reads nothing back',
+);
 
 const fieldlessBindingsOf = (attrs: readonly Setting[]): string[] =>
   bindingKeysOf(attrs, FIELDLESS_BINDING_KEYS);
@@ -813,17 +833,6 @@ export const fieldValueMessage = (name: string) =>
   diagnosticText(
     `field '${name}' is not a quoted string or a "\${...}" expression`,
     'help: put the value in quotes',
-  );
-
-/**
- * The opening decides the slot, so a literal opening with one can only reach
- * the expression slot.
- */
-export const escapedFieldLiteralMessage = (name: string) =>
-  diagnosticText(
-    `field '${name}' holds quoted text opening with '\${' or '#{'`,
-    'note: that opening picks the expression slot, so the engine evaluates the text instead of injecting it as written',
-    'help: drop the backslash to write an expression',
   );
 
 export const emptyFieldMessage = (name: string) =>
@@ -3834,6 +3843,7 @@ export class BpmnScriptValidator {
       }
     }
     this.checkIoParameters(owner, rule, accept);
+    if ('mappings' in owner) this.checkMappings(owner, accept);
     this.checkExternalExtras(owner, rule, accept);
     this.checkListeners(owner, rule, accept);
   };
@@ -4017,7 +4027,9 @@ export class BpmnScriptValidator {
       : fieldBindingMessage(
           rule.description,
           fieldlessBindingsOf(settings),
-          ELEMENT_FIELD_BINDINGS,
+          isThrowStatement(owner) || isEmitStatement(owner)
+            ? THROW_FIELD_BINDINGS
+            : ELEMENT_FIELD_BINDINGS,
         );
     const recognized: IoParameter[] = [];
     for (const param of owner.params) {
@@ -4195,14 +4207,6 @@ export class BpmnScriptValidator {
       });
     } else if (isLiteralString(field.value) && field.value.value.length === 0) {
       accept('error', emptyFieldMessage(field.name), {
-        node: field,
-        property: 'value',
-      });
-    } else if (
-      isLiteralString(field.value) &&
-      EXPRESSION_OPEN.test(field.value.value)
-    ) {
-      accept('error', escapedFieldLiteralMessage(field.name), {
         node: field,
         property: 'value',
       });
@@ -4740,7 +4744,6 @@ export class BpmnScriptValidator {
     this.checkCallProcessAttribute(call, accept);
     this.checkVersionPin(call, 'a call', accept);
     this.checkCallMapperExclusion(call, accept);
-    this.checkCallMappingDuplicates(call, accept);
   };
 
   private checkCallProcessAttribute(
@@ -4815,13 +4818,32 @@ export class BpmnScriptValidator {
     );
   }
 
+  private checkMappings(
+    owner: AttributeOwner & { mappings: VariableMapping[] },
+    accept: ValidationAcceptor,
+  ): void {
+    const directions = mappingDirectionsOf(owner);
+    const placed = owner.mappings.filter((mapping) => {
+      if (directions.includes(mapping.direction)) return true;
+      accept(
+        'error',
+        directions.length === 0
+          ? MAPPING_PLACEMENT_MESSAGE
+          : SIGNAL_IN_ONLY_MESSAGE,
+        { node: mapping, property: 'direction' },
+      );
+      return false;
+    });
+    this.checkMappingDuplicates(placed, accept);
+  }
+
   /** `in` and `out` are separate; a second `*` repeats, `*` beside a named target does not. */
-  private checkCallMappingDuplicates(
-    call: CallActivity,
+  private checkMappingDuplicates(
+    mappings: readonly VariableMapping[],
     accept: ValidationAcceptor,
   ): void {
     forEachDuplicate(
-      call.mappings,
+      mappings,
       (mapping) =>
         duplicateKey(mapping.direction, mapping.all ? '*' : mapping.target),
       (mapping) =>
@@ -5366,6 +5388,7 @@ export class BpmnScriptValidator {
     }
     checkThrowEmitCode(stmt, raise, accept);
     checkThrowEmitBinding(stmt, raise, accept);
+    checkSignalThrowKeys(stmt, raise, accept);
     return true;
   }
 
@@ -6470,6 +6493,39 @@ function checkThrowEmitBinding(
     { node: stmt, property: 'trigger' },
     accept,
   );
+}
+
+function checkSignalThrowKeys(
+  stmt: ThrowStatement | EmitStatement,
+  { subject }: RaisePhrasing,
+  accept: ValidationAcceptor,
+): void {
+  if (stmt.trigger === SIGNAL_THROW_TRIGGER) return;
+  for (const attr of settingsOf(stmt.items)) {
+    if (!SIGNAL_THROW_KEY_SET.has(attr.key)) continue;
+    accept(
+      'error',
+      diagnosticText(
+        `setting '${attr.key}' is not valid on ${subject} ${stmt.trigger}`,
+        'note: Operaton reads it only off a thrown signal',
+      ),
+      { node: attr, property: 'key' },
+    );
+  }
+}
+
+/**
+ * The rule table says which elements take a mapping at all; on a throw or an
+ * emit only the signal trigger does, which the table cannot see.
+ */
+export function mappingDirectionsOf(owner: AstNode): readonly string[] {
+  if (!attributeBlockRuleOf(owner)?.mappings) return [];
+  if (isThrowStatement(owner) || isEmitStatement(owner)) {
+    return owner.trigger === SIGNAL_THROW_TRIGGER
+      ? SIGNAL_MAPPING_DIRECTIONS
+      : [];
+  }
+  return MAPPING_DIRECTIONS;
 }
 
 /**

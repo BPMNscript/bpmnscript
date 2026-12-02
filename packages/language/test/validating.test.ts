@@ -60,7 +60,6 @@ import {
   GOTO_UNDO_STEP_MESSAGE,
   enumDefaultMessage,
   ESCALATION_NO_MESSAGE_MESSAGE,
-  escapedFieldLiteralMessage,
   EVERY_SHAPE_MESSAGE,
   fieldBindingMessage,
   fieldValueMessage,
@@ -97,6 +96,7 @@ import {
   loopJoinKeyMessage,
   MAP_DECISION_RESULT_UNREAD_MESSAGE,
   MAPPING_HEAD_MESSAGE,
+  MAPPING_PLACEMENT_MESSAGE,
   MAPPING_WHEN_MESSAGE,
   missingBuiltinFieldMessage,
   NESTED_START_FORM_MESSAGE,
@@ -141,6 +141,8 @@ import {
   SECOND_BUSINESS_KEY_FIELD_MESSAGE,
   SECOND_DEFAULT_START_MESSAGE,
   SECOND_PAREN_VALUE_MESSAGE,
+  SIGNAL_IN_ONLY_MESSAGE,
+  THROW_FIELD_BINDINGS,
   selfAttachedHostMessage,
   settingsOnlyMessage,
   shellFieldExpressionMessage,
@@ -998,7 +1000,7 @@ checks('Validation - binding values', [
 
 checks('Validation - an escaped literal as a field value', [
   [
-    'an escaped template in a field value is text, not an expression, in every host',
+    'an escaped template in a field value is literal text in every host, and only an empty value is refused',
     `process p {
   service S(class: "com.acme.D") { field x = "\\\${y" }
   service S2(class: "com.acme.D2") { field x = "\\#{y}" field z = " \\\${y}" }
@@ -1007,14 +1009,7 @@ checks('Validation - an escaped literal as a field value', [
   user U { on start(class: "com.acme.L") { field x = "\\\${y" } }
   user U2 { on start(class: "com.acme.L2") { field x = "" } }
 }`,
-    [
-      escapedFieldLiteralMessage('x'),
-      escapedFieldLiteralMessage('x'),
-      escapedFieldLiteralMessage('z'),
-      emptyFieldMessage('x'),
-      escapedFieldLiteralMessage('x'),
-      emptyFieldMessage('x'),
-    ],
+    [emptyFieldMessage('x'), emptyFieldMessage('x')],
   ],
 ]);
 
@@ -3889,6 +3884,105 @@ checks('Validation - the cancel end and its handler', [
     "'await cancel' points at the end and at the handler that catches it",
     `process p { start S await cancel }`,
     [CANCEL_NOT_AWAITED_MESSAGE],
+  ],
+]);
+
+const signalOnly = (key: string, subject: string) =>
+  `setting '${key}' is not valid on ${subject}\n` +
+  'note: Operaton reads it only off a thrown signal';
+
+checks('Validation - signal payloads and thrown-message fields', [
+  ...(
+    [
+      [
+        'an emitted signal with async, a business key and every mapping form',
+        'emit signal("S", async: true, businessKey: "${bk}") { in b = a  in local *  in c  in local d = a }',
+      ],
+      [
+        'a thrown signal with async and a copy of every variable',
+        'throw signal("S", async: true) { in * }',
+      ],
+      [
+        'a thrown signal with a bareword business key and a named mapping',
+        'throw signal("S", businessKey: bk) { in b = a }',
+      ],
+      [
+        'an emitted message bound to a class with a field',
+        'emit message("M", class: "a.B") { field f = "x" }',
+      ],
+      [
+        'a thrown message bound to a delegate with a literal field holding an opener',
+        'throw message("M", delegate: "${sender}") { field f = "\\${x}" }',
+      ],
+    ] as const
+  ).map(([title, statement]): Case => [
+    `${title} is clean`,
+    `process p { var a: string var bk: string start S ${statement} }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'a mapping on a user task is refused',
+        'user U { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        'a mapping on an awaited signal is refused',
+        'await signal("S") { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        'a mapping on an emitted message is refused',
+        'emit message("M", class: "a.B") { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        "an 'out' mapping on a thrown signal is refused",
+        'emit signal("S") { in a  out b }',
+        [SIGNAL_IN_ONLY_MESSAGE],
+      ],
+      [
+        "'async' on an emitted message is refused",
+        'emit message("M", async: true, class: "a.B") end E',
+        [signalOnly('async', 'an emitted message')],
+      ],
+      [
+        "'businessKey' on a thrown error is refused",
+        'throw error(X, businessKey: "k")',
+        [signalOnly('businessKey', 'a thrown error')],
+      ],
+      [
+        'a field on an expression-bound thrown message is refused',
+        'throw message("M", expression: "${b}") { field f = "x" }',
+        [
+          fieldBindingMessage(
+            'a throw statement',
+            ['expression'],
+            THROW_FIELD_BINDINGS,
+          ),
+        ],
+      ],
+      [
+        'a repeated signal mapping target warns as on a call',
+        'emit signal("S") { in x  in x  in *  in * }',
+        [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
+      ],
+    ] as const
+  ).map(([title, statement, expected]): Case => [
+    title,
+    `process p { error X start S ${statement} }`,
+    [...expected],
+  ]),
+  [
+    'a variable read only in a signal mapping or business key must be declared',
+    'process p { start S emit signal("S", businessKey: bk) { in b = a } }',
+    [warn(undeclared('bk')), warn(undeclared('a'))],
+  ],
+  [
+    'a variable read only in a signal mapping or business key counts as a read once declared',
+    'process p { var a: string var bk: string start S emit signal("S", businessKey: bk) { in b = a } }',
+    [],
   ],
 ]);
 
