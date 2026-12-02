@@ -217,7 +217,12 @@ import {
   RESPONSE_DIRECTION,
   RUN_ENGINE_KEYS,
   runSettingKey,
+  isDynamicScriptPath,
   SCRIPT_FORMAT_ALIASES,
+  SCRIPT_RESOURCE_SCHEMES,
+  SCRIPT_RESOURCE_WORD,
+  scriptResourceScheme,
+  type ScriptSourceNode,
   scriptFormatOf,
   SERVICE_TASK_BINDING_KEYS,
   SHELL_FLAG_FIELDS,
@@ -3470,12 +3475,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    checkFencedScript(
-      task.body,
-      `script task '${task.name}'`,
-      { node: task, property: 'body' },
-      accept,
-    );
+    checkFencedScript(task, `script task '${task.name}'`, accept);
   };
 
   private checkFormBlocks(
@@ -4243,12 +4243,7 @@ export class BpmnScriptValidator {
           property: 'value',
         });
       } else if (isScriptLiteral(node)) {
-        checkFencedScript(
-          node.body,
-          subject,
-          { node, property: 'body' },
-          accept,
-        );
+        checkFencedScript(node, subject, accept);
       }
     }
   }
@@ -4374,12 +4369,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    checkFencedScript(
-      listener.body,
-      subject,
-      { node: listener, property: 'body' },
-      accept,
-    );
+    checkFencedScript(listener, subject, accept);
     // The script is the binding, so a setting beside it would be dropped.
     const written = bindingKeysOf(settings, LISTENER_BINDING_KEYS);
     if (written.length > 0) {
@@ -5611,15 +5601,40 @@ function enclosingContainerName(node: NamedStatement): string | undefined {
   return container?.name;
 }
 
+const FENCE = '`'.repeat(3);
+
+export const SCRIPT_RESOURCE_WORD_MESSAGE = diagnosticText(
+  `expected '${SCRIPT_RESOURCE_WORD}' between the script and its path`,
+  `help: write ${FENCE}groovy${FENCE} ${SCRIPT_RESOURCE_WORD} "classpath://script.groovy"`,
+);
+export const SCRIPT_PATH_EMPTY_MESSAGE = diagnosticText(
+  'script path is empty',
+  'help: write a classpath:// or deployment:// path, or put the script in the fence',
+);
+export const unknownScriptSchemeMessage = (scheme: string): string =>
+  diagnosticText(
+    `unknown script path scheme '${scheme}://'`,
+    `note: Operaton loads only ${SCRIPT_RESOURCE_SCHEMES.map((s) => `${s}://`).join(' and ')} paths`,
+  );
+export const SCRIPT_BODY_BESIDE_PATH_MESSAGE = diagnosticText(
+  'script body never runs beside a path',
+  'note: Operaton runs the file in its place',
+);
+export const JUEL_SCRIPT_PATH_MESSAGE = diagnosticText(
+  'a juel script never evaluates its path',
+  'note: Operaton loads the file named exactly this text',
+);
+
 function checkFencedScript(
-  raw: string,
+  node: ScriptSourceNode,
   subject: string,
-  target: { node: AstNode; property: string },
   accept: ValidationAcceptor,
 ): void {
-  const { tag, code } = splitFencedScript(raw);
+  const { tag, code } = splitFencedScript(node.body ?? '');
+  const format = scriptFormatOf(tag);
+  const body = { node, property: 'body' } as const;
 
-  if (scriptFormatOf(tag) === undefined) {
+  if (format === undefined) {
     accept(
       'warning',
       diagnosticText(
@@ -5627,21 +5642,61 @@ function checkFencedScript(
         'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name',
         `help: use ${formatWordList(Object.keys(SCRIPT_FORMAT_ALIASES))}`,
       ),
-      target,
+      body,
     );
   }
 
-  // `ScriptUtil.getScript` checks the source for null only, so the engine
-  // deploys an empty body and evaluates it to nothing.
-  if (code.trim().length === 0) {
+  const path = node.resource;
+  if (node.from !== undefined && node.from !== SCRIPT_RESOURCE_WORD) {
+    accept('error', SCRIPT_RESOURCE_WORD_MESSAGE, {
+      node,
+      property: 'from',
+    });
+  }
+  if (path !== undefined) {
+    checkScriptPath(node, path, format ?? tag, code, accept);
+  } else if (code.trim().length === 0) {
+    // `ScriptUtil.getScript` checks the source for null only, so the engine
+    // deploys an empty body and evaluates it to nothing.
     accept(
       'warning',
       diagnosticText(
         `${subject} has an empty script body`,
         'note: the engine runs it and it does nothing',
       ),
-      target,
+      body,
     );
+  }
+}
+
+function checkScriptPath(
+  node: ScriptSourceNode,
+  path: string,
+  format: string,
+  code: string,
+  accept: ValidationAcceptor,
+): void {
+  const target = { node, property: 'resource' } as const;
+  if (path.trim().length === 0) {
+    accept('error', SCRIPT_PATH_EMPTY_MESSAGE, target);
+    return;
+  }
+  const scheme = scriptResourceScheme(path);
+  if (
+    !isDynamicScriptPath(format, path) &&
+    scheme !== undefined &&
+    !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
+  ) {
+    accept('error', unknownScriptSchemeMessage(scheme), target);
+  }
+  if (code.trim().length > 0) {
+    accept('warning', SCRIPT_BODY_BESIDE_PATH_MESSAGE, {
+      node,
+      property: 'body',
+    } as const);
+  }
+  if (format.toLowerCase() === 'juel' && EXPRESSION_OPEN.test(path)) {
+    accept('warning', JUEL_SCRIPT_PATH_MESSAGE, target);
   }
 }
 
@@ -5844,13 +5899,15 @@ export function isUndoStep(stmt: Statement): boolean {
   );
 }
 
+/** Operaton parses a repeated undo step last, so only its multi-instance body is left to resolve. */
 function isRepeatedUndoStep(stmt: Statement): boolean {
+  if (!isUndoStep(stmt)) return false;
   const handler = stmt.$container?.$container;
   return (
-    isUndoStep(stmt) &&
-    isOnHandler(handler) &&
-    handler.host?.ref !== undefined &&
-    isRepeated(handler.host.ref)
+    isRepeated(stmt) ||
+    (isOnHandler(handler) &&
+      handler.host?.ref !== undefined &&
+      isRepeated(handler.host.ref))
   );
 }
 

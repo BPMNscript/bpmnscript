@@ -1444,6 +1444,151 @@ checks('Validation - script tasks and fenced scripts', [
   ),
 ]);
 
+const LOAD_WORD =
+  "expected 'from' between the script and its path\n" +
+  'help: write ' +
+  FENCE +
+  'groovy' +
+  FENCE +
+  ' from "classpath://script.groovy"';
+const PATH_EMPTY =
+  'script path is empty\n' +
+  'help: write a classpath:// or deployment:// path, or put the script in the fence';
+const unknownScheme = (scheme: string) =>
+  `unknown script path scheme '${scheme}://'\n` +
+  'note: Operaton loads only classpath:// and deployment:// paths';
+const BODY_BESIDE_PATH =
+  'script body never runs beside a path\n' +
+  'note: Operaton runs the file in its place';
+const JUEL_PATH =
+  'a juel script never evaluates its path\n' +
+  'note: Operaton loads the file named exactly this text';
+
+/** One row per script owner, each holding the fence and path under test. */
+const LOAD_HOSTS: ReadonlyArray<readonly [string, (script: string) => string]> =
+  [
+    ['a script task', (s) => `process p { script T ${s} }`],
+    ['an execution listener', (s) => `process p { user U { on start ${s} } }`],
+    [
+      'an input value',
+      (s) => `process p { service V(topic: "t") { input x = ${s} } }`,
+    ],
+    [
+      'a list item',
+      (s) => `process p { service V(topic: "t") { input x = [${s}] } }`,
+    ],
+  ];
+
+type LoadRow = readonly [
+  title: string,
+  script: string,
+  expected: ReadonlyArray<
+    readonly [severity: string, message: string, at: string]
+  >,
+];
+
+const LOAD_ROWS: readonly LoadRow[] = [
+  [
+    'a classpath path is clean',
+    `${FENCE}groovy${FENCE} from "classpath://a.groovy"`,
+    [],
+  ],
+  [
+    'a deployment path is clean',
+    `${FENCE}groovy${FENCE} from "deployment://a.groovy"`,
+    [],
+  ],
+  ['a plain path is clean', `${FENCE}groovy${FENCE} from "a.groovy"`, []],
+  [
+    'a dynamic path with a scheme-like prefix in groovy is clean',
+    `${FENCE}groovy${FENCE} from "\${base}://a.groovy"`,
+    [],
+  ],
+  [
+    'a dynamic path in groovy is clean',
+    `${FENCE}groovy${FENCE} from "\${p}"`,
+    [],
+  ],
+  [
+    'another word than from is refused',
+    `${FENCE}groovy${FENCE} loads "a.groovy"`,
+    [['error', LOAD_WORD, 'loads']],
+  ],
+  [
+    'an empty path is refused',
+    `${FENCE}groovy${FENCE} from ""`,
+    [['error', PATH_EMPTY, '""']],
+  ],
+  [
+    'a blank path is refused',
+    `${FENCE}groovy${FENCE} from "  "`,
+    [['error', PATH_EMPTY, '"  "']],
+  ],
+  [
+    'an unknown scheme is refused',
+    `${FENCE}groovy${FENCE} from "http://a.groovy"`,
+    [['error', unknownScheme('http'), '"http://a.groovy"']],
+  ],
+  [
+    'a scheme in another case is unknown',
+    `${FENCE}groovy${FENCE} from "Deployment://a.groovy"`,
+    [['error', unknownScheme('Deployment'), '"Deployment://a.groovy"']],
+  ],
+  [
+    'a body beside a path never runs',
+    `${FENCE}groovy\nx = 1\n${FENCE} from "a.groovy"`,
+    [['warning', BODY_BESIDE_PATH, `${FENCE}groovy\nx = 1\n${FENCE}`]],
+  ],
+  [
+    'a dynamic path in juel is never evaluated',
+    `${FENCE}juel${FENCE} from "\${p}"`,
+    [['warning', JUEL_PATH, '"${p}"']],
+  ],
+  [
+    'a juel path beside a body draws both warnings',
+    `${FENCE}JUEL\n\${x}\n${FENCE} from "#{p}"`,
+    [
+      ['warning', BODY_BESIDE_PATH, `${FENCE}JUEL\n\${x}\n${FENCE}`],
+      ['warning', JUEL_PATH, '"#{p}"'],
+    ],
+  ],
+];
+
+describe('Validation - scripts loaded from a file', () => {
+  test.each(
+    LOAD_HOSTS.flatMap(([host, wrap]) =>
+      LOAD_ROWS.map(([title, script, expected]) => ({
+        name: `${host}: ${title}`,
+        source: wrap(script),
+        expected,
+      })),
+    ),
+  )('$name', async ({ source, expected }) => {
+    const { diagnostics, document } = await validate(source);
+    expect(
+      withTextMessages(diagnostics).map((d) => [
+        d.severity === DiagnosticSeverity.Warning ? 'warning' : 'error',
+        d.message,
+        document.textDocument.getText(d.range),
+      ]),
+    ).toEqual(expected);
+  });
+
+  test('a loaded script listener is bound by its script like an inline one', async () => {
+    const loaded = `${FENCE}groovy${FENCE} from "a.groovy"`;
+    expect(
+      await diagnosticsOf(
+        `process p { user U { on start(class: "com.example.L") ${loaded} } }`,
+      ),
+    ).toEqual([scriptListenerBindingConflict(`the 'on start' listener`)]);
+    expect(
+      await diagnosticsOf(
+        `process p { user U { on start ${loaded} { field greeting = "hello" } } }`,
+      ),
+    ).toEqual([scriptListenerFieldMessage(`the 'on start' listener`)]);
+  });
+});
+
 checks('Validation - goto', [
   [
     'a goto resolves to any flow step kind, or is an unresolved linker error alone',
@@ -3477,6 +3622,15 @@ checks('Validation - an undo block refuses what Operaton refuses', [
   throw compensation(UndoRent)
   on Book: compensation { user UndoBook }
   on Rent: compensation { user UndoRent }
+}`,
+    [REPEATED_UNDO_TARGET_MESSAGE],
+  ],
+  [
+    'a repeated undo step of a plain step cannot be a target either',
+    `process p {
+  user Book
+  emit compensation(Undo)
+  on Book: compensation { service Undo for 2(topic: "t") }
 }`,
     [REPEATED_UNDO_TARGET_MESSAGE],
   ],
