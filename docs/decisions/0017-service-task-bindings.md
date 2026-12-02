@@ -39,10 +39,10 @@ Which keys does this surface offer, what does each compile to, which extras ride
 
 ## Decision Outcome
 
-A step's settings carry exactly one of five binding keys: `class`, `expression`, `delegate`, `topic`, and `type`.
-The validator's zero-binding and more-than-one-binding messages name all five, so every key is discoverable from the error text alone.
+A step's settings carry exactly one of six binding keys: `class`, `expression`, `delegate`, `topic`, `type`, and `connector` ([ADR-0035](0035-connector-bindings.md)).
+The validator's zero-binding and more-than-one-binding messages name all six, so every key is discoverable from the error text alone.
 There is no `external`, `mail`, or `shell` keyword, and each word parses as an ordinary identifier free for a variable or a step name.
-`THROW_BINDING_KEYS` carries the four code and topic keys but not `type`: a thrown message opens no member block here, so the fields a mail or shell task's required-field check demands could never be written on one.
+`THROW_BINDING_KEYS` carries the four code and topic keys but neither `type` nor `connector`: a thrown message opens no member block here, so the fields a mail or shell task's required-field check demands and a connector's request and response lines could never be written on one.
 
 The IR variant for a built-in behaviour is `{ kind: 'builtin'; type: BuiltinTaskType; fields?: FieldInjection[] }`, tagged by the engine's own `type` value rather than by two IR kinds, so every exhaustive switch grows one case instead of two.
 A field rides a `type:` binding for the same reason it rides `class:`: `parseEmailServiceTask` and `parseShellServiceTask` both build their behaviour through `instantiateDelegate`, the identical call a `class` binding's `ClassDelegateActivityBehavior` reaches, so `applyFieldDeclaration` runs the same check whichever behaviour declared the names.
@@ -56,7 +56,7 @@ Three extras ride the `topic` binding and no other, because `parseExternalServic
 The code slot is a cross-reference in the scope a `throw error(X)` resolves in, so an undeclared code draws the linker's message, jump-to-definition works, and a `bpmn:error` root is derived for the use as for a throw.
 The condition is evaluated on the task's execution by `ExternalTaskEntity.evaluateThrowBpmnError`, where `VariableScopeElResolver` resolves `externalTask` to the task entity beside every process variable.
 In the IR the three sit on the external variant of `ServiceTaskBinding`, so the type cannot carry them under a class, expression, delegate, decision, or built-in binding and every direction's guard stays a type check.
-A task prints its injected fields, then its properties, then its mappings, then its parameters and listeners.
+A task prints its injected fields, then its properties, then its mappings, then a connector's request and response lines, then its parameters and listeners.
 
 `resultVariable` is refused beside `class` or `delegate` because `parseServiceTaskLike` fails the deployment there, with the message `'resultVariableName' not supported for <element> elements using '<attribute>'`.
 The validator quotes that refusal under the element name the engine uses and names the fix, and the importer refuses the same document with the same text.
@@ -64,7 +64,7 @@ Like the built-in field checks, these checks ask only once exactly one binding i
 
 ### Consequences
 
-- Good, because there is one keyword surface to teach: an author reads that a step can call a class, an expression, a delegate expression, an external worker, or a behaviour the engine builds itself, as five keys of the same statement rather than as five statements that compile to the same element.
+- Good, because there is one keyword surface to teach: an author reads that a step can call a class, an expression, a delegate expression, an external worker, a behaviour the engine builds itself, or a connector, as six keys of the same statement rather than as six statements that compile to the same element.
 - Good, because no word is reserved for any of them: `external`, `mail`, `shell`, `when`, and `property` stay ordinary identifiers, and `error` already headed every code site.
 - Good, because boundary-event host enumerations, the reserved-step-name check, and every other place the grammar or validator listed task kinds side by side name `service` once.
 - Good, because a document a real deployment produced, carrying an external, mail, or shell task with its priority, its properties, and its failure mappings, imports and recompiles without a warning.
@@ -89,4 +89,5 @@ The binding union and its variants are declared in `packages/transform/src/ir/ty
 Related decisions: ADR-0007 (the IR between the AST and BPMN XML, whose tagged union these keys are the surface of).
 ADR-0012 (the honest import contract behind every refusal and warning above).
 ADR-0018 (field injection, whose placement rule extends to a third binding, and the `property` direction shared with an external task).
+ADR-0035 (the sixth binding key, `connector`, with its request and response lines).
 ADR-0008 (the moddle fork, which gains `taskPriority` on `ServiceTaskLike` and a concrete `ErrorEventDefinition` type beside the trait carrying the catch-side variables).

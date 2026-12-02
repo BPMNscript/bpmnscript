@@ -33,7 +33,7 @@ How should BPMNscript register Operaton's extension attributes with `bpmn-moddle
 Chosen option: "Ship a trimmed fork", because it avoids namespace collisions, eliminates fragile string-replacement post-processing, and keeps the descriptor small and auditable.
 The fork is based on `camunda-bpmn-moddle/resources/camunda.json` from the `camunda/camunda-bpmn-moddle` repository on GitHub, with the prefix and namespace URI replaced, cut down to what the compiler writes and the importer has to recognize, and adjusted where the importer must see what a document carries.
 A parameter holds its nested value in a list, since `bpmn-moddle` keeps only the last of two children in a single-valued property without a warning, and `isStartableInTasklist` is text, since Operaton accepts any capitalization of `true`.
-Types the compiler never writes, such as connectors, stay so that the importer recognizes and refuses or reports them.
+Types the compiler never writes stay so that the importer recognizes and refuses or reports them.
 
 ### Consequences
 

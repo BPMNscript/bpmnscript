@@ -302,7 +302,7 @@ A `form` block on any element other than a process's own `start` or a `user` tas
 
 ### Service tasks
 
-A `service` task takes exactly one of five bindings, which say what runs it ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)):
+A `service` task takes exactly one of six bindings, which say what runs it ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)):
 
 | Binding      | Value                                | What runs                                                                                 |
 | ------------ | ------------------------------------ | ----------------------------------------------------------------------------------------- |
@@ -311,6 +311,7 @@ A `service` task takes exactly one of five bindings, which say what runs it ([AD
 | `delegate`   | a `"${...}"` template or a bare name | the delegate object the expression resolves to                                            |
 | `topic`      | a topic name                         | an external worker fetching that topic, see [External task extras](#external-task-extras) |
 | `type`       | `"mail"` or `"shell"`                | a behaviour built into the engine, see [Mail and shell tasks](#mail-and-shell-tasks)      |
+| `connector`  | a connector id                       | the connector registered under that id, see [Connector tasks](#connector-tasks)           |
 
 Quoted text under `delegate` is an error, since it resolves to no delegate, quoted text under `expression` draws a warning, since it evaluates to itself and runs nothing, and a template under `class` is an error, since a class name is never evaluated.
 An empty binding value is an error.
@@ -320,7 +321,7 @@ Beside `class` or `delegate` it is an error, since the engine refuses to deploy 
 
 ### Send, receive, and decision tasks
 
-A `send` task binds exactly like a `service` task, with the same five bindings and the same `resultVariable` rules.
+A `send` task binds exactly like a `service` task, with the same six bindings and the same `resultVariable` rules.
 The engine runs both the same way, so the keyword changes how the diagram draws the step, not what it does.
 It carries no message name of its own, unlike `receive` or `await message`.
 
@@ -364,6 +365,31 @@ Any other spelling of a flag draws a warning, since the engine compares the text
 
 A missing required field is an error, and so is a field name the behaviour does not know.
 `resultVariable` beside `type` draws the same warning as beside `topic`.
+
+### Connector tasks
+
+`connector: "<id>"` hands a `service`, `send`, or `decide` step to the connector registered under that id, such as `http-connector`.
+`request <name> = <value>` lines in the braces set what the connector receives, and `response <name> = <value>` lines set process variables from what it returns ([ADR-0035](../../docs/decisions/0035-connector-bindings.md)).
+
+```bpmnscript
+process check-status {
+  service FetchVersion(connector: "http-connector") {
+    request url = "http://localhost:8080/engine-rest/version"
+    request method = "GET"
+    request headers = { Accept: "application/json" }
+    response status = "${statusCode}"
+  }
+  end Done
+}
+```
+
+The engine deploys a connector step only with its Connect plug-in registered: Operaton Run has it, and a Spring Boot application has it once `operaton-engine-plugin-connect` is on the classpath.
+Running the step needs a connector implementation on the classpath, such as `operaton-connect-connectors-all` for HTTP.
+The id is looked up as written, so an id holding `${` draws a warning, and an empty id is an error.
+The editor does not know which connectors an engine has, so it checks no id.
+A response value may read the connector's own response values, such as `statusCode`, and the validator does not check them as variables.
+The connector replaces any implementation the step's other attributes would build, so a `class` or `expression` binding on an imported step beside a connector is dropped with a warning.
+A thrown message takes no connector.
 
 ### Script tasks
 
@@ -430,6 +456,8 @@ An unkeyed value where nothing reads one is an error (on a task, a call, a subpr
 ### Input and output parameters
 
 `input <name> = <value>` and `output <name> = <value>` in an element's braces map data into and out of the step.
+`request` and `response` lines on a [connector](#connector-tasks) step map the connector's own request and response and sit beside the step's `input` and `output` lines.
+A `request` name is a key of the request and declares no variable, and a `response` name sets a process variable and must be a plain name, as an `output` name must.
 They are legal on every activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, and a `call`.
 They are legal on events too, where the engine runs the mapping as it does on a step:
 

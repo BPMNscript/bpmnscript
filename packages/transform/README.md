@@ -55,7 +55,7 @@ type FlowElement =
   | StartEvent // kind: 'startEvent'  (+eventDefinition?, +initiator?, +formKey?, +formRef?, +formFields?)
   | EndEvent // kind: 'endEvent'  (+eventDefinition?: a typed throw, a terminate, or a cancel; +inputParameters?)
   | UserTask // kind: 'userTask'  (+assignee?, +formKey?, +formRef?, +formFields?, +candidateGroups?/candidateUsers?/dueDate?/followUpDate?/priority?, +loop?)
-  | ServiceTask // kind: 'serviceTask'  (+binding: class | expression | delegateExpression | external | decision | builtin, +resultVariable?, +element?: send | businessRule, +loop?)
+  | ServiceTask // kind: 'serviceTask'  (+binding: class | expression | delegateExpression | external | decision | builtin | connector, +resultVariable?, +element?: send | businessRule, +loop?)
   | ScriptTask // kind: 'scriptTask'  (+format, +code, +resultVariable?, +loop?)
   | Task // kind: 'task'  (no binding; the engine passes straight through; +loop?)
   | ReceiveTask // kind: 'receiveTask'  (+messageName?, absent waits for the engine's own signal API; +loop?)
@@ -95,7 +95,8 @@ The count, the element variable and the completion condition each carry an optio
 A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle; `timeout` is the one that carries a timer.
 An `ExecutionListener` and a `TaskListener` carry exactly one binding, tagged `class`, `expression`, `delegateExpression`, or `script`, the first three being three of the forms a service task binds by and the fourth an inline script, which no service task takes.
 
-A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning and `mapDecisionResult`, legal only when `element` is `businessRule`), or `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it).
+A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning and `mapDecisionResult`, legal only when `element` is `businessRule`), or `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it), or `connector` (an `operaton:connector` extension element, written `service X(connector: "<id>")`).
+The connector variant carries a `connectorId` and, when present, `inputParameters` (the connector's request) and `outputParameters` (variables set from its response), both absent rather than empty ([ADR-0035](../../docs/decisions/0035-connector-bindings.md)).
 The external variant alone carries `taskPriority` (`operaton:taskPriority`, an integer or an expression), `properties` (an `operaton:properties` block keyed by `name`), and `errorMappings`, each an `ErrorMapping` of the `errorCode` a `bpmn:error` root is derived for and the `condition` an `operaton:errorEventDefinition` evaluates, since `BpmnParse.parseExternalServiceTask` reads the three and no other binding reaches it ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 `element` picks which of the three tags this node serializes to: absent for `bpmn:serviceTask`, `'send'` for `bpmn:sendTask`, `'businessRule'` for `bpmn:businessRuleTask`.
 The tagged union makes "more than one binding" unrepresentable at the type level and keeps every `switch (binding.kind)` exhaustive.
@@ -161,7 +162,7 @@ The namespace URI is swapped in the document's `xmlns` declarations before it is
 A file declaring both prefixes keeps what the engine runs: `Element.attributeNS`, `elementNS`, and `elementsNS` look under the camunda URI only when the operaton one finds nothing, per attribute name on one element and per child tag name under one parent.
 A `camunda:` attribute beside its `operaton:` twin, and every `camunda:` child sharing a tag name with an `operaton:` sibling, is left out with one `extensionAttribute` warning per element, so an `operaton:executionListener` beside a `camunda:executionListener` imports alone.
 Children the engine fetches by tag alone import under both spellings: list items, map entries, and an external task's `errorEventDefinition`.
-A connector is refused under either prefix wherever it sits: beside a service, send, or business rule task's implementation, and on a thrown message.
+A connector is read under either prefix: a thrown message carrying one is refused, and two on one service, send, or business rule task are refused.
 
 What is dropped without a warning is an attribute `xmlToIr` does not read, and it comes in two shapes.
 One is an attribute in a foreign namespace written directly on a mapped BPMN element, which is where an editor parks its own bookkeeping.
@@ -191,7 +192,7 @@ The first three of those are refused by `refuseDocumentShapes` on the raw docume
 
 `UnsupportedElementError` covers an element kind outside the supported subset, such as `bpmn:adHocSubProcess` or `bpmn:complexGateway`.
 
-`UnsupportedServiceTaskFormError` covers a service, send, or business rule task that carries no execution binding the engine would reach, that carries an `operaton:type` outside `external`, `mail`, and `shell`, or that carries an `<operaton:connector>` element beside its implementation attributes, which the Connect plugin runs in their place.
+`UnsupportedServiceTaskFormError` covers a service, send, or business rule task that carries no execution binding the engine would reach, that carries an `operaton:type` outside `external`, `mail`, and `shell`, that carries two `<operaton:connector>` elements, or that carries an `<operaton:connector>` without a `connectorId` or with a blank one, which the Connect plugin refuses to deploy.
 A mail or shell task refuses when it misses a field its behaviour's parse requires, names a field its behaviour class does not declare, or carries a shell field as an expression or a flag outside `true`/`false`.
 A task also refuses on a class name that is empty or holds a `${` or `#{` expression, which `ClassDelegateUtil.instantiateDelegate` loads by the literal name, and on a delegate expression that is not exactly one template, which the engine evaluates to text and `ServiceTaskDelegateExpressionActivityBehavior.performExecution` refuses as a delegate.
 A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since a thrown message has no member block to carry the fields either requires ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
@@ -324,6 +325,12 @@ The `errorCodeVariable` and `errorMessageVariable` on such a definition warn as 
 A task's `operaton:property` is keyed by `name`, as `BpmnParseUtil.parseOperatonExtensionProperties` reads it, and a form field's by `id`, as `DefaultFormHandler.parseProperties` reads it, so each side reports the other attribute as unread; an entry missing its key or its value is skipped with a warning.
 A repetition naming its collection in both the BPMN and the `operaton:` spelling keeps the one `MultiInstanceActivityBehavior.resolveNrOfInstances` reads and reports the other: when exactly one of the two is an expression (a value containing `{`), that one, since `parseMultiInstanceLoopCharacteristics` stores an expression and a variable name in two fields and the expression field is read first; otherwise the `bpmn:loopDataInputRef`, which the engine writes into the one field second.
 An element variable named in both spellings keeps the `bpmn:inputDataItem`, written second into the engine's one field.
+A connector on a service, send, or business rule task is read as the binding, since the Connect plugin replaces whatever behaviour the step's other attributes built.
+The plugin trims the id, so the importer does too.
+Each implementation or decision attribute beside the connector is dropped with a warning that it has no effect alongside `operaton:connector`.
+The refusals `parseServiceTaskLike` raises for that attribute still apply.
+The connector's `operaton:inputOutput` becomes `request` and `response` parameters: input names are keys of the request and output names are variables.
+A connector on an element the plugin never reads, such as a user task or an end event element, is dropped with the other extension content the engine ignores.
 An implementation attribute that a higher-ranked one shadows is reported here too, on a service, send, or business rule task, on a thrown message, and on a call activity naming both of its variable-mapping attributes, since Operaton never reads past the binding it resolves.
 An `operaton:in`/`out` on a call activity naming more than one shape keeps the one `parseCallableElementProvider` reads first and reports the rest: `variables="all"` ahead of a `source`, `sourceExpression`, or `target`, a `source` ahead of a `sourceExpression`, and a `businessKey` ahead of them all, which `parseInputParameter` takes while reading nothing else off that element; a second `businessKey` keeps the last, as `setBusinessKeyValueProvider` overwrites.
 Listeners repeat freely: several on one event import in document order, which is the order `CoreModelElement.addListenerToMap` and `TaskDefinition.addTaskListener` run them in.
