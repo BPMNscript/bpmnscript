@@ -697,6 +697,101 @@ describe('irToXml: event layer', () => {
   });
 });
 
+describe('irToXml: thrown message without a name', () => {
+  const nameless = { kind: 'message' } as const;
+  const rows: ReadonlyArray<
+    readonly [string, FlowElement[], string[], string[]]
+  > = [
+    [
+      'a message end with a class writes the binding and no reference',
+      [
+        {
+          kind: 'endEvent',
+          id: 'T',
+          eventDefinition: nameless,
+          binding: classBinding('com.example.Done'),
+        },
+      ],
+      [],
+      ['<bpmn:messageEventDefinition operaton:class="com.example.Done" />'],
+    ],
+    [
+      'an intermediate throw with an expression writes the binding and no reference',
+      [
+        {
+          kind: 'intermediateThrowEvent',
+          id: 'T',
+          eventDefinition: nameless,
+          binding: exprBinding('${notify}'),
+        },
+      ],
+      [],
+      ['<bpmn:messageEventDefinition operaton:expression="${notify}" />'],
+    ],
+    [
+      'an intermediate throw without a binding writes an empty definition',
+      [{ kind: 'intermediateThrowEvent', id: 'T', eventDefinition: nameless }],
+      [],
+      ['<bpmn:messageEventDefinition />'],
+    ],
+    [
+      'a message end with an external binding writes the type and topic',
+      [
+        {
+          kind: 'endEvent',
+          id: 'T',
+          eventDefinition: nameless,
+          binding: externalBinding('queue'),
+        },
+      ],
+      [],
+      [
+        '<bpmn:messageEventDefinition operaton:type="external" operaton:topic="queue" />',
+      ],
+    ],
+    [
+      'a nameless and a named throw in one process share only the named root',
+      [
+        { kind: 'intermediateThrowEvent', id: 'A', eventDefinition: nameless },
+        {
+          kind: 'intermediateThrowEvent',
+          id: 'B',
+          eventDefinition: messageDef('Ping'),
+        },
+      ],
+      ['Ping'],
+      [
+        '<bpmn:messageEventDefinition />',
+        '<bpmn:messageEventDefinition messageRef="Message_Ping" />',
+      ],
+    ],
+    [
+      'a nameless throw beside a named catch adds only the catch root',
+      [
+        { kind: 'intermediateThrowEvent', id: 'A', eventDefinition: nameless },
+        typedEvent('intermediateCatchEvent', 'C', messageDef('Wait')),
+      ],
+      ['Wait'],
+      [
+        '<bpmn:messageEventDefinition />',
+        '<bpmn:messageEventDefinition messageRef="Message_Wait" />',
+      ],
+    ],
+  ];
+
+  it.each(rows)('%s', async (_title, elements, roots, definitions) => {
+    const xml = await irToXml([minimalProcess(elements)]);
+    const defs = await parseDefs(xml);
+    expect(rootsOfType(defs, 'bpmn:Message').map((r) => r.name)).toEqual(roots);
+    expect(
+      xml
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('<bpmn:messageEventDefinition')),
+    ).toEqual(definitions);
+  });
+});
+
 describe('irToXml: several processes', () => {
   const order = `process order {
     error DECLINED(message: "declined")
@@ -1997,6 +2092,32 @@ describe('irToXml: sub-process layout', () => {
       }
     },
   );
+});
+
+describe('irToXml: branch layout', () => {
+  it('lays out the branch after an empty one below the branch before it', async () => {
+    const source = `process P {
+      var x: any
+      start S
+      if (x == 1) {
+        user A
+      } else if (x == 2) {
+      } else {
+        user B
+        user C
+      }
+      end E
+    }`;
+    const shapes = await diShapes(await irToXml([await parseIr(source)]));
+    const a = requireShape(shapes, 'A');
+    const b = requireShape(shapes, 'B');
+    const c = requireShape(shapes, 'C');
+    expect({ bx: b.x, below: b.y > a.y, cy: c.y }).toEqual({
+      bx: a.x,
+      below: true,
+      cy: b.y,
+    });
+  });
 });
 
 async function expectNoModdleWarnings(xml: string): Promise<void> {

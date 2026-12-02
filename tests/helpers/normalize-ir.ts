@@ -575,7 +575,7 @@ function definitionPayloadKey(def: EventDefinition | undefined): string {
     case 'escalation':
       return def.escalationCode ?? '<catch-all>';
     case 'message':
-      return def.messageName;
+      return def.messageName ?? '<none>';
     case 'signal':
       return def.signalName;
     case 'link':

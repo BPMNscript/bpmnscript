@@ -574,7 +574,23 @@ interface ModdlePropertyDescriptor {
  */
 const UNRESOLVED_REFS = new WeakMap<ModdleElement, Map<string, string>>();
 
-function recordUnresolvedRefs(moddleWarnings: readonly ModdleWarning[]): void {
+/** The unresolved references whose prefix no `xmlns:` declaration binds. */
+const UNDECLARED_PREFIX_REFS = new WeakMap<
+  ModdleElement,
+  Map<string, string>
+>();
+
+/**
+ * A prefix counts as declared when any element declares it, so a declaration
+ * scoped elsewhere in the document leaves the reference a warning.
+ */
+function recordUnresolvedRefs(
+  moddleWarnings: readonly ModdleWarning[],
+  xml: string,
+): void {
+  const declared = new Set(
+    Array.from(xml.matchAll(/\sxmlns:([^\s=]+)\s*=/g), (m) => m[1]),
+  );
   for (const warning of moddleWarnings) {
     const { message, element, property, value } = warning;
     if (message?.startsWith('unresolved reference') !== true) continue;
@@ -584,6 +600,13 @@ function recordUnresolvedRefs(moddleWarnings: readonly ModdleWarning[]): void {
       UNRESOLVED_REFS.get(element) ?? new Map<string, string>();
     byProperty.set(property, value);
     UNRESOLVED_REFS.set(element, byProperty);
+
+    const colon = value.indexOf(':');
+    if (colon <= 0 || declared.has(value.slice(0, colon))) continue;
+    const undeclared =
+      UNDECLARED_PREFIX_REFS.get(element) ?? new Map<string, string>();
+    undeclared.set(property, value);
+    UNDECLARED_PREFIX_REFS.set(element, undeclared);
   }
 }
 
@@ -880,7 +903,7 @@ async function importDocument(
   const warnings: ImportWarning[] = [];
   const processEls = selectProcesses(rootElements, warnings);
 
-  recordUnresolvedRefs(moddleWarnings);
+  recordUnresolvedRefs(moddleWarnings, normalizedXml);
   const recoveredPositions = recordDroppedConditions(root, normalizedXml);
 
   const [firstEl, ...laterEls] = processEls;
@@ -1182,6 +1205,7 @@ function refuseSharedMessageStarts(processes: BpmnDocument): void {
         continue;
       }
       const name = el.eventDefinition.messageName;
+      if (name === undefined) continue;
       const prior = names.get(name);
       if (prior !== undefined) {
         throw new UnsupportedEventFeatureError(
@@ -2157,6 +2181,7 @@ function addTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  */
 function pairCompensationHandlers(processEl: ModdleElement): void {
   refuseSecondCompensationBoundary(processEl);
+  refuseSecondCompensationEventSubProcess(processEl);
   const handlersOf = new Map<ModdleElement, ModdleElement[]>();
   const boundariesOf = new Map<ModdleElement, ModdleElement[]>();
   for (const container of containersDeep(processEl)) {
@@ -2403,6 +2428,30 @@ function undoneStepOf(
     );
   }
   return undefined;
+}
+
+/** A process-level one is refused by its host check. */
+function refuseSecondCompensationEventSubProcess(
+  processEl: ModdleElement,
+): void {
+  for (const container of containersDeep(processEl)) {
+    if (container === processEl) continue;
+    const handlers = (
+      (container.get('flowElements') ?? []) as ModdleElement[]
+    ).filter(
+      (child) =>
+        child.$type === 'bpmn:SubProcess' &&
+        child.get('triggeredByEvent') === true &&
+        startsOnCompensation(child),
+    );
+    if (handlers.length < 2) continue;
+    throw new UnsupportedEventFeatureError(
+      requireId(handlers[1]),
+      `'${requireId(container)}' has two compensation event sub-processes, '${requireId(handlers[0])}' and '${requireId(handlers[1])}'`,
+      'note: Operaton refuses to deploy it ("multiple event subprocesses with ' +
+        'compensation start event are not supported on the same scope")',
+    );
+  }
 }
 
 function refuseSecondCompensationBoundary(processEl: ModdleElement): void {
@@ -3726,8 +3775,44 @@ function warnCatchCompensateFeatures(
 }
 
 /**
- * The engine evaluates every message and signal name as an expression, so it is
- * carried as written.
+ * `BpmnParse` never reads the `messageRef` of a thrown message: an
+ * implementation sends it, and without one the event passes the token on. The
+ * schema check at deployment still reads the attribute as a QName, so a prefix
+ * without a declaration fails it.
+ */
+function readThrownMessage(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): EventDefinition {
+  const ref = getEl(defEl, 'messageRef');
+  const written =
+    ref === undefined ? unresolvedRef(defEl, 'messageRef') : undefined;
+  const undeclared = UNDECLARED_PREFIX_REFS.get(defEl)?.get('bpmn:messageRef');
+  if (undeclared !== undefined) {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      `the thrown message's reference ('messageRef="${undeclared}"') uses the undeclared prefix '${undeclared.slice(0, undeclared.indexOf(':'))}'`,
+      "note: Operaton validates the reference as a QName and refuses to deploy one whose prefix has no 'xmlns' declaration",
+    );
+  }
+  if (written !== undefined) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'unmappedConstruct',
+      message:
+        `the thrown message's reference '${written}' was not imported\n` +
+        'note: Operaton never reads the reference of a thrown message',
+    });
+  }
+  const messageName = ref ? readString(ref, 'name') : undefined;
+  return { kind: 'message', ...defined({ messageName }) };
+}
+
+/**
+ * A catch position: the engine evaluates every message and signal name as an
+ * expression, so it is carried as written, and refuses to deploy a catch whose
+ * reference is missing, dangling, or points at a root without a name.
  */
 function resolveNamedRootRef(
   defEl: ModdleElement,
@@ -3749,6 +3834,14 @@ function resolveNamedRootRef(
     );
   }
   const name = ref ? readString(ref, 'name') : undefined;
+  // `EventSubscriptionDeclaration.hasEventName` trims the name before it checks.
+  if (label === 'message' && (name === undefined || name.trim() === '')) {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      'the caught message has no name',
+      'note: Operaton refuses to deploy a message catch without one',
+    );
+  }
   if (name === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
@@ -3905,6 +3998,9 @@ function readThrowEventDefinition(
 
   if (defEl.$type === 'bpmn:CompensateEventDefinition') {
     return readThrowCompensation(defEl, ownerId, warnings);
+  }
+  if (defEl.$type === 'bpmn:MessageEventDefinition') {
+    return readThrownMessage(defEl, ownerId, warnings);
   }
   const shared = readSharedEventDefinition(defEl, ownerId);
   if (shared !== undefined) return shared;
@@ -5249,6 +5345,7 @@ function readStartTrigger(
   const definition = readCatchEventDefinition(defEl, id, warnings, 'start');
   if (
     definition.kind === 'message' &&
+    definition.messageName !== undefined &&
     EXPRESSION_ANYWHERE.test(definition.messageName)
   ) {
     throw new UnsupportedEventFeatureError(

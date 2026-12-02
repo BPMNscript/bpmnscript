@@ -9,7 +9,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import {
+  astToIr,
+  irToXml,
+  UnsupportedEventFeatureError,
+  xmlToIr,
+} from '@bpmn-script/transform';
 
 import { buildExample, startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
@@ -20,6 +25,7 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   activityIdsByStart,
+  deployFiles,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
 import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
@@ -161,6 +167,30 @@ ${END}
 ${chain('Start', 'Trip', 'Compensate', 'End')}`,
 );
 
+// A sub-process with two undo blocks.
+const TWO_UNDO_BLOCKS = definitions(
+  'saga-two-undo-blocks',
+  `${START}
+    <bpmn:subProcess id="Trip">
+      <bpmn:startEvent id="TripStart" />
+      <bpmn:endEvent id="TripEnd" />
+${chain('TripStart', 'TripEnd')}
+${['First', 'Second']
+  .map(
+    (
+      name,
+    ) => `      <bpmn:subProcess id="${name}Reversal" triggeredByEvent="true">
+        <bpmn:startEvent id="${name}Start"><bpmn:compensateEventDefinition /></bpmn:startEvent>
+        <bpmn:endEvent id="${name}End" />
+${chain(`${name}Start`, `${name}End`)}
+      </bpmn:subProcess>`,
+  )
+  .join('\n')}
+    </bpmn:subProcess>
+${END}
+${chain('Start', 'Trip', 'End')}`,
+);
+
 async function rebuild(xml: string): Promise<string> {
   const {
     processes: [ir],
@@ -258,6 +288,24 @@ describe.skipIf(SKIP)(
       },
       120_000,
     );
+
+    it('two undo blocks in one sub-process are refused by Operaton and by the import alike', async () => {
+      await expect(
+        deployFiles(fixture, 'saga-two-undo-blocks', {
+          'saga-two-undo-blocks.bpmn': TWO_UNDO_BLOCKS,
+        }),
+      ).rejects.toThrow(
+        /HTTP 400.*multiple event subprocesses with compensation start event are not supported on the same scope/s,
+      );
+      const refusal = await xmlToIr(TWO_UNDO_BLOCKS).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(refusal).toBeInstanceOf(UnsupportedEventFeatureError);
+      expect((refusal as UnsupportedEventFeatureError).elementId).toBe(
+        'SecondReversal',
+      );
+    }, 120_000);
 
     it('a throw written before the repeated step it targets deploys, and runs before anything is there to undo', async () => {
       const dsl = `process saga-throw-first {

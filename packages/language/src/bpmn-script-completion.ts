@@ -74,6 +74,7 @@ import {
   CALL_BINDING_VALUES,
   CATCH_TRIGGERS,
   DECLARED_CODE_TRIGGERS,
+  NAMELESS_RAISE_TRIGGERS,
   DECISION_RESULT_MAPPINGS,
   ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
@@ -375,11 +376,17 @@ function catchBindingForms(node: AstNode): StructureForm[] {
 const itemsOf = (owner: AstNode): ParenItem[] =>
   (owner as { items?: ParenItem[] }).items ?? [];
 
-/** A throw or emit must name its code even where a handler of that trigger may catch every code. */
+/** A throw or emit must name its code even where a handler of that trigger may catch every code; a message needs no name. */
 function payloadRequired(owner: AstNode): boolean {
   const trigger = triggerWordOf(owner);
   if (trigger === undefined) return false;
   const rule = TRIGGER_PAYLOAD[trigger];
+  if (
+    (isThrowStatement(owner) || isEmitStatement(owner)) &&
+    NAMELESS_RAISE_TRIGGERS.has(trigger)
+  ) {
+    return false;
+  }
   return (
     rule !== undefined &&
     (rule.code === 'required' ||

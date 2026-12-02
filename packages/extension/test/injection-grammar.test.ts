@@ -50,7 +50,74 @@ function matchFence(line: string): { name: string; rule: any } | undefined {
   return orderedBlocks().find(({ rule }) => new RegExp(rule.begin).test(line));
 }
 
+// One-line tokenization by the same first-match model: the text between the
+// opening tag and the next closing fence is the embedded region, the rest is
+// left to the DSL grammar.
+function tokenizeLine(line: string) {
+  const block = matchFence(line);
+  if (!block) return undefined;
+  const begin = new RegExp(block.rule.begin).exec(line)!;
+  const afterBegin = begin.index + begin[0].length;
+  const end = new RegExp(block.rule.end).exec(line.slice(afterBegin));
+  return {
+    name: block.name,
+    scope: block.rule.contentName as string | undefined,
+    before: line.slice(0, begin.index),
+    tag: begin[2],
+    embedded: end ? line.slice(afterBegin, afterBegin + end.index) : undefined,
+    after: end ? line.slice(afterBegin + end.index + end[0].length) : undefined,
+  };
+}
+
 describe('fenced-script injection grammar', () => {
+  it.each([
+    ['groovy', 'groovy', 'meta.embedded.block.groovy'],
+    ['JavaScript', 'javascript', 'meta.embedded.block.javascript'],
+    ['PY', 'python', 'meta.embedded.block.python'],
+    ['kotlin', 'plain', undefined],
+  ])(
+    'an inline %s fence in a condition head embeds its code and leaves the rest to the DSL',
+    (tag, block, scope) => {
+      expect(tokenizeLine('if (```' + tag + ' a > 1```) {')).toEqual({
+        name: block + '-block',
+        scope,
+        before: 'if (',
+        tag,
+        embedded: ' a > 1',
+        after: ') {',
+      });
+    },
+  );
+
+  it('a block fence opens at the end of its line and runs to the closing fence', () => {
+    expect(tokenizeLine('if (```groovy')).toEqual({
+      name: 'groovy-block',
+      scope: 'meta.embedded.block.groovy',
+      before: 'if (',
+      tag: 'groovy',
+      embedded: undefined,
+      after: undefined,
+    });
+  });
+
+  it('each language block lists exactly the alias tags that normalize to its format', () => {
+    const tagsByBlock = Object.fromEntries(
+      orderedBlocks()
+        .filter(({ rule }) => rule.contentName)
+        .map(({ name, rule }) => [
+          name,
+          /\(\?i:([^)]*)\)/.exec(rule.begin)![1].split('|').sort(),
+        ]),
+    );
+    const expected: Record<string, string[]> = {};
+    for (const [tag, format] of Object.entries(SCRIPT_FORMAT_ALIASES)) {
+      if (NO_INSTALLED_GRAMMAR.has(tag)) continue;
+      (expected[`${format}-block`] ??= []).push(tag);
+    }
+    for (const tags of Object.values(expected)) tags.sort();
+    expect(tagsByBlock).toEqual(expected);
+  });
+
   it('is registered against source.bpmn-script at a path build:prepare copies it to', () => {
     expect(injection.injectionSelector).toBe(
       'L:source.bpmn-script -comment -string',

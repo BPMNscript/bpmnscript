@@ -37,6 +37,10 @@ So where may a second `start` sit on the page, what does the flow around it mean
 ## Considered Options
 
 - `throw message("Name")` and `emit message("Name")` for the message end and the message intermediate throw, which need no grammar, since both statements already parse a trigger word, an optional name, and a quoted code, but drop an id matching the synthesized shape off a printed throw, so a `goto` cannot target a nameless message end.
+- A name that is optional on `throw message` and `emit message`, which matches what `BpmnParse` reads of a thrown message and lets a document whose thrown message has no reference import and print as it runs.
+- A placeholder name minted on import for a thrown message without one, which invents a root and a name the document never carried and would print a name the author has to delete.
+- A marker such as `message(none)` for the absent name, which gives one fact a second spelling beside the omitted name.
+- Refusing a thrown message without a name, which rejects a document that deploys and runs, against the import contract of ADR-0012.
 - `end E message("Name")`, the message end as a clause on the end statement, under which one IR shape would carry two printed forms and the printer would have to choose per kind.
 - `end <id> terminate(label: "...")` for the terminate end event, which says what the element does, to end rather than to raise, and carries a label, so a diagram's terminate node keeps its caption through a round trip.
 - `throw terminate`, where `throw` means raise this event and end this path while a terminate raises nothing and ends every path, and where the missing label would make an imported labeled terminate warn about a caption a diagram carries.
@@ -69,6 +73,12 @@ Neither clause needs a new reserved word.
 Nothing else can appear there, because every statement in this grammar is keyword-led, and both rules were built into a live Langium parser with Chevrotain's self-analysis on, which reported no ambiguity.
 `terminate` and the four start words therefore stay soft identifiers, and `var terminate: string` parses beside `end Done terminate`.
 
+The name is optional on `throw message` and `emit message` because `BpmnParse.parseIntermediateThrowEvent` and `parseEndEvents` read only the implementation of a thrown message and never its `messageRef`.
+A thrown message without a name derives no `bpmn:message` root and writes no `messageRef`.
+Every catch position keeps the name required, since `parseMessageEventDefinition` and `addEventSubscriptionDeclaration` fail the deployment of a message catch or start without one, and the validator and the import refuse that shape.
+The triggers that may omit a name on a throw are `NAMELESS_RAISE_TRIGGERS` (`packages/language/src/vocabulary.ts`).
+An empty name `""` is an error on a throw, so absence has one spelling.
+
 A thrown message carries the implementation that makes the engine send it on its `bpmn:messageEventDefinition`, as [ADR-0016](0016-task-kinds-on-the-authoring-surface.md) records.
 
 A `start` opens a chain and takes no incoming flow, so it may sit first in the process body, directly after another `start`, or after a statement whose flow always ends or redirects, and a start after a step whose flow is still live is refused with a message naming the fix, because either reading of that page invents a flow the author did not write.
@@ -94,6 +104,9 @@ No source spells that shape, since `goto` names an authored statement and never 
 - Good, because the chain rule is one the reader can check on the page, and the desugarer never has to define the ambiguous shape.
   Operaton does not reject a start event with an incoming flow: `BpmnParse.parseSequenceFlow` has no arm for a start-event destination, and `NoneStartEventActivityBehavior` inherits `FlowNodeActivityBehavior.execute`, which leaves the activity at once, so a start the flow runs past would deploy and run as a pass-through step, and the mistake would show only in history.
   Refusing the shape is what rules that out.
+- Good, because a modeler document with a thrown message that has no reference imports and prints without a placeholder.
+  The reference of a thrown message that leads to no root or to a nameless root is dropped with a warning, since the engine never reads it.
+  A reference whose prefix has no `xmlns` declaration is refused, since the schema check at deployment reads the attribute as a QName.
 - Neutral, because `initiator` is read off every start and set on the process definition by `BpmnParse.parseProcessDefinitionStartEvent`, last one wins, and the validator warns on every start but the last that names one.
 - Neutral, because a message start whose name is already subscribed by another deployed definition fails in `BpmnDeployer.addMessageStartEventSubscription`, a fact about the deployment rather than the file, and out of this tool's reach.
 - Bad, because a terminate end always prints, even when its id was synthesized (`isElidedOnPrint`, `packages/transform/src/ir-to-dsl.ts`).
@@ -110,6 +123,8 @@ No source spells that shape, since `goto` names an authored statement and never 
 `packages/transform/test/xml-to-ir.test.ts` pins each refusal by error class and message, `ast-to-ir.test.ts` and `ir-to-dsl.test.ts` the lowering and the printed line for every authored shape, and `packages/cli/test/decompile-contract.e2e.test.ts` that a refused trigger exits nonzero and writes no output file.
 The frozen pair `tests/golden/event-positions.{bpmnscript,bpmn}` holds a message start, an `emit message`, a `throw message`, and a terminate end, and `tests/event-positions.round-trip.test.ts` compares the compiled XML byte for byte and requires an import with no warning at all; the frozen pair `tests/golden/multiple-starts.{bpmnscript,bpmn}` holds four starts across two chains, a signal start beside two message starts and a plain one, its suite asserting at every hop that all four keep their trigger and none is the target of a sequence flow.
 `tests/e2e/event-positions.test.ts` deploys to a real Operaton through Testcontainers: a correlated message with no instance to aim at creates one, a broadcast signal creates one with both branches active, a timer parks a job, the terminate cancels a sibling branch parked on a user task, and both thrown messages, each bound to a delegate, pass the token through to completion.
+`tests/thrown-messages.round-trip.test.ts` compiles and imports a thrown message without a name and compares the graphs, and `tests/e2e/thrown-messages.test.ts` deploys one to a real Operaton, where the implementation runs and the token passes on, and where a message catch without a name or with a blank one, and a thrown message with an undeclared prefix, are refused by the engine and by the import alike.
+The validator table in `packages/language/test/validating.test.ts` pins the optional name, the empty name, and the catches that still need one, and the importer table in `packages/transform/test/xml-to-ir.test.ts` pins every shape of a thrown message without a name and the refused catch.
 The same suite starts `support-ticket`, a process with a plain and a message start, once by key and once by message, and each instance's history holds exactly its own start and the shared task, which is the assertion a pass-through start would fail.
 
 ## More Information

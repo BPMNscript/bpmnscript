@@ -1076,7 +1076,7 @@ describe('the completions offered at a caret', () => {
     ],
     [
       'a message name slot offers no variable',
-      `process p {\n  ${VARS}\n  user A\n  throw message(|)\n}`,
+      `process p {\n  ${VARS}\n  user A\n  await message(|)\n}`,
       [],
     ],
     [
@@ -1390,6 +1390,16 @@ describe('offered is a subset of accepted', () => {
       'a thrown message keeps its bindings',
       (x) => `process p {\n  user A\n  throw message("M", ${x})\n}`,
       [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+    ],
+    [
+      'a thrown message offers its settings without waiting for a name',
+      (x) => `process p {\n  user A\n  throw message Done(${x})\n}`,
+      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+    ],
+    [
+      'an awaited message offers nothing until its name is written',
+      (x) => `process p {\n  user A\n  await message(${x})\n}`,
+      [],
     ],
     [
       'an emitted signal takes engine settings alone',

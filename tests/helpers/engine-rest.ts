@@ -294,6 +294,25 @@ export async function activityIdsByStart(
   return activities.map((a) => a.activityId);
 }
 
+// Id and element type of each finished activity instance, in start order (ties
+// within a millisecond fall either way, so a comparison sorts them): the
+// type tells a thrown message's behaviour apart from a plain pass-through.
+export async function activitiesByStart(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<string[]> {
+  const activities = await waitFor(
+    () =>
+      engineGet<(HistoricActivityInstance & { activityType: string })[]>(
+        fixture,
+        `/engine-rest/history/activity-instance?processInstanceId=${encodeURIComponent(processInstanceId)}&sortBy=startTime&sortOrder=asc`,
+        `activitiesByStart(${processInstanceId})`,
+      ),
+    (list) => list.every((a) => a.endTime !== null),
+  );
+  return activities.map((a) => `${a.activityId}:${a.activityType}`);
+}
+
 export interface EventSubscription {
   activityId: string;
   eventType: string;
