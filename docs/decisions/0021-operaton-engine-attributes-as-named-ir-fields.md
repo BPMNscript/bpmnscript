@@ -75,6 +75,15 @@ The process header's settings follow the same naming rule, and `historyTimeToLiv
 `HistoryTimeToLiveParser.parseAndValidate` refuses a process without one under the engine's default `enforceHistoryTimeToLive`, so a script without one lowers to `P30D`, `irToXml` writes `P30D` for an imported process that names none, and the printer leaves exactly that value out of the script.
 An imported document that sets none is warned about, since its rebuilt process deploys where the source did not.
 `isStartableInTasklist` is the one that takes a boolean, and the importer reads it as `BpmnParse.isStartable` does, so any value but a case-insensitive `true` imports as `false`.
+`jobPriority` and `taskPriority` follow it in the header, with the value rule a step's priority has, an integer or an expression: `BpmnParse.parseProcess` reads them off the process as the default priority of every job and every external task that sets none of its own.
+The importer reads each verbatim, and a value that is neither an integer nor an expression is refused as it is on a step.
+
+Input and output parameters reach the event kinds that create an activity for the engine to run.
+`BpmnParse.parseActivityInputOutput` reads an `operaton:inputOutput` off an intermediate throw, an intermediate catch and an end event, so `emit`, `await` and a branch of `await { }` take `input` and `output` lines in their attribute block, and `end` and `throw` take `input` alone, since `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on an output parameter on an end event.
+The IR types make that visible: `EndEvent` carries `inputParameters` and an `outputParameters?: never`, while `IntermediateThrowEvent` and `IntermediateCatchEvent` extend `IoMapped`.
+A branch's parameters sit in the attribute block between the head and the body, `signal("L") { input seed = "1" } { user LeftTask }`, and lower to the extension elements of the catch event the branch creates.
+Link events take none: Operaton creates no activity for a link throw, and the surface's link pair has no block to hold a mapping (ADR-0030).
+An imported document that carries an output parameter on an end event is refused, and a mapping on either link event is dropped with a warning.
 
 ### Consequences
 
@@ -85,6 +94,7 @@ An imported document that sets none is warned about, since its rebuilt process d
 - Bad, because every engine setting is a mapping surface on all four transforms: a grammar key, a validator entry, a lowering, an XML mapping, an import read, and a printer case.
 - Bad, because a setting Operaton supports and the IR does not name is dropped with a warning rather than carried.
 - Bad, because ten keys sit in one parens on three statement kinds, so a reader has to know which five are the join's before knowing which gateway a value tunes.
+- Good, because a process's two priorities and the input and output of an event are carried by the same typed-field rule as every other setting, with the engine's own exclusions written into the types and the validator rather than found at deployment.
 - Bad, because a gateway that never reaches a statement loses its settings on print; `droppedSetting` reports the loss rather than preventing it.
 - Bad, because a timer carrier with an async flag writes `operaton:exclusive` twice, and a document that sets the two apart imports with one of them changed and a warning.
 
@@ -94,6 +104,7 @@ The `gateway-settings` golden pair under `tests/golden` carries all five plain a
 The validator table in `packages/language/test/validating.test.ts` pins the loop and `await` refusals and the pruned-join warning.
 `packages/transform/test/operaton-moddle.test.ts` pins the typed attribute on the definition and its omission at the default, and `packages/transform/test/ir-to-xml.test.ts` pins the definition and the tag both carrying the lock on a boundary timer and an await, and neither when none is written.
 `packages/transform/test/xml-to-ir.test.ts` pins the gateway carry, the `asyncAfter` refusal, the definition's value on a boundary and an event sub-process start, the tag's as the fallback, the one warning when the two differ, and the warning under which a timer-started event sub-process's own timer job key is dropped.
+The validator table in `packages/language/test/validating.test.ts` also pins the parameter hosts, including the output refusal on `end` and `throw`.
 `packages/transform/test/ir-to-dsl.test.ts` pins the lifted head, the sub-process's async flags printed ahead of it, the authored start keeping its own line, the three settings back on the synthesized start after a rebuild, and `droppedSetting`.
 
 ## More Information

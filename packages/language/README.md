@@ -148,7 +148,7 @@ A few rules hold for every body:
 The parens after `process X` hold settings the engine stores as written and never evaluates, so none of them takes a `"${...}"` template:
 
 ```bpmnscript
-process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTimeToLive: "P90D", candidateStarterGroups: "accounting, management", isStartableInTasklist: false) {
+process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTimeToLive: "P90D", candidateStarterGroups: "accounting, management", isStartableInTasklist: false, jobPriority: 10, taskPriority: 5) {
   start Received
   end Done
 }
@@ -161,12 +161,32 @@ process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTi
 | `historyTimeToLive`                               | days the engine keeps a finished instance's history, quoted as `"P<n>D"` or `"<n>"` |
 | `candidateStarterUsers`, `candidateStarterGroups` | quoted, comma-separated ids allowed to start the process from Tasklist              |
 | `isStartableInTasklist`                           | an unquoted boolean; `false` hides the process from Tasklist's start list           |
+| `jobPriority`, `taskPriority`                     | the default priority of the process's jobs and external tasks, valued as on a step  |
 
 A `"${...}"` template in either candidate starter key draws a warning, since the engine stores each entry as an id as written.
 
 An absent `historyTimeToLive` compiles to `"P30D"`, because the engine's default configuration refuses to deploy a process without one.
 History cleanup itself runs only once its batch window is configured in the engine.
-The header takes no engine settings.
+`jobPriority` and `taskPriority` apply to every job and external task of the process that sets none of its own, and take an integer, a quoted integer, a bare variable name, or a `"${...}"` expression, as they do on a step.
+The async flags, `exclusive` and `retryCycle` are not header settings.
+
+### Process listeners
+
+A process registers execution listeners with `on start` and `on end` lines at the top of its body, ahead of the `var`, `error` and `escalation` declarations and the statements.
+They run when an instance starts and when it ends, and take the same bindings, fenced script and [fields](#field-injection) as a step's listener.
+
+```bpmnscript
+process claim-intake {
+  on start(class: "com.example.claims.AuditStart")
+  on end(expression: "${auditLog.close(execution)}")
+
+  var amount: number
+  user Review(assignee: "demo")
+}
+```
+
+Only `start` and `end` exist at this position.
+A gateway and a sequence flow take no listener.
 
 ## Tasks
 
@@ -180,6 +200,7 @@ A `user` task is a step a person performs in Tasklist.
 - `priority` is an integer or an expression yielding one; `"high"` would deploy and then fail every instance.
 - `formKey` or `formRef` names a form deployed elsewhere, never both.
   `formRef` also needs `binding: latest`, `binding: deployment`, or `version: <n>` beside it, since the engine refuses a form reference it cannot resolve a version for, and `binding` or `version` without a `formRef` is an error.
+  A `start` takes the same four keys, see [Forms](#forms).
 
 `version` is a positive whole number, quoted or not, or an expression yielding one, here and on a `call` or a `decide` step; `1.5` would deploy and fail when the step runs.
 `binding` and `version` are mutually exclusive in all three places.
@@ -217,12 +238,23 @@ process gym-membership {
 }
 ```
 
+A `start` also names a form deployed elsewhere with `formKey` or `formRef`, with the keys and rules a `user` task has.
+The engine opens a start form on the process's default start only, its plain or timer start, so the same keys on another start of the process body draw a warning, and on a start inside a subprocess an error.
+
+```bpmnscript
+process claim-intake {
+  start Received(formRef: "claim-form", binding: latest)
+  user Review(assignee: "demo")
+  end Done
+}
+```
+
 A field is `id: type "label" = default (settings) { members }`, with the label, default, settings and members optional.
 The type is `string`, `number`, `boolean`, `date`, or `enum`.
 `number` is the engine's `long`, and an `enum` field stores the id of the chosen value, so its variable is a string.
 Field ids are unique within a form.
 
-The parens take the engine's form constraints, checked in the order written, plus `pattern`, and nothing else:
+The parens take the engine's form constraints, checked in the order written, plus `pattern` and `businessKey`, and nothing else:
 
 | Setting                            | What the engine checks                                                        | Fits     | Value                                                                    |
 | ---------------------------------- | ----------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------ |
@@ -232,8 +264,23 @@ The parens take the engine's form constraints, checked in the order written, plu
 | `minlength: <n>`, `maxlength: <n>` | the text has at least, or at most, `n` characters                             | `string` | an integer, or a quoted integer                                          |
 | `validator: "..."`                 | whatever the named class or expression decides                                | any type | a non-empty class name or a `"${...}"` expression                        |
 | `pattern: "..."`                   | nothing; it is the format a submitted date is parsed with                     | `date`   | `SimpleDateFormat` letters, quoted runs, and non-letters: `"dd/MM/yyyy"` |
+| `businessKey: true`                | nothing, the form uses the field's value as the instance's business key       | any type | the literal `true`                                                       |
 
 A flag is on when written and off otherwise, so `required: false` is an error telling you to leave it out.
+At most one field of a form carries `businessKey: true`.
+
+```bpmnscript
+process claim-intake {
+  start Received {
+    form {
+      claimNumber: string "Claim number" (required: true, businessKey: true)
+      description: string "What happened"
+    }
+  }
+  end Done
+}
+```
+
 A bound on the wrong type would deploy and then fail every submission, so it's an error.
 
 A literal default is converted through the field's type every time the form renders.
@@ -361,7 +408,7 @@ Each element owns further keys on top, and any other key is an error naming the 
 
 | Element                                | Keys it owns                                                                                                                                                          |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start`                                | `label`, `documentation`, `initiator` (process start only)                                                                                                            |
+| `start`                                | `label`, `documentation`, `formKey`, `formRef`, `binding`, `version`, `initiator` (process start only)                                                                |
 | `end`, `step`, `subprocess`, `attempt` | `label`, `documentation`                                                                                                                                              |
 | `user`                                 | `label`, `documentation`, `assignee`, `formKey`, `formRef`, `binding`, `version`, `candidateGroups`, `candidateUsers`, `dueDate`, `followUpDate`, `priority`          |
 | `service`, `send`                      | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `resultVariable`, `taskPriority`                                                        |
@@ -383,6 +430,16 @@ An unkeyed value where nothing reads one is an error (on a task, a call, a subpr
 
 `input <name> = <value>` and `output <name> = <value>` in an element's braces map data into and out of the step.
 They are legal on every activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, and a `call`.
+They are legal on events too, where the engine runs the mapping as it does on a step:
+
+| Statement                                    | Lines it takes       |
+| -------------------------------------------- | -------------------- |
+| `emit`, `await`, and a branch of `await { }` | `input` and `output` |
+| `end`, `throw`                               | `input` only         |
+
+An `output` on `end` or `throw` is an error, since the engine refuses to deploy an end event with an output parameter.
+A branch's lines sit between its trigger and its body: `signal("Go") { input seed = "1" } { user Left }`.
+`emit link` and `await link` take none.
 An `on` handler takes none, since the engine refuses to deploy a boundary event or an event sub-process with one.
 
 ```bpmnscript
@@ -391,6 +448,15 @@ process order-shipping {
     input address = { street: "${street}", city: "${city}" }
     input labels = ["express", "fragile"]
     output tracking = "${trackingId}"
+  }
+  emit signal("Shipped") {
+    input orderId = "${orderId}"
+  }
+  await signal("Delivered") {
+    output receipt = "${receiptNumber}"
+  }
+  end Done {
+    input reason = "delivered"
   }
 }
 ```
@@ -454,10 +520,12 @@ A quoted string as the condition, such as `error GATEWAY_DOWN when "true"`, draw
 ### Listeners
 
 A listener runs code on a step's lifecycle and goes in the element's braces as `on <event>` plus what to run.
+A process takes execution listeners at the top of its body, see [Process listeners](#process-listeners).
 
 | Listener  | Legal on                                          | Events                                                            |
 | --------- | ------------------------------------------------- | ----------------------------------------------------------------- |
 | execution | every step, event, and handler except `emit link` | `start`, `end`                                                    |
+| execution | the process, at the top of its body               | `start`, `end`                                                    |
 | task      | a `user` task                                     | `create`, `assignment`, `complete`, `update`, `delete`, `timeout` |
 
 A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script.

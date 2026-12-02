@@ -42,6 +42,9 @@ interface BpmnProcess {
   candidateStarterUsers?: string; // operaton:candidateStarterUsers, comma-separated user ids stored as written
   candidateStarterGroups?: string; // operaton:candidateStarterGroups, comma-separated group ids
   isStartableInTasklist?: boolean; // operaton:isStartableInTasklist, absent means the engine default (true)
+  jobPriority?: string; // operaton:jobPriority, an integer or an expression: the default for every job the process creates
+  taskPriority?: string; // operaton:taskPriority, the same for every external task
+  executionListeners?: ExecutionListener[]; // in the process's extensionElements, run when an instance starts and ends
   flowElements: FlowElement[];
   sequenceFlows: SequenceFlow[];
   errorDecls?: { name: string; code: string; message?: string }[]; // every error code the process raises, catches, or declares
@@ -49,8 +52,8 @@ interface BpmnProcess {
 }
 
 type FlowElement =
-  | StartEvent // kind: 'startEvent'  (+eventDefinition?, +initiator?, +formFields?)
-  | EndEvent // kind: 'endEvent'  (+eventDefinition?: a typed throw, a terminate, or a cancel)
+  | StartEvent // kind: 'startEvent'  (+eventDefinition?, +initiator?, +formKey?, +formRef?, +formFields?)
+  | EndEvent // kind: 'endEvent'  (+eventDefinition?: a typed throw, a terminate, or a cancel; +inputParameters?)
   | UserTask // kind: 'userTask'  (+assignee?, +formKey?, +formRef?, +formFields?, +candidateGroups?/candidateUsers?/dueDate?/followUpDate?/priority?, +loop?)
   | ServiceTask // kind: 'serviceTask'  (+binding: class | expression | delegateExpression | external | decision | builtin, +resultVariable?, +element?: send | businessRule, +loop?)
   | ScriptTask // kind: 'scriptTask'  (+format, +code, +resultVariable?, +loop?)
@@ -62,8 +65,8 @@ type FlowElement =
   | EventBasedGateway // kind: 'eventBasedGateway'
   | SubProcess // kind: 'subProcess'  (a nested FlowContainer; +element?: 'transaction'; +loop?)
   | CallActivity // kind: 'callActivity'  (+calledElement, +binding?, +businessKey?, +mapper?, +inMappings?/outMappings?, +loop?)
-  | IntermediateThrowEvent // kind: 'intermediateThrowEvent'  (an emit; +binding? on a message)
-  | IntermediateCatchEvent // kind: 'intermediateCatchEvent'  (an await)
+  | IntermediateThrowEvent // kind: 'intermediateThrowEvent'  (an emit; +binding? on a message; +inputParameters?/outputParameters?)
+  | IntermediateCatchEvent // kind: 'intermediateCatchEvent'  (an await; +inputParameters?/outputParameters?)
   | BoundaryEvent; // kind: 'boundaryEvent'  (attached to an activity in the same container; +cancelActivity?: false)
 
 interface SequenceFlow {
@@ -79,10 +82,13 @@ Every event and activity kind above also carries the flat engine settings Operat
 Only non-default values are stored, so `asyncBefore` and `asyncAfter` are `true` or absent and `exclusive` is `false` or absent.
 On a node that carries a timer, `exclusive` is written on the `bpmn:timerEventDefinition` as well as on the event tag, since `BpmnParse.parseTimer` locks the timer job from the definition and the tag's copy reaches only the async continuation job; the importer takes the definition's value, falls back to the tag's, and warns once when the two are written apart ([ADR-0021](../../docs/decisions/0021-operaton-engine-attributes-as-named-ir-fields.md)).
 Every gateway kind carries the five settings too, written on the statement head that synthesizes it, but no listeners: the four gateway types extend `JobSettings` rather than the wider `EngineAttributes`, since a listener needs a textual identity a synthesized gateway lacks.
-A `StartEvent` and a `UserTask` also carry `formFields`, the `operaton:formData` block: a `FormField` has a type (`string`, `number`, `boolean`, `date`, or `enum`), a label, a default, the `datePattern` a date is parsed with, an enum's `values`, its `constraints` in the order the engine validates them, each a name from the closed `FormConstraintName` union and a `config`, and its `properties`, the `operaton:property` entries ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
+A `StartEvent` and a `UserTask` share the form reference, `formKey` or `formRef` with its binding, so a start carries it on every start of the process scope and the import refuses an invalid pair only on the default start, whose form the engine parses.
+They also carry `formFields`, the `operaton:formData` block: a `FormField` has a type (`string`, `number`, `boolean`, `date`, or `enum`), a label, a default, the `datePattern` a date is parsed with, an enum's `values`, its `constraints` in the order the engine validates them, each a name from the closed `FormConstraintName` union and a `config`, and its `properties`, the `operaton:property` entries.
+A field with `businessKey: true` is the one the form's `businessKey` attribute names, and a form holds at most one ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 
 The seven activity kinds additionally carry `inputParameters` and `outputParameters`, the `operaton:inputOutput` block in declaration order.
 An `IoParameter` is a name and one `IoValue`, tagged `text`, `script`, `list`, or `map`, so a value carrying two forms at once is unrepresentable rather than checked at runtime.
+`IntermediateThrowEvent` and `IntermediateCatchEvent` carry both lists as well, and an `EndEvent` carries `inputParameters` alone, since the engine refuses an output parameter on an end event ([ADR-0021](../../docs/decisions/0021-operaton-engine-attributes-as-named-ir-fields.md)).
 The same seven carry an optional `loop`, a `LoopCharacteristics` holding the `cardinality`, the `collection` and the `elementVariable` each run binds from it, a `completionCondition`, and `sequential`, which is `true` or absent because the engine runs the instances at once by default.
 The count, the element variable and the completion condition each carry an optional `...Documentation` beside them, as a timer definition does for its `expression` and a conditional one for its `condition`: the `bpmn:documentation` inside that value's own element, with a documented element variable written as a named `bpmn:inputDataItem`.
 `LoopCharacteristics` also extends `JobSettings` minus `jobPriority`: the four settings a repeated statement writes onto the `multiInstanceLoopCharacteristics` element itself, read by the engine onto each run rather than around the whole repetition ([ADR-0022](../../docs/decisions/0022-repetition-the-for-clause-and-its-per-run-job-settings.md)).
@@ -199,7 +205,7 @@ It also covers a bound on a type its validator refuses (`min` or `max` on a stri
 That is a constraint with no name, or a name outside the seven the surface takes, since `FormValidators.createValidator` fails the deployment on any name it has not registered.
 It is also a `validator` or a bound with no `config`, and a name repeated on one field, which `DefaultFormHandler.parseValidation` deploys and this script holds once per field.
 
-`UnsupportedFormReferenceError` covers a user task naming both a form key and a form reference, and a form reference with no binding, one outside `latest`, `deployment`, and `version`, or a `version` binding naming no version.
+`UnsupportedFormReferenceError` covers a user task or the process's default start naming both a form key and a form reference, and a form reference with no binding, one outside `latest`, `deployment`, and `version`, or a `version` binding naming no version.
 
 `UnsupportedVariableNameError` covers a call activity's `operaton:in` or `operaton:out` whose `source` or `target` names a variable the script cannot write as a plain name (letters, digits, `_`, an inner `-`, no keyword), since a variable has no backtick form.
 
@@ -295,15 +301,16 @@ A caller can pick out the drops that change what runs without parsing the messag
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
 Where the owner is one the engine does read the setting on, the warning names the reader and says the document written back runs without it.
-That is an execution listener on the process (`BpmnParse.parseExecutionListenersOnScope`), on a sequence flow (`parseExecutionListenersOnTransition`), or on any gateway kind.
-It is an `operaton:inputOutput` on an intermediate catch, an intermediate throw, or an end event (`parseActivityInputOutput`).
-It is `formKey`, `formRef`, its binding and version, or `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `jobPriority` or `taskPriority` on the process (`parseProcess`).
-And it is `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
-A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form, and a `formData` `businessKey` on either with the note that the engine reads it as the form field that holds the business key; each carries `engineReads`.
+The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, and `operaton:inputOutput` on an end, throw or catch event.
+The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`), `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
+A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.
+A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form, and a `formData` `businessKey` that names no field of its form, with the note that the engine reads it as the form field that holds the business key.
+Each of these carries `engineReads`.
+A form reference on a start nested in a sub-process is dropped with the note that Operaton opens a start form on the default start alone, as is an invalid form key and form reference pair on a start of the process scope that is not the default start.
 An injected field dropped because the round trip would move its value to the other slot, or because it declares no name, carries it too.
 A `failedJobRetryTimeCycle` written as an attribute is reported with its own sentence: the engine reads the element form alone.
 A timer-started event sub-process's own `exclusive`, `jobPriority`, or `retryCycle` is dropped with a warning: that copy reaches only the sub-process's async continuation job, and the `on timer` head the handler prints as spells those keys for the timer job its start event creates.
-An `operaton:initiator` or an `operaton:formData` on a start that is not the process's own is reported the same way: `parseScopeStartEvent` reads no `operaton:` attribute there and `parseStartFormHandlers` runs for the process's own start alone.
+An `operaton:initiator` or an `operaton:formData` on a start nested in a sub-process is reported the same way: `parseScopeStartEvent` reads no `operaton:` attribute there and `parseStartFormHandlers` runs for a process start alone.
 It is asked again of every extension child the IR does read, so an unread attribute there is reported rather than leaving with the element that imports: an undeclared `operaton:` or foreign-namespace attribute on a listener or an input/output parameter, and the `id`/`name` decoration on an `operaton:value` list item.
 An `operaton:taskListener`'s `id` is consumed without a word: on a `timeout` listener it is the key `BpmnParse.parseTimeoutTaskListener` requires and the export mints one per timeout listener from the task id, and on every other event `parseTaskListener` never reads it.
 The same `operaton:value` tag on a form field is an enum value the IR reads, `id` and `name` included.
