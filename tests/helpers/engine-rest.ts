@@ -685,3 +685,74 @@ export async function submitStartForm(
   );
   return ((await response.json()) as { id: string }).id;
 }
+
+// A fixture for an engine other than the shared one, such as a container
+// started with a different configuration. It covers what the REST helpers and
+// `startProcess` need; deploy through `deployFiles`.
+export function engineAt(restUrl: string): FixtureAdapter {
+  const unsupported = (): never => {
+    throw new Error('engineAt covers REST helpers and startProcess only');
+  };
+  return {
+    restBaseUrl: () => restUrl,
+    deploy: unsupported,
+    getActiveTasks: unsupported,
+    completeTask: unsupported,
+    async startProcess(key, variables = {}) {
+      const response = await fetch(
+        `${restUrl}/engine-rest/process-definition/key/${key}/start`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            variables: Object.fromEntries(
+              Object.entries(variables).map(([name, value]) => [
+                name,
+                { value },
+              ]),
+            ),
+          }),
+        },
+      );
+      await assertOk(response, `startProcess(${key})`);
+      return {
+        processInstanceId: ((await response.json()) as { id: string }).id,
+      };
+    },
+  };
+}
+
+export interface HistoricGatewayActivity {
+  activityType: string;
+  activityName: string | null;
+}
+
+// Type and name of each gateway activity instance an instance ran, sorted so
+// two runs compare as sets.
+export async function gatewayActivities(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<string[]> {
+  const activities = await engineGet<HistoricGatewayActivity[]>(
+    fixture,
+    `/engine-rest/history/activity-instance?processInstanceId=${encodeURIComponent(processInstanceId)}`,
+    `gatewayActivities(${processInstanceId})`,
+  );
+  return activities
+    .filter((a) => a.activityType.endsWith('Gateway'))
+    .map((a) => `${a.activityType}:${a.activityName ?? ''}`)
+    .sort();
+}
+
+// The definition the engine holds for a key, which is where a process's
+// effective history time to live is read.
+export async function definitionByKey(
+  fixture: FixtureAdapter,
+  key: string,
+): Promise<{ id: string; historyTimeToLive: number | null }> {
+  return engineGet(
+    fixture,
+    `/engine-rest/process-definition/key/${encodeURIComponent(key)}`,
+    `definitionByKey(${key})`,
+  );
+}
