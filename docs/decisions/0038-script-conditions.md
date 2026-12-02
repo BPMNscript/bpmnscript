@@ -71,7 +71,7 @@ Export writes `language` and the code on the `bpmn:conditionExpression` or `bpmn
 A scripted flow takes its trimmed code, or the path of a loaded script, as its `name`, as a UEL flow takes its body, and the importer compares a flow's `name` with the same label.
 
 The importer refuses an empty `language`, which `ScriptUtil.getScript` refuses to deploy.
-It refuses a language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, since no script engine registers such a name.
+It refuses a language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, since no known script engine has such a name.
 It refuses an empty script without a path, since `ScriptCondition.evaluate` fails on the null it returns.
 A body holding three backticks is refused in every script slot, since a fence ends at the first three backticks and so cannot enclose it.
 A path with a scheme the engine cannot load is refused as in every script slot.

@@ -3730,9 +3730,10 @@ function renderCodeBinding(binding: CodeBinding): string {
  * alias and its full name to different script engines. No newline before the
  * closing fence: the parser would absorb it into the body. A loaded script
  * with no body is an empty fence on one line, and its path is quoted like the
- * other raw slots so `${...}` re-lexes as a template. Only a condition may put one line of code inline
- * after the tag: the engine trims a condition's text, while every other script
- * runs as written and would gain the leading space.
+ * other raw slots so `${...}` re-lexes as a template. Only a condition may
+ * put one line of code inline after the tag: the engine trims a condition's
+ * text, while every other script runs as written and would gain the leading
+ * space.
  */
 function renderScript(source: ScriptSource, inline = false): string {
   const { format: tag, code, resource } = source;
