@@ -20,6 +20,11 @@ import { layoutProcess } from 'bpmn-auto-layout';
 
 import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
+import {
+  holdsAssociations,
+  layoutInputXml,
+  processDiagram,
+} from './compensation-layout.js';
 import { composePools } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
@@ -147,41 +152,49 @@ export async function irToXml(
     );
   }
 
-  if (collaboration !== undefined) {
-    let laidOut: string[];
-    try {
-      laidOut = await Promise.all(
-        processElements.map((processElement) =>
-          layoutAlone(moddle, processElement, sharedRoots),
-        ),
-      );
-    } catch (cause) {
-      // The expansion hints live only in the per-process documents, so `xml`
-      // already has no diagram.
-      throw new LayoutError(writtenXml(xml), cause);
-    }
-    definitions.diagrams = [await composePools(moddle, collaboration, laidOut)];
-    const { xml: pooled } = await moddle.toXML(definitions, { format: true });
-    return writtenXml(pooled);
-  }
-
-  try {
-    return writtenXml(await layoutProcess(xml));
-  } catch (cause) {
-    // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
-    // deployment on a bounds-less shape, so the fallback drops the diagram.
+  // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
+  // deployment on a bounds-less shape, so the fallback drops the diagram.
+  const failed = async (cause: unknown): Promise<never> => {
     definitions.diagrams = undefined;
     const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
       format: true,
     });
     throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
+  };
+
+  if (collaboration === undefined && !holdsAssociations(processElements[0]!)) {
+    try {
+      return writtenXml(await layoutProcess(xml));
+    } catch (cause) {
+      return failed(cause);
+    }
   }
+
+  let laidOut: string[];
+  try {
+    laidOut = await Promise.all(
+      processElements.map((processElement) =>
+        layoutAlone(moddle, processElement, sharedRoots),
+      ),
+    );
+  } catch (cause) {
+    return failed(cause);
+  }
+  definitions.diagrams = [
+    collaboration === undefined
+      ? await processDiagram(moddle, processElements[0]!, laidOut[0]!)
+      : await composePools(moddle, collaboration, laidOut),
+  ];
+  const { xml: laidOutXml } = await moddle.toXML(definitions, { format: true });
+  return writtenXml(laidOutXml);
 }
 
 /**
  * `bpmn-auto-layout` lays out only a document's first process, so each one is
  * laid out from a document of its own. The shared roots come along, or the
- * library's re-parse leaves the process's event references unresolved.
+ * library's re-parse leaves the process's event references unresolved. Only
+ * the diagram of the result is used, so the layout input may differ from the
+ * written process.
  */
 async function layoutAlone(
   moddle: BpmnModdleInstance,
@@ -194,8 +207,7 @@ async function layoutAlone(
     rootElements: [processElement, ...sharedRoots],
     ...(diagrams.length > 0 ? { diagrams } : {}),
   });
-  const { xml } = await moddle.toXML(alone, { format: true });
-  return layoutProcess(xml);
+  return layoutProcess(await layoutInputXml(moddle, alone, processElement));
 }
 
 /** A participant shows its process under the name the process carries. */
@@ -221,7 +233,7 @@ function buildProcess(
   process: BpmnProcess,
   roots: RootElementIndex,
 ): ModdleElement {
-  return moddle.create('bpmn:Process', {
+  const processElement = moddle.create('bpmn:Process', {
     id: process.id,
     name: process.name ?? humanize(process.id),
     ...documentationChild(moddle, process.documentation),
@@ -263,8 +275,35 @@ function buildProcess(
           }),
         }
       : {}),
-    flowElements: buildContainerChildren(moddle, process, roots),
+    ...buildContainerChildren(moddle, process, roots),
   });
+  resolveActivityRefs(processElement, roots.activityRefs);
+  return processElement;
+}
+
+/** The validator refuses a target outside the throw's process, so a miss is an internal bug. */
+function resolveActivityRefs(
+  processElement: ModdleElement,
+  activityRefs: Map<ModdleElement, string>,
+): void {
+  const byId = new Map<string, ModdleElement>();
+  const visit = (container: ModdleElement): void => {
+    for (const element of container.flowElements ?? []) {
+      byId.set(element.id, element);
+      visit(element);
+    }
+  };
+  visit(processElement);
+  for (const [definition, activityRef] of activityRefs) {
+    const target = byId.get(activityRef);
+    if (target === undefined) {
+      throw new Error(
+        `A compensation throw in process "${processElement.id}" targets "${activityRef}", which that process does not hold.`,
+      );
+    }
+    definition.activityRef = target;
+  }
+  activityRefs.clear();
 }
 
 function writtenXml(xml: string): string {
@@ -314,6 +353,12 @@ interface RootElementIndex {
   messageByName: Map<string, ModdleElement>;
   signalByName: Map<string, ModdleElement>;
   taken: Set<string>;
+  /**
+   * Compensation definitions of the process being built, by the id of the
+   * activity they target. A target can sit in the block around the throw, which
+   * is created after it, so references resolve once the process is complete.
+   */
+  activityRefs: Map<ModdleElement, string>;
 }
 
 /**
@@ -392,7 +437,14 @@ function synthesizeRootElements(
     taken,
   );
 
-  return { errorByCode, escalationByCode, messageByName, signalByName, taken };
+  return {
+    errorByCode,
+    escalationByCode,
+    messageByName,
+    signalByName,
+    taken,
+    activityRefs: new Map(),
+  };
 }
 
 /** The name is the engine-side identity, so every use shares one root. */
@@ -553,10 +605,14 @@ function buildEventDefinition(
   roots: RootElementIndex,
   owner: DefinitionOwner = {},
 ): ModdleElement {
-  return moddle.create(
+  const definition = moddle.create(
     EVENT_DEFINITION_TAG[def.kind],
     definitionAttrs(moddle, def, roots, owner),
   );
+  if (def.kind === 'compensation' && def.activityRef !== undefined) {
+    roots.activityRefs.set(definition, def.activityRef);
+  }
+  return definition;
 }
 
 /** No code means no `errorRef`/`escalationRef`: a ref-less definition catches any. */
@@ -702,12 +758,17 @@ function collectSubProcessElements(container: ModdleElement): ModdleElement[] {
   return result;
 }
 
+interface ContainerChildren {
+  flowElements: ModdleElement[];
+  artifacts?: ModdleElement[];
+}
+
 /** Every node and flow is created before the attach passes, which need moddle objects. */
 function buildContainerChildren(
   moddle: BpmnModdleInstance,
   container: FlowContainer,
   roots: RootElementIndex,
-): ModdleElement[] {
+): ContainerChildren {
   const flowNodeById = new Map<string, ModdleElement>();
   const sequenceFlowById = new Map<string, ModdleElement>();
 
@@ -725,11 +786,22 @@ function buildContainerChildren(
   attachIncomingOutgoing(container, flowNodeById, sequenceFlowById);
   attachDefaultFlows(container, flowNodeById, sequenceFlowById);
   attachBoundaryHosts(container, flowNodeById);
+  const associations = pairCompensationHandlers(
+    moddle,
+    container,
+    flowNodeById,
+    roots.taken,
+  );
 
-  return [
-    ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
-    ...container.sequenceFlows.map((f) => requireById(sequenceFlowById, f.id)),
-  ];
+  return {
+    flowElements: [
+      ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
+      ...container.sequenceFlows.map((f) =>
+        requireById(sequenceFlowById, f.id),
+      ),
+    ],
+    ...(associations.length > 0 ? { artifacts: associations } : {}),
+  };
 }
 
 function createFlowNode(
@@ -858,7 +930,7 @@ function createFlowNode(
     case 'subProcess': {
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        flowElements: buildContainerChildren(moddle, node, roots),
+        ...buildContainerChildren(moddle, node, roots),
       };
       if (node.triggeredByEvent === true) {
         attrs.triggeredByEvent = true;
@@ -1577,6 +1649,69 @@ function attachBoundaryHosts(
       );
     }
     boundaryElement.attachedToRef = host;
+  }
+}
+
+/**
+ * Operaton pairs a compensation boundary with its handler only through an
+ * association, and parses `isForCompensation` activities after every flow, so
+ * a handler with a sequence flow fails deployment. The association sits beside
+ * the boundary: for a repeated host, only there does the engine parse the
+ * handler into the repetition.
+ */
+function pairCompensationHandlers(
+  moddle: BpmnModdleInstance,
+  container: FlowContainer,
+  flowNodeById: Map<string, ModdleElement>,
+  taken: Set<string>,
+): ModdleElement[] {
+  const associations: ModdleElement[] = [];
+  for (const node of container.flowElements) {
+    if (node.kind !== 'boundaryEvent' || node.compensationHandler === undefined)
+      continue;
+    const handlerId = node.compensationHandler;
+    const handler = container.flowElements.find((el) => el.id === handlerId);
+    if (handler === undefined || !isActivity(handler)) {
+      throw new Error(
+        `BoundaryEvent "${node.id}" refers to compensation handler "${handlerId}", which is not an activity of this container.`,
+      );
+    }
+    const flow = container.sequenceFlows.find(
+      (f) => f.sourceRef === handlerId || f.targetRef === handlerId,
+    );
+    if (flow !== undefined) {
+      throw new Error(
+        `Compensation handler "${handlerId}" has sequence flow "${flow.id}", which the engine refuses.`,
+      );
+    }
+    const handlerElement = requireById(flowNodeById, handlerId);
+    handlerElement.isForCompensation = true;
+    associations.push(
+      moddle.create('bpmn:Association', {
+        id: claimId(`Association_${node.id}`, taken),
+        associationDirection: 'One',
+        sourceRef: requireById(flowNodeById, node.id),
+        targetRef: handlerElement,
+      }),
+    );
+  }
+  return associations;
+}
+
+/** The kinds `BpmnParse` can mark `isForCompensation`: tasks, sub-processes and calls. */
+function isActivity(node: FlowElement): boolean {
+  if (isGateway(node)) return false;
+  switch (node.kind) {
+    case 'startEvent':
+    case 'endEvent':
+    case 'intermediateThrowEvent':
+    case 'intermediateCatchEvent':
+    case 'boundaryEvent':
+      return false;
+    case 'subProcess':
+      return node.triggeredByEvent !== true;
+    default:
+      return true;
   }
 }
 

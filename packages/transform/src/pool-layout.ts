@@ -32,19 +32,11 @@ export async function composePools(
   const participants: ModdleElement[] = collaboration.participants;
   const planes = await Promise.all(
     participants.map(async (participant, i) => {
-      const { rootElement } = await moddle.fromXML(laidOut[i]!);
-      const elements: ModdleElement[] =
-        rootElement.diagrams?.[0]?.plane?.planeElement ?? [];
-      const byId = flowElementsById(participant.processRef);
-      for (const di of elements) {
-        const target = byId.get(di.bpmnElement?.id);
-        if (target === undefined) {
-          throw new Error(
-            `The layout of process "${participant.processRef.id}" draws "${di.bpmnElement?.id}", which the process does not hold.`,
-          );
-        }
-        di.bpmnElement = target;
-      }
+      const elements = await adoptLayout(
+        moddle,
+        participant.processRef,
+        laidOut[i]!,
+      );
       return { participant, elements, box: extent(elements) };
     }),
   );
@@ -84,11 +76,39 @@ export async function composePools(
   });
 }
 
-function flowElementsById(
+/**
+ * The DI elements of `laidOut`, a document whose first diagram lays out a copy
+ * of `processElement`, rebound by id onto `processElement`'s own elements.
+ */
+export async function adoptLayout(
+  moddle: BpmnModdleInstance,
+  processElement: ModdleElement,
+  laidOut: string,
+): Promise<ModdleElement[]> {
+  const { rootElement } = await moddle.fromXML(laidOut);
+  const elements: ModdleElement[] =
+    rootElement.diagrams?.[0]?.plane?.planeElement ?? [];
+  const byId = drawnElementsById(processElement);
+  for (const di of elements) {
+    const target = byId.get(di.bpmnElement?.id);
+    if (target === undefined) {
+      throw new Error(
+        `The layout of process "${processElement.id}" draws "${di.bpmnElement?.id}", which the process does not hold.`,
+      );
+    }
+    di.bpmnElement = target;
+  }
+  return elements;
+}
+
+function drawnElementsById(
   container: ModdleElement,
 ): Map<string, ModdleElement> {
   const byId = new Map<string, ModdleElement>();
   const visit = (parent: ModdleElement): void => {
+    for (const artifact of parent.artifacts ?? []) {
+      byId.set(artifact.id, artifact);
+    }
     for (const element of parent.flowElements ?? []) {
       byId.set(element.id, element);
       visit(element);

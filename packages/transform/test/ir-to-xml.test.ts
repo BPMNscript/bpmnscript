@@ -31,10 +31,12 @@ import {
   mapValue,
   messageDef,
   minimalProcess,
+  processIr,
   scriptTask,
   signalDef,
   textValue,
   timerDef,
+  triggeredSub,
   typedEvent,
 } from './helpers/ir-fixtures.js';
 import type {
@@ -171,6 +173,56 @@ describe('irToXml: document', () => {
         boundaryEvent('Boundary_Host_x', 'Host', messageDef('Ping')),
       ]),
       'BoundaryEvent "Boundary_Host_x" is attached to "Host", which is not a flow element of this container.',
+    ],
+    [
+      'a compensation handler with a sequence flow',
+      minimalProcess(
+        [
+          { kind: 'userTask', id: 'Host' },
+          { kind: 'userTask', id: 'Undo' },
+          {
+            ...boundaryEvent('B', 'Host', { kind: 'compensation' }),
+            compensationHandler: 'Undo',
+          },
+          { kind: 'endEvent', id: 'E' },
+        ],
+        [edge('Undo', 'E', { id: 'F_undo' })],
+      ),
+      'Compensation handler "Undo" has sequence flow "F_undo", which the engine refuses.',
+    ],
+    [
+      "a compensation handler outside the boundary's container",
+      minimalProcess([
+        { kind: 'userTask', id: 'Host' },
+        chainedSub('Sub', [{ kind: 'userTask', id: 'Undo' }]),
+        {
+          ...boundaryEvent('B', 'Host', { kind: 'compensation' }),
+          compensationHandler: 'Undo',
+        },
+      ]),
+      'BoundaryEvent "B" refers to compensation handler "Undo", which is not an activity of this container.',
+    ],
+    [
+      'a compensation handler that is an event',
+      minimalProcess([
+        { kind: 'userTask', id: 'Host' },
+        { kind: 'endEvent', id: 'Undo' },
+        {
+          ...boundaryEvent('B', 'Host', { kind: 'compensation' }),
+          compensationHandler: 'Undo',
+        },
+      ]),
+      'BoundaryEvent "B" refers to compensation handler "Undo", which is not an activity of this container.',
+    ],
+    [
+      'a compensation throw targeting nothing in its process',
+      minimalProcess([
+        typedEvent('intermediateThrowEvent', 'Undo', {
+          kind: 'compensation',
+          activityRef: 'Absent',
+        }),
+      ]),
+      'A compensation throw in process "p" targets "Absent", which that process does not hold.',
     ],
   ])('refuses %s', async (_title, ir, message) => {
     await expect(irToXml([ir])).rejects.toThrow(message);
@@ -915,6 +967,369 @@ describe('irToXml: intermediate and boundary events', () => {
   });
 });
 
+/** A compensation boundary on `host`, paired with `handler` when given. */
+const undoBoundary = (host: string, handler?: string): FlowElement => ({
+  ...boundaryEvent(`Boundary_${host}_compensation`, host, {
+    kind: 'compensation',
+  }),
+  ...(handler === undefined ? {} : { compensationHandler: handler }),
+});
+
+/**
+ * Car and hotel each get an undo step (the hotel's a sub-process), the flight
+ * an empty undo block, then the whole scope is compensated.
+ */
+const sagaIr: BpmnProcess = chained(
+  [
+    { kind: 'startEvent', id: 'PStart' },
+    { kind: 'userTask', id: 'BookCar' },
+    { kind: 'userTask', id: 'BookHotel' },
+    { kind: 'userTask', id: 'BookFlight' },
+    typedEvent('intermediateThrowEvent', 'UndoAll', { kind: 'compensation' }),
+    { kind: 'endEvent', id: 'PEnd' },
+  ],
+  {
+    unwired: [
+      undoBoundary('BookCar', 'CancelCar'),
+      undoBoundary('BookHotel', 'CancelHotel'),
+      undoBoundary('BookFlight'),
+      { kind: 'userTask', id: 'CancelCar' },
+      chainedSub('CancelHotel', [
+        { kind: 'startEvent', id: 'CHStart' },
+        { kind: 'userTask', id: 'CallHotel' },
+        { kind: 'endEvent', id: 'CHEnd' },
+      ]),
+    ],
+  },
+);
+
+/** The undo pair one block down, inside `Trip`. */
+const nestedSagaIr: BpmnProcess = chained([
+  { kind: 'startEvent', id: 'PStart' },
+  chainedSub(
+    'Trip',
+    [
+      { kind: 'startEvent', id: 'TStart' },
+      { kind: 'userTask', id: 'BookCar' },
+      typedEvent('endEvent', 'TEnd', { kind: 'compensation' }),
+    ],
+    {
+      unwired: [
+        undoBoundary('BookCar', 'CancelCar'),
+        { kind: 'userTask', id: 'CancelCar' },
+      ],
+    },
+  ),
+  { kind: 'endEvent', id: 'PEnd' },
+]);
+
+/** A host repeated three times; its undo step runs once per repetition. */
+const repeatedSagaIr: BpmnProcess = chained(
+  [
+    { kind: 'startEvent', id: 'PStart' },
+    { kind: 'userTask', id: 'BookCar', loop: { cardinality: '3' } },
+    typedEvent('endEvent', 'PEnd', { kind: 'compensation' }),
+  ],
+  {
+    unwired: [
+      undoBoundary('BookCar', 'CancelCar'),
+      { kind: 'userTask', id: 'CancelCar' },
+    ],
+  },
+);
+
+/** `ir` with the compensation throw `throwId`, at any depth, targeting `target`. */
+function withThrowTarget(
+  ir: BpmnProcess,
+  throwId: string,
+  target: string,
+): BpmnProcess {
+  const retarget = <C extends { flowElements: FlowElement[] }>(
+    container: C,
+  ): C => ({
+    ...container,
+    flowElements: container.flowElements.map((el): FlowElement => {
+      if (el.kind === 'subProcess') return retarget(el);
+      if (
+        el.id === throwId &&
+        (el.kind === 'intermediateThrowEvent' || el.kind === 'endEvent')
+      ) {
+        return {
+          ...el,
+          eventDefinition: { kind: 'compensation', activityRef: target },
+        };
+      }
+      return el;
+    }),
+  });
+  return retarget(ir);
+}
+
+/** Every activity under `container` with its parent, depth first. */
+function activitiesWithParent(container: Moddle): [Moddle, Moddle][] {
+  return (container.flowElements ?? []).flatMap((el): [Moddle, Moddle][] => [
+    [el, container],
+    ...activitiesWithParent(el),
+  ]);
+}
+
+/** The engine-facing structure of every compensation pairing in a document. */
+async function compensationStructure(xml: string) {
+  const defs = await parseDefs(xml);
+  const processes = rootsOfType(defs, 'bpmn:Process');
+  const containers = [
+    ...processes,
+    ...processes.flatMap((p) =>
+      activitiesWithParent(p)
+        .map(([el]) => el)
+        .filter((el) => el.flowElements !== undefined),
+    ),
+  ];
+  const all = processes.flatMap(activitiesWithParent);
+  const handlers = all.filter(([el]) => el.isForCompensation === true);
+  const handlerIds = new Set(handlers.map(([el]) => el.id));
+  return {
+    associations: containers.flatMap((container) =>
+      (container.artifacts ?? []).map((a) => ({
+        container: container.id,
+        id: a.id,
+        direction: a.associationDirection,
+        source: a.sourceRef!.id,
+        target: a.targetRef!.id,
+      })),
+    ),
+    handlers: handlers.map(([el, parent]) => ({
+      id: el.id,
+      container: parent.id,
+      flows: (el.incoming?.length ?? 0) + (el.outgoing?.length ?? 0),
+    })),
+    flowsIntoHandlers: all
+      .filter(([el]) => el.$type === 'bpmn:SequenceFlow')
+      .filter(
+        ([flow]) =>
+          handlerIds.has(flow.targetRef!.id) ||
+          handlerIds.has(flow.sourceRef!.id),
+      )
+      .map(([flow]) => flow.id),
+  };
+}
+
+describe('irToXml: compensation handlers', () => {
+  it.each<
+    [string, BpmnProcess, Awaited<ReturnType<typeof compensationStructure>>]
+  >([
+    [
+      'two undo steps at process level, one a sub-process, and an empty undo block',
+      sagaIr,
+      {
+        associations: [
+          {
+            container: 'proc',
+            id: 'Association_Boundary_BookCar_compensation',
+            direction: 'One',
+            source: 'Boundary_BookCar_compensation',
+            target: 'CancelCar',
+          },
+          {
+            container: 'proc',
+            id: 'Association_Boundary_BookHotel_compensation',
+            direction: 'One',
+            source: 'Boundary_BookHotel_compensation',
+            target: 'CancelHotel',
+          },
+        ],
+        handlers: [
+          { id: 'CancelCar', container: 'proc', flows: 0 },
+          { id: 'CancelHotel', container: 'proc', flows: 0 },
+        ],
+        flowsIntoHandlers: [],
+      },
+    ],
+    [
+      'an undo step inside a sub-process',
+      nestedSagaIr,
+      {
+        associations: [
+          {
+            container: 'Trip',
+            id: 'Association_Boundary_BookCar_compensation',
+            direction: 'One',
+            source: 'Boundary_BookCar_compensation',
+            target: 'CancelCar',
+          },
+        ],
+        handlers: [{ id: 'CancelCar', container: 'Trip', flows: 0 }],
+        flowsIntoHandlers: [],
+      },
+    ],
+    [
+      'the undo step of a repeated host',
+      repeatedSagaIr,
+      {
+        associations: [
+          {
+            container: 'proc',
+            id: 'Association_Boundary_BookCar_compensation',
+            direction: 'One',
+            source: 'Boundary_BookCar_compensation',
+            target: 'CancelCar',
+          },
+        ],
+        handlers: [{ id: 'CancelCar', container: 'proc', flows: 0 }],
+        flowsIntoHandlers: [],
+      },
+    ],
+  ])(
+    "a step's undo step exports as boundary, association and compensation handler: %s",
+    async (_title, ir, expected) => {
+      const xml = await irToXml([ir]);
+      await expectNoModdleWarnings(xml);
+      expect(await compensationStructure(xml)).toEqual(expected);
+      expect(openingTag(xml, 'Boundary_BookCar_compensation')).toBe(
+        '<bpmn:boundaryEvent id="Boundary_BookCar_compensation" attachedToRef="BookCar">',
+      );
+    },
+  );
+
+  // The event sub-process row resolves a target one block out, where
+  // `BpmnParse` looks when the throw sits in an event sub-process.
+  it.each<[string, BpmnProcess, string, string]>([
+    [
+      'a throw targeting one step',
+      sagaIr,
+      'UndoAll',
+      '<bpmn:compensateEventDefinition activityRef="BookCar" />',
+    ],
+    [
+      'an end targeting one step',
+      nestedSagaIr,
+      'TEnd',
+      '<bpmn:compensateEventDefinition activityRef="BookCar" />',
+    ],
+    [
+      'a throw in an event sub-process targeting a step around it',
+      {
+        ...sagaIr,
+        flowElements: [
+          ...sagaIr.flowElements,
+          triggeredSub('OnLate', [
+            {
+              kind: 'startEvent',
+              id: 'LateStart',
+              eventDefinition: messageDef('Late'),
+            },
+            typedEvent('endEvent', 'LateUndo', { kind: 'compensation' }),
+          ]),
+        ],
+      },
+      'LateUndo',
+      '<bpmn:compensateEventDefinition activityRef="BookCar" />',
+    ],
+  ])('%s writes activityRef', async (_title, ir, throwId, expected) => {
+    const xml = await irToXml([withThrowTarget(ir, throwId, 'BookCar')]);
+    await expectNoModdleWarnings(xml);
+    expect(childBlock(xml, throwId, 'bpmn:compensateEventDefinition')).toBe(
+      expected,
+    );
+  });
+
+  const billingIr = processIr(
+    'billing',
+    [
+      { kind: 'startEvent', id: 'Begin' },
+      { kind: 'endEvent', id: 'Done' },
+    ],
+    [edge('Begin', 'Done')],
+  );
+
+  it.each<[string, BpmnProcess[], [host: string, handler: string][]]>([
+    [
+      'two hosts in sequence, one undo step a sub-process',
+      [sagaIr],
+      [
+        ['BookCar', 'CancelCar'],
+        ['BookHotel', 'CancelHotel'],
+      ],
+    ],
+    [
+      'an undo step inside a sub-process',
+      [nestedSagaIr],
+      [['BookCar', 'CancelCar']],
+    ],
+    ['a repeated host', [repeatedSagaIr], [['BookCar', 'CancelCar']]],
+    [
+      'a process laid out in its pool',
+      [sagaIr, billingIr],
+      [
+        ['BookCar', 'CancelCar'],
+        ['BookHotel', 'CancelHotel'],
+      ],
+    ],
+  ])(
+    'the diagram draws the undo step under its host and the association as an edge: %s',
+    async (_title, document, pairs) => {
+      const xml = await irToXml(document as [BpmnProcess, ...BpmnProcess[]]);
+      const defs = await parseDefs(xml);
+      const di = diagramElements(defs);
+      const processes = rootsOfType(defs, 'bpmn:Process');
+      const drawable = [
+        ...rootsOfType(defs, 'bpmn:Collaboration').flatMap(
+          (c) => c.participants ?? [],
+        ),
+        ...processes.flatMap((p) => [
+          ...activitiesWithParent(p).map(([el]) => el),
+          ...[p, ...activitiesWithParent(p).map(([el]) => el)].flatMap(
+            (c) => c.artifacts ?? [],
+          ),
+        ]),
+      ];
+      expect(di.map((d) => d.bpmnElement!.id).sort()).toEqual(
+        drawable.map((el) => el.id!).sort(),
+      );
+
+      const boundsOf = (id: string): DiBounds =>
+        di.find((d) => d.bpmnElement!.id === id)!.bounds!;
+      const within = (point: { x: number; y: number }, box: DiBounds) =>
+        point.x >= box.x &&
+        point.x <= box.x + box.width &&
+        point.y >= box.y &&
+        point.y <= box.y + box.height;
+      expect(
+        pairs.map(([host, handler]) => {
+          const hostBox = boundsOf(host);
+          const handlerBox = boundsOf(handler);
+          const boundary = `Boundary_${host}_compensation`;
+          const waypoints = di.find(
+            (d) => d.bpmnElement!.id === `Association_${boundary}`,
+          )!.waypoint!;
+          return {
+            handler,
+            below: handlerBox.y > hostBox.y + hostBox.height,
+            right: handlerBox.x > hostBox.x,
+            fromBoundary: within(waypoints[0]!, boundsOf(boundary)),
+            toHandler: within(waypoints.at(-1)!, handlerBox),
+          };
+        }),
+      ).toEqual(
+        pairs.map(([, handler]) => ({
+          handler,
+          below: true,
+          right: true,
+          fromBoundary: true,
+          toHandler: true,
+        })),
+      );
+    },
+  );
+
+  it('an untargeted throw writes no activityRef', async () => {
+    const xml = await irToXml([sagaIr]);
+    expect(childBlock(xml, 'UndoAll', 'bpmn:compensateEventDefinition')).toBe(
+      '<bpmn:compensateEventDefinition />',
+    );
+  });
+});
+
 describe('irToXml: engine settings', () => {
   it('writes the whole set of Operaton attributes the process IR carries, and the exported history default when it carries none', async () => {
     const proc = await parseProc(
@@ -1651,6 +2066,11 @@ function requireShape(shapes: Map<string, DiBounds>, id: string): DiBounds {
   return shape;
 }
 
+/** Every DI element of the document's one diagram. */
+function diagramElements(defs: Moddle): Moddle[] {
+  return defs.diagrams?.[0]?.plane?.planeElement ?? [];
+}
+
 /** One loose type over every parsed moddle node. */
 interface Moddle {
   $type: string;
@@ -1664,8 +2084,18 @@ interface Moddle {
   rootElements: Moddle[];
   participants?: Moddle[];
   processRef?: Moddle;
+  diagrams?: { plane?: { planeElement?: Moddle[] } }[];
+  bpmnElement?: Moddle;
+  bounds?: DiBounds;
+  waypoint?: { x: number; y: number }[];
   isExecutable?: boolean;
+  isForCompensation?: boolean;
   flowElements?: Moddle[];
+  artifacts?: Moddle[];
+  associationDirection?: string;
+  sourceRef?: Moddle;
+  targetRef?: Moddle;
+  activityRef?: Moddle;
   eventDefinitions?: Moddle[];
   extensionElements?: { values: Moddle[] };
   incoming?: Moddle[];
