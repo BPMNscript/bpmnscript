@@ -255,16 +255,20 @@ function withoutUnreachable<T extends FlowContainer>(
       }
     }
   }
+  // An undo step has no flow in: it runs only through its boundary's association.
+  for (const el of container.flowElements) {
+    if (isBoundary(el) && el.compensationHandler !== undefined) {
+      lead(el.id, el.compensationHandler);
+    }
+  }
   const hasStart = container.flowElements.some(
     (el) => el.kind === 'startEvent',
   );
-  const undoSteps = compensationHandlerIds(container);
   const entries = container.flowElements
     .filter(
       (el) =>
         el.kind === 'startEvent' ||
         isHandler(el) ||
-        undoSteps.has(el.id) ||
         (!hasStart &&
           !isBoundary(el) &&
           !container.sequenceFlows.some((f) => f.targetRef === el.id)),
