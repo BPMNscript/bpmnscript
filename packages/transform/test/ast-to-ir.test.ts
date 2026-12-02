@@ -1089,3 +1089,50 @@ describe('astToIr: script conditions', () => {
     );
   });
 });
+
+describe("astToIr: a condition trigger's variable name and events", () => {
+  const conditionalDefsDeep = (container: FlowContainer): unknown[] =>
+    container.flowElements.flatMap((fe) => [
+      ...('eventDefinition' in fe && fe.eventDefinition?.kind === 'conditional'
+        ? [fe.eventDefinition]
+        : []),
+      ...(fe.kind === 'subProcess' ? conditionalDefsDeep(fe) : []),
+    ]);
+  const amount = conditionDef('${amount > 100}');
+
+  it('a condition trigger compiles its narrowing settings as text on every position', async () => {
+    await expectLowering(
+      [
+        [
+          'on condition(amount > 100, variableName: "amount", variableEvents: "create, update") { user A }',
+          [
+            {
+              ...amount,
+              variableName: 'amount',
+              variableEvents: 'create, update',
+            },
+          ],
+        ],
+        [
+          'user T on T: condition(amount > 100, variableName: amount, variableEvents: update, alongside) { user B }',
+          [{ ...amount, variableName: 'amount', variableEvents: 'update' }],
+        ],
+        [
+          'await condition(amount > 100, variableEvents: "delete,")',
+          [{ ...amount, variableEvents: 'delete,' }],
+        ],
+        [
+          'await { condition(amount > 100, variableName: "\\${x}") { user A } timer("PT1H") { user B } }',
+          [{ ...amount, variableName: '${x}' }],
+        ],
+        [
+          'start S condition(amount > 100, variableName: "amount", variableEvents: "update") user A',
+          [{ ...amount, variableName: 'amount', variableEvents: 'update' }],
+        ],
+        ['await condition(amount > 100)', [amount]],
+      ],
+      inProcess,
+      conditionalDefsDeep,
+    );
+  });
+});

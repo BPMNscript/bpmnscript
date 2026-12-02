@@ -1539,11 +1539,14 @@ function namedTriggerDefinition(
       const expr = isScriptLiteral(head)
         ? head
         : payloadItemOf(stmt.items)?.value;
+      const settings = settingsOf(stmt.items);
       return {
         kind: 'conditional',
         condition: expr !== undefined ? conditionValueOf(expr) : ALWAYS_TRUE,
         ...defined({
           conditionDocumentation: valueDocumentation(stmt.items, 'condition'),
+          variableName: attrValue(settings, 'variableName'),
+          variableEvents: attrValue(settings, 'variableEvents'),
         }),
       };
     }

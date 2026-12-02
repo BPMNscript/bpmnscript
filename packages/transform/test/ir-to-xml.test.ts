@@ -985,6 +985,44 @@ describe('irToXml: intermediate and boundary events', () => {
     ]);
   });
 
+  it.each<[string, CatchEventDefinition, string]>([
+    [
+      'with a variable name and events carries both on the definition',
+      {
+        ...conditionDef('${amount > 100}'),
+        variableName: 'amount',
+        variableEvents: 'create, update',
+      },
+      '<bpmn:conditionalEventDefinition operaton:variableName="amount" operaton:variableEvents="create, update">',
+    ],
+    [
+      'without them writes neither',
+      conditionDef('${amount > 100}'),
+      '<bpmn:conditionalEventDefinition>',
+    ],
+  ])(
+    'a conditional boundary %s, where Operaton reads them',
+    async (_title, def, expected) => {
+      const xml = await irToXml([
+        minimalProcess(
+          [
+            { kind: 'startEvent', id: 'S' },
+            { kind: 'userTask', id: 'Host' },
+            boundaryEvent('B', 'Host', def),
+            { kind: 'endEvent', id: 'E' },
+            { kind: 'endEvent', id: 'E2' },
+          ],
+          [edge('S', 'Host'), edge('Host', 'E'), edge('B', 'E2')],
+        ),
+      ]);
+      const start = xml.indexOf('<bpmn:conditionalEventDefinition');
+      const end = xml.indexOf('</bpmn:conditionalEventDefinition>') + 34;
+      expect(xml.slice(start, end).replace(/\n\s*/g, '')).toEqual(
+        `${expected}<bpmn:condition xsi:type="bpmn:tFormalExpression">\${amount &gt; 100}</bpmn:condition></bpmn:conditionalEventDefinition>`,
+      );
+    },
+  );
+
   it('emits a link pair as two events named by the link, nothing leaving the throw, nothing entering the catch, both laid out, no root', async () => {
     const xml = await irToXml([
       minimalProcess(

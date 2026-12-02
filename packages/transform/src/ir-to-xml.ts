@@ -692,6 +692,12 @@ function definitionAttrs(
           def.condition,
           def.conditionDocumentation,
         ),
+        ...(def.variableName === undefined
+          ? {}
+          : { 'operaton:variableName': def.variableName }),
+        ...(def.variableEvents === undefined
+          ? {}
+          : { 'operaton:variableEvents': def.variableEvents }),
       };
     case 'link':
       // The engine correlates link throw and catch by `name` alone; `source`/`target` go unread.

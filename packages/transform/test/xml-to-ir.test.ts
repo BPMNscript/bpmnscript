@@ -3971,6 +3971,205 @@ describe('xmlToIr: event layer import', () => {
   });
 });
 
+describe("xmlToIr: a conditional definition's variable name and events", () => {
+  const conditional = (attrs: string): string =>
+    `<bpmn:conditionalEventDefinition ${attrs}><bpmn:condition>\${amount &gt; 100}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+
+  /** Each position the engine reads a conditional definition on, and its owner. */
+  const POSITIONS = {
+    boundary: [
+      'B',
+      (def: string) => `    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">${def}</bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
+    ],
+    'intermediate catch': [
+      'C',
+      (def: string) => `    <bpmn:startEvent id="S" />
+    <bpmn:intermediateCatchEvent id="C">${def}</bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="C" />
+    <bpmn:sequenceFlow id="F2" sourceRef="C" targetRef="E" />`,
+    ],
+    'race branch': [
+      'C',
+      (def: string) => `    <bpmn:startEvent id="S" />
+    <bpmn:eventBasedGateway id="G" />
+    <bpmn:intermediateCatchEvent id="C">${def}</bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="R"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E1" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />
+    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="C" />
+    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="R" />
+    <bpmn:sequenceFlow id="F4" sourceRef="C" targetRef="E1" />
+    <bpmn:sequenceFlow id="F5" sourceRef="R" targetRef="E2" />`,
+    ],
+    'event sub-process start': [
+      'HStart',
+      (def: string) => `    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Handler" triggeredByEvent="true">
+      <bpmn:startEvent id="HStart">${def}</bpmn:startEvent>
+      <bpmn:endEvent id="HEnd" />
+      <bpmn:sequenceFlow id="SF1" sourceRef="HStart" targetRef="HEnd" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+    ],
+    'process start': [
+      'CS',
+      (def: string) => `    <bpmn:startEvent id="CS">${def}</bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="CS" targetRef="E" />`,
+    ],
+  } as const;
+  type Position = keyof typeof POSITIONS;
+
+  const definitionAt = (ir: BpmnProcess, owner: string): EventDefinition => {
+    const container = owner === 'HStart' ? subProcess(ir, 'Handler') : ir;
+    return (byId(container, owner) as { eventDefinition: EventDefinition })
+      .eventDefinition;
+  };
+
+  const importAt = async (
+    position: Position,
+    attrs: string,
+    tag: XmlTag = operatonDoc,
+  ): Promise<{ definition: EventDefinition; warnings: ImportWarning[] }> => {
+    const [owner, body] = POSITIONS[position];
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(tag`${body(conditional(attrs))}`);
+    return { definition: definitionAt(ir, owner), warnings };
+  };
+
+  const NARROWED = {
+    ...conditionDef('${amount > 100}'),
+    variableName: 'amount',
+    variableEvents: 'create, update',
+  };
+
+  it.each(
+    (Object.keys(POSITIONS) as Position[]).flatMap((position) => [
+      [position, 'operaton', operatonDoc, []],
+      [position, 'camunda', camundaDoc, [CAMUNDA_ALIAS_WARNING]],
+    ]) as [Position, string, XmlTag, ImportWarning[]][],
+  )(
+    'a conditional %s imports its variable name and events in the %s spelling',
+    async (position, prefix, tag, expected) => {
+      const { definition, warnings } = await importAt(
+        position,
+        `${prefix}:variableName="amount" ${prefix}:variableEvents="create, update"`,
+        tag,
+      );
+      expect(definition).toEqual(NARROWED);
+      expect(warnings).toEqual(expected);
+    },
+  );
+
+  it.each<[string, string, XmlTag, Record<string, string>, ImportWarning[]]>([
+    [
+      'an expression-shaped name is carried as text, untrimmed',
+      'operaton:variableName=" ${x} "',
+      operatonDoc,
+      { variableName: ' ${x} ' },
+      [],
+    ],
+    [
+      'an event list with a trailing comma is carried as written',
+      'operaton:variableEvents="update, create,"',
+      operatonDoc,
+      { variableEvents: 'update, create,' },
+      [],
+    ],
+    [
+      'an empty event list imports absent, which the engine reads the same',
+      'operaton:variableName="amount" operaton:variableEvents=""',
+      operatonDoc,
+      { variableName: 'amount' },
+      [
+        warning(
+          'B',
+          "setting 'variableEvents' on 'B' is empty and is written back absent\n" +
+            'note: Operaton reads an empty list as every kind of change, as it reads an absent one',
+          'rewritten',
+        ),
+      ],
+    ],
+    [
+      'a name under both prefixes keeps the operaton: one',
+      'camunda:variableName="a" operaton:variableName="b"',
+      dualDoc,
+      { variableName: 'b' },
+      [
+        CAMUNDA_ALIAS_WARNING,
+        {
+          elementId: 'B',
+          category: 'extensionAttribute',
+          message: shadowedSpellingMessage('B', ['camunda:variableName']),
+        },
+      ],
+    ],
+  ])('%s', async (_title, attrs, tag, fields, expected) => {
+    const { definition, warnings } = await importAt('boundary', attrs, tag);
+    expect(definition).toEqual({
+      ...conditionDef('${amount > 100}'),
+      ...fields,
+    });
+    expect(warnings).toEqual(expected);
+  });
+
+  const BAD_ENTRY =
+    'note: Operaton accepts only create, update and delete; it deploys the definition and never matches that entry';
+
+  it.each([
+    [
+      'an event outside create, update and delete',
+      'operaton:variableEvents="update, Create"',
+      "a conditional definition's 'operaton:variableEvents' lists 'Create'",
+      BAD_ENTRY,
+    ],
+    [
+      'an expression in the event list',
+      'operaton:variableEvents="${kind}"',
+      "a conditional definition's 'operaton:variableEvents' lists '${kind}'",
+      BAD_ENTRY,
+    ],
+    [
+      'a leading comma',
+      'operaton:variableEvents=",create"',
+      "a conditional definition's 'operaton:variableEvents' lists an empty entry",
+      BAD_ENTRY,
+    ],
+    [
+      'a blank event list',
+      'operaton:variableEvents=" "',
+      "a conditional definition's 'operaton:variableEvents' lists an empty entry",
+      BAD_ENTRY,
+    ],
+    [
+      'an empty variable name',
+      'operaton:variableName=""',
+      "a conditional definition's 'operaton:variableName' is empty",
+      'note: Operaton then evaluates the condition again only when a variable with the empty name changes, which the script cannot write',
+    ],
+  ])('%s refuses', async (_title, attrs, detail, note) => {
+    const [, body] = POSITIONS.boundary;
+    await expectEventRefusal(
+      operatonDoc`${body(conditional(attrs))}`,
+      'B',
+      detail,
+      [note],
+    );
+  });
+});
+
 describe('xmlToIr: message/signal/timer/conditional import', () => {
   describe('refusals', () => {
     const UNRESOLVED_REF = [
@@ -4040,20 +4239,6 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         'HStart',
         'a conditional definition must carry a condition with a non-empty body',
         [],
-      ],
-      [
-        'operaton:variableName on a conditional definition',
-        handlerDoc(
-          `<bpmn:conditionalEventDefinition id="d" operaton:variableName="amount">
-          <bpmn:condition>\${amount &gt; 100}</bpmn:condition>
-        </bpmn:conditionalEventDefinition>`,
-          { body: '', defs: operatonDefs },
-        ),
-        'HStart',
-        "a conditional definition sets 'operaton:variableName'",
-        [
-          'note: it narrows when the condition is evaluated again, which BPMNscript cannot represent',
-        ],
       ],
     ] as const)(
       '%s refuses with UnsupportedEventFeatureError naming the form',

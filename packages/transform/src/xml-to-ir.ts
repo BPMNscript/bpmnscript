@@ -8,6 +8,8 @@ import {
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
   COMPENSATION_REACH_NOTE,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
   DECISION_RESULT_MAPPINGS,
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
@@ -41,6 +43,7 @@ import {
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
+  variableEventEntries,
   withoutStringLiterals,
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
@@ -348,6 +351,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
     ['bpmn:Process'],
   ),
   ['initiator', ['bpmn:StartEvent']],
+  ...ownedRows(CONDITION_TRIGGER_KEYS, ['bpmn:ConditionalEventDefinition']),
   ['errorCodeVariable', ['bpmn:ErrorEventDefinition']],
   ['errorMessageVariable', ['bpmn:ErrorEventDefinition']],
   ['escalationCodeVariable', ['bpmn:EscalationEventDefinition']],
@@ -3899,26 +3903,66 @@ function readTimerDefinition(
   };
 }
 
-const CONDITIONAL_NARROWING_ATTRS: readonly string[] = [
-  'variableName',
-  'variableEvents',
-];
-
 function readConditionalDefinition(
   defEl: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
 ): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
-  for (const localName of CONDITIONAL_NARROWING_ATTRS) {
-    if (defEl.get(`operaton:${localName}`) !== undefined) {
-      throw new UnsupportedEventFeatureError(
-        ownerId,
-        `a conditional definition sets 'operaton:${localName}'`,
-        'note: it narrows when the condition is evaluated again, which BPMNscript cannot represent',
-      );
-    }
-  }
+  const narrowing = readConditionalNarrowing(defEl, ownerId, warnings);
+  return { ...readConditionalBody(defEl, ownerId, warnings), ...narrowing };
+}
 
+/**
+ * Operaton re-evaluates the condition only on a change of the named variable
+ * and of a listed kind. Both texts are carried exactly; only shapes the script
+ * cannot write are refused.
+ */
+function readConditionalNarrowing(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): { variableName?: string; variableEvents?: string } {
+  const variableName = readText(defEl, 'operaton:variableName');
+  if (variableName === '') {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      "a conditional definition's 'operaton:variableName' is empty",
+      'note: Operaton then evaluates the condition again only when a variable with the empty name changes, which the script cannot write',
+    );
+  }
+  const written = readText(defEl, 'operaton:variableEvents');
+  if (written === '') {
+    warnings.push({
+      elementId: ownerId,
+      category: 'rewritten',
+      message:
+        `setting 'variableEvents' on '${ownerId}' is empty and is written back absent\n` +
+        'note: Operaton reads an empty list as every kind of change, as it reads an absent one',
+    });
+  }
+  const variableEvents = written === '' ? undefined : written;
+  const invalid =
+    variableEvents === undefined
+      ? undefined
+      : variableEventEntries(variableEvents).find(
+          (entry) =>
+            !(CONDITIONAL_VARIABLE_EVENTS as readonly string[]).includes(entry),
+        );
+  if (invalid !== undefined) {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      `a conditional definition's 'operaton:variableEvents' lists ${invalid === '' ? 'an empty entry' : `'${invalid}'`}`,
+      'note: Operaton accepts only create, update and delete; it deploys the definition and never matches that entry',
+    );
+  }
+  return defined({ variableName, variableEvents });
+}
+
+function readConditionalBody(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
   const conditionEl = getEl(defEl, 'condition');
   if (conditionEl !== undefined) {
     refuseConditionType(conditionEl, ownerId);
