@@ -145,6 +145,58 @@ export const engineSpellings = (key: string): string[] => [
  */
 export const SIGNAL_THROW_KEYS = ['async', 'businessKey'] as const;
 
+/**
+ * The settings a `condition(...)` trigger takes beside its documentation key.
+ * Operaton reads both on every conditional position: boundary, intermediate
+ * catch, race branch, event sub-process start and process start.
+ */
+export const CONDITION_TRIGGER_KEYS = [
+  'variableName',
+  'variableEvents',
+] as const;
+
+/** The variable events a conditional event definition can listen for. */
+export const CONDITIONAL_VARIABLE_EVENTS = [
+  'create',
+  'update',
+  'delete',
+] as const;
+
+/**
+ * The entries Operaton reads from a `variableEvents` text, in order and with
+ * duplicates. Commas separate, except between a `$` or `{` and the next `}`.
+ * Entries are trimmed of characters up to U+0020 only, which is narrower than
+ * JavaScript's `trim()` (it keeps U+00A0). A final empty remainder adds no
+ * entry, so `""` and `"a,"` give `[]` and `['a']`.
+ */
+export function variableEventEntries(text: string): string[] {
+  const entries: string[] = [];
+  let current = '';
+  let insideExpression = false;
+  for (const character of text) {
+    if (character === '{' || character === '$') {
+      insideExpression = true;
+    } else if (character === '}') {
+      insideExpression = false;
+    } else if (character === ',' && !insideExpression) {
+      entries.push(trimToSpace(current));
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (current !== '') entries.push(trimToSpace(current));
+  return entries;
+}
+
+function trimToSpace(entry: string): string {
+  let start = 0;
+  let end = entry.length;
+  while (start < end && entry.charCodeAt(start) <= 0x20) start++;
+  while (end > start && entry.charCodeAt(end - 1) <= 0x20) end--;
+  return entry.slice(start, end);
+}
+
 const SIGNAL_ASYNC_KEY: (typeof SIGNAL_THROW_KEYS)[number] = 'async';
 
 export const BOOLEAN_SETTING_KEYS: ReadonlySet<string> = new Set([

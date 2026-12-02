@@ -296,6 +296,10 @@ export type EventDefinition =
       kind: 'conditional';
       condition: ConditionValue;
       conditionDocumentation?: string;
+      /** Engine attribute `variableName`, as written; absent when left out. */
+      variableName?: string;
+      /** Engine attribute `variableEvents`, comma-separated as written. */
+      variableEvents?: string;
     }
   | {
       kind: 'link';

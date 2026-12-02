@@ -3899,10 +3899,6 @@ function readTimerDefinition(
   };
 }
 
-/**
- * Neither is declared by the moddle extension, so both surface in `$attrs`
- * alone.
- */
 const CONDITIONAL_NARROWING_ATTRS: readonly string[] = [
   'variableName',
   'variableEvents',
@@ -3914,7 +3910,7 @@ function readConditionalDefinition(
   warnings: ImportWarning[],
 ): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
   for (const localName of CONDITIONAL_NARROWING_ATTRS) {
-    if (defEl.$attrs[`operaton:${localName}`] !== undefined) {
+    if (defEl.get(`operaton:${localName}`) !== undefined) {
       throw new UnsupportedEventFeatureError(
         ownerId,
         `a conditional definition sets 'operaton:${localName}'`,
