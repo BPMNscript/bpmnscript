@@ -25,14 +25,50 @@ process invoice-approval {
 }
 ```
 
-A file holds one process, which compiles to one `bpmn:process`.
-A second `process` in the same file is an error.
+Each `process` block compiles to one `bpmn:process`, and a file holds one or several ([Several processes in one file](#several-processes-in-one-file)).
 Steps run top to bottom, so sequence flow is never written: control flow comes from structured statements such as `if`, `while` and `parallel`.
 Declarations (`var` and the event codes) go at the top of the body, before the first statement.
 `//` starts a line comment and `/* ... */` a block comment.
 
 Every element has the same shape ([ADR-0011](../../docs/decisions/0011-structured-grammar-one-bracket-shape.md)): a keyword, a name, then optional parens holding its settings, then optional braces holding what it is built from.
 `user ReviewInvoice(assignee: "demo")` has settings and no braces; a form, parameters and listeners go in the braces.
+
+## Several processes in one file
+
+A file can hold several `process` blocks, which compile to the executable processes of one `bpmn:definitions`, in file order.
+The engine deploys each of them as a definition of its own ([ADR-0036](../../docs/decisions/0036-several-processes-in-one-file.md)).
+
+```bpmnscript
+process order {
+  start OrderReceived
+  call Bill(process: "billing", binding: deployment)
+  end OrderDone
+}
+
+process billing {
+  start InvoiceNeeded
+  service SendInvoice(class: "com.example.billing.InvoiceDelegate")
+  end InvoiceSent
+}
+```
+
+A `call` refers to its callee by key and the engine resolves it at run time, so the callee can be a process of this file or of another file of the same deployment.
+[Call activities](#call-activities) describes Go to Definition on the key.
+
+Error and escalation declarations belong to the process that writes them, while the compiled file shares the roots: a code two processes use becomes one `bpmn:error`, and a message or signal name two processes use becomes one root.
+When the file holds two or more processes, the compiled diagram draws each as a pool of one collaboration, named after the process.
+A file of one process has no pool.
+
+The validator refuses what the engine or the schema refuses across the file:
+
+- a process name used twice,
+- a step name used in two processes, or equal to a process name, because the compiled file holds one element per id,
+- a step or a process named like the generated start or end of another process,
+- a process named like an id generated inside another, such as `order_2` beside `order`, or in a reserved id shape, such as `Flow_S_E`,
+- an `await link` name used twice anywhere in the file,
+- two processes that start on one message name.
+
+It also refuses one error code declared with two messages in two processes, or with a message in one and without one in another, since BPMNscript writes one error root per code.
 
 ## Names and labels
 
@@ -743,6 +779,7 @@ process order-handling {
 ```
 
 A missing `process` and an unknown `binding` value are errors.
+In the editor, Go to Definition on the `process` string jumps to the `process` block of that name in the same file ([Several processes in one file](#several-processes-in-one-file)), and a key with no such block has no link and no diagnostic.
 
 ### Repetition
 
@@ -1124,20 +1161,21 @@ Most rules mirror a check Operaton makes when it deploys or runs a process, so t
 
 Each rule is described with the construct it governs:
 
-| Area                                       | Where                                                          |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| names and labels                           | [Names and labels](#names-and-labels)                          |
-| variables, JUEL words, and condition types | [Variables](#variables), [Expressions](#expressions)           |
-| empty bodies, unreachable steps            | [Statements](#statements)                                      |
-| header values                              | [The process header](#the-process-header)                      |
-| tasks, bindings, and forms                 | [Tasks](#tasks)                                                |
-| keys, engine settings, and unkeyed values  | [Engine settings](#engine-settings)                            |
-| parameters, fields, properties, listeners  | [What an element carries](#what-an-element-carries)            |
-| `else fail`, parallel branches, `goto`     | [Control flow](#control-flow)                                  |
-| gateway settings                           | [Job settings on a gateway](#job-settings-on-a-gateway)        |
-| calls and repetition                       | [Call activities](#call-activities), [Repetition](#repetition) |
-| triggers, handlers, timers, starts, links  | [Events](#events)                                              |
-| reserved words                             | [Reserved words](#reserved-words)                              |
+| Area                                       | Where                                                           |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| names and labels                           | [Names and labels](#names-and-labels)                           |
+| variables, JUEL words, and condition types | [Variables](#variables), [Expressions](#expressions)            |
+| empty bodies, unreachable steps            | [Statements](#statements)                                       |
+| header values                              | [The process header](#the-process-header)                       |
+| tasks, bindings, and forms                 | [Tasks](#tasks)                                                 |
+| keys, engine settings, and unkeyed values  | [Engine settings](#engine-settings)                             |
+| parameters, fields, properties, listeners  | [What an element carries](#what-an-element-carries)             |
+| `else fail`, parallel branches, `goto`     | [Control flow](#control-flow)                                   |
+| gateway settings                           | [Job settings on a gateway](#job-settings-on-a-gateway)         |
+| calls and repetition                       | [Call activities](#call-activities), [Repetition](#repetition)  |
+| names, links, and starts across processes  | [Several processes in one file](#several-processes-in-one-file) |
+| triggers, handlers, timers, starts, links  | [Events](#events)                                               |
+| reserved words                             | [Reserved words](#reserved-words)                               |
 
 A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error naming the legal choices.
 
@@ -1180,6 +1218,7 @@ npm test
 | `src/bpmn-script-scope-provider.ts`                | Resolves `goto` targets and a hosted handler's `host` within the enclosing container only                                                                                                              |
 | `src/bpmn-script-linker.ts`                        | Replaces an unresolved `goto` or `host` message with a boundary explanation                                                                                                                            |
 | `src/bpmn-script-parser-error-message-provider.ts` | Guidance for a reserved word used as an identifier                                                                                                                                                     |
+| `src/bpmn-script-definition.ts`                    | Go to Definition from a call's `process` key to the `process` block of that name in the same file                                                                                                      |
 | `src/bpmn-script-completion.ts`                    | Snippet completions for the structural keywords and for the settings an element holds                                                                                                                  |
 | `src/bpmn-script-semantic-tokens.ts`               | Highlights the soft words (trigger, attribute key, parameter direction, listener event)                                                                                                                |
 | `src/bpmn-script-hover.ts`                         | Hover content for a named statement, a code declaration and a variable, merged with Langium's own doc-comment hover                                                                                    |

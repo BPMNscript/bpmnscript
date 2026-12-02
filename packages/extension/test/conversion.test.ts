@@ -174,18 +174,18 @@ describe('conversion commands: what the author is shown', () => {
         ok: false,
         kind: 'unsupported',
         message:
-          "the file contains two executable processes ('a', 'b')\n" +
-          'note: BPMNscript imports one process',
+          "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\n" +
+          "note: 'BpmnParse.parseImports' fails the deployment on every import type but WSDL, and on WSDL without 'CxfWSDLImporter' on the classpath",
       },
       {
         error: [
           'BPMNscript: "example.bpmn" cannot be decompiled: ' +
-            "the file contains two executable processes ('a', 'b')",
+            "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'",
         ],
         output: [
           'BPMNscript: "example.bpmn" cannot be decompiled: ' +
-            "the file contains two executable processes ('a', 'b')",
-          '  note: BPMNscript imports one process',
+            "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'",
+          "  note: 'BpmnParse.parseImports' fails the deployment on every import type but WSDL, and on WSDL without 'CxfWSDLImporter' on the classpath",
         ],
         returns: undefined,
       },

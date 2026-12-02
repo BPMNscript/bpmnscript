@@ -64,7 +64,9 @@ describe('CFG analysis performance', () => {
     const xml = chainBpmn(TASK_COUNT);
 
     const started = performance.now();
-    const { ir } = await xmlToIr(xml);
+    const {
+      processes: [ir],
+    } = await xmlToIr(xml);
     const source = printDsl(ir);
     const elapsed = performance.now() - started;
 

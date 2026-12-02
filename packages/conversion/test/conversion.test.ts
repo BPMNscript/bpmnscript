@@ -83,7 +83,9 @@ describe('compileDslToBpmn', () => {
       return;
     }
     if (!result.ok) throw new Error(JSON.stringify(result));
-    expect((await xmlToIr(result.output)).ir.id).toBe(expected);
+    expect((await xmlToIr(result.output)).processes.map((p) => p.id)).toEqual([
+      expected,
+    ]);
   });
 
   // `bpmn-auto-layout`'s grid solver throws on this validator-clean shape: a

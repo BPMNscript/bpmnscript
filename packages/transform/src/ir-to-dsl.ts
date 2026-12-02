@@ -47,6 +47,7 @@ import {
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
 import type {
+  BpmnDocument,
   BpmnProcess,
   CallVariableMapping,
   CodeBinding,
@@ -141,7 +142,22 @@ export interface PrintWarning {
   message: string;
 }
 
-export function irToDsl(model: BpmnProcess): {
+/**
+ * Prints each process as a block of its own, one blank line apart, with the
+ * warnings in process order.
+ */
+export function irToDsl(document: BpmnDocument): {
+  source: string;
+  warnings: PrintWarning[];
+} {
+  const printed = document.map(printProcess);
+  return {
+    source: printed.map((block) => block.source).join('\n'),
+    warnings: printed.flatMap((block) => block.warnings),
+  };
+}
+
+function printProcess(model: BpmnProcess): {
   source: string;
   warnings: PrintWarning[];
 } {

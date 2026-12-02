@@ -207,7 +207,9 @@ const ROWS: [
 ];
 
 it.each(ROWS)('%s', async (_title, body, printed, comparison) => {
-  const { ir } = await xmlToIr(bpmnDoc(body));
+  const {
+    processes: [ir],
+  } = await xmlToIr(bpmnDoc(body));
   const dsl = printDsl(ir);
   expect(dsl).toBe(printed);
   expect(await validationErrors(dsl)).toEqual([]);
@@ -521,8 +523,10 @@ it.each<
     ],
   ],
 ])('%s', async (_title, body, source, warnings, differences) => {
-  const { ir } = await xmlToIr(bpmnDoc(body));
-  const printed = irToDsl(ir);
+  const {
+    processes: [ir],
+  } = await xmlToIr(bpmnDoc(body));
+  const printed = irToDsl([ir]);
   expect(printed.source).toBe(source);
   expect(printed.warnings.map((w) => [w.category, w.elementId])).toEqual(
     warnings,
@@ -562,7 +566,9 @@ it.each<[title: string, body: string, normalizations: string[][]]>([
     [['synthesized-ids'], ['element-order'], ['nested-forks']],
   ],
 ])('%s', async (_title, body, normalizations) => {
-  const { ir } = await xmlToIr(bpmnDoc(body));
+  const {
+    processes: [ir],
+  } = await xmlToIr(bpmnDoc(body));
   const { ir2: rebuilt } = await roundTrip(printDsl(ir));
   const report = compareModels(ir, rebuilt);
   expect({
@@ -574,8 +580,10 @@ it.each<[title: string, body: string, normalizations: string[][]]>([
 
 // The e2e/implicit-routing suite runs the waiting parallel join on Operaton.
 it('nested inclusive joins name the join printed as parallel and the step a jump past one runs once per route for', async () => {
-  const { ir } = await xmlToIr(bpmnDoc(nestedJoins('inclusiveGateway')));
-  expect(irToDsl(ir).warnings.map((w) => w.message)).toEqual([
+  const {
+    processes: [ir],
+  } = await xmlToIr(bpmnDoc(nestedJoins('inclusiveGateway')));
+  expect(irToDsl([ir]).warnings.map((w) => w.message)).toEqual([
     [
       "inclusive gateway 'J1' was printed as the join of a 'parallel' block",
       'note: no branch of the block carries a condition, so the script reads the block back as parallel gateways',
@@ -596,7 +604,10 @@ it('nested inclusive joins name the join printed as parallel and the step a jump
 // Operaton fails every run of `T` with ENGINE-02005, and leaves the same
 // routes through an inclusive fork's default (both in e2e/implicit-routing).
 it("a repeated step's default prints as the fallback of a fork after it and is warned on import", async () => {
-  const { ir, warnings } = await xmlToIr(
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(
     bpmnDoc(
       [
         '<bpmn:startEvent id="S" />',
@@ -615,7 +626,7 @@ it("a repeated step's default prints as the fallback of a fork after it and is w
   expect(warnings.map((w) => [w.category, w.elementId])).toEqual([
     ['behaviourChanged', 'T'],
   ]);
-  const printed = irToDsl(ir);
+  const printed = irToDsl([ir]);
   expect(printed.source).toBe(`process p {
   var x: any
   start S

@@ -152,12 +152,89 @@ describe('astToIr: synthesized ids', () => {
   });
 });
 
+describe('astToIr: a file of several processes', () => {
+  // `Flow_a_b_c` is the flow from `a_b` to `c` in one process and from `a` to
+  // `b_c` in the other; every step name is unique, so only a claim set shared
+  // across the file keeps the two flow ids apart.
+  it('lowers every process in order into one document with ids unique across it, and each keeps its own code declarations', async () => {
+    const doc = await parse(`
+      process First {
+        error PF
+        user a_b
+        user c
+        if (ok) { user left } else { user right }
+        throw error(PF)
+      }
+      process Second {
+        error QF
+        user a
+        user b_c
+        if (ok) { user other } else { user another }
+        throw error(QF)
+      }
+    `);
+    expect(doc.parseResult.parserErrors).toEqual([]);
+    const document = astToIr(doc.parseResult.value);
+
+    expect(document.map((p) => p.id)).toEqual(['First', 'Second']);
+    expect(document.map((p) => p.errorDecls)).toEqual([
+      [{ name: 'PF', code: 'PF' }],
+      [{ name: 'QF', code: 'QF' }],
+    ]);
+
+    const ids = document.flatMap((p) => [
+      ...p.flowElements.map((fe) => fe.id),
+      ...p.sequenceFlows.map((f) => f.id),
+    ]);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    expect(
+      document.map((p) =>
+        p.sequenceFlows
+          .filter((f) => ['a_b', 'a'].includes(f.sourceRef))
+          .map((f) => f.id),
+      ),
+    ).toEqual([['Flow_a_b_c'], ['Flow_a_b_c_2']]);
+  });
+});
+
 describe('astToIr: source the validator rejects still lowers', () => {
   it('throws when the model contains no process definitions', async () => {
     const doc = await parse('');
     expect(() => astToIr(doc.parseResult.value)).toThrow(
       /no process definitions/i,
     );
+  });
+
+  it('generates no id that equals a process name, even a name in a reserved shape', async () => {
+    const doc = await parse(
+      'process Flow_S_E { start S end E }\nprocess StartEvent_x { user U }\nprocess x { user V }',
+    );
+    const document = astToIr(doc.parseResult.value);
+    expect(
+      document.map((p) => [
+        p.id,
+        ...p.flowElements.map((fe) => fe.id),
+        ...p.sequenceFlows.map((f) => f.id),
+      ]),
+    ).toEqual([
+      ['Flow_S_E', 'S', 'E', 'Flow_S_E_2'],
+      [
+        'StartEvent_x',
+        'StartEvent_StartEvent_x',
+        'U',
+        'EndEvent_StartEvent_x',
+        'Flow_StartEvent_StartEvent_x_U',
+        'Flow_U_EndEvent_StartEvent_x',
+      ],
+      [
+        'x',
+        'StartEvent_x_2',
+        'V',
+        'EndEvent_x',
+        'Flow_StartEvent_x_2_V',
+        'Flow_V_EndEvent_x',
+      ],
+    ]);
   });
 
   it('keeps the first of a duplicated header key or error code, binds nothing for an unknown service type, and stores no call binding for an unknown strategy', async () => {

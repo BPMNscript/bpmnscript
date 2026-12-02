@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+    xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
+    id="Definitions_ThreeProcesses"
+    targetNamespace="http://bpmn.io/schema/bpmn"
+    exporter="Operaton Modeler"
+    exporterVersion="5.0.0">
+
+  <bpmn:process id="intake" name="Intake" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="Received" />
+    <bpmn:callActivity id="Screen" name="Screen the request" calledElement="screening" operaton:calledElementBinding="deployment" />
+    <bpmn:callActivity id="Archive" name="Archive the request" calledElement="archive" />
+    <bpmn:endEvent id="Filed" />
+    <bpmn:sequenceFlow id="Flow_a" sourceRef="Received" targetRef="Screen" />
+    <bpmn:sequenceFlow id="Flow_b" sourceRef="Screen" targetRef="Archive" />
+    <bpmn:sequenceFlow id="Flow_c" sourceRef="Archive" targetRef="Filed" />
+  </bpmn:process>
+
+  <bpmn:process id="screening" name="Screening" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="ScreeningStarted" />
+    <bpmn:userTask id="Check" name="Check the request" operaton:assignee="demo" />
+    <bpmn:endEvent id="ScreeningDone" />
+    <bpmn:sequenceFlow id="Flow_d" sourceRef="ScreeningStarted" targetRef="Check" />
+    <bpmn:sequenceFlow id="Flow_e" sourceRef="Check" targetRef="ScreeningDone" />
+  </bpmn:process>
+
+  <bpmn:process id="archive" name="Archive" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="ArchiveStarted" />
+    <bpmn:userTask id="Store" name="Store the request" operaton:assignee="demo" />
+    <bpmn:endEvent id="ArchiveDone" />
+    <bpmn:sequenceFlow id="Flow_f" sourceRef="ArchiveStarted" targetRef="Store" />
+    <bpmn:sequenceFlow id="Flow_g" sourceRef="Store" targetRef="ArchiveDone" />
+  </bpmn:process>
+
+  <bpmn:process id="sketch" name="Sketch" isExecutable="false">
+    <bpmn:startEvent id="SketchStarted" />
+    <bpmn:endEvent id="SketchDone" />
+    <bpmn:sequenceFlow id="Flow_h" sourceRef="SketchStarted" targetRef="SketchDone" />
+  </bpmn:process>
+</bpmn:definitions>

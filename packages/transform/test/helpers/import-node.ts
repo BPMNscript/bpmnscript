@@ -9,7 +9,7 @@ import { expect } from 'vitest';
 import { xmlToIr } from '../../src/xml-to-ir.js';
 import type { ImportWarning } from '../../src/xml-to-ir.js';
 import type { FlowElement } from '../../src/ir/types.js';
-import { byId, only } from './ir-query.js';
+import { byId, only, onlyProcess } from './ir-query.js';
 
 interface Imported<K extends FlowElement['kind']> {
   node: Extract<FlowElement, { kind: K }>;
@@ -21,8 +21,8 @@ export async function importOnly<K extends FlowElement['kind']>(
   xml: string,
   kind: K,
 ): Promise<Imported<K>> {
-  const { ir, warnings } = await xmlToIr(xml);
-  return { node: only(ir, kind), warnings };
+  const { processes, warnings } = await xmlToIr(xml);
+  return { node: only(onlyProcess(processes), kind), warnings };
 }
 
 /** The imported node with this id, asserting it imported as `kind`. */
@@ -31,8 +31,8 @@ export async function importById<K extends FlowElement['kind']>(
   id: string,
   kind: K,
 ): Promise<Imported<K>> {
-  const { ir, warnings } = await xmlToIr(xml);
-  const node = byId(ir, id);
+  const { processes, warnings } = await xmlToIr(xml);
+  const node = byId(onlyProcess(processes), id);
   expect(node.kind).toBe(kind);
   return { node: node as Extract<FlowElement, { kind: K }>, warnings };
 }

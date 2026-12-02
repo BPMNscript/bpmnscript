@@ -20,8 +20,10 @@ import { layoutProcess } from 'bpmn-auto-layout';
 
 import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
+import { composePools } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
+  BpmnDocument,
   BpmnProcess,
   CallActivity,
   CallVariableMapper,
@@ -88,16 +90,137 @@ interface IrToXmlOptions {
   exporterVersion?: string;
 }
 
+/**
+ * One process lays out alone and keeps a diagram on its process. Several share
+ * one collaboration with a pool each, because a viewer opens only a document's
+ * first diagram.
+ */
 export async function irToXml(
-  process: BpmnProcess,
+  document: BpmnDocument,
   options?: IrToXmlOptions,
 ): Promise<string> {
+  const [first] = document;
   const moddle = createModdle();
 
-  // Before the process, so each catch and throw can wire its ref as it is created.
-  const roots = synthesizeRootElements(moddle, process);
+  // Before the processes, so each catch and throw can wire its ref as it is created.
+  const roots = synthesizeRootElements(moddle, document);
+  const processElements = document.map((process) =>
+    buildProcess(moddle, process, roots),
+  );
+  const collaboration =
+    processElements.length > 1
+      ? buildCollaboration(moddle, processElements, roots.taken)
+      : undefined;
 
-  const processAttrs: Record<string, unknown> = {
+  const diagrams =
+    collaboration === undefined
+      ? buildSubProcessExpansionHint(moddle, processElements[0]!)
+      : [];
+  const sharedRoots = [
+    ...roots.errorByCode.values(),
+    ...roots.escalationByCode.values(),
+    ...roots.messageByName.values(),
+    ...roots.signalByName.values(),
+  ];
+  const definitions = moddle.create('bpmn:Definitions', {
+    id: resolveCollision(`Definitions_${first.id}`, roots.taken),
+    targetNamespace: TARGET_NAMESPACE,
+    exporter: 'BPMNscript',
+    exporterVersion: options?.exporterVersion ?? '0.0.0',
+    rootElements: [
+      ...(collaboration !== undefined ? [collaboration] : []),
+      ...processElements,
+      ...sharedRoots,
+    ],
+    ...(diagrams.length > 0 ? { diagrams } : {}),
+  });
+
+  const { xml } = await moddle.toXML(definitions, { format: true });
+
+  // `bpmn-auto-layout` re-parses and drops whatever draws a warning (illegal or
+  // duplicate id) without error, so warnings are surfaced here first.
+  const { warnings } = await createModdle().fromXML(xml);
+  if (warnings.length > 0) {
+    throw new Error(
+      `IR to XML produced a document bpmn-moddle cannot re-read: ${warnings[0]!.message}`,
+    );
+  }
+
+  if (collaboration !== undefined) {
+    let laidOut: string[];
+    try {
+      laidOut = await Promise.all(
+        processElements.map((processElement) =>
+          layoutAlone(moddle, processElement, sharedRoots),
+        ),
+      );
+    } catch (cause) {
+      // The expansion hints live only in the per-process documents, so `xml`
+      // already has no diagram.
+      throw new LayoutError(writtenXml(xml), cause);
+    }
+    definitions.diagrams = [await composePools(moddle, collaboration, laidOut)];
+    const { xml: pooled } = await moddle.toXML(definitions, { format: true });
+    return writtenXml(pooled);
+  }
+
+  try {
+    return writtenXml(await layoutProcess(xml));
+  } catch (cause) {
+    // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
+    // deployment on a bounds-less shape, so the fallback drops the diagram.
+    definitions.diagrams = undefined;
+    const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
+      format: true,
+    });
+    throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
+  }
+}
+
+/**
+ * `bpmn-auto-layout` lays out only a document's first process, so each one is
+ * laid out from a document of its own. The shared roots come along, or the
+ * library's re-parse leaves the process's event references unresolved.
+ */
+async function layoutAlone(
+  moddle: BpmnModdleInstance,
+  processElement: ModdleElement,
+  sharedRoots: readonly ModdleElement[],
+): Promise<string> {
+  const diagrams = buildSubProcessExpansionHint(moddle, processElement);
+  const alone = moddle.create('bpmn:Definitions', {
+    targetNamespace: TARGET_NAMESPACE,
+    rootElements: [processElement, ...sharedRoots],
+    ...(diagrams.length > 0 ? { diagrams } : {}),
+  });
+  const { xml } = await moddle.toXML(alone, { format: true });
+  return layoutProcess(xml);
+}
+
+/** A participant shows its process under the name the process carries. */
+function buildCollaboration(
+  moddle: BpmnModdleInstance,
+  processElements: readonly ModdleElement[],
+  taken: Set<string>,
+): ModdleElement {
+  return moddle.create('bpmn:Collaboration', {
+    id: claimId(`Collaboration_${processElements[0].id}`, taken),
+    participants: processElements.map((processElement) =>
+      moddle.create('bpmn:Participant', {
+        id: claimId(`Participant_${processElement.id}`, taken),
+        name: processElement.name,
+        processRef: processElement,
+      }),
+    ),
+  });
+}
+
+function buildProcess(
+  moddle: BpmnModdleInstance,
+  process: BpmnProcess,
+  roots: RootElementIndex,
+): ModdleElement {
+  return moddle.create('bpmn:Process', {
     id: process.id,
     name: process.name ?? humanize(process.id),
     ...documentationChild(moddle, process.documentation),
@@ -140,47 +263,7 @@ export async function irToXml(
         }
       : {}),
     flowElements: buildContainerChildren(moddle, process, roots),
-  };
-  const processElement = moddle.create('bpmn:Process', processAttrs);
-
-  const diagrams = buildSubProcessExpansionHint(moddle, processElement);
-  const definitions = moddle.create('bpmn:Definitions', {
-    id: resolveCollision(`Definitions_${process.id}`, roots.taken),
-    targetNamespace: TARGET_NAMESPACE,
-    exporter: 'BPMNscript',
-    exporterVersion: options?.exporterVersion ?? '0.0.0',
-    rootElements: [
-      processElement,
-      ...roots.errorByCode.values(),
-      ...roots.escalationByCode.values(),
-      ...roots.messageByName.values(),
-      ...roots.signalByName.values(),
-    ],
-    ...(diagrams.length > 0 ? { diagrams } : {}),
   });
-
-  const { xml } = await moddle.toXML(definitions, { format: true });
-
-  // `bpmn-auto-layout` re-parses and drops whatever draws a warning (illegal or
-  // duplicate id) without error, so warnings are surfaced here first.
-  const { warnings } = await createModdle().fromXML(xml);
-  if (warnings.length > 0) {
-    throw new Error(
-      `IR to XML produced a document bpmn-moddle cannot re-read: ${warnings[0]!.message}`,
-    );
-  }
-
-  try {
-    return writtenXml(await layoutProcess(xml));
-  } catch (cause) {
-    // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
-    // deployment on a bounds-less shape, so the fallback drops the diagram.
-    definitions.diagrams = undefined;
-    const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
-      format: true,
-    });
-    throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
-  }
 }
 
 function writtenXml(xml: string): string {
@@ -221,6 +304,8 @@ function escapeAttributeWhitespace(xml: string): string {
   );
 }
 
+type CodeDeclaration = { name: string; code: string; message?: string };
+
 /** `taken` holds every id in the document, the `bpmn:Definitions` id included. */
 interface RootElementIndex {
   errorByCode: Map<string, ModdleElement>;
@@ -232,25 +317,36 @@ interface RootElementIndex {
 
 /**
  * Roots come from usage plus declarations: an unraised declaration and an
- * undeclared code both still emit one, so a hand-built IR deploys.
+ * undeclared code both still emit one, so a hand-built IR deploys. Every
+ * process of the file shares them, as `BpmnParse` parses roots once per file.
  */
 function synthesizeRootElements(
   moddle: BpmnModdleInstance,
-  process: BpmnProcess,
+  document: BpmnDocument,
 ): RootElementIndex {
-  const { errorCodes, escalationCodes, messageNames, signalNames } =
-    eventIdentities(process);
-  const errorDecls = new Map(
-    (process.errorDecls ?? []).map((d) => [d.code, d]),
-  );
-  const escalationDecls = new Map(
-    (process.escalationDecls ?? []).map((d) => [d.code, d]),
-  );
-  for (const code of errorDecls.keys()) errorCodes.add(code);
-  for (const code of escalationDecls.keys()) escalationCodes.add(code);
-
+  const errorCodes = new Set<string>();
+  const escalationCodes = new Set<string>();
+  const messageNames = new Set<string>();
+  const signalNames = new Set<string>();
+  const errorDecls = new Map<string, CodeDeclaration>();
+  const escalationDecls = new Map<string, CodeDeclaration>();
   const taken = new Set<string>();
-  collectElementIds(process, taken);
+  for (const process of document) {
+    const identities = eventIdentities(process);
+    for (const code of identities.errorCodes) errorCodes.add(code);
+    for (const code of identities.escalationCodes) escalationCodes.add(code);
+    for (const name of identities.messageNames) messageNames.add(name);
+    for (const name of identities.signalNames) signalNames.add(name);
+    for (const decl of process.errorDecls ?? []) {
+      errorCodes.add(decl.code);
+      mergeDeclaration(errorDecls, decl);
+    }
+    for (const decl of process.escalationDecls ?? []) {
+      escalationCodes.add(decl.code);
+      mergeDeclaration(escalationDecls, decl);
+    }
+    collectElementIds(process, taken);
+  }
 
   const errorByCode = new Map<string, ModdleElement>();
   for (const code of errorCodes) {
@@ -311,6 +407,28 @@ function synthesizeNamedRoots(
     byName.set(name, moddle.create(type, { id, name }));
   }
   return byName;
+}
+
+/**
+ * One root per code, named by the first declaration. Its message is what every
+ * throw of the code carries, so declarations that differ in it are refused.
+ */
+function mergeDeclaration(
+  byCode: Map<string, CodeDeclaration>,
+  decl: CodeDeclaration,
+): void {
+  const known = byCode.get(decl.code);
+  if (known === undefined) {
+    byCode.set(decl.code, decl);
+    return;
+  }
+  if (decl.message !== known.message) {
+    const shown = (message: string | undefined): string =>
+      message === undefined ? 'no message' : `"${message}"`;
+    throw new Error(
+      `Error code "${decl.code}" is declared with different messages: ${shown(known.message)} and ${shown(decl.message)}.`,
+    );
+  }
 }
 
 function claimRootId(prefix: string, code: string, taken: Set<string>): string {

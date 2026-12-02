@@ -68,9 +68,10 @@ beforeAll(() => {
 
 describe('decompile contract on the fixtures', () => {
   it('the lanes-and-async fixture imports into the supported subset, warns once per dropped item, and its script builds and re-imports cleanly', async () => {
-    const { ir, warnings } = await xmlToIr(
-      fs.readFileSync(LANES_AND_ASYNC_BPMN, 'utf-8'),
-    );
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(fs.readFileSync(LANES_AND_ASYNC_BPMN, 'utf-8'));
     expect(ir.flowElements.map((fe) => fe.kind)).toEqual([
       'startEvent',
       'userTask',
@@ -112,7 +113,9 @@ describe('decompile contract on the fixtures', () => {
     const built = await runBuild({ text: dsl });
     expect(built.exit).toBeUndefined();
     expect(built.stderr).toEqual([]);
-    expect((await xmlToIr(built.output!)).ir.id).toBe('lanes-and-async');
+    expect((await xmlToIr(built.output!)).processes.map((p) => p.id)).toEqual([
+      'lanes-and-async',
+    ]);
   });
 
   it('the error-start fixture is refused, by the import and by `bpmns parse` with exit 1 and nothing written, naming the start event without BPMN jargon', async () => {
@@ -180,10 +183,11 @@ describe('decompile contract: the script it hands back goes through the pipeline
   ])(
     'the DSL produced from a diagram where %s',
     async (_title, startId, endId, printed, labelWarnings, errors) => {
-      const { ir, warnings } = await xmlToIr(
-        labeledTerminalsBpmn(startId, endId),
-      );
-      const dsl = irToDsl(ir).source;
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(labeledTerminalsBpmn(startId, endId));
+      const dsl = irToDsl([ir]).source;
       expect(dsl).toBe(printed);
       expect(
         warnings.filter((w) => w.category === 'label').map((w) => w.message),
@@ -208,7 +212,7 @@ process Flow {
   }
   goto A
 }
-process Second {
+process Flow {
   start S
   end E
 }
@@ -225,8 +229,8 @@ process Second {
       diagnostics.map((d) => Diagnostic.getMessageString(d)).sort(),
     ).toEqual(
       [
-        'only one process is supported per file\n' +
-          'help: move additional processes into separate files',
+        "another process in this file is named 'Flow'\n" +
+          'note: the compiled file can hold only one element with that id',
         intoBranchMessage('goto A', 'goto', 'parallel'),
       ].sort(),
     );

@@ -13,6 +13,7 @@ import type {
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import {
+  onlyProcess,
   printDsl,
   roundTrip,
   validate,
@@ -2376,14 +2377,18 @@ async function reversedOrder(source: string): Promise<BpmnProcess> {
 // that collision, so the XML is mutated instead.
 async function mintedSiblingOrder(source: string): Promise<BpmnProcess> {
   const { xml } = await roundTrip(source);
-  const { ir } = await xmlToIr(xml.replaceAll('Boundary_A_signal_2', 'MyB'));
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml.replaceAll('Boundary_A_signal_2', 'MyB'));
   return reversed(ir);
 }
 
 // Two authored ids share no minted rank, so only listing order settles them.
 async function modelListingOrder(source: string): Promise<BpmnProcess> {
   const { xml } = await roundTrip(source);
-  const { ir } = await xmlToIr(
+  const {
+    processes: [ir],
+  } = await xmlToIr(
     xml
       .replaceAll('Boundary_A_signal_2', 'MyC')
       .replaceAll('Boundary_A_signal', 'MyB'),
@@ -2817,7 +2822,7 @@ const PRINTS_AS_WRITTEN: [
 it.each(PRINTS_AS_WRITTEN)(
   '%s',
   async (_title, source, produce, expected = source) => {
-    const printed = irToDsl(await produce(source));
+    const printed = irToDsl([await produce(source)]);
     expect(printed.warnings).toEqual([]);
     expect(printed.source).toBe(expected);
     expect(await validationErrors(printed.source)).toEqual([]);
@@ -2945,7 +2950,9 @@ it.each<[title: string, xml: string, printed: string]>([
 `,
   ],
 ])('%s', async (_title, xml, printed) => {
-  const { ir } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(dsl).toBe(printed);
   expect(await validationErrors(dsl)).toEqual([]);
@@ -2977,7 +2984,9 @@ it('a start entering a step reached only through a printed link hop keeps the fl
       '<bpmn:sequenceFlow id="f7" sourceRef="C" targetRef="M" />',
     ].join('\n'),
   );
-  const { ir } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(dsl).toBe(`process p {
   var c: any
@@ -3047,21 +3056,23 @@ it.each<
   [
     'a conditional start entering the elided end keeps the end printed before the start',
     async () =>
-      (
-        await xmlToIr(
-          bpmnDoc(
-            [
-              '<bpmn:startEvent id="StartEvent_p" />',
-              conditionalStart('B', 'c'),
-              '<bpmn:userTask id="A" />',
-              '<bpmn:endEvent id="EndEvent_p" />',
-              '<bpmn:sequenceFlow id="f1" sourceRef="StartEvent_p" targetRef="A" />',
-              '<bpmn:sequenceFlow id="f2" sourceRef="A" targetRef="EndEvent_p" />',
-              '<bpmn:sequenceFlow id="f3" sourceRef="B" targetRef="EndEvent_p" />',
-            ].join('\n'),
-          ),
-        )
-      ).ir,
+      onlyProcess(
+        (
+          await xmlToIr(
+            bpmnDoc(
+              [
+                '<bpmn:startEvent id="StartEvent_p" />',
+                conditionalStart('B', 'c'),
+                '<bpmn:userTask id="A" />',
+                '<bpmn:endEvent id="EndEvent_p" />',
+                '<bpmn:sequenceFlow id="f1" sourceRef="StartEvent_p" targetRef="A" />',
+                '<bpmn:sequenceFlow id="f2" sourceRef="A" targetRef="EndEvent_p" />',
+                '<bpmn:sequenceFlow id="f3" sourceRef="B" targetRef="EndEvent_p" />',
+              ].join('\n'),
+            ),
+          )
+        ).processes,
+      ),
     'EndEvent_p',
     `process p {
   var c: any
@@ -3103,7 +3114,7 @@ it.each<
 `,
   ],
 ])('%s', async (_title, model, end, expected) => {
-  const printed = irToDsl(await model());
+  const printed = irToDsl([await model()]);
   expect(printed.source).toBe(expected);
   expect(printed.warnings).toEqual(elidedEndWarnings(end));
 });

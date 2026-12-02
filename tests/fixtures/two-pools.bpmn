@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+    xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+    xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+    xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+    id="Definitions_TwoPools"
+    targetNamespace="http://bpmn.io/schema/bpmn"
+    exporter="Camunda Modeler"
+    exporterVersion="5.0.0">
+
+  <bpmn:error id="Error_PaymentRefused" name="PAYMENT_REFUSED" errorCode="PAYMENT_REFUSED" camunda:errorMessage="The payment was refused" />
+  <bpmn:message id="Message_OrderConfirmed" name="OrderConfirmed" />
+
+  <bpmn:collaboration id="Collaboration_Orders">
+    <bpmn:participant id="Participant_Order" name="Order Fulfilment" processRef="order-fulfilment" />
+    <bpmn:participant id="Participant_Billing" name="Accounting" processRef="billing" />
+    <bpmn:messageFlow id="Flow_Confirmed" sourceRef="Announce" targetRef="OrderConfirmed" />
+  </bpmn:collaboration>
+
+  <bpmn:process id="order-fulfilment" name="Order Fulfilment" isExecutable="true" camunda:historyTimeToLive="P30D">
+    <bpmn:startEvent id="OrderPlaced" />
+    <bpmn:userTask id="Confirm" name="Confirm the order" camunda:assignee="demo" />
+    <bpmn:intermediateThrowEvent id="Announce">
+      <bpmn:messageEventDefinition messageRef="Message_OrderConfirmed" camunda:class="com.example.orders.AnnounceDelegate" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="OrderRefused">
+      <bpmn:errorEventDefinition errorRef="Error_PaymentRefused" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_a" sourceRef="OrderPlaced" targetRef="Confirm" />
+    <bpmn:sequenceFlow id="Flow_b" sourceRef="Confirm" targetRef="Announce" />
+    <bpmn:sequenceFlow id="Flow_c" sourceRef="Announce" targetRef="OrderRefused" />
+  </bpmn:process>
+
+  <bpmn:process id="billing" name="Billing" isExecutable="true" camunda:historyTimeToLive="P30D">
+    <bpmn:startEvent id="OrderConfirmed">
+      <bpmn:messageEventDefinition messageRef="Message_OrderConfirmed" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Invoice" name="Send the invoice" camunda:assignee="demo" />
+    <bpmn:endEvent id="PaymentRefused">
+      <bpmn:errorEventDefinition errorRef="Error_PaymentRefused" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_d" sourceRef="OrderConfirmed" targetRef="Invoice" />
+    <bpmn:sequenceFlow id="Flow_e" sourceRef="Invoice" targetRef="PaymentRefused" />
+  </bpmn:process>
+
+  <bpmndi:BPMNDiagram id="BPMNDiagram_Orders">
+    <bpmndi:BPMNPlane id="BPMNPlane_Orders" bpmnElement="Collaboration_Orders">
+      <bpmndi:BPMNShape id="Participant_Order_di" bpmnElement="Participant_Order" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="600" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_Billing_di" bpmnElement="Participant_Billing" isHorizontal="true">
+        <dc:Bounds x="160" y="320" width="600" height="160" />
+      </bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

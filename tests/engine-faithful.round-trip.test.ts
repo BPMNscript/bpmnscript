@@ -21,7 +21,12 @@ import {
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { compareModels } from './helpers/model-equivalence.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import {
+  onlyProcess,
+  parseToAst,
+  printDsl,
+  validate,
+} from './helpers/pipeline.js';
 
 const START_END_FLOWS = (id: string) =>
   `    <bpmn:sequenceFlow id="Flow_S_${id}" sourceRef="S" targetRef="${id}" />\n` +
@@ -172,7 +177,10 @@ const CONNECTOR_SHAPES = [
 
 /** Imports, prints, validates, rebuilds through the XML writer and compares. */
 async function carried(xml: string) {
-  const { ir, warnings } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   const { diagnostics } = await validate(dsl);
   const rebuilt = astToIr(await parseToAst(dsl));
@@ -180,7 +188,7 @@ async function carried(xml: string) {
     if (e instanceof LayoutError) return e.xml;
     throw e;
   });
-  const reimported = (await xmlToIr(rebuiltXml)).ir;
+  const reimported = onlyProcess((await xmlToIr(rebuiltXml)).processes);
   return {
     dsl,
     rebuiltXml,

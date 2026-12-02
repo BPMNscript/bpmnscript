@@ -52,6 +52,15 @@ Two branches of one `await` block on one message or signal name are refused.
 On a process, a second plain or timer start, a second message or signal start of one name, and a second condition start of one rendered condition text are refused.
 A start inside a subprocess, an attempt block, or a handler body refuses `initiator` and a `form` block.
 
+A file of several processes adds the rules the engine and the schema apply across the file, each checked in `checkModel` against the earlier processes, so a clash inside one process keeps the per-process message ([ADR-0036](0036-several-processes-in-one-file.md)).
+Two processes of one name are refused, and so is a step name that another process already uses or that equals a process name, because the compiled file holds one `xs:ID` per id.
+A step named like another process's generated implicit start or end is refused as it is in its own process.
+A second `await link` of one name anywhere in the file is refused, since `eventLinkTargets` lives as long as the `BpmnParse` instance.
+Two processes that start on one message name are refused, since `isSameMessageStartEventSubscriptionAlreadyPresent` also checks the subscriptions cached in the deployment.
+One error code with two messages in two processes is refused, since the compiled file holds one `bpmn:error` per code.
+A process named like an id generated inside another process (`order_2` beside `order`) is refused, since both would mint the same gateway ids.
+A call key that matches no process of the file draws nothing, because the callee may be deployed from another file.
+
 `retryCycle`, `exclusive`, or `jobPriority` written without `asyncBefore` or `asyncAfter` of the same spelling family draws a warning saying it configures no job; `join*` pairs with `join*` and `run*` with `run*`.
 On a repeated step the step's own `retryCycle` and `exclusive` pair with `asyncBefore` and `asyncAfter`, the whole-loop job, while `runRetryCycle`, `runExclusive`, and `jobPriority` pair with `runAsyncBefore` and `runAsyncAfter`, the per-run jobs.
 `jobPriority` sits with the per-run keys because `parseActivity` swaps the scope to the multi-instance body before `createActivityOnScope` stores the priority, so it lands on the inner activity and prices each run's job.
@@ -68,4 +77,4 @@ A timer carrier is exempt for all three, since the timer job reads them off the 
 
 ### Confirmation
 
-`packages/language/test/validating.test.ts` holds a row per mirrored rule: a handler inside a block beside a boundary on it per trigger, the repeated-host exemption, the escalation pairs both ways and the legal mix, two race branches on one name, each duplicate start kind, `initiator` and a form on a start in each of the three containers, each job setting key with and without its flag on each carrier, and `resultVariable` beside each binding.
+`packages/language/test/validating.test.ts` holds a row per mirrored rule, among them each cross-process rule with the diagnostic on the later process: a handler inside a block beside a boundary on it per trigger, the repeated-host exemption, the escalation pairs both ways and the legal mix, two race branches on one name, each duplicate start kind, `initiator` and a form on a start in each of the three containers, each job setting key with and without its flag on each carrier, and `resultVariable` beside each binding.

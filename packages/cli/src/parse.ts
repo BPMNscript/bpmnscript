@@ -51,10 +51,10 @@ export async function parseAction(
     );
   }
 
-  let ir;
+  let processes;
   let warnings: ImportWarning[];
   try {
-    ({ ir, warnings } = await xmlToIr(xml));
+    ({ processes, warnings } = await xmlToIr(xml));
   } catch (err) {
     if (err instanceof UnsupportedConstructError) {
       fail(1, `Error: ${fileName}: ${indentNotes(err.message)}`);
@@ -70,7 +70,7 @@ export async function parseAction(
   let dsl: string;
   let printWarnings: PrintWarning[];
   try {
-    ({ source: dsl, warnings: printWarnings } = irToDsl(ir));
+    ({ source: dsl, warnings: printWarnings } = irToDsl(processes));
   } catch (err) {
     failInternal(err);
   }

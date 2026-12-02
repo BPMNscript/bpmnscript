@@ -44,6 +44,7 @@ Each source under `spring-boot/processes/` covers one construct or combination, 
 | `outage-notice`         | A mail task, deployed and never started                                    |
 | `expense-claim`         | A `while` loop, an `if`/`else`, and a `parallel` block in one process      |
 | `claim-routing`         | `else fail` closing an `if` chain and a conditioned `parallel` block       |
+| `order-billing`         | Two processes in one file, a `call` resolved inside the same deployment    |
 
 ### End-to-end tests
 

@@ -15,6 +15,7 @@ import type { BpmnProcess, FlowElement } from '@bpmn-script/transform';
 
 import { realNodeReachability } from './helpers/real-node-reachability.js';
 import {
+  onlyProcess,
   parseToAst as parseUnvalidated,
   validationErrors,
 } from './helpers/pipeline.js';
@@ -376,14 +377,17 @@ describe('an edge with no statement form degrades without inventing a target, an
       [],
     ],
   ])('%s', async (_title, ir, printed, gained) => {
-    const { ir: imported, warnings } = await xmlToIr(await irToXml(ir));
+    const {
+      processes: [imported],
+      warnings,
+    } = await xmlToIr(await irToXml([ir]));
     expect(warnings).toEqual([]);
     // Any loss happens on emission, never on import.
     expect(imported.sequenceFlows).toEqual(ir.sequenceFlows);
 
-    const { source: dsl } = irToDsl(imported);
+    const { source: dsl } = irToDsl([imported]);
     expect(dsl).toBe(printed.join('\n'));
-    const reDesugared = astToIr(await parseToAst(dsl));
+    const reDesugared = onlyProcess(astToIr(await parseToAst(dsl)));
     if (gained !== null) {
       expect(realNodeReachability(reDesugared)).toEqual(
         [...realNodeReachability(imported), ...gained].sort(),
@@ -392,13 +396,14 @@ describe('an edge with no statement form degrades without inventing a target, an
   });
 });
 
-const compiled = async (source: string) => astToIr(await parseToAst(source));
+const compiled = async (source: string) =>
+  onlyProcess(astToIr(await parseToAst(source)));
 
 // `do { end X } while (true)` compiles to a loop gateway with no incoming flow,
 // and the validator refuses the statement it proves unreachable, so those
 // shapes skip validation or are built as IR, the way a Modeler file imports.
 const compiledUnvalidated = async (source: string) =>
-  astToIr(await parseUnvalidated(source));
+  onlyProcess(astToIr(await parseUnvalidated(source)));
 
 // Fuzz-drawn shapes: each row pins the print and its warnings, and the print
 // validates.
@@ -591,11 +596,12 @@ describe('composite shapes through compile, import and print', () => {
       ],
     ],
   ])('%s', async (_title, shape, printedSource, printedWarnings) => {
-    const { ir: imported, warnings } = await xmlToIr(
-      await irToXml(await shape()),
-    );
+    const {
+      processes: [imported],
+      warnings,
+    } = await xmlToIr(await irToXml([await shape()]));
     expect(warnings).toEqual([]);
-    const printed = irToDsl(imported);
+    const printed = irToDsl([imported]);
 
     expect(printed.source).toBe(printedSource);
     expect(printed.warnings.map((w) => [w.category, w.elementId])).toEqual(

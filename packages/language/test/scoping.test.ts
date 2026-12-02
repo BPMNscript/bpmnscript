@@ -149,9 +149,9 @@ function missingHost(name: string): string {
   return `error: no step named '${name}' in this process to attach to`;
 }
 
-const MULTI_PROCESS =
-  'error: only one process is supported per file\n' +
-  'help: move additional processes into separate files';
+const STEP_IN_OTHER_PROCESS = (name: string, process: string) =>
+  `error: step name '${name}' is already used in process '${process}'\n` +
+  'note: the compiled file can hold only one element with that id';
 
 describe('Scoping - process-scoped goto', () => {
   test.each<Row>([
@@ -172,12 +172,12 @@ describe('Scoping - process-scoped goto', () => {
     [
       'a goto stays in its own process where the name exists in another too',
       `process a { user Dup goto Dup } process b { user Dup }`,
-      ['goto Dup -> a/Dup:UserTask', MULTI_PROCESS],
+      ['goto Dup -> a/Dup:UserTask', STEP_IN_OTHER_PROCESS('Dup', 'a')],
     ],
     [
       'a goto does not reach a step only another process has',
       `process a { user Foo goto Only } process b { user Only }`,
-      ['goto Only -> unresolved', missingStep('Only'), MULTI_PROCESS],
+      ['goto Only -> unresolved', missingStep('Only')],
     ],
     [
       'a goto to a name no process has does not resolve',
@@ -372,7 +372,7 @@ describe('Scoping - hosted handler host reference', () => {
     [
       'a host does not reach an activity of another process',
       `process a { user Review on Only: signal("Cancelled") { } } process b { user Only }`,
-      ['host Only -> unresolved', missingHost('Only'), MULTI_PROCESS],
+      ['host Only -> unresolved', missingHost('Only')],
     ],
     [
       "a host reads the handler's container, not the handler's own body",
@@ -506,7 +506,6 @@ describe('Scoping - code declarations reached from a code position', () => {
       [
         'X -> unresolved',
         `error: 'X' is not declared\nhelp: add 'error X' to the process`,
-        MULTI_PROCESS,
       ],
     ],
     [

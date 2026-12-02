@@ -1,5 +1,6 @@
 export type {
   FlowContainer,
+  BpmnDocument,
   BpmnProcess,
   FlowElement,
   StartEvent,
@@ -88,7 +89,6 @@ export {
   UnsupportedEventDefinitionError,
   UnsupportedEventFeatureError,
   UnsupportedLoopCharacteristicsError,
-  UnsupportedCollaborationError,
   UnsupportedDocumentError,
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,

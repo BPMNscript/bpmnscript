@@ -123,7 +123,7 @@ describe('irToXml: document', () => {
       ),
       'utf-8',
     );
-    expect(await irToXml(await parseIr(source))).toBe(
+    expect(await irToXml([await parseIr(source)])).toBe(
       readFileSync(
         new URL(
           '../../../tests/golden/invoice-approval-generated.bpmn',
@@ -173,7 +173,7 @@ describe('irToXml: document', () => {
       'BoundaryEvent "Boundary_Host_x" is attached to "Host", which is not a flow element of this container.',
     ],
   ])('refuses %s', async (_title, ir, message) => {
-    await expect(irToXml(ir)).rejects.toThrow(message);
+    await expect(irToXml([ir])).rejects.toThrow(message);
   });
 });
 
@@ -232,9 +232,9 @@ describe('irToXml: service-task-like tags and their bindings', () => {
       'operaton:resultVariable="risk" operaton:decisionRef="riskRating" operaton:decisionRefBinding="version" operaton:decisionRefVersion="3" operaton:mapDecisionResult="singleEntry"',
     ],
   ])('%s', async (_title, task, attributes, extension) => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({ kind: 'serviceTask', id: 'T', ...task }),
-    );
+    ]);
     expect([
       openingTag(xml, 'T'),
       xml.includes('<bpmn:extensionElements>')
@@ -249,7 +249,7 @@ describe('irToXml: service-task-like tags and their bindings', () => {
   // `properties` before the mappings, `name` (not `id`) on a task's property,
   // and `errorRef` resolving to a synthesized root for a code nothing declares.
   it("writes an external task's priority, properties and one error root plus mapping per code", async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'serviceTask',
         id: 'T',
@@ -271,7 +271,7 @@ describe('irToXml: service-task-like tags and their bindings', () => {
           ],
         },
       }),
-    );
+    ]);
     expect(openingTag(xml, 'T')).toBe(
       '<bpmn:businessRuleTask id="T" name="T" operaton:type="external" operaton:topic="charge-card" operaton:taskPriority="42">',
     );
@@ -341,9 +341,9 @@ describe('irToXml: connector bindings', () => {
       </bpmn:extensionElements>`,
     ],
   ])('%s', async (_title, task, extension) => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({ kind: 'serviceTask', id: 'T', ...task }),
-    );
+    ]);
     expect([openingTag(xml, 'T'), extensionBlock(xml)]).toEqual([
       `<${serviceTaskLikeXmlTag(task.element)} id="T" name="T">`,
       extension,
@@ -353,14 +353,20 @@ describe('irToXml: connector bindings', () => {
 
 describe('irToXml: documentation', () => {
   it("writes a bpmn:documentation child with the exact text and no textFormat, before the node's other children, on the process and every carrying node", async () => {
-    const xml = await irToXml({
-      ...chained([
-        { kind: 'startEvent', id: 'Start' },
-        { kind: 'userTask', id: 'Review', documentation: 'Review the order.' },
-        { kind: 'endEvent', id: 'End', documentation: 'Order handled.' },
-      ]),
-      documentation: 'Process notes.',
-    });
+    const xml = await irToXml([
+      {
+        ...chained([
+          { kind: 'startEvent', id: 'Start' },
+          {
+            kind: 'userTask',
+            id: 'Review',
+            documentation: 'Review the order.',
+          },
+          { kind: 'endEvent', id: 'End', documentation: 'Order handled.' },
+        ]),
+        documentation: 'Process notes.',
+      },
+    ]);
     const proc = await parseProc(xml);
     expect(
       [
@@ -386,7 +392,7 @@ describe('irToXml: documentation', () => {
 
 describe('irToXml: call activities', () => {
   it('emits a bpmn:CallActivity carrying its name, calledElement, business key, then in-mappings, then out-mappings, re-read clean', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalCallIr({
         kind: 'callActivity',
         id: 'CallSub',
@@ -412,7 +418,7 @@ describe('irToXml: call activities', () => {
           },
         ],
       }),
-    );
+    ]);
     await expectNoModdleWarnings(xml);
     const call = childById(await parseProc(xml), 'CallSub');
     expect(pick(call, ['$type', 'name', 'calledElement'])).toEqual({
@@ -467,7 +473,7 @@ describe('irToXml: call activities', () => {
       ...extra,
     } as FlowElement);
     expect(
-      pick(childById(await parseProc(await irToXml(ir)), 'ProcessPayment'), [
+      pick(childById(await parseProc(await irToXml([ir])), 'ProcessPayment'), [
         'name',
         'calledElementBinding',
         'calledElementVersion',
@@ -481,7 +487,7 @@ describe('irToXml: call activities', () => {
 
 describe('irToXml: event layer', () => {
   it('synthesizes one root per error, escalation, message and signal identity, in that order, shared by every referrer, none for compensation', async () => {
-    const xml = await irToXml(eventIr);
+    const xml = await irToXml([eventIr]);
     const defs = await parseDefs(xml);
     expect(
       defs.rootElements.map((r) =>
@@ -621,12 +627,12 @@ describe('irToXml: event layer', () => {
   // The engine reads a thrown message's implementation off the definition and
   // ignores the same attribute on the event.
   it('writes an emitted message binding onto the message definition, nothing on the event', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         ...typedEvent('intermediateThrowEvent', 'Sent', messageDef('Ack')),
         binding: delegateBinding('${senderBean}'),
       }),
-    );
+    ]);
     expect([
       openingTag(xml, 'Sent'),
       childBlock(xml, 'Sent', 'bpmn:messageEventDefinition'),
@@ -635,6 +641,105 @@ describe('irToXml: event layer', () => {
       '<bpmn:messageEventDefinition messageRef="Message_Ack" operaton:delegateExpression="${senderBean}" />',
     ]);
   });
+});
+
+describe('irToXml: several processes', () => {
+  const order = `process order {
+    error DECLINED(message: "declined")
+    escalation LATE
+    start Placed
+    emit message("Shipped", class: "com.example.Send")
+    emit escalation(LATE)
+    throw error(DECLINED)
+  }`;
+  const billing = `process billing {
+    error DECLINED(message: "declined")
+    error UNUSED(message: "unused")
+    start Begin message("Shipped")
+    user Participant_order
+    throw error(DECLINED)
+  }`;
+
+  // Only the collaboration's own ids are listed: the processes' contents are
+  // pinned by the single-process tests, and a duplicate id draws a moddle warning.
+  it('compiles several processes into one deployable file with shared roots', async () => {
+    const xml = await irToXml([await parseIr(order), await parseIr(billing)]);
+    await expectNoModdleWarnings(xml);
+    const defs = await parseDefs(xml);
+
+    expect(defs.id).toBe('Definitions_order');
+    expect(
+      defs.rootElements.map((r) =>
+        pick(r, [
+          '$type',
+          'id',
+          'name',
+          'isExecutable',
+          'errorCode',
+          'errorMessage',
+          'escalationCode',
+        ]),
+      ),
+    ).toEqual([
+      { $type: 'bpmn:Collaboration', id: 'Collaboration_order' },
+      { $type: 'bpmn:Process', id: 'order', name: 'Order', isExecutable: true },
+      {
+        $type: 'bpmn:Process',
+        id: 'billing',
+        name: 'Billing',
+        isExecutable: true,
+      },
+      {
+        $type: 'bpmn:Error',
+        id: 'Error_DECLINED',
+        name: 'DECLINED',
+        errorCode: 'DECLINED',
+        errorMessage: 'declined',
+      },
+      {
+        $type: 'bpmn:Error',
+        id: 'Error_UNUSED',
+        name: 'UNUSED',
+        errorCode: 'UNUSED',
+        errorMessage: 'unused',
+      },
+      {
+        $type: 'bpmn:Escalation',
+        id: 'Escalation_LATE',
+        name: 'LATE',
+        escalationCode: 'LATE',
+      },
+      { $type: 'bpmn:Message', id: 'Message_Shipped', name: 'Shipped' },
+    ]);
+    expect(
+      rootsOfType(defs, 'bpmn:Collaboration')[0]!.participants!.map((p) => ({
+        id: p.id,
+        name: p.name,
+        processRef: p.processRef!.id,
+      })),
+    ).toEqual([
+      { id: 'Participant_order_2', name: 'Order', processRef: 'order' },
+      { id: 'Participant_billing', name: 'Billing', processRef: 'billing' },
+    ]);
+  });
+
+  it.each([
+    ['another message', '(message: "refused")', '"refused" and "declined"'],
+    ['no message', '', 'no message and "declined"'],
+  ])(
+    'refuses one error code declared with %s in another process',
+    async (_title, declaration, messages) => {
+      const other = order.replace(
+        'error DECLINED(message: "declined")',
+        `error DECLINED${declaration}`,
+      );
+      await expect(
+        irToXml([await parseIr(other), await parseIr(billing)]),
+      ).rejects.toThrow(
+        `Error code "DECLINED" is declared with different messages: ${messages}.`,
+      );
+    },
+  );
 });
 
 describe('irToXml: intermediate and boundary events', () => {
@@ -683,7 +788,7 @@ describe('irToXml: intermediate and boundary events', () => {
   );
 
   it("writes a non-exclusive timer job's lock on the definition as well as the tag, where BpmnParse.parseTimer reads it", async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         ...typedEvent(
           'intermediateCatchEvent',
@@ -692,7 +797,7 @@ describe('irToXml: intermediate and boundary events', () => {
         ),
         exclusive: false,
       }),
-    );
+    ]);
     expect([
       openingTag(xml, 'Wait'),
       openingTag(xml, 'Wait', 'bpmn:timerEventDefinition'),
@@ -703,7 +808,7 @@ describe('irToXml: intermediate and boundary events', () => {
   });
 
   it('emits a link pair as two events named by the link, nothing leaving the throw, nothing entering the catch, both laid out, no root', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalProcess(
         [
           { kind: 'startEvent', id: 'PStart' },
@@ -713,7 +818,7 @@ describe('irToXml: intermediate and boundary events', () => {
         ],
         [edge('PStart', 'ToRetry'), edge('AtRetry', 'PEnd')],
       ),
-    );
+    ]);
     const defs = await parseDefs(xml);
     expect(
       ['ToRetry', 'AtRetry'].map((id) => {
@@ -756,7 +861,7 @@ describe('irToXml: intermediate and boundary events', () => {
   });
 
   it('writes a non-interrupting boundary attached to its host, with no name, no incoming and its definition', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalProcess(
         [
           { kind: 'startEvent', id: 'PStart' },
@@ -771,7 +876,7 @@ describe('irToXml: intermediate and boundary events', () => {
           edge('Boundary_Host_x', 'BoundaryEnd', { id: 'SF_Boundary' }),
         ],
       ),
-    );
+    ]);
     expect(extractNodeBlock(xml, 'Boundary_Host_x')).toBe(
       '<bpmn:boundaryEvent id="Boundary_Host_x" cancelActivity="false" attachedToRef="Host">\n' +
         '      <bpmn:outgoing>SF_Boundary</bpmn:outgoing>\n' +
@@ -784,13 +889,15 @@ describe('irToXml: intermediate and boundary events', () => {
 describe('irToXml: engine settings', () => {
   it('writes the whole set of Operaton attributes the process IR carries, and the exported history default when it carries none', async () => {
     const proc = await parseProc(
-      await irToXml({
-        ...minimalProcess([{ kind: 'startEvent', id: 'S' }]),
-        versionTag: '1.4.2',
-        historyTimeToLive: 'P90D',
-        candidateStarterUsers: 'demo,manager',
-        candidateStarterGroups: 'adjusters',
-      }),
+      await irToXml([
+        {
+          ...minimalProcess([{ kind: 'startEvent', id: 'S' }]),
+          versionTag: '1.4.2',
+          historyTimeToLive: 'P90D',
+          candidateStarterUsers: 'demo,manager',
+          candidateStarterGroups: 'adjusters',
+        },
+      ]),
     );
     expect(
       pick(proc, [
@@ -810,13 +917,13 @@ describe('irToXml: engine settings', () => {
     expect(proc.$attrs).toEqual({});
 
     const bare = await parseProc(
-      await irToXml(minimalProcess([{ kind: 'startEvent', id: 'S' }])),
+      await irToXml([minimalProcess([{ kind: 'startEvent', id: 'S' }])]),
     );
     expect(bare.historyTimeToLive).toBe(HISTORY_TIME_TO_LIVE);
   });
 
   it("writes each node's settings as its own operaton: attributes and extension children, the retry cycle as a child, and nothing on a node carrying none", async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalProcess(
         [
           {
@@ -859,7 +966,7 @@ describe('irToXml: engine settings', () => {
         ],
         flowChain('Start', 'Review', 'Auto', 'Calc', 'End'),
       ),
-    );
+    ]);
     expect(
       ['Start', 'Review', 'Auto', 'Calc', 'End'].map((id) =>
         openingTag(xml, id),
@@ -897,7 +1004,7 @@ describe('irToXml: engine settings', () => {
   ])(
     'a %s serializes its job settings like an activity, and none of its listeners',
     async (kind, tag) => {
-      const settingsXml = await irToXml(
+      const settingsXml = await irToXml([
         around({
           kind,
           id: 'G',
@@ -907,10 +1014,10 @@ describe('irToXml: engine settings', () => {
           jobPriority: '30',
           retryCycle: 'R3/PT1M',
         } as Gateway),
-      );
+      ]);
       // The type forbids a listener on a gateway, so the cast supplies the
       // shape to see the guard.
-      const listenerXml = await irToXml(
+      const listenerXml = await irToXml([
         around({
           kind,
           id: 'G',
@@ -918,7 +1025,7 @@ describe('irToXml: engine settings', () => {
             { event: 'start', binding: classBinding('x.L') },
           ],
         } as unknown as Gateway),
-      );
+      ]);
       expect([
         openingTag(settingsXml, 'G'),
         childBlock(settingsXml, 'G', 'bpmn:extensionElements'),
@@ -938,7 +1045,7 @@ describe('irToXml: engine settings', () => {
 
 describe('irToXml: extension elements', () => {
   it('writes every group a user task carries under one wrapper in canonical order, parameters in IR order, listeners unprefixed', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'userTask',
         id: 'Review',
@@ -998,7 +1105,7 @@ describe('irToXml: extension elements', () => {
         ],
         retryCycle: 'R3/PT5M',
       }),
-    );
+    ]);
     expect(xml.match(/<bpmn:extensionElements/g)).toHaveLength(1);
     const review = childById(await parseProc(xml), 'Review');
     expect(review.extensionElements?.values.map((v) => v.$type)).toEqual([
@@ -1045,7 +1152,7 @@ describe('irToXml: extension elements', () => {
   });
 
   it('a class-bound task listener writes a literal field as stringValue and a ${...} or #{...} one as an expression child', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'userTask',
         id: 'Task',
@@ -1063,7 +1170,7 @@ describe('irToXml: extension elements', () => {
           },
         ],
       }),
-    );
+    ]);
     expect(
       [
         ...xml.matchAll(/<operaton:field [\s\S]*?(?:\/>|<\/operaton:field>)/g),
@@ -1076,7 +1183,7 @@ describe('irToXml: extension elements', () => {
   });
 
   it("places a call activity's io block before its mappings and its retry cycle last", async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalCallIr({
         ...callActivity('CallSub', 'sub-process'),
         inputParameters: [ioParam('amount', textValue('${total}'))],
@@ -1086,7 +1193,7 @@ describe('irToXml: extension elements', () => {
         ],
         retryCycle: 'R5/PT1M',
       }),
-    );
+    ]);
     const call = childById(await parseProc(xml), 'CallSub');
     expect(call.extensionElements?.values.map((v) => v.$type)).toEqual([
       'operaton:InputOutput',
@@ -1097,14 +1204,14 @@ describe('irToXml: extension elements', () => {
   });
 
   it('emits nothing but the io block for a node carrying only parameters', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'serviceTask',
         id: 'Fetch',
         binding: externalBinding('fetch'),
         outputParameters: [ioParam('body', textValue('${response}'))],
       }),
-    );
+    ]);
     expect(xml.match(/<bpmn:extensionElements/g)).toHaveLength(1);
     expect(extensionBlock(xml)).toBe(`<bpmn:extensionElements>
         <operaton:inputOutput>
@@ -1140,14 +1247,14 @@ describe('irToXml: user task forms', () => {
       },
       { id: 'note', type: 'string' },
     ];
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'userTask',
         id: 'Task',
         formRef: { key: 'review-form', binding: { kind: 'latest' } },
         formFields: fields,
       }),
-    );
+    ]);
     expect(
       pick(childById(await parseProc(xml), 'Task'), [
         'formRef',
@@ -1183,7 +1290,7 @@ describe('irToXml: user task forms', () => {
 
 describe('irToXml: task kinds', () => {
   it('emits a bare bpmn:task, and one bpmn:Message root shared by a receive task and an await of its name, re-read clean', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       chained([
         { kind: 'startEvent', id: 'Start' },
         { kind: 'task', id: 'Step' },
@@ -1209,7 +1316,7 @@ describe('irToXml: task kinds', () => {
         },
         { kind: 'endEvent', id: 'End' },
       ]),
-    );
+    ]);
     await expectNoModdleWarnings(xml);
     expect(openingTag(xml, 'Step')).toBe('<bpmn:task id="Step" name="Step">');
     const defs = await parseDefs(xml);
@@ -1234,7 +1341,7 @@ const OVER_LINES_TAG =
 
 describe('irToXml: multi-instance loop characteristics', () => {
   it('writes the loop child under the own tag of every kind that can carry one, re-read clean', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       chained([
         { kind: 'startEvent', id: 'Start' },
         { kind: 'task', id: 'Step', loop: OVER_LINES },
@@ -1265,7 +1372,7 @@ describe('irToXml: multi-instance loop characteristics', () => {
         { ...callActivity('Regional', 'regional-report'), loop: OVER_LINES },
         { kind: 'endEvent', id: 'End' },
       ]),
-    );
+    ]);
     await expectNoModdleWarnings(xml);
     expect(
       [
@@ -1314,9 +1421,9 @@ describe('irToXml: multi-instance loop characteristics', () => {
         '      </bpmn:multiInstanceLoopCharacteristics>',
     ],
   ])('%s', async (_title, loop, expected) => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({ kind: 'userTask', id: 'Approve', loop }),
-    );
+    ]);
     expect(
       childBlock(xml, 'Approve', 'bpmn:multiInstanceLoopCharacteristics'),
     ).toBe(expected);
@@ -1354,7 +1461,7 @@ describe('irToXml: sub-process layout', () => {
   ])(
     'lays every child strictly inside its parent, under one diagram: %s',
     async (_title, ir, containment) => {
-      const xml = await irToXml(ir);
+      const xml = await irToXml([ir]);
       expect(xml.match(/<bpmndi:BPMNDiagram\b/g)).toHaveLength(1);
       const shapes = await diShapes(xml);
       for (const [parentId, childIds] of Object.entries(containment)) {
@@ -1427,7 +1534,7 @@ async function parseDefs(xml: string): Promise<Moddle> {
 }
 
 const xmlDefs = async (ir: BpmnProcess): Promise<Moddle> =>
-  parseDefs(await irToXml(ir));
+  parseDefs(await irToXml([ir]));
 
 const parseProc = async (xml: string): Promise<Moddle> =>
   processOf(await parseDefs(xml));
@@ -1526,6 +1633,9 @@ interface Moddle {
   text?: string;
   documentation?: Moddle[];
   rootElements: Moddle[];
+  participants?: Moddle[];
+  processRef?: Moddle;
+  isExecutable?: boolean;
   flowElements?: Moddle[];
   eventDefinitions?: Moddle[];
   extensionElements?: { values: Moddle[] };
@@ -1872,7 +1982,7 @@ describe('irToXml: settings compiled from a script', () => {
   ])('%s', async (_title, source, read, expectedIr, written, expectedXml) => {
     const process = await parseIr(source);
     expect(read(process)).toEqual(expectedIr);
-    expect(written(await irToXml(process))).toEqual(expectedXml);
+    expect(written(await irToXml([process]))).toEqual(expectedXml);
   });
 
   it.each([
@@ -1883,7 +1993,7 @@ describe('irToXml: settings compiled from a script', () => {
     ],
     ['no flagged field writes no attribute', false, ''],
   ])('%s', async (_title, flagged, attribute) => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       around({
         kind: 'userTask',
         id: 'Task',
@@ -1896,7 +2006,7 @@ describe('irToXml: settings compiled from a script', () => {
           },
         ],
       }),
-    );
+    ]);
     expect(tagBlock(xml, 'operaton:formData').split('>')[0]).toBe(
       `<operaton:formData${attribute}`,
     );

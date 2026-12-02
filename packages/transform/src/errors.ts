@@ -314,25 +314,6 @@ export class UnsupportedLoopCharacteristicsError extends UnsupportedConstructErr
   }
 }
 
-/**
- * Operaton deploys every executable process and the IR holds one. Pools and
- * message flows are diagram data to the engine and only warn.
- */
-export class UnsupportedCollaborationError extends UnsupportedConstructError {
-  declare readonly detail: string;
-
-  constructor(detail: string) {
-    super(
-      `the file contains ${detail}`,
-      [
-        'note: BPMNscript imports one process',
-        "note: 'BpmnParse.parseProcessDefinitions' deploys each of them",
-      ],
-      { detail },
-    );
-  }
-}
-
 export class UnsupportedDocumentError extends UnsupportedConstructError {
   declare readonly detail: string;
 

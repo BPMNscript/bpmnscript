@@ -11,7 +11,12 @@ import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { camundaAliasWarning } from './helpers/import-first.js';
 import { compareModels } from './helpers/model-equivalence.js';
 import { bindingOf } from './helpers/ir-query.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import {
+  onlyProcess,
+  parseToAst,
+  printDsl,
+  validate,
+} from './helpers/pipeline.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 
 const rt = roundTripFixture('connector', {
@@ -258,11 +263,15 @@ describe('a connector in a hand-written document round-trips with nothing droppe
       level,
       [imported, rebuilt],
     ) => {
-      const { ir, warnings } = await xmlToIr(xml);
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
       const dsl = printDsl(ir);
-      const reimported = (
-        await xmlToIr(await irToXml(astToIr(await parseToAst(dsl))))
-      ).ir;
+      const reimported = onlyProcess(
+        (await xmlToIr(await irToXml(astToIr(await parseToAst(dsl)))))
+          .processes,
+      );
       const comparison = compareModels(ir, reimported);
       expect(warnings).toEqual(importWarnings);
       expect(await diagnosticLines(dsl)).toEqual(diagnostics);

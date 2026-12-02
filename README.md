@@ -136,7 +136,7 @@ flowchart LR
     IR -- irToDsl --> SRC
 ```
 
-The IR is a small set of plain TypeScript objects that describe one process in the engine's terms, tied to no file format ([ADR-0007](docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
+The IR is a small set of plain TypeScript objects that describe the processes of one file in the engine's terms, tied to no file format ([ADR-0007](docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
 [packages/transform/README.md](packages/transform/README.md) describes it and the four transforms.
 
 | Library                                                         | Role                                    |
@@ -167,8 +167,8 @@ docs/
 
 ## Limitations
 
-- One executable process per file.
-  A collaboration imports as its one executable process, with a warning per pool and per message flow, and a second executable process refuses the import.
+- A pool name and a message flow have no textual form.
+  A collaboration imports as its executable processes, with a warning per message flow and per pool the rebuild does not draw again, and a file of several processes is rebuilt with one pool per process named after the process.
 - Lanes, data objects, data stores, text annotations and groups have no textual form and are dropped with a warning.
   Process variables are declared with `var` and reach a step through `input` and `output` parameters.
 - An ad hoc sub-process and a complex gateway refuse the import.

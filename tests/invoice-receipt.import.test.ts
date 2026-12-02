@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { xmlToIr, astToIr, irToDsl, irToXml } from '@bpmn-script/transform';
 
 import { realNodeReachability } from './helpers/real-node-reachability.js';
-import { parseToAst, validate } from './helpers/pipeline.js';
+import { onlyProcess, parseToAst, validate } from './helpers/pipeline.js';
 import { compareModels } from './helpers/model-equivalence.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -97,7 +97,10 @@ const categories = (ws: { elementId?: string; category: string }[]) =>
 
 describe('the Operaton invoice example', () => {
   it('imports with the pool, lane and dropped-extra warnings, keeps the start form key, prints one clean structured script that prints again unchanged, and re-desugars to the same reachability', async () => {
-    const { ir: imported, warnings: importWarnings } = await xmlToIr(FIXTURE);
+    const {
+      processes: [imported],
+      warnings: importWarnings,
+    } = await xmlToIr(FIXTURE);
     expect(categories(importWarnings)).toEqual([
       { elementId: 'Accountant', category: 'lane' },
       { elementId: 'teamAssistant', category: 'lane' },
@@ -115,7 +118,7 @@ describe('the Operaton invoice example', () => {
       { elementId: 'FinancialAccountingSystem', category: 'unmappedConstruct' },
     ]);
 
-    const { source: dsl, warnings: printWarnings } = irToDsl(imported);
+    const { source: dsl, warnings: printWarnings } = irToDsl([imported]);
     expect(dsl).toEqual(PRINTED);
     expect(categories(printWarnings)).toEqual([
       { elementId: 'invoice_approved', category: 'label' },
@@ -124,20 +127,20 @@ describe('the Operaton invoice example', () => {
     ]);
     expect((await validate(dsl)).diagnostics).toEqual([]);
 
-    const reDesugared = astToIr(await parseToAst(dsl));
+    const reDesugared = onlyProcess(astToIr(await parseToAst(dsl)));
     expect(realNodeReachability(reDesugared)).toEqual(
       realNodeReachability(imported),
     );
-    const rebuilt = await xmlToIr(await irToXml(reDesugared));
+    const rebuilt = await xmlToIr(await irToXml([reDesugared]));
     expect(rebuilt.warnings).toEqual([]);
-    expect(irToDsl(rebuilt.ir).source).toEqual(dsl);
+    expect(irToDsl(rebuilt.processes).source).toEqual(dsl);
   });
 
   it("the no-fallback version closes both splits with 'else fail', prints the review split as a guard clause back into approval, prints again unchanged, and rebuilds the model unchanged", async () => {
-    const { ir: imported } = await xmlToIr(
-      fixture('invoice-receipt-no-fallback.bpmn'),
-    );
-    const { source: dsl, warnings } = irToDsl(imported);
+    const {
+      processes: [imported],
+    } = await xmlToIr(fixture('invoice-receipt-no-fallback.bpmn'));
+    const { source: dsl, warnings } = irToDsl([imported]);
     // The approve route is a back edge: its reach runs on through the printed
     // `if (approved)` chain, whose end is no merge for this split.
     expect(dsl).toEqual(PRINTED_NO_FALLBACK);
@@ -150,8 +153,11 @@ describe('the Operaton invoice example', () => {
     const rebuilt = await xmlToIr(
       await irToXml(astToIr(await parseToAst(dsl))),
     );
-    const { level, differences } = compareModels(imported, rebuilt.ir);
+    const { level, differences } = compareModels(
+      imported,
+      onlyProcess(rebuilt.processes),
+    );
     expect({ level, differences }).toEqual({ level: 'same', differences: [] });
-    expect(irToDsl(rebuilt.ir).source).toEqual(dsl);
+    expect(irToDsl(rebuilt.processes).source).toEqual(dsl);
   });
 });

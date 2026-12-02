@@ -235,7 +235,7 @@ describe.skipIf(SKIP)('E2E: start, end, throw and link on Operaton', () => {
       '../../out/order-rework.round-trip.bpmn',
     );
     mkdirSync(dirname(roundTripXmlPath), { recursive: true });
-    writeFileSync(roundTripXmlPath, await irToXml(run.ir3));
+    writeFileSync(roundTripXmlPath, await irToXml([run.ir3]));
 
     const { deploymentId } = await fixture.deploy(
       roundTripXmlPath,

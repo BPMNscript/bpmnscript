@@ -180,6 +180,7 @@ export async function executeJob(
 export interface HistoricProcessInstance {
   id: string;
   processDefinitionKey: string;
+  processDefinitionId: string;
   endTime: string | null;
 }
 
@@ -194,6 +195,24 @@ export async function historicInstances(
     fixture,
     `/engine-rest/history/process-instance?withoutTenantId=true&processDefinitionKey=${encodeURIComponent(processDefinitionKey)}`,
     `historicInstances(${processDefinitionKey})`,
+  );
+}
+
+export interface DeployedDefinition {
+  id: string;
+  key: string;
+}
+
+// What a deployment turned into: the engine lists one definition per
+// executable process, so a process a rebuild lost is a key missing here.
+export async function deploymentDefinitions(
+  fixture: FixtureAdapter,
+  deploymentId: string,
+): Promise<DeployedDefinition[]> {
+  return engineGet<DeployedDefinition[]>(
+    fixture,
+    `/engine-rest/process-definition?deploymentId=${encodeURIComponent(deploymentId)}`,
+    `deploymentDefinitions(${deploymentId})`,
   );
 }
 

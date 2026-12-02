@@ -8,7 +8,7 @@ import type { BpmnProcess } from '@bpmn-script/transform';
 
 import { buildExample, startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
-import { parse } from './pipeline.js';
+import { onlyProcess, parse } from './pipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -32,7 +32,7 @@ export async function irOfExample(name: string): Promise<BpmnProcess> {
     document.parseResult.parserErrors,
     `parser errors in ${name}.bpmnscript`,
   ).toHaveLength(0);
-  return astToIr(document.parseResult.value);
+  return onlyProcess(astToIr(document.parseResult.value));
 }
 
 export async function deployExamples(

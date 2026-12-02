@@ -45,6 +45,7 @@ import { bareExpression, writtenBackBody } from './juel.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
+  BpmnDocument,
   BpmnProcess,
   CallActivity,
   CallVariableMapper,
@@ -93,6 +94,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  eachElement,
   eventIdentities,
   ioMapped,
   jobSettings,
@@ -110,7 +112,6 @@ import {
   THROWN_MESSAGE_FORM_LINES,
   UnsupportedAssignmentError,
   UnsupportedCallActivityError,
-  UnsupportedCollaborationError,
   UnsupportedConditionExpressionError,
   UnsupportedConstructError,
   UnsupportedDocumentError,
@@ -802,7 +803,7 @@ function warnShadowedSpellings(
 
 export async function xmlToIr(
   xml: string,
-): Promise<{ ir: BpmnProcess; warnings: ImportWarning[] }> {
+): Promise<{ processes: BpmnDocument; warnings: ImportWarning[] }> {
   const minted = new Map<string, string>();
   try {
     return await importDocument(xml, minted);
@@ -839,7 +840,7 @@ function withoutMintedIds(
 async function importDocument(
   xml: string,
   minted: Map<string, string>,
-): Promise<{ ir: BpmnProcess; warnings: ImportWarning[] }> {
+): Promise<{ processes: BpmnDocument; warnings: ImportWarning[] }> {
   const moddle = createModdle();
   refuseDocumentShapes(xml);
 
@@ -875,67 +876,74 @@ async function importDocument(
 
   const rootElements = root.get('rootElements') as ModdleElement[];
   const warnings: ImportWarning[] = [];
-  const processEl = selectProcess(rootElements, warnings);
+  const processEls = selectProcesses(rootElements, warnings);
 
   recordUnresolvedRefs(moddleWarnings);
   const recoveredPositions = recordDroppedConditions(root, normalizedXml);
 
-  const mappedProcess = mapProcess(processEl, warnings);
+  const [firstEl, ...laterEls] = processEls;
+  const mapped: BpmnDocument = [
+    mapProcess(firstEl, warnings),
+    ...laterEls.map((el) => mapProcess(el, warnings)),
+  ];
+  // Warnings about the document as a whole fall back to the first process.
+  const fallbackId = mapped[0].id;
 
   if (camundaRead) {
     warnings.push({
-      elementId: mappedProcess.id,
+      elementId: fallbackId,
       category: 'rewritten',
       message: CAMUNDA_ALIAS_MESSAGE,
     });
   }
-  warnShadowedSpellings(shadowed, mappedProcess.id, warnings);
+  warnShadowedSpellings(shadowed, fallbackId, warnings);
 
   // An error and an escalation declaration share one name scope.
   const declaredNames = new Set<string>();
+  const thrownOrCaught = referencedErrorRoots(parsed.references);
   const errorDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Error'),
     'error',
     declaredNames,
+    thrownOrCaught,
     warnings,
   );
   const escalationDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Escalation'),
     'escalation',
     declaredNames,
+    thrownOrCaught,
     warnings,
   );
-  const ir: BpmnProcess = {
-    ...mappedProcess,
-    ...(errorDecls.length > 0 ? { errorDecls } : {}),
-    ...(escalationDecls.length > 0 ? { escalationDecls } : {}),
-  };
-  warnCollaborationDrops(rootElements, processEl, warnings);
+  const processes = withCodeDecls(mapped, errorDecls, escalationDecls);
+  warnCollaborationDrops(rootElements, processEls, warnings);
   const signalRoots = rootElements.filter((e) => e.$type === 'bpmn:Signal');
   refuseDuplicateSignalNames(signalRoots);
+  refuseSharedMessageStarts(processes);
+  refuseDuplicateLinkCatches(processes);
   warnUnreferencedRoots(
     rootElements.filter((e) => e.$type === 'bpmn:Message'),
     signalRoots,
-    ir,
+    processes,
     warnings,
   );
 
-  const documentId = root.id ?? ir.id;
+  const documentId = root.id ?? fallbackId;
   collectExtensionDrops(root, documentId, warnings);
   collectUnmappedBpmnDrops(root, documentId, warnings);
   warnDocumentationDrop(root, documentId, 'the definitions root', warnings);
-  const reportedRootIds = collectRootDrops(rootElements, ir.id, warnings);
+  const reportedRootIds = collectRootDrops(rootElements, fallbackId, warnings);
 
   collectUnparsableResidualDrops(
     moddleWarnings,
     normalizedXml,
-    ir.id,
+    fallbackId,
     warnings,
     reportedRootIds,
     recoveredPositions,
-    initialStartIds(processEl),
+    new Set(processEls.flatMap((el) => [...initialStartIds(el)])),
   );
-  return { ir, warnings };
+  return { processes, warnings };
 }
 
 /** Every other entity needs a DOCTYPE. */
@@ -1028,39 +1036,39 @@ function refuseImports(root: ModdleElement): void {
   );
 }
 
+type ProcessElements = readonly [ModdleElement, ...ModdleElement[]];
+
 /**
- * Operaton deploys the process marked `isExecutable="true"`; the IR holds one,
- * so two refuse.
+ * `BpmnParse.parseProcessDefinitions` deploys every process marked
+ * `isExecutable="true"`, each as its own definition. A lone process without
+ * the mark imports too, and `mapProcess` says what that changes.
  */
-function selectProcess(
+function selectProcesses(
   rootElements: ModdleElement[],
   warnings: ImportWarning[],
-): ModdleElement {
+): ProcessElements {
   const processes = rootElements.filter((e) => e.$type === 'bpmn:Process');
-  if (processes.length === 0) {
+  const [firstProcess] = processes;
+  if (firstProcess === undefined) {
     throw new UnsupportedDocumentError("it holds no 'bpmn:process'");
   }
-  const executable = processes.filter((p) => p.get('isExecutable') === true);
-  if (executable.length > 1) {
-    throw new UnsupportedCollaborationError(
-      `${executable.length === 2 ? 'two' : executable.length} executable ` +
-        `processes (${executable.map((p) => `'${p.id}'`).join(', ')})`,
-    );
-  }
-  if (executable.length === 0) {
+  const [first, ...later] = processes.filter(
+    (p) => p.get('isExecutable') === true,
+  );
+  if (first === undefined) {
     if (processes.length > 1) {
       throw new UnsupportedDocumentError(
         `none of its ${processes.length} processes is marked 'isExecutable="true"'`,
         "note: 'BpmnParse.parseProcessDefinitions' deploys none of them in a new deployment",
       );
     }
-    return processes[0];
+    return [firstProcess];
   }
-  const [selected] = executable;
+  const selected: ProcessElements = [first, ...later];
   for (const skipped of processes) {
-    if (skipped === selected) continue;
+    if (selected.includes(skipped)) continue;
     warnings.push({
-      elementId: skipped.id ?? selected.id ?? '',
+      elementId: skipped.id ?? first.id ?? '',
       category: 'unmappedConstruct',
       message:
         `process '${skipped.id}' is not marked executable and was not imported\n` +
@@ -1072,26 +1080,45 @@ function selectProcess(
 
 /**
  * No engine method reads a participant or a message flow, so a collaboration is
- * diagram data.
+ * diagram data. A rebuild of several processes draws one pool per process,
+ * named like the process or, for a nameless one, after its id, so a pool it
+ * redraws as written needs no warning.
  */
 function warnCollaborationDrops(
   rootElements: ModdleElement[],
-  processEl: ModdleElement,
+  processEls: ProcessElements,
   warnings: ImportWarning[],
 ): void {
+  const pooled = processEls.length > 1;
   for (const collab of rootElements) {
     if (collab.$type !== 'bpmn:Collaboration') continue;
-    const collabId = collab.id ?? processEl.id ?? '';
+    const collabId = collab.id ?? processEls[0].id ?? '';
     for (const p of collab.get('participants') as ModdleElement[]) {
       const id = p.id ?? collabId;
       const ref = getEl(p, 'processRef');
       const poolName = readString(p, 'name');
+      const imported =
+        ref !== undefined && processEls.includes(ref) ? ref : undefined;
+      if (
+        pooled &&
+        imported !== undefined &&
+        (poolName === undefined ||
+          poolName ===
+            (readString(imported, 'name') ?? humanize(requireId(imported))))
+      ) {
+        continue;
+      }
       const names =
-        ref === processEl
-          ? `the imported process '${processEl.id}'`
+        imported !== undefined
+          ? `the imported process '${imported.id}'`
           : ref !== undefined
             ? `process '${ref.id}', which was not imported`
             : 'no process this document holds';
+      const rebuilt = !pooled
+        ? 'note: the rebuilt document has no pool'
+        : imported !== undefined
+          ? 'note: the rebuilt pool is named after the process'
+          : 'note: the rebuilt document has no pool for it';
       warnings.push({
         elementId: id,
         category: 'unmappedConstruct',
@@ -1099,7 +1126,7 @@ function warnCollaborationDrops(
           `pool ${poolName === undefined ? '' : `'${poolName}' `}(${id}) was not imported\n` +
           `note: it names ${names}\n` +
           "note: 'BpmnParse.parseCollaboration' records it for the diagram alone\n" +
-          'note: the rebuilt document has no pool',
+          rebuilt,
       });
     }
     for (const flow of collab.get('messageFlows') as ModdleElement[]) {
@@ -1138,19 +1165,88 @@ function refuseDuplicateSignalNames(signalRoots: ModdleElement[]): void {
   }
 }
 
+/**
+ * Each process deploys its message starts as subscriptions, and
+ * `BpmnDeployer.addMessageStartEventSubscription` fails on one whose name an
+ * earlier definition of the same deployment holds.
+ */
+function refuseSharedMessageStarts(processes: BpmnDocument): void {
+  const starters = new Map<string, string>();
+  for (const process of processes) {
+    const names = new Map<string, string>();
+    for (const el of process.flowElements) {
+      if (el.kind === 'startEvent' && el.eventDefinition?.kind === 'message') {
+        names.set(el.eventDefinition.messageName, el.id);
+      }
+    }
+    for (const [name, startId] of names) {
+      const prior = starters.get(name);
+      if (prior !== undefined) {
+        throw new UnsupportedEventFeatureError(
+          startId,
+          `processes '${prior}' and '${process.id}' both start on message '${name}'`,
+          "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
+        );
+      }
+    }
+    for (const name of names.keys()) starters.set(name, process.id);
+  }
+}
+
+/** `BpmnParse` keeps its link targets for the whole file, every process included. */
+function refuseDuplicateLinkCatches(processes: BpmnDocument): void {
+  const catches = new Map<string, string>();
+  for (const el of processes.flatMap((process) => [...eachElement(process)])) {
+    if (
+      el.kind !== 'intermediateCatchEvent' ||
+      el.eventDefinition.kind !== 'link'
+    ) {
+      continue;
+    }
+    const name = el.eventDefinition.linkName;
+    const prior = catches.get(name);
+    if (prior !== undefined) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `link catches '${prior}' and '${el.id}' both catch link '${name}'`,
+        "note: 'BpmnParse.parseIntermediateLinkEventCatchBehavior' fails the deployment on a second catch of one link name in a file",
+      );
+    }
+    catches.set(name, el.id);
+  }
+}
+
 type CodeDecl = NonNullable<BpmnProcess['errorDecls']>[number];
 
 /**
- * Deduped by code. Roots sharing a code but not `operaton:errorMessage` refuse:
- * usage cannot recover that text.
+ * The ids of the error roots an event or an external-task error mapping refers
+ * to, as moddle records every `errorRef` it resolves.
+ */
+function referencedErrorRoots(references: readonly unknown[]): Set<string> {
+  return new Set(
+    (references as ReadonlyArray<{ property: string; id: string }>)
+      .filter((ref) => ref.property === 'bpmn:errorRef')
+      .map((ref) => ref.id),
+  );
+}
+
+/**
+ * Deduped by code. The engine gives each referring event its own root's
+ * `operaton:errorMessage`, and one declaration holds one, so roots that
+ * disagree refuse, unless the only one without a message has no event
+ * referring to it.
  */
 function readCodeDecls(
   roots: ModdleElement[],
   label: 'error' | 'escalation',
   takenNames: Set<string>,
+  referenced: ReadonlySet<string>,
   warnings: ImportWarning[],
 ): CodeDecl[] {
-  const seen = new Map<string, { decl: CodeDecl; rootId: string }>();
+  const seen = new Map<
+    string,
+    { decl: CodeDecl; rootId: string; messageless: string[] }
+  >();
   const decls: CodeDecl[] = [];
 
   for (const root of roots) {
@@ -1179,15 +1275,21 @@ function readCodeDecls(
 
     const prior = seen.get(code);
     if (prior !== undefined) {
-      if (message === undefined) continue;
-      if (prior.decl.message === undefined) {
-        prior.decl.message = message;
-      } else if (prior.decl.message !== message) {
+      const disagree = (): never => {
         throw new UnsupportedEventFeatureError(
           rootId,
           `error roots '${prior.rootId}' and '${rootId}' both declare code ` +
             `'${code}' but disagree about the thrown message`,
         );
+      };
+      if (message === undefined) prior.messageless.push(rootId);
+      else if (prior.decl.message === undefined) prior.decl.message = message;
+      else if (prior.decl.message !== message) disagree();
+      if (
+        prior.decl.message !== undefined &&
+        prior.messageless.some((id) => referenced.has(id))
+      ) {
+        disagree();
       }
       continue;
     }
@@ -1197,21 +1299,63 @@ function readCodeDecls(
       code,
       ...(message !== undefined ? { message } : {}),
     };
-    seen.set(code, { decl, rootId });
+    seen.set(code, {
+      decl,
+      rootId,
+      messageless: message === undefined ? [rootId] : [],
+    });
     decls.push(decl);
   }
 
   return decls;
 }
 
+/**
+ * The roots are parsed once for the whole file (`BpmnParse.parseRootElement`),
+ * so each process carries the declarations of the codes it uses. Nothing says
+ * which process an unused one belonged to, so it goes to the first.
+ */
+function withCodeDecls(
+  processes: BpmnDocument,
+  errorDecls: readonly CodeDecl[],
+  escalationDecls: readonly CodeDecl[],
+): BpmnDocument {
+  const used = processes.map((process) => eventIdentities(process));
+  const usedAnywhere = (
+    decl: CodeDecl,
+    kind: 'errorCodes' | 'escalationCodes',
+  ): boolean => used.some((identities) => identities[kind].has(decl.code));
+  const [first, ...later] = processes.map((process, i) => {
+    const pick = (
+      decls: readonly CodeDecl[],
+      kind: 'errorCodes' | 'escalationCodes',
+    ): CodeDecl[] =>
+      decls.filter(
+        (decl) =>
+          used[i]![kind].has(decl.code) ||
+          (i === 0 && !usedAnywhere(decl, kind)),
+      );
+    const errors = pick(errorDecls, 'errorCodes');
+    const escalations = pick(escalationDecls, 'escalationCodes');
+    return {
+      ...process,
+      ...(errors.length > 0 ? { errorDecls: errors } : {}),
+      ...(escalations.length > 0 ? { escalationDecls: escalations } : {}),
+    };
+  });
+  return [first!, ...later];
+}
+
 /** An error or escalation root imports as a declaration regardless. */
 function warnUnreferencedRoots(
   messageRoots: ModdleElement[],
   signalRoots: ModdleElement[],
-  ir: BpmnProcess,
+  processes: BpmnDocument,
   warnings: ImportWarning[],
 ): void {
-  const { messageNames, signalNames } = eventIdentities(ir);
+  const used = processes.map((process) => eventIdentities(process));
+  const messageNames = new Set(used.flatMap((u) => [...u.messageNames]));
+  const signalNames = new Set(used.flatMap((u) => [...u.signalNames]));
 
   for (const root of messageRoots) {
     warnUnreferencedNamedRoot(
@@ -2143,7 +2287,7 @@ function describeCompensationRewrite(
   };
 
   // Strip the `process Preview { ... }` shell and its indent.
-  const lines = irToDsl(preview).source.split('\n').slice(1, -2);
+  const lines = irToDsl([preview]).source.split('\n').slice(1, -2);
   return [
     'help: write it by hand instead',
     ...lines.map((line) => `    ${line.slice(INDENT.length)}`),
@@ -3846,10 +3990,9 @@ function tenantPinDetail(
 
 /** Where the engine parses a pinned version, failing on text that is no number. */
 const VERSION_READ_POINT = {
-  calledElement: 'the call is reached, and fails the instance on anything else',
-  decisionRef:
-    'the decision is evaluated, and fails the instance on anything else',
-  formRef: 'it looks the form up, and fails there on anything else',
+  calledElement: 'the call is reached',
+  decisionRef: 'the decision is evaluated',
+  formRef: 'a form is looked up',
 } as const;
 
 /**
@@ -3887,8 +4030,10 @@ function readVersionBinding(
       }
       if (!isVersionText(version)) {
         throw refusal(
-          `'${prefix}Version="${version}"' is not a positive whole number or an expression`,
-          `note: the engine reads it as a version number each time ${VERSION_READ_POINT[prefix]}`,
+          `'${prefix}Version="${version}"' is not a version number the engine can read, or an expression`,
+          isJavaInt(version)
+            ? `note: the engine looks the version up each time ${VERSION_READ_POINT[prefix]}, and no deployed version matches it, since versions start at 1`
+            : `note: the engine parses the version as an integer each time ${VERSION_READ_POINT[prefix]}, and this text fails to parse`,
         );
       }
       binding = { kind: 'version', version };
@@ -6298,14 +6443,21 @@ function warnShadowedByConnector(
 }
 
 /**
- * `parseActivityInputOutput` makes a step with its own mapping a scope too,
- * except a repeated one, whose repetition takes the scope instead. A boundary
- * event makes the step a scope as well, and such a step is still flagged.
+ * `parseActivityInputOutput` makes a step with its own mapping a scope too, and
+ * so does a boundary event, except on a repeated step, whose repetition takes
+ * both instead. A compensation boundary would scope nothing, but the import
+ * refuses every one of them.
  */
 function decisionAloneScopesStep(el: ModdleElement): boolean {
+  if (getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE) return true;
+  const siblings = (el.$parent?.get('flowElements') ?? []) as ModdleElement[];
+  const scopedByBoundary = siblings.some(
+    (sibling) =>
+      sibling.$type === 'bpmn:BoundaryEvent' &&
+      getEl(sibling, 'attachedToRef') === el,
+  );
   return (
-    extensionsOf(el, 'operaton:InputOutput').length === 0 ||
-    getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE
+    !scopedByBoundary && extensionsOf(el, 'operaton:InputOutput').length === 0
   );
 }
 

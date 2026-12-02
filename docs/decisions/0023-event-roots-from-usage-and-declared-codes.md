@@ -57,9 +57,15 @@ The declaration is `verb Id(settings)` like every other element, so no construct
 `message` is the text a thrown error carries at runtime, the one piece of root data usage cannot supply, and a code no identifier can spell lives on the declaration as a `code` setting, so the use site is a bare name in every case and the awkward spelling is written once instead of at each of its uses.
 
 Root elements are derived, not modeled.
-`irToXml` walks the whole IR once, collects every distinct error and escalation code in use anywhere in the document, and synthesizes one `bpmn:Error` or `bpmn:Escalation` root per distinct code, wiring every event definition carrying that code to the same root through `errorRef` or `escalationRef`; a declaration adds one root for a code nothing raises.
+`irToXml` walks the whole IR once, collects every distinct error and escalation code in use anywhere in the document, across every process of a file, and synthesizes one `bpmn:Error` or `bpmn:Escalation` root per distinct code, wiring every event definition carrying that code to the same root through `errorRef` or `escalationRef`; a declaration adds one root for a code nothing raises.
 A definition without a code, a catch-all, gets no ref and contributes no root, because BPMN treats a ref-less catch as any error, so there is nothing for it to point at.
 Root ids are sanitized from the code and de-collided against the rest of the document, under the same rule a synthesized id follows (ADR-0010).
+
+In a file of several processes the roots are shared, as they are in the engine, which parses them once before any process ([ADR-0036](0036-several-processes-in-one-file.md)).
+A declaration stays per process, since the scope provider resolves a code against the enclosing process, so a process that uses a code declares it itself.
+Export merges the declarations by code and the messages and signals by name, so a code two processes use is one root and a message name two processes use is one root.
+Import hands each process the declarations of the codes it uses, and an unused declaration goes to the first.
+One code declared with two messages, or with a message in one process and without one in another, is refused by the validator and throws on export, for the reason an import refuses two roots that disagree.
 
 The name and the code both reach BPMN, `@name` holding the declared name and `errorCode` or `escalationCode` holding the code, and they are the same text wherever the code is identifier-shaped.
 `operaton:errorMessage` lives on the root rather than at the throw site, because two throws sharing a code share one root and a message at the throw site would need a mechanism to reconcile disagreeing copies.

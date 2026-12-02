@@ -1,15 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import { astToIr, HISTORY_TIME_TO_LIVE } from '@bpmn-script/transform';
-import type { BpmnProcess, FlowElement } from '@bpmn-script/transform';
+import type {
+  BpmnDocument,
+  BpmnProcess,
+  FlowElement,
+} from '@bpmn-script/transform';
 import {
+  compareDocuments,
   compareModels,
   type ModelComparison,
   type ModelReport,
   type NormalizationName,
 } from './model-equivalence.js';
-import { parseToAst } from './pipeline.js';
+import { onlyProcess, parseToAst } from './pipeline.js';
 
-const compile = async (source: string) => astToIr(await parseToAst(source));
+const compile = async (source: string) =>
+  onlyProcess(astToIr(await parseToAst(source)));
 
 // Each `changed` row swaps one part of this baseline.
 const ifA = (then: string, otherwise: string): string => `  if (a) {
@@ -1381,5 +1387,147 @@ describe('compareModels', () => {
 
   it.each(builtTable)('%s', (_title, a, b, want) => {
     expect(compareModels(a, b).level).toBe(want);
+  });
+});
+
+describe('compareDocuments', () => {
+  const named = (ir: BpmnProcess, id: string): BpmnProcess => ({ ...ir, id });
+  const plain = (id: string) => named(model({ A: 'userTask' }, []), id);
+  // `#{a}` and `${a}` differ only in the expression-parse-trees tolerance;
+  // a one-step process with another step makes a `changed` pair.
+  const script = (id: string, code: string) =>
+    named(
+      withFields(model({ A: 'userTask' }, []), 'A', {
+        kind: 'scriptTask',
+        format: 'juel',
+        code,
+      }),
+      id,
+    );
+  const extra = (id: string) =>
+    named(model({ A: 'userTask', B: 'userTask' }, []), id);
+  const flowed = (id: string, flow: string) =>
+    named(model({ A: 'userTask', B: 'userTask' }, [`${flow}: A -> B`]), id);
+  const doc = (...ps: BpmnProcess[]) => ps as unknown as BpmnDocument;
+
+  const parseTrees = (...elements: string[]): ModelReport['normalizations'] => [
+    { names: ['expression-parse-trees'], elements },
+  ];
+  const typed = (
+    level: ModelComparison,
+    normalizations: ModelReport['normalizations'],
+    differences: ModelReport['differences'] = [],
+  ): ModelReport => ({ level, normalizations, differences });
+
+  const rows: [string, BpmnDocument, BpmnDocument, ModelReport][] = [
+    [
+      'two pairs that both match are same',
+      doc(plain('p'), plain('q')),
+      doc(plain('p'), plain('q')),
+      typed('same', []),
+    ],
+    [
+      'a canonical pair beside a same pair makes the document canonical',
+      doc(plain('p'), script('q', '#{a}')),
+      doc(plain('p'), script('q', '${a}')),
+      typed('canonical', parseTrees('q/A')),
+    ],
+    [
+      'processes are paired by id, not by position',
+      doc(script('p', '#{a}'), plain('q')),
+      doc(plain('q'), script('p', '${a}')),
+      typed('canonical', parseTrees('p/A')),
+    ],
+    [
+      'the same tolerance in two pairs is one entry with the sorted union of elements',
+      doc(script('q', '#{a}'), script('p', '#{a}')),
+      doc(script('q', '${a}'), script('p', '${a}')),
+      typed('canonical', parseTrees('p/A', 'q/A')),
+    ],
+    [
+      'entries of different pairs are ordered as one comparison orders them',
+      doc(script('p', '#{a}'), flowed('q', 'Flow_0')),
+      doc(script('p', '${a}'), flowed('q', 'Flow_x')),
+      typed('canonical', [
+        { names: ['synthesized-ids'], elements: ['q/Flow_0', 'q/Flow_x'] },
+        ...parseTrees('p/A'),
+      ]),
+    ],
+    [
+      'a process missing from the rebuild is one difference and level changed',
+      doc(plain('p'), plain('q')),
+      doc(plain('p')),
+      typed(
+        'changed',
+        [],
+        [{ container: 'q', element: 'q', only: 'a', fields: [] }],
+      ),
+    ],
+    [
+      'a process only in the rebuild follows the paired differences, in order',
+      doc(plain('p')),
+      doc(plain('r'), plain('p')),
+      typed(
+        'changed',
+        [],
+        [{ container: 'r', element: 'r', only: 'b', fields: [] }],
+      ),
+    ],
+    [
+      'a changed pair reports its own differences and no normalizations',
+      doc(script('p', '#{a}'), plain('q')),
+      doc(script('p', '${a}'), extra('q')),
+      typed(
+        'changed',
+        [],
+        [{ container: 'q', element: 'B', only: 'b', fields: [] }],
+      ),
+    ],
+  ];
+
+  it.each(rows)('%s', (_title, a, b, want) => {
+    expect(compareDocuments(a, b)).toEqual(want);
+  });
+
+  it('merged groups follow the single names, as in one comparison', () => {
+    const original = named(
+      model(
+        {
+          A: 'userTask',
+          X: 'parallelGateway',
+          F: 'parallelGateway',
+          B: 'userTask',
+          C: 'userTask',
+        },
+        ['A -> X', 'X -> F', 'F -> B', 'F -> C'],
+      ),
+      'p',
+    );
+    const rebuild = named(
+      model({ A: 'userTask', B: 'userTask', C: 'userTask' }, [
+        'A -> B',
+        'A -> C',
+      ]),
+      'p',
+    );
+    const { normalizations } = compareDocuments(
+      doc(original, script('q', '#{a}')),
+      doc(rebuild, script('q', '${a}')),
+    );
+    expect(normalizations.map((n) => n.names)).toEqual([
+      ['synthesized-ids'],
+      ['expression-parse-trees'],
+      ['uncontrolled-flow'],
+      ['pass-through-gateways', 'nested-forks'],
+    ]);
+  });
+
+  it('a single-process document compares exactly as the process does', () => {
+    const pairs: [BpmnProcess, BpmnProcess][] = [
+      [script('p', '#{a}'), script('p', '${a}')],
+      [plain('p'), extra('p')],
+    ];
+    for (const [a, b] of pairs)
+      expect(compareDocuments(doc(a), doc(b))).toEqual(compareModels(a, b));
   });
 });

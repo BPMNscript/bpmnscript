@@ -75,22 +75,22 @@ export async function buildAction(
     );
   }
 
-  let ir;
+  let processes;
   try {
-    ir = astToIr(ast);
+    processes = astToIr(ast);
   } catch (err) {
     failInternal(err);
   }
 
   let xml: string;
   try {
-    xml = await irToXml(ir, { exporterVersion: CLI_VERSION });
+    xml = await irToXml(processes, { exporterVersion: CLI_VERSION });
   } catch (err) {
     if (!(err instanceof LayoutError)) failInternal(err);
     // Operaton deploys the document without a diagram.
     xml = err.xml;
     warn(
-      'Warning: no diagram could be drawn for this process\n' +
+      'Warning: no diagram could be drawn for this file\n' +
         `  note: ${err.message}\n` +
         '  note: the file deploys, but opens without shapes in a modeler',
     );

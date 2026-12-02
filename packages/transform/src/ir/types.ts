@@ -28,6 +28,9 @@ export interface FlowContainer {
   sequenceFlows: SequenceFlow[];
 }
 
+/** The executable processes of one file, in document order. */
+export type BpmnDocument = readonly [BpmnProcess, ...BpmnProcess[]];
+
 export interface BpmnProcess extends FlowContainer, Named {
   /** Operaton runs only executable processes. */
   isExecutable: true;
@@ -82,7 +85,8 @@ export type FlowElement =
   | IntermediateCatchEvent
   | BoundaryEvent;
 
-function* eachElement(container: FlowContainer): Generator<FlowElement> {
+/** Every element of the container, nested subprocess contents included. */
+export function* eachElement(container: FlowContainer): Generator<FlowElement> {
   for (const el of container.flowElements) {
     yield el;
     if (el.kind === 'subProcess') yield* eachElement(el);

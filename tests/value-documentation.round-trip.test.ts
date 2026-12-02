@@ -8,6 +8,7 @@ import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import { compareModels } from './helpers/model-equivalence.js';
 import {
+  onlyProcess,
   parseToAst,
   printDsl,
   roundTrip,
@@ -44,10 +45,13 @@ const documentedLines = (dsl: string): string[] =>
     .map((line) => line.trim());
 
 async function reimported(xml: string) {
-  const { ir, warnings } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   const rebuilt = await xmlToIr(await irToXml(astToIr(await parseToAst(dsl))));
-  return { ir, warnings, dsl, rebuilt: rebuilt.ir };
+  return { ir, warnings, dsl, rebuilt: onlyProcess(rebuilt.processes) };
 }
 
 it.each([
@@ -196,7 +200,9 @@ it('keeps the documentation apart from the text of a condition moddle drops for 
     'xsi:type="tFormalExpression"',
   );
   expect(unprefixed).not.toBe(xml);
-  const { ir } = await xmlToIr(unprefixed);
+  const {
+    processes: [ir],
+  } = await xmlToIr(unprefixed);
   expect(
     ir.sequenceFlows
       .filter((flow) => flow.conditionExpression !== undefined)
@@ -213,7 +219,10 @@ it('reports the documentation of a repetition variable with no name instead of d
     '<bpmn:inputDataItem>',
   );
   expect(unnamed).not.toBe(xml);
-  const { ir, warnings } = await xmlToIr(unnamed);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(unnamed);
   expect(
     ir.flowElements.flatMap((el) => ('loop' in el ? [el.loop] : [])),
   ).toEqual([{ collection: 'lines' }]);

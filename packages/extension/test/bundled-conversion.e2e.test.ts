@@ -34,9 +34,10 @@ describe('bundled transform with no asset beside the bundle', () => {
       '(async () => {',
       '  const bpmnPath = process.argv[2];',
       "  const xml = readFileSync(bpmnPath, 'utf-8');",
-      '  const { ir } = await xmlToIr(xml);',
-      "  const bpmnOut = await irToXml(ir, { exporterVersion: '0.0.1' });",
-      "  process.stdout.write('PROCESS_ID:' + ir.id + '\\n');",
+      '  const { processes } = await xmlToIr(xml);',
+      "  const bpmnOut = await irToXml(processes, { exporterVersion: '0.0.1' });",
+      "  const ids = processes.map((p) => p.id).join(',');",
+      "  process.stdout.write('PROCESS_ID:' + ids + '\\n');",
       '  process.stdout.write(bpmnOut);',
       '})().catch(err => { console.error(err); process.exit(1); });',
     ].join('\n');

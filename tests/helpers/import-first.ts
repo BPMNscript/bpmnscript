@@ -8,7 +8,7 @@ import { xmlToIr, astToIr } from '@bpmn-script/transform';
 import type { BpmnProcess, ImportWarning } from '@bpmn-script/transform';
 
 import { normalizeIr } from './normalize-ir.js';
-import { parseToAst, printDsl } from './pipeline.js';
+import { onlyProcess, parseToAst, printDsl } from './pipeline.js';
 
 export const camundaAliasWarning = (elementId: string): ImportWarning => ({
   elementId,
@@ -39,10 +39,10 @@ export function describeImportFirst(
   describe(`import-first: ${what}`, () => {
     beforeAll(async () => {
       const imported = await xmlToIr(xml);
-      first.ir = imported.ir;
+      first.ir = onlyProcess(imported.processes);
       first.warnings = imported.warnings;
       first.dsl = printDsl(first.ir);
-      first.reDesugared = astToIr(await parseToAst(first.dsl));
+      first.reDesugared = onlyProcess(astToIr(await parseToAst(first.dsl)));
     });
 
     it('imports with exactly the expected warnings and re-desugars normalized-equal to the import', () => {

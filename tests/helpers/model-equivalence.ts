@@ -14,6 +14,7 @@ import {
   parseJuel,
 } from '@bpmn-script/transform';
 import type {
+  BpmnDocument,
   BpmnProcess,
   FlowContainer,
   FlowElement,
@@ -71,6 +72,79 @@ export function compareModels(a: BpmnProcess, b: BpmnProcess): ModelReport {
     normalizations: differences.length === 0 ? needed(a, b) : [],
     differences,
   };
+}
+
+const LEVELS: readonly ModelComparison[] = [
+  'same',
+  'canonical',
+  'restructured',
+  'changed',
+];
+
+// Processes are paired by id. An unpaired process is a difference and makes
+// the document `changed`; otherwise the worst pair decides the level.
+export function compareDocuments(
+  a: BpmnDocument,
+  b: BpmnDocument,
+): ModelReport {
+  const inB = new Map(b.map((p) => [p.id, p]));
+  const inA = new Set(a.map((p) => p.id));
+  const differences: ElementDifference[] = [];
+  const merged = new Map<string, AppliedNormalization>();
+  let worst = 0;
+  for (const original of a) {
+    const rebuild = inB.get(original.id);
+    if (rebuild === undefined) {
+      differences.push(unpaired(original.id, 'a'));
+      worst = LEVELS.length - 1;
+      continue;
+    }
+    const report = compareModels(original, rebuild);
+    worst = Math.max(worst, LEVELS.indexOf(report.level));
+    differences.push(...report.differences);
+    for (const { names, elements } of report.normalizations) {
+      const key = names.join();
+      merged.set(key, {
+        names,
+        elements: [
+          ...new Set([...(merged.get(key)?.elements ?? []), ...elements]),
+        ].sort(),
+      });
+    }
+  }
+  for (const { id } of b) {
+    if (inA.has(id)) continue;
+    differences.push(unpaired(id, 'b'));
+    worst = LEVELS.length - 1;
+  }
+  return {
+    level: LEVELS[worst],
+    normalizations: differences.length === 0 ? inCompareOrder(merged) : [],
+    differences,
+  };
+}
+
+const unpaired = (id: string, only: 'a' | 'b'): ElementDifference => ({
+  container: id,
+  element: id,
+  only,
+  fields: [],
+});
+
+// `needed` lists single names in `NORMALIZATIONS` order, then groups by size,
+// each in the order its subsets are enumerated.
+function inCompareOrder(
+  merged: ReadonlyMap<string, AppliedNormalization>,
+): AppliedNormalization[] {
+  const rank = (e: AppliedNormalization) =>
+    e.names.map((n) => NORMALIZATIONS.indexOf(n));
+  return [...merged.values()].sort((x, y) => {
+    if (x.names.length !== y.names.length)
+      return x.names.length - y.names.length;
+    const [rx, ry] = [rank(x), rank(y)];
+    const at = rx.findIndex((r, i) => r !== ry[i]);
+    return at < 0 ? 0 : rx[at] - ry[at];
+  });
 }
 
 // Each bridge adjusts the original (`a`) one way, and a normalization switched

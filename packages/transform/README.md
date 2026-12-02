@@ -1,6 +1,6 @@
 # @bpmn-script/transform
 
-The conversion layer: the IR type definitions and the four transforms that move a process between formats.
+The conversion layer: the IR type definitions and the four transforms that move the processes of a file between formats.
 
 Everything pivots on the IR, a small set of plain TypeScript objects in `src/ir/types.ts` that describe a process without committing to any one file format ([ADR-0007](../../docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
 Each transform converts between the IR and one neighboring format, so none of them has to know about any of the others.
@@ -28,7 +28,8 @@ Details the IR does not model at all, such as the process's `targetNamespace`, a
 
 ## IR shape
 
-The IR represents one executable BPMN process.
+The unit of the IR is a document: `type BpmnDocument = readonly [BpmnProcess, ...BpmnProcess[]]`, the executable processes of one file in document order ([ADR-0036](../../docs/decisions/0036-several-processes-in-one-file.md)).
+A `BpmnProcess` represents one executable BPMN process, and a file with one process is a document of one.
 All types live in `src/ir/types.ts` and are re-exported from the package root.
 
 ```ts
@@ -129,13 +130,16 @@ A token appears at a `BoundaryEvent` while its host activity (named by `attached
 ```ts
 import { astToIr, irToXml, xmlToIr, irToDsl } from '@bpmn-script/transform';
 
-const ir: BpmnProcess = astToIr(langiumAstModel); // sync
-const xml: string = await irToXml(ir, { exporterVersion: '0.1.0' }); // async; adds bpmndi: layout data
-const { ir: imported, warnings } = await xmlToIr(xmlString); // async; discards DI, may throw
-const { source, warnings: printWarnings } = irToDsl(ir); // sync; warns for what it cannot carry into the script
+const document: BpmnDocument = astToIr(langiumAstModel); // sync; every process block, in order
+const xml: string = await irToXml(document, { exporterVersion: '0.1.0' }); // async; adds bpmndi: layout data
+const { processes, warnings } = await xmlToIr(xmlString); // async; every executable process, discards DI, may throw
+const { source, warnings: printWarnings } = irToDsl(processes); // sync; warns for what it cannot carry into the script
 ```
 
 `exporterVersion` is written on `bpmn:definitions` and defaults to `0.0.0`.
+`irToXml` of one process lays it out as before and writes no pool.
+Two or more processes get a `bpmn:collaboration` with one participant per process, laid out one pool at a time and stacked top to bottom in one diagram (`src/pool-layout.ts`, [ADR-0009](../../docs/decisions/0009-auto-layout-and-expansion-hint.md)).
+`irToDsl` prints each process as a block and joins the blocks with one blank line.
 `src/index.ts` also exports the IR types, `isGateway` and `gatewayDefaultFlowId` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
 
 ## The import contract
@@ -171,12 +175,23 @@ The other is a BPMN attribute neither Operaton nor this surface reads, such as a
 Each of those is content left out.
 A lone `operaton:resource` on a sequence flow's condition expression or a conditional event definition's condition is the one exception that is reported rather than dropped: Operaton reads it only alongside a `language`, so on its own it reaches nothing, and the condition still imports as the expression its body writes.
 
+### Several processes
+
+`xmlToIr` imports every process marked `isExecutable="true"`, since `parseProcessDefinitions` deploys each as a definition of its own, and reports one warning per process that is not marked.
+The document keeps the order of the file.
+The engine parses the error, escalation, message and signal roots once per file, so every process of the file shares them.
+Each process receives the error and escalation declarations of the codes it uses, and an unused declaration goes to the first process.
+Warnings about the document as a whole, such as the `camunda` namespace, fall back to the first process as their element.
+`irToXml` merges the roots again: errors and escalations by code, messages and signals by name, and every id is unique across the file.
+One error code declared with two messages, or with a message in one process and without one in another, makes `irToXml` throw, since BPMNscript writes one error root per code.
+A pool of the original and a message flow are diagram data to the engine and stay dropped with a warning each, and the rebuild of several processes draws one pool per process, named after the process.
+
 ### Refusals
 
 Every class below extends `UnsupportedConstructError`, so catching that one classifies any refusal.
 `src/errors.ts` carries the per-class detail and `src/xml-to-ir.ts` the exact conditions.
 
-`UnsupportedDocumentError` covers a document Operaton refuses to deploy whole, or one this tool cannot read as one process.
+`UnsupportedDocumentError` covers a document Operaton refuses to deploy whole, or one this tool cannot read as a document of processes.
 That is a `<!DOCTYPE>` declaration, which `Parser.setXxeProcessing` disallows, and an entity reference XML does not predefine, which the engine's parse fails on.
 It is an `isSequential` or `triggeredByEvent` value outside `true` and `false`, which `Parse.execute`, the validating parse against `BPMN20.xsd`, refuses.
 It is an id written on two elements, which the same validation refuses as a duplicate `xs:ID`, and an id outside the ASCII letters, digits, `_`, `-`, and `.` this tool reads, where the schema admits any letter.
@@ -187,8 +202,6 @@ Any other flow element without an id imports under a minted one, and a compensat
 A refusal names such an element by its tag and container, as in `(a 'bpmn:userTask' without an id in 'p')`, since the minted id appears nowhere in the file.
 And it is no `bpmn:process` at all, or several processes of which none is marked `isExecutable="true"`, which `parseProcessDefinitions` deploys none of.
 The first three of those are refused by `refuseDocumentShapes` on the raw document text, before it is parsed, on a copy with the comments and CDATA sections cut out, so a `<!DOCTYPE` or an `&name;` inside a script body does not refuse the file.
-
-`UnsupportedCollaborationError` covers two or more processes marked `isExecutable="true"`: `parseProcessDefinitions` deploys each of them and the IR holds one.
 
 `UnsupportedElementError` covers an element kind outside the supported subset, such as `bpmn:adHocSubProcess` or `bpmn:complexGateway`.
 
@@ -227,9 +240,11 @@ A branch of a wait with several branches that leads to anything other than anoth
 A compensation boundary event or an `isForCompensation` activity refuses, with the `subprocess`/`on compensation` rewrite named when the two pair up through a `bpmn:association`.
 A cancel boundary carrying `cancelActivity="false"` refuses.
 An error root carrying an `operaton:errorMessage` and no code refuses, since nothing can key the message, and so do two error roots declaring one code with two different messages, since usage cannot recover which text was meant.
+Two roots of one code where only one carries a message refuse too, when an event refers to the one without it, since the engine throws that event without the message and one declaration holds one.
 A `messageRef` or `signalRef` naming no root refuses, as one written with a prefix does, since `BpmnParse.resolveName` maps a prefix through the xmlns table and this tool matches the id as written.
 On the engine's side, each naming the method: two or more plain or timer starts on the process (`selectInitial`), and a process or a sub-process with no start (`parseStartEvents`).
 A sequence flow into or out of an event handler refuses (`parseSequenceFlow`), and so does a thrown message's `resultVariable` beside `operaton:class` or `operaton:delegateExpression` (`parseServiceTaskLike`).
+A second catch of one link name anywhere in the file refuses (`parseIntermediateLinkEventCatchBehavior`), and so do two processes of the file that start on one message name (`BpmnDeployer.addMessageStartEventSubscription`).
 An error end with no `errorRef` refuses, and so does an error or escalation throw whose root carries no code (`parseEndEvents`, `parseIntermediateThrowEvent`).
 An escalation throw with no `escalationRef` or one naming no root refuses, and so does an escalation catch naming no root (`findEscalationForEscalationEventDefinition`, `createEscalationEventDefinitionForEscalationHandler`).
 Two `bpmn:signal` roots sharing a name refuse (`parseSignals`).
@@ -274,7 +289,7 @@ A composite loop count prints quoted and is carried.
 
 ### Import warnings
 
-`xmlToIr` returns `{ ir, warnings }`, and each `ImportWarning` names one construct the import dropped or changed, or one it carried whole that the engine will not run as written.
+`xmlToIr` returns `{ processes, warnings }`, and each `ImportWarning` names one construct the import dropped or changed, or one it carried whole that the engine will not run as written.
 `warnings` is `[]` for input that round-trips cleanly.
 
 ```ts
@@ -352,7 +367,7 @@ A sequence flow's `name` is reported here when it differs from the label the reb
 It also covers a label on a start whose id is the one the compiler mints for its container (`StartEvent_<container>`), since a script cannot spell that id back and the statement that would have carried the label is left out whole; a label on an end under such an id (`EndEvent_<container>`, or `EndEvent_<boundary>` for a boundary escape) makes the end print under its reserved id, and the print reports it.
 Any other id prints as written, in backticks where the `ID` terminal cannot spell it ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
-`unreferencedRoot` covers a `bpmn:Message` or `bpmn:Signal` root that nothing in the process references, a receive task's `messageRef` included.
+`unreferencedRoot` covers a `bpmn:Message` or `bpmn:Signal` root that nothing in the file references, a receive task's `messageRef` included.
 It also covers an error or escalation root carrying no code, which nothing can key it by, unless it is an error root carrying an `operaton:errorMessage`, which refuses; one carrying a code imports as a declaration whether or not anything raises it.
 
 `documentation` covers `bpmn:documentation` at every position where `label` above is warned, for the same reason: an event handler, a throw end event, an intermediate throw, an intermediate catch, a boundary event, and a start or an end whose id is the one the compiler mints for its container.
@@ -361,7 +376,7 @@ A second `bpmn:documentation` child on one element, or one whose `textFormat` is
 Everywhere else the text is carried onto the IR node alongside its `name` ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
 
 `unmappedConstruct` covers BPMN content no reader on this transform reads, one warning per construct.
-Beside the process: a `bpmn:collaboration`'s participants and message flows, which `BpmnParse.parseCollaboration` records for the diagram alone, one warning per pool naming the process it wraps and one per message flow naming its ends; a process not marked `isExecutable="true"` beside the one that is, which `parseProcessDefinitions` does not deploy either; and a root element other than the error, escalation, message, and signal roots the events resolve against, such as a `bpmn:category`, a `bpmn:dataStore`, a `bpmn:itemDefinition`, or a `bpmn:interface`.
+Beside the process: a `bpmn:collaboration`'s participants and message flows, which `BpmnParse.parseCollaboration` records for the diagram alone, one warning per pool naming the process it wraps and one per message flow naming its ends, where a pool the rebuild of several processes draws again (it wraps an imported process and is unnamed, named like the process, or named after the humanized id of a nameless one) draws none; a process not marked `isExecutable="true"` beside an executable one, which `parseProcessDefinitions` does not deploy either; and a root element other than the error, escalation, message, and signal roots the events resolve against, such as a `bpmn:category`, a `bpmn:dataStore`, a `bpmn:itemDefinition`, or a `bpmn:interface`.
 On an element it touches: an artifact on a process or sub-process (a `bpmn:textAnnotation`, its `bpmn:association`, a `bpmn:group`), a `bpmn:ioSpecification`, a `bpmn:property`, a data association, a `bpmn:auditing` or `bpmn:monitoring` block, and a resource role the engine reads nothing of.
 On a user task a `bpmn:humanPerformer` and a `bpmn:potentialOwner` are read instead, the way `BpmnParse.parseTaskDefinition` reads them: the performer's formal expression is the assignee, each owner's is split as `parseCommaSeparatedList` splits it into `user(x)` candidate users and `group(x)` or bare candidate groups, and the role-derived entries come before the `operaton:` attribute's own, in the engine's order.
 That split runs on the commas outside an expression alone, so a list written as one `${...}` or `#{...}` body stays a single entry.
@@ -395,7 +410,7 @@ An injected field's `operaton:string` child is written back as a `stringValue` a
 A repeated enum value id on a form field is kept the way `FormTypes.parseFormPropertyType` keeps it, once at its first position with its last `name`, and a repeated `operaton:property` key once at its first position with its last value, as `DefaultFormHandler.parseProperties` and `BpmnParseUtil.parseOperatonExtensionProperties` keep it.
 
 `behaviourChanged` covers content imported in a changed form that the engine deploys or runs differently from the source, where the warning names the difference.
-`isExecutable="false"` on the process: the IR holds an executable process and nothing else, so the import and the file written back from it are both executable and an engine will run what the source document held back.
+`isExecutable="false"` on a lone process: the IR holds executable processes and nothing else, so the import and the file written back from it are both executable and an engine will run what the source document held back.
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
 An absent `operaton:historyTimeToLive` is written back as `P30D`, so the rebuilt process deploys where the source, which `HistoryTimeToLiveParser.parseAndValidate` refuses under the engine's default `enforceHistoryTimeToLive`, did not.
 A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
@@ -498,11 +513,12 @@ npm test
 
 | Path                       | Purpose                                                                                                                                                                          |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/ir/types.ts`          | IR type definitions (`BpmnProcess`, `FlowElement`, `SequenceFlow`, ...)                                                                                                          |
+| `src/ir/types.ts`          | IR type definitions (`BpmnDocument`, `BpmnProcess`, `FlowElement`, ...)                                                                                                          |
 | `src/synthesize-ids.ts`    | Deterministic structural id generators; the contract is frozen ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md))                                          |
 | `src/ast-to-ir.ts`         | `astToIr`: desugar the structured AST into flat IR (gateway synthesis, implicit start and end)                                                                                   |
 | `src/ir-to-xml.ts`         | `irToXml`: IR to BPMN 2.0 XML with Operaton extensions and auto-layout                                                                                                           |
-| `src/xml-to-ir.ts`         | `xmlToIr`: BPMN 2.0 XML to `{ ir, warnings }`                                                                                                                                    |
+| `src/xml-to-ir.ts`         | `xmlToIr`: BPMN 2.0 XML to `{ processes, warnings }`                                                                                                                             |
+| `src/pool-layout.ts`       | `composePools`: stacks the laid-out processes of a file as the pools of one collaboration                                                                                        |
 | `src/cfg-analysis.ts`      | `analyzeCfg`: dominator, post-dominator, and back-edge analysis for `irToDsl`                                                                                                    |
 | `src/ir-to-dsl.ts`         | `irToDsl`: restructure flat IR into `{ source, warnings }`, degrading to `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)) |
 | `src/juel.ts`              | `parseJuel`, `renderRawFallback`: the JUEL-subset parser and serializer for the import path                                                                                      |
