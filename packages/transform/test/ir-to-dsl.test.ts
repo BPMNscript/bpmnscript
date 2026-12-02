@@ -4951,7 +4951,7 @@ describe('a step where the token ends prints last in its body', () => {
       { X: ['<END>'] },
     ],
     [
-      'a step ending a block stays there when the body ends in a step',
+      'two steps ending the token print inside their branches when the choice ends the body',
       minimalProcess(
         [
           start('S'),
@@ -4974,9 +4974,10 @@ describe('a step where the token ends prints last in its body', () => {
         '  if (a) {',
         '    user A',
         '    user X1',
+        '  } else {',
+        '    user B',
+        '    user X2',
         '  }',
-        '  user B',
-        '  user X2',
       ],
       {},
     ],

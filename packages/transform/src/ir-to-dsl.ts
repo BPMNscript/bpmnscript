@@ -672,7 +672,9 @@ function withoutNeverTakenRoutes(
 /**
  * Prints a container's body. A step that ends the token inside a block goes
  * last in the body; when what precedes it would run into it, the body is
- * printed again with each step where it stands.
+ * printed again with each step where it stands. A step that ends the token
+ * at the end of a chain with another chain printed after it also goes last,
+ * since the script has no statement that stops the flow there.
  */
 function printBody(
   container: FlowContainer,
@@ -681,20 +683,52 @@ function printBody(
   takes: TakeLedger,
   startTriggerSuppressed = false,
 ): string[] {
-  const trial = {
-    warnings: [] as PrintWarning[],
-    takes: { placed: new Set(takes.placed), missed: new Set(takes.missed) },
+  const attempt = (claimedTail?: string, inlineSplits = false) => {
+    const trial = {
+      warnings: [] as PrintWarning[],
+      takes: { placed: new Set(takes.placed), missed: new Set(takes.missed) },
+    };
+    const emitter = new Emitter(
+      container,
+      trial.warnings,
+      names,
+      trial.takes,
+      startTriggerSuppressed,
+      true,
+      claimedTail,
+      inlineSplits,
+    );
+    return { trial, emitter, lines: emitter.emit() };
   };
-  const emitter = new Emitter(
-    container,
-    trial.warnings,
-    names,
-    trial.takes,
-    startTriggerSuppressed,
-    true,
-  );
-  const lines = emitter.emit();
-  if (emitter.tailRefused) {
+  // A chain that ends at a step with no flow on, with another chain printed
+  // after it, runs into that chain. Each way out is tried in turn and kept
+  // only when it leaves fewer such chains.
+  const running = (run: ReturnType<typeof attempt>): number =>
+    run.emitter.tailRefused
+      ? Infinity
+      : run.emitter.chainsRunningOn.length + run.emitter.inlinedBeforeMore;
+  let result = attempt();
+  const natural = result;
+  if (running(result) > 0) {
+    const better = (run: ReturnType<typeof attempt>): boolean =>
+      natural.emitter.tailRefused
+        ? running(run) === 0
+        : running(run) < running(result);
+    const inline = attempt(undefined, true);
+    if (better(inline)) result = inline;
+    // Printing one step last settles the chains that run into it; the
+    // choices that never meet still print inline.
+    const claims = new Set([
+      ...natural.emitter.chainsRunningOn,
+      ...natural.emitter.deadEnds(),
+    ]);
+    for (const deadEnd of [...claims].slice(0, 3)) {
+      if (running(result) === 0) break;
+      const claimed = attempt(deadEnd, true);
+      if (better(claimed)) result = claimed;
+    }
+  }
+  if (result.emitter.tailRefused) {
     return new Emitter(
       container,
       warnings,
@@ -703,10 +737,10 @@ function printBody(
       startTriggerSuppressed,
     ).emit();
   }
-  warnings.push(...trial.warnings);
-  for (const flow of trial.takes.placed) takes.placed.add(flow);
-  for (const flow of trial.takes.missed) takes.missed.add(flow);
-  return lines;
+  warnings.push(...result.trial.warnings);
+  for (const flow of result.trial.takes.placed) takes.placed.add(flow);
+  for (const flow of result.trial.takes.missed) takes.missed.add(flow);
+  return result.lines;
 }
 
 /**
@@ -759,8 +793,36 @@ class Emitter {
   private tail: string | undefined;
   /** Set when the claimed step cannot go last, so the print is redone without it. */
   tailRefused = false;
+  /** Set while the claimed step itself prints, which no walk may jump over. */
+  private placingTail = false;
   /** Boundary bodies are walked inside the container but end on their own. */
   private boundaryBodies = 0;
+  /** Greater than zero while a branch of an inlined choice is walked. */
+  private inlined = 0;
+  /** The last node a walk at the top of the body printed. */
+  private lastNode: string | undefined;
+  /** The lines of each top-level chain, and the step it ends on. */
+  private readonly chains: {
+    lines: string[];
+    from: number;
+    to: number;
+    endsOn: string | undefined;
+  }[] = [];
+  /**
+   * The steps ending a chain that another chain prints after, where the
+   * script has no statement to stop the flow. Settled by `emit`.
+   */
+  chainsRunningOn: string[] = [];
+  /**
+   * Each inlined choice with the chain it printed in, and whether a statement
+   * printed after it or after a block around it.
+   */
+  private readonly inlinedChoices: { chain: number; followed: boolean }[] = [];
+  /**
+   * How many inlined choices have a statement after them, which the steps
+   * inside would run into. Settled by `emit`.
+   */
+  inlinedBeforeMore = 0;
 
   private readonly container: FlowContainer;
   /** The container's undo steps, kept out of every walk of `container`. */
@@ -774,7 +836,12 @@ class Emitter {
     /** An event sub-process prints its start trigger in the `on` header. */
     private readonly startTriggerSuppressed = false,
     private readonly placeTailLast = false,
+    /** A step the caller found ending a chain that others follow. */
+    private readonly claimedTail?: string,
+    /** A choice whose routes never meet prints each route in its own branch. */
+    private readonly inlineSplits = false,
   ) {
+    this.tail = claimedTail;
     const undoIds = compensationHandlerIds(whole);
     this.undoSteps = new Map(
       whole.flowElements
@@ -965,7 +1032,7 @@ class Emitter {
         isElidedOnPrint(el, this.container, this.startTriggerSuppressed) &&
         !this.emittedNodes.has(el.id)
       ) {
-        this.emitFrom(el.id, undefined, lines, 0);
+        this.walkChain(lines, () => this.emitFrom(el.id, undefined, lines, 0));
       }
     }
     // A chain printed after the one reaching the elided end pushes that end
@@ -982,7 +1049,9 @@ class Emitter {
       .filter((el) => el.kind === 'startEvent')
       .toSorted((a, b) => Number(reachesTail(a)) - Number(reachesTail(b)));
     for (const el of starts) {
-      if (!this.emittedNodes.has(el.id)) this.emitStartGroup(el, lines);
+      if (!this.emittedNodes.has(el.id)) {
+        this.walkChain(lines, () => this.emitStartGroup(el, lines));
+      }
     }
 
     // 2. Every entry-reached chain pass 1 left for a jump.
@@ -992,16 +1061,39 @@ class Emitter {
     // 3. Boundary handlers must follow the body they guard. Keyed by element
     //    index so pass 6 interleaves them with event sub-processes in model
     //    order.
-    const boundaries = this.container.flowElements.flatMap((el, index) => {
-      if (!isBoundary(el) || this.emittedNodes.has(el.id)) return [];
+    //    A handler whose host is unprinted waits: the handler walk that
+    //    reaches the host prints it, and printing this handler first would put
+    //    the host inside its own escape path.
+    const pending = this.container.flowElements.flatMap((el, index) =>
+      isBoundary(el) && !this.emittedNodes.has(el.id) ? [{ el, index }] : [],
+    );
+    const boundaries: {
+      index: number;
+      base: string;
+      rank: number;
+      block: string[];
+    }[] = [];
+    while (pending.length > 0) {
+      const ready = pending.findIndex(({ el }) =>
+        this.emittedNodes.has(el.attachedToRef),
+      );
+      const { el, index } = pending.splice(Math.max(ready, 0), 1)[0]!;
+      // A walk that met a malformed boundary has printed it already.
+      if (this.emittedNodes.has(el.id)) continue;
       const block: string[] = [];
       this.emitBoundaryHandler(el, block, 0);
       const base = boundaryEventIdBase(
         el.attachedToRef,
         renderTrigger(el.eventDefinition, this.names).head,
       );
-      return [{ index, base, rank: boundaryIdRank(el.id, base), block }];
-    });
+      boundaries.push({
+        index,
+        base,
+        rank: boundaryIdRank(el.id, base),
+        block,
+      });
+    }
+    boundaries.sort((a, b) => a.index - b.index);
     const boundaryBlocks = new Map(boundaries.map((b) => [b.index, b.block]));
     // Boundaries sharing a host and trigger mint ids by statement order (base,
     // `_2`, `_3`, ...), so each group's blocks are reordered across its own
@@ -1025,14 +1117,31 @@ class Emitter {
       lines,
     );
 
+    this.chainsRunningOn = this.chains
+      .slice(0, -1)
+      .filter(
+        (chain) => !this.stopsTheFlow(chain) && chain.endsOn !== undefined,
+      )
+      .map((chain) => chain.endsOn!);
+
     // 5. Every route left becomes a jump; `consume` reports a dropped
     //    condition.
+    const bodyEnd = lines.length;
     for (const f of this.container.sequenceFlows) {
       if (!this.consumedFlows.has(f.id)) {
         this.consume(f);
         this.pushGoto(f.targetRef, lines, true);
       }
     }
+    const somethingFollows =
+      lines.length !== bodyEnd ||
+      (this.tail !== undefined && !this.emittedNodes.has(this.tail));
+    this.inlinedBeforeMore = this.inlinedChoices.filter(
+      (choice) =>
+        choice.followed ||
+        choice.chain !== this.chains.length - 1 ||
+        somethingFollows,
+    ).length;
 
     const last = this.tail;
     if (last !== undefined && !this.emittedNodes.has(last)) {
@@ -1041,7 +1150,9 @@ class Emitter {
         this.tailRefused = true;
         return lines;
       }
+      this.placingTail = true;
       this.emitFrom(last, undefined, lines, 0);
+      this.placingTail = false;
     }
 
     // A synthesized end stays elided only at its block's tail, the one place
@@ -1129,7 +1240,7 @@ class Emitter {
         rest[0]!;
       if (this.settlesAsJump(head.id)) continue;
       const before = this.emittedNodes.size;
-      this.emitFrom(head.id, undefined, lines, 0);
+      this.walkChain(lines, () => this.emitFrom(head.id, undefined, lines, 0));
       // No progress means malformed IR; without this the loop never ends.
       if (this.emittedNodes.size === before) {
         throw new Error(
@@ -1137,6 +1248,36 @@ class Emitter {
         );
       }
     }
+  }
+
+  /** Records what one top-level walk printed and the step it ended on. */
+  private walkChain(lines: string[], walk: () => void): void {
+    const from = lines.length;
+    this.lastNode = undefined;
+    walk();
+    if (lines.length > from) {
+      this.chains.push({
+        lines,
+        from,
+        to: lines.length,
+        endsOn:
+          this.lastNode !== undefined && this.endsTheToken(this.lastNode)
+            ? this.lastNode
+            : undefined,
+      });
+    }
+  }
+
+  /**
+   * Whether nothing can run on from the chain into what prints after it. A
+   * synthesized end printed only because something follows it counts.
+   */
+  private stopsTheFlow(chain: { lines: string[]; from: number; to: number }) {
+    return (
+      this.deferredEnds.some(
+        (d) => d.lines === chain.lines && d.index === chain.to,
+      ) || endsTheFlow(chain.lines.slice(chain.from, chain.to))
+    );
   }
 
   /**
@@ -1493,8 +1634,12 @@ class Emitter {
         this.pushGoto(current, lines);
         return;
       }
+      const inlinedBefore = this.inlinedChoices.length;
       const next = this.emitNode(current, stop, lines, depth);
       if (next === STOP) return;
+      for (const choice of this.inlinedChoices.slice(inlinedBefore)) {
+        choice.followed = true;
+      }
       if (this.linkedCatch.get(current) === next)
         this.adjoinedHops.add(current);
       current = next;
@@ -1510,9 +1655,25 @@ class Emitter {
     // A handler never claims the place, but must not print the claimed step
     // inline: when it is the handler's own host, the compiler refuses that.
     if (this.boundaryBodies > 0) return this.tail === id;
-    if (depth === 0) return false;
+    if (this.inlined > 0)
+      return this.claimedTail !== undefined && this.tail === id;
+    if (depth === 0) {
+      return (
+        this.claimedTail !== undefined && !this.placingTail && this.tail === id
+      );
+    }
     if (this.tail === undefined && this.endsTheToken(id)) this.tail = id;
     return this.tail === id;
+  }
+
+  /** The steps that end the token, the most reached first. */
+  deadEnds(): string[] {
+    return this.container.flowElements
+      .map((el) => el.id)
+      .filter((id) => this.endsTheToken(id))
+      .toSorted(
+        (a, b) => this.cfg.incoming(b).length - this.cfg.incoming(a).length,
+      );
   }
 
   /** A step, event or sub-process with no flow on, which falls through in its block. */
@@ -1733,6 +1894,7 @@ class Emitter {
     const el = this.byId.get(id);
     if (el === undefined) return STOP;
     this.branchOf.set(id, this.branchPath);
+    if (depth === 0) this.lastNode = id;
 
     // A do-while body entry is reached before its loop gateway, so recognize it
     // here or the body prints ahead of the loop and degrades.
@@ -1916,6 +2078,28 @@ class Emitter {
     );
     const fails = this.failsWithoutMatch(splitId);
 
+    if (
+      this.inlineSplits &&
+      this.boundaryBodies === 0 &&
+      this.routesNeverMeet(splitId, outs, stop)
+    ) {
+      for (const f of outs) this.consumedFlows.add(f.id);
+      this.emitIfChain(
+        conditioned,
+        unconditioned,
+        fallback,
+        undefined,
+        splitId,
+        this.blockSettings(splitId, undefined),
+        lines,
+        depth,
+        fails,
+        true,
+      );
+      this.inlinedChoices.push({ chain: this.chains.length, followed: false });
+      return STOP;
+    }
+
     const found =
       this.ownJoin(splitId, outs, stop) ??
       this.cleanJoin(splitId, outs, stop) ??
@@ -1946,6 +2130,33 @@ class Emitter {
     );
 
     return join !== undefined ? this.continueAt(join, stop, lines) : STOP;
+  }
+
+  /**
+   * Whether every route runs on into steps of its own that nothing else
+   * reaches, so each can print inside its branch and none needs a `goto` or a
+   * join. The print is faithful only while nothing follows the choice.
+   */
+  private routesNeverMeet(
+    splitId: string,
+    outs: readonly SequenceFlow[],
+    stop: string | undefined,
+  ): boolean {
+    if (stop !== undefined || outs.length < 2) return false;
+    const claimed = new Set<string>();
+    return outs.every((f) => {
+      // The step printed last takes a `goto` from any branch.
+      if (f.targetRef === this.tail) return true;
+      const region = this.reachable(f.targetRef, splitId, undefined);
+      return [...region].every((n) => {
+        const own =
+          !claimed.has(n) &&
+          !this.emittedNodes.has(n) &&
+          this.cfg.incoming(n).every((p) => p === splitId || region.has(p));
+        claimed.add(n);
+        return own;
+      });
+    });
   }
 
   /**
@@ -1985,6 +2196,7 @@ class Emitter {
     lines: string[],
     depth: number,
     fails = false,
+    inline = false,
   ): void {
     // Operaton takes the first route in document order that has no condition
     // or one that holds, so the heads keep that order and only a route listed
@@ -2010,7 +2222,7 @@ class Emitter {
       );
       lines.push(
         ...this.branchTake(f),
-        ...this.emitIfBranch(f, join, splitId, depth),
+        ...this.emitIfBranch(f, join, splitId, depth, inline),
       );
     });
 
@@ -2021,7 +2233,7 @@ class Emitter {
         ? []
         : [
             ...this.branchTake(elseFlow),
-            ...this.emitIfBranch(elseFlow, join, splitId, depth),
+            ...this.emitIfBranch(elseFlow, join, splitId, depth, inline),
           ];
     if (elseBody.length > 0) lines.push('} else {', ...elseBody);
     lines.push(fails ? `} else ${ELSE_FAIL_WORD}` : '}');
@@ -2306,10 +2518,15 @@ class Emitter {
     join: string | undefined,
     splitId: string,
     depth: number,
+    inline = false,
   ): string[] {
     const entry = route.targetRef;
     const body: string[] = [];
-    if (join === undefined) {
+    if (inline) {
+      this.inlined++;
+      this.emitFrom(entry, undefined, body, depth + 1);
+      this.inlined--;
+    } else if (join === undefined) {
       this.pushGoto(entry, body);
     } else if (entry === join) {
       // An empty branch.
