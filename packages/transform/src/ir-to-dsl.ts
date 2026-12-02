@@ -61,6 +61,9 @@ import {
   VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
+  JUEL_LITERAL_WORDS,
+  JUEL_RESERVED_WORDS,
+  withoutStringLiterals,
 } from '@bpmn-script/language';
 import type { ConditionProbe, VarType } from '@bpmn-script/language';
 import type {
@@ -3129,7 +3132,7 @@ class Emitter {
     if (
       typeof condition !== 'string' ||
       EXPRESSION_ANYWHERE.test(condition) ||
-      parseJuel(condition).kind === 'structured'
+      !hasAdjacentOperands(condition)
     ) {
       return renderCondition(flow, this.names);
     }
@@ -3770,6 +3773,26 @@ function choiceFallbackConditionWarning(
       'to deploy one whose fallback is weighed, so the original process does ' +
       'not deploy, while the rebuilt one deploys and runs',
   };
+}
+
+const OPERATOR_WORDS: ReadonlySet<string> = new Set([
+  ...JUEL_RESERVED_WORDS,
+  ...JUEL_LITERAL_WORDS,
+]);
+
+/**
+ * Whether two names or numbers stand side by side with no operator between,
+ * as in `some condition`: no JUEL expression reads that, so wrapping the text
+ * in `${...}` cannot deploy. Anything else is left to the engine.
+ */
+function hasAdjacentOperands(text: string): boolean {
+  const pairs = withoutStringLiterals(text).matchAll(
+    /([\w.]+)\s+(?=([A-Za-z_]\w*))/g,
+  );
+  return [...pairs].some(
+    ([, left, right]) =>
+      !OPERATOR_WORDS.has(left!) && !OPERATOR_WORDS.has(right!),
+  );
 }
 
 function unspellableConditionWarning(

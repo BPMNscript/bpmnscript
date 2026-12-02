@@ -307,25 +307,42 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
 
 describe('a bare-text condition on a route the engine never takes', () => {
   // `C` is reached only through the route, so the print has to keep it.
-  const bareText = bpmnDoc(
-    [
-      '    <bpmn:startEvent id="S" />',
-      '    <bpmn:userTask id="A" />',
-      '    <bpmn:exclusiveGateway id="G" />',
-      '    <bpmn:userTask id="B" />',
-      '    <bpmn:userTask id="C" />',
-      '    <bpmn:endEvent id="E" />',
-      flow('F0', 'S', 'A'),
-      flow('F1', 'A', 'G'),
-      flow('F2', 'G', 'B'),
-      flow('F3', 'G', 'C', 'some condition'),
-      flow('F4', 'B', 'E'),
-      flow('F5', 'C', 'E'),
-    ].join('\n'),
-  );
+  const bareText = (condition: string) =>
+    bpmnDoc(
+      [
+        '    <bpmn:startEvent id="S" />',
+        '    <bpmn:userTask id="A" />',
+        '    <bpmn:exclusiveGateway id="G" />',
+        '    <bpmn:userTask id="B" />',
+        '    <bpmn:userTask id="C" />',
+        '    <bpmn:endEvent id="E" />',
+        flow('F0', 'S', 'A'),
+        flow('F1', 'A', 'G'),
+        flow('F2', 'G', 'B'),
+        flow('F3', 'G', 'C', condition),
+        flow('F4', 'B', 'E'),
+        flow('F5', 'C', 'E'),
+      ].join('\n'),
+    );
 
-  it('prints as true instead of an expression the engine cannot parse, and says so', async () => {
-    const result = await rebuild(bareText);
+  it.each([
+    [
+      'text no expression can read prints as true instead of an expression the engine cannot parse, and says so',
+      'some condition',
+      '  } else if (true) {',
+      [
+        ['behaviourChanged', 'F3'],
+        ['droppedCondition', 'F3'],
+      ],
+    ],
+    [
+      'text that is a valid expression still prints wrapped as one template',
+      'amount > 1000',
+      '  } else if ("${amount > 1000}") {',
+      [['behaviourChanged', 'F3']],
+    ],
+  ])('%s', async (_title, condition, elseLine, warnings) => {
+    const result = await rebuild(bareText(condition));
 
     expect(result.source).toBe(
       [
@@ -334,7 +351,7 @@ describe('a bare-text condition on a route the engine never takes', () => {
         '  user A',
         '  if (true) {',
         '    user B',
-        '  } else if (true) {',
+        elseLine,
         '    user C',
         '  }',
         '  end E',
@@ -342,10 +359,7 @@ describe('a bare-text condition on a route the engine never takes', () => {
         '',
       ].join('\n'),
     );
-    expect(result.warnings).toEqual([
-      ['behaviourChanged', 'F3'],
-      ['droppedCondition', 'F3'],
-    ]);
+    expect(result.warnings).toEqual(warnings);
     expect(result.errors).toEqual([]);
   });
 });
