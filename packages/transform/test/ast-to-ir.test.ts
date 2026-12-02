@@ -25,11 +25,14 @@ import {
   exprBinding,
   externalBinding,
   gateway,
+  mapEntry,
+  mapValue,
   messageDef,
   processIr as bareProcessIr,
   scriptTask,
   scriptValue,
   signalDef,
+  textValue,
   timerDef,
 } from './helpers/ir-fixtures.js';
 import { ir, parse } from './helpers/parse.js';
@@ -506,6 +509,78 @@ describe('astToIr: error mapping conditions', () => {
           ? node.binding.errorMappings?.map((m) => m.condition)
           : undefined;
       },
+    );
+  });
+});
+
+describe('astToIr: connector bindings', () => {
+  it("a connector setting with request and response lines compiles to the connector binding and leaves the step's own mapping alone", async () => {
+    await expectLowering(
+      [
+        [
+          'service Call(connector: "http-connector") { input base = "http://localhost" request url = "${base}/version" request headers = { "Accept": "application/json" } response status = "${statusCode}" output reachable = "${status == 200}" }',
+          {
+            kind: 'serviceTask',
+            id: 'Call',
+            binding: {
+              kind: 'connector',
+              connectorId: 'http-connector',
+              inputParameters: [
+                { name: 'url', value: textValue('${base}/version') },
+                {
+                  name: 'headers',
+                  value: mapValue([
+                    mapEntry('Accept', textValue('application/json')),
+                  ]),
+                },
+              ],
+              outputParameters: [
+                { name: 'status', value: textValue('${statusCode}') },
+              ],
+            },
+            inputParameters: [
+              { name: 'base', value: textValue('http://localhost') },
+            ],
+            outputParameters: [
+              { name: 'reachable', value: textValue('${status == 200}') },
+            ],
+          },
+        ],
+        [
+          'send Call(connector: "mail-send") { request to = "ops@example.com" }',
+          {
+            kind: 'serviceTask',
+            id: 'Call',
+            element: 'send',
+            binding: {
+              kind: 'connector',
+              connectorId: 'mail-send',
+              inputParameters: [
+                { name: 'to', value: textValue('ops@example.com') },
+              ],
+            },
+          },
+        ],
+        [
+          'decide Call(connector: "${id}")',
+          {
+            kind: 'serviceTask',
+            id: 'Call',
+            element: 'businessRule',
+            binding: { kind: 'connector', connectorId: '${id}' },
+          },
+        ],
+        [
+          'emit message Call("M", connector: "http-connector")',
+          {
+            kind: 'intermediateThrowEvent',
+            id: 'Call',
+            eventDefinition: messageDef('M'),
+          },
+        ],
+      ],
+      (written) => `process P { start S ${written} }`,
+      (process) => byId(process, 'Call'),
     );
   });
 });

@@ -220,8 +220,8 @@ describe('decompileBpmnToDsl', () => {
         kind: 'unsupported',
         message:
           "service task 'BadService_1' uses an unsupported execution form: no execution discriminator\n" +
-          'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, or a decision reference on a business rule task\n' +
-          "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, and 'operaton:decisionRef'",
+          'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, a decision reference on a business rule task, or a connector\n' +
+          "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, 'operaton:decisionRef', and 'operaton:connector' with its 'operaton:connectorId'",
       },
     ],
     [

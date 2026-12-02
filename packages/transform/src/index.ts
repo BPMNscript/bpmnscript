@@ -74,7 +74,6 @@ export type { JuelNode } from './juel.js';
 
 export { HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
 export {
-  CONNECTOR_CONSTRUCT,
   dataConstructDropMessage,
   loopDroppedMessage,
   manualTaskMessage,

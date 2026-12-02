@@ -148,6 +148,12 @@ export const TYPE_BINDING_KEY = 'type';
 export const EXTERNAL_BINDING_KEY = 'topic';
 
 /**
+ * Operaton's Connect plug-in replaces whatever behaviour the step's other
+ * attributes built with a call to the connector registered under this id.
+ */
+export const CONNECTOR_BINDING_KEY = 'connector';
+
+/**
  * Exactly one binds a service task. A business rule task without a decision
  * reaches the same `parseServiceTaskLike`, hence {@link BUSINESS_RULE_BINDING_KEYS}.
  */
@@ -157,11 +163,17 @@ export const SERVICE_TASK_BINDING_KEYS: readonly string[] = [
   'delegate',
   EXTERNAL_BINDING_KEY,
   TYPE_BINDING_KEY,
+  CONNECTOR_BINDING_KEY,
 ];
 
-/** A thrown message has no member block for the fields a built-in `type` requires. */
+/**
+ * A thrown message has no member block, neither for the fields a built-in
+ * `type` requires nor for a connector's request and response lines.
+ */
 export const THROW_BINDING_KEYS: readonly string[] =
-  SERVICE_TASK_BINDING_KEYS.filter((key) => key !== TYPE_BINDING_KEY);
+  SERVICE_TASK_BINDING_KEYS.filter(
+    (key) => key !== TYPE_BINDING_KEY && key !== CONNECTOR_BINDING_KEY,
+  );
 
 export const THROW_BINDING_TRIGGER = 'message';
 
@@ -252,7 +264,10 @@ export const DECISION_RESULT_MAPPINGS = [
 /** A fenced script body binds a listener too. */
 export const LISTENER_BINDING_KEYS: readonly string[] =
   SERVICE_TASK_BINDING_KEYS.filter(
-    (key) => key !== EXTERNAL_BINDING_KEY && key !== TYPE_BINDING_KEY,
+    (key) =>
+      key !== EXTERNAL_BINDING_KEY &&
+      key !== TYPE_BINDING_KEY &&
+      key !== CONNECTOR_BINDING_KEY,
   );
 
 /**
@@ -386,6 +401,18 @@ export const FIELD_DIRECTION = 'field';
  * reads a form field's, the worker an external task's.
  */
 export const PROPERTY_DIRECTION = 'property';
+
+/** A value the connector sends with its request; it sets no process variable. */
+export const REQUEST_DIRECTION = 'request';
+
+/** A process variable set from the connector's response. */
+export const RESPONSE_DIRECTION = 'response';
+
+/** A connector's own parameters, in print order. */
+export const CONNECTOR_DIRECTIONS: readonly string[] = [
+  REQUEST_DIRECTION,
+  RESPONSE_DIRECTION,
+];
 
 /**
  * Resolves to the external task entity only where a mapping's condition runs
@@ -523,6 +550,16 @@ export const FORM_CONSTRAINT_TYPES: Readonly<
  */
 export const FORM_BOUND_TEXT = /^[-+]?\d+$/;
 
+/**
+ * What `Integer.parseInt` accepts: a sign, digits, and a value inside the
+ * 32-bit range, which a digits-only pattern lets overflow.
+ */
+export function isJavaInt(text: string): boolean {
+  if (!FORM_BOUND_TEXT.test(text)) return false;
+  const value = BigInt(text);
+  return value >= -2147483648n && value <= 2147483647n;
+}
+
 function terminalNamed(name: string): RegExp {
   return GrammarUtils.terminalRegex(
     BpmnScriptGrammar().rules.find(
@@ -567,6 +604,35 @@ export const EXPRESSION_OPEN = /^\s*[$#]\{/;
 
 /** JUEL evaluates a composite such as `a-${b}`, so an opening anywhere counts. */
 export const EXPRESSION_ANYWHERE = /[$#]\{/;
+
+/** A `}` inside a JUEL string literal is string text. */
+export const TEMPLATE_BODIES =
+  /[$#]\{((?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^'"}])*)\}/g;
+
+/** A JUEL string literal inside a body may spell '${' as text. */
+export const nestsTemplate = (text: string): boolean =>
+  [...text.matchAll(TEMPLATE_BODIES)].some(([, body]) =>
+    EXPRESSION_ANYWHERE.test(
+      body!.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, ''),
+    ),
+  );
+
+/**
+ * A version number as the engine parses it, a sign and leading zeros
+ * included, that can belong to a deployed definition: versions start at 1.
+ */
+export const isVersionNumber = (text: string): boolean =>
+  isJavaInt(text) && !text.startsWith('-') && /[1-9]/.test(text);
+
+/**
+ * Text a `version` setting may hold: a version number, or a template the
+ * engine evaluates and reads a version from, so "0${v}" counts. The validator
+ * checks a written version with it, and the importer refuses or drops a
+ * version that fails it.
+ */
+export const isVersionText = (text: string): boolean =>
+  isVersionNumber(text) ||
+  (EXPRESSION_ANYWHERE.test(text) && !nestsTemplate(text));
 
 /**
  * The script lexes a quoted value as an expression only when it opens with
@@ -909,6 +975,8 @@ export interface AttributeBlockRule {
    * the binding. A thrown message could bind a topic, but none is written for it.
    */
   readonly externalExtras: boolean;
+  /** `request` and `response` lines, read by the Connect plug-in. */
+  readonly connector: boolean;
 }
 
 type BlockRuleSpec = Pick<AttributeBlockRule, 'description'> &
@@ -925,6 +993,7 @@ function withDefaults(spec: BlockRuleSpec): Omit<AttributeBlockRule, 'keys'> {
     fields: false,
     taskListeners: false,
     externalExtras: false,
+    connector: false,
     ...spec,
   };
 }
@@ -958,6 +1027,7 @@ const SERVICE_TASK_LIKE = {
   parameters: true,
   fields: true,
   externalExtras: true,
+  connector: true,
 };
 
 /** Legal keys only; required keys and pairings are checked separately. */
@@ -1022,6 +1092,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     parameters: true,
     fields: true,
     externalExtras: true,
+    connector: true,
   }),
   SubProcess: withKeys({
     description: 'a subprocess',
@@ -1144,6 +1215,7 @@ export function parameterDirectionsFor(
         : []),
     ...(rule.fields ? [FIELD_DIRECTION] : []),
     ...(rule.externalExtras ? [PROPERTY_DIRECTION] : []),
+    ...(rule.connector ? CONNECTOR_DIRECTIONS : []),
   ];
 }
 

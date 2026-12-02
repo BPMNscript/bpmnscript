@@ -70,6 +70,20 @@ describe('the variable table of a process', () => {
       ]),
     ],
     [
+      'a response name enters the table while a request name stays out',
+      `process p {
+  service S(connector: "http-connector") {
+    request url = "http://x"
+    response status = statusCode
+    input base = "b"
+  }
+}`,
+      new Map([
+        ['status', { name: 'status', type: 'any' }],
+        ['base', { name: 'base', type: 'any' }],
+      ]),
+    ],
+    [
       'a repeat element enters the table as any beside the loop counters',
       `process p {
   var items: json

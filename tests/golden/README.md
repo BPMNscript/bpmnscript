@@ -33,6 +33,7 @@ A few stand alone as inputs for one direction only.
 | `gateway-settings.{bpmnscript,bpmn}`   | The job settings on the five gateway statements, for the split and for the join          |
 | `process-settings.{bpmnscript,bpmn}`   | Process priorities and listeners, a start form key, business key fields, event mappings  |
 | `mail-and-shell.{bpmnscript,bpmn}`     | The mail and shell behaviours, with their fields, on the three tags that take `type`     |
+| `connector.{bpmnscript,bpmn}`          | Connector bindings: request and response lines on service, send and decision steps       |
 | `review-loop.{bpmnscript,bpmn}`        | The approve-review loop, a split inside a loop body with a condition on every route      |
 | `unstructured-goto.bpmn`               | The `goto` degradation path on import                                                    |
 

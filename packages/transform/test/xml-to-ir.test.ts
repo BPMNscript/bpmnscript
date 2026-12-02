@@ -187,7 +187,7 @@ const danglingErrorRef = (ownerId: string, ref: string): ImportWarning => ({
     `note: the rebuild adds a bpmn:error with code '${ref}'`,
 });
 
-const CAMUNDA_ALIAS_WARNING = {
+const CAMUNDA_ALIAS_WARNING: ImportWarning = {
   elementId: 'p',
   category: 'rewritten',
   message: CAMUNDA_ALIAS_MESSAGE,
@@ -5286,13 +5286,17 @@ describe('xmlToIr: a mail or shell task imports with its fields on the three tag
   });
 });
 
+const connector = (id: string, io = ''): string =>
+  `        <operaton:connector><operaton:connectorId>${id}</operaton:connectorId>${io}</operaton:connector>`;
+const DEPLOY_REFUSED = 'note: Operaton refuses to deploy it';
+
 describe('xmlToIr: a service-like task the engine would refuse is refused with its rule', () => {
   const TO = field('name="to" stringValue="ops@example.com"');
   const TEXT = field('name="text" stringValue="Report attached"');
   const COMMAND = field('name="command" stringValue="echo"');
   const SUPPORTED_FORMS = [
-    'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, or a decision reference on a business rule task',
-    "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, and 'operaton:decisionRef'",
+    'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, a decision reference on a business rule task, or a connector',
+    "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, 'operaton:decisionRef', and 'operaton:connector' with its 'operaton:connectorId'",
   ];
 
   const typed = (type: string, fields: string[], attrs = ''): string =>
@@ -5311,20 +5315,85 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       SUPPORTED_FORMS,
     ],
     [
-      'a connector, which the Connect plugin runs in place of the binding beside it',
+      'a connector without a connectorId',
       oneNodeDoc('serviceTask', {
-        children: extensionElements(
-          '<operaton:connector><operaton:connectorId>http-connector</operaton:connectorId></operaton:connector>',
-        ),
+        children: extensionElements('<operaton:connector />'),
       }),
       'Service task',
       'T',
-      "an 'operaton:connector' element",
+      "an 'operaton:connector' without a 'connectorId'",
+      [DEPLOY_REFUSED],
+    ],
+    [
+      'a connector whose connectorId is blank, which the Connect plugin trims to empty',
+      oneNodeDoc('sendTask', {
+        children: extensionElements(connector('   ')),
+      }),
+      'Send task',
+      'T',
+      "an 'operaton:connector' without a 'connectorId'",
+      [DEPLOY_REFUSED],
+    ],
+    [
+      'a class with a result variable beside a connector, which the class still refuses',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="com.example.Svc" operaton:resultVariable="r"',
+        children: extensionElements(connector('http-connector')),
+      }),
+      'Service task',
+      'T',
+      "a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
       [
-        "note: the Connect plugin runs it in place of whatever 'operaton:class', 'expression', 'delegateExpression' or 'type' names beside it",
-        'note: an engine without the plugin runs that binding instead of it, so the same file has two possible executions',
-        ...SUPPORTED_FORMS,
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
       ],
+    ],
+    [
+      'a mail type missing its recipient beside a connector, which the mail parse still refuses',
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:type="mail"',
+        children: extensionElements(connector('mail-send')),
+      }),
+      'Service task',
+      'T',
+      "'operaton:type=\"mail\"' without a 'to' field",
+      [
+        'note: Operaton refuses to deploy it with "No recipient is defined on the mail activity" (\'BpmnParse.validateFieldDeclarationsForEmail\')',
+      ],
+    ],
+    [
+      'a decision mapping outside the four Operaton accepts beside a connector',
+      oneNodeDoc('businessRuleTask', {
+        attrs:
+          'operaton:decisionRef="d" operaton:mapDecisionResult="firstEntry"',
+        children: extensionElements(connector('http-connector')),
+      }),
+      'Business rule task',
+      'T',
+      '\'operaton:mapDecisionResult="firstEntry"\'',
+      [DEPLOY_REFUSED],
+    ],
+    [
+      'a decision pinned to a version it never names beside a connector',
+      oneNodeDoc('businessRuleTask', {
+        attrs: 'operaton:decisionRef="d" operaton:decisionRefBinding="version"',
+        children: extensionElements(connector('http-connector')),
+      }),
+      'Business rule task',
+      'T',
+      "'decisionRefBinding=\"version\"' is set without a 'decisionRefVersion'",
+      [DEPLOY_REFUSED],
+    ],
+    [
+      'a decision pinned to a version tag it never names beside a connector',
+      oneNodeDoc('businessRuleTask', {
+        attrs:
+          'operaton:decisionRef="d" operaton:decisionRefBinding="versionTag"',
+        children: extensionElements(connector('http-connector')),
+      }),
+      'Business rule task',
+      'T',
+      "'decisionRefBinding=\"versionTag\"' is set without a 'decisionRefVersionTag'",
+      [DEPLOY_REFUSED],
     ],
     [
       'a send task with no binding, named as a send task',
@@ -5448,6 +5517,477 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
           ...notes,
         ].join('\n'),
       ]);
+    },
+  );
+});
+
+describe('xmlToIr: a connector is the binding of the step the Connect plugin reads it on', () => {
+  const ioOf = (params: string): string =>
+    `<operaton:inputOutput>${params}</operaton:inputOutput>`;
+  const request = (name: string, body: string): string =>
+    `<operaton:inputParameter name="${name}">${body}</operaton:inputParameter>`;
+  const response = (name: string, body: string): string =>
+    `<operaton:outputParameter name="${name}">${body}</operaton:outputParameter>`;
+  const URL = request('url', 'http://example.com/orders');
+  const STATUS = response('status', '${statusCode}');
+  const HTTP: ServiceTaskBinding = {
+    kind: 'connector',
+    connectorId: 'http-connector',
+    inputParameters: [ioParam('url', textValue('http://example.com/orders'))],
+    outputParameters: [ioParam('status', textValue('${statusCode}'))],
+  };
+  const connectorTask = (
+    tag: string,
+    children: string,
+    attrs = '',
+    wrapper = operatonDoc,
+  ): string =>
+    oneNodeDoc(tag, {
+      attrs,
+      children: extensionElements(children),
+      doc: wrapper,
+    });
+  const shadow = (attr: string): ImportWarning =>
+    warning(
+      'T',
+      `setting '${attr}' on 'T' was not imported\n` +
+        "note: it has no effect alongside 'operaton:connector'",
+    );
+
+  it.each<[string, string, Record<string, unknown>, ImportWarning[]?]>([
+    [
+      'a connector written with the camunda prefix',
+      connectorTask(
+        'serviceTask',
+        connector('http-connector', ioOf(URL + STATUS)).replaceAll(
+          'operaton:',
+          'camunda:',
+        ),
+        '',
+        camundaDoc,
+      ),
+      { binding: HTTP },
+      [CAMUNDA_ALIAS_WARNING],
+    ],
+    [
+      'a connector written with the operaton prefix',
+      connectorTask(
+        'serviceTask',
+        connector('http-connector', ioOf(URL + STATUS)),
+      ),
+      { binding: HTTP },
+    ],
+    [
+      'a headers map in the request',
+      connectorTask(
+        'serviceTask',
+        connector(
+          'http-connector',
+          ioOf(
+            request(
+              'headers',
+              '<operaton:map><operaton:entry key="Accept">application/json</operaton:entry></operaton:map>',
+            ),
+          ),
+        ),
+      ),
+      {
+        binding: {
+          kind: 'connector',
+          connectorId: 'http-connector',
+          inputParameters: [
+            ioParam(
+              'headers',
+              mapValue([mapEntry('Accept', textValue('application/json'))]),
+            ),
+          ],
+        },
+      },
+    ],
+    [
+      'a JavaScript script reading the response',
+      connectorTask(
+        'serviceTask',
+        connector(
+          'http-connector',
+          ioOf(
+            response(
+              'body',
+              '<operaton:script scriptFormat="JavaScript">S(response)</operaton:script>',
+            ),
+          ),
+        ),
+      ),
+      {
+        binding: {
+          kind: 'connector',
+          connectorId: 'http-connector',
+          outputParameters: [
+            ioParam('body', {
+              kind: 'script',
+              format: 'JavaScript',
+              code: 'S(response)',
+            }),
+          ],
+        },
+      },
+    ],
+    [
+      'a list in the request',
+      connectorTask(
+        'serviceTask',
+        connector(
+          'mail-send',
+          ioOf(
+            request(
+              'to',
+              '<operaton:list><operaton:value>a@example.com</operaton:value><operaton:value>${b}</operaton:value></operaton:list>',
+            ),
+          ),
+        ),
+      ),
+      {
+        binding: {
+          kind: 'connector',
+          connectorId: 'mail-send',
+          inputParameters: [
+            ioParam(
+              'to',
+              listValue([textValue('a@example.com'), textValue('${b}')]),
+            ),
+          ],
+        },
+      },
+    ],
+    [
+      'an empty inputOutput inside the connector, which runs no parameter',
+      connectorTask('serviceTask', connector('http-connector', ioOf(''))),
+      { binding: { kind: 'connector', connectorId: 'http-connector' } },
+    ],
+    [
+      'a padded connectorId, which the Connect plugin trims',
+      connectorTask('serviceTask', connector('  http-connector\n ')),
+      { binding: { kind: 'connector', connectorId: 'http-connector' } },
+    ],
+    [
+      "the step's own inputOutput beside the connector's",
+      connectorTask(
+        'serviceTask',
+        connector('http-connector', ioOf(URL + STATUS)) +
+          ioOf(
+            request('base', 'http://example.com') +
+              response('ok', '${status == 200}'),
+          ),
+      ),
+      {
+        binding: HTTP,
+        inputParameters: [ioParam('base', textValue('http://example.com'))],
+        outputParameters: [ioParam('ok', textValue('${status == 200}'))],
+      },
+    ],
+    [
+      'an asynchronous connector step',
+      connectorTask(
+        'serviceTask',
+        connector('http-connector', ioOf(URL + STATUS)),
+        'operaton:asyncBefore="true"',
+      ),
+      { binding: HTTP, asyncBefore: true },
+    ],
+    [
+      'a connector on a send task',
+      connectorTask(
+        'sendTask',
+        connector('http-connector', ioOf(URL + STATUS)),
+      ),
+      { binding: HTTP, element: 'send' },
+    ],
+    [
+      'a connector on a business rule task',
+      connectorTask(
+        'businessRuleTask',
+        connector('http-connector', ioOf(URL + STATUS)),
+      ),
+      { binding: HTTP, element: 'businessRule' },
+    ],
+    [
+      'a request name that is a keyword or holds a space, since it names no variable',
+      connectorTask(
+        'serviceTask',
+        connector(
+          'http-connector',
+          ioOf(request('in', 'a') + request('Content Type', 'b')),
+        ),
+      ),
+      {
+        binding: {
+          kind: 'connector',
+          connectorId: 'http-connector',
+          inputParameters: [
+            ioParam('in', textValue('a')),
+            ioParam('Content Type', textValue('b')),
+          ],
+        },
+      },
+    ],
+  ])(
+    '%s imports as the binding',
+    async (_title, xml, expected, expectedWarnings = []) => {
+      const { node, warnings } = await importOnly(xml, 'serviceTask');
+      expect(node).toEqual({ kind: 'serviceTask', id: 'T', ...expected });
+      expect(warnings).toEqual(expectedWarnings);
+    },
+  );
+
+  const BARE = connector('http-connector');
+  const BARE_BINDING = { kind: 'connector', connectorId: 'http-connector' };
+  const OWN_IO = ioOf(request('a', '1'));
+  const OWN_INPUT = ioParam('a', textValue('1'));
+  const SCOPED_DECISION = warning(
+    'T',
+    "setting 'decisionRef' on 'T' was not imported\n" +
+      "note: 'operaton:connector' runs in its place\n" +
+      "note: the engine still runs the step as its own scope ('BpmnParse.parseDmnBusinessRuleTask'), and the rebuilt step runs without one",
+    'extensionAttribute',
+    true,
+  );
+
+  it.each<
+    [
+      string,
+      string,
+      string,
+      string,
+      Record<string, unknown>,
+      ImportWarning[],
+      string?,
+    ]
+  >([
+    [
+      'a class',
+      'serviceTask',
+      'operaton:class="com.example.Svc"',
+      BARE,
+      {},
+      [shadow('class')],
+    ],
+    [
+      'an expression',
+      'serviceTask',
+      'operaton:expression="${svc.run()}"',
+      BARE,
+      {},
+      [shadow('expression')],
+    ],
+    [
+      'a delegate expression',
+      'sendTask',
+      'operaton:delegateExpression="${svc}"',
+      BARE,
+      { element: 'send' },
+      [shadow('delegateExpression')],
+    ],
+    [
+      'an external type with its topic, priority, properties and error mapping',
+      'serviceTask',
+      'operaton:type="external" operaton:topic="orders" operaton:taskPriority="5"',
+      BARE +
+        '<operaton:properties><operaton:property name="k" value="v" /></operaton:properties>' +
+        '<operaton:errorEventDefinition id="Map" errorRef="Err" expression="${true}" />',
+      {},
+      [
+        shadow('type'),
+        shadow('topic'),
+        ...[
+          "setting 'taskPriority'",
+          "'operaton:properties' block",
+          "'operaton:errorEventDefinition' 'Map'",
+        ].map((what) =>
+          warning(
+            'T',
+            `${what} on 'T' was not imported\n` +
+              'note: the connector runs in place of the external task that reads it\n' +
+              'note: the step runs as written without it',
+          ),
+        ),
+      ],
+    ],
+    [
+      'a task priority without an external type',
+      'serviceTask',
+      'operaton:taskPriority="5"',
+      BARE,
+      {},
+      [
+        warning(
+          'T',
+          "setting 'taskPriority' on 'T' was not imported\n" +
+            "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
+            `'operaton:type="external"' reaches\n` +
+            'note: the step runs as written without it',
+        ),
+      ],
+    ],
+    [
+      'a decision reference with a tenant and a result mapping on a step it alone makes a scope',
+      'businessRuleTask',
+      'operaton:decisionRef="d" operaton:decisionRefTenantId="acme" operaton:mapDecisionResult="singleEntry"',
+      BARE,
+      { element: 'businessRule' },
+      [
+        SCOPED_DECISION,
+        shadow('decisionRefTenantId'),
+        shadow('mapDecisionResult'),
+      ],
+    ],
+    [
+      'a decision reference on a step its own mapping makes a scope too',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE + OWN_IO,
+      { element: 'businessRule', inputParameters: [OWN_INPUT] },
+      [shadow('decisionRef')],
+    ],
+    [
+      'a decision reference on a repeated step it alone makes a scope, since its own mapping scopes only the repetition',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE + OWN_IO,
+      {
+        element: 'businessRule',
+        inputParameters: [OWN_INPUT],
+        loop: { cardinality: '3', sequential: true },
+      },
+      [SCOPED_DECISION],
+      '<bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>',
+    ],
+    [
+      'a class with an injected field',
+      'serviceTask',
+      'operaton:class="com.example.Svc"',
+      BARE + field('name="greeting" stringValue="hello"'),
+      {},
+      [
+        shadow('class'),
+        warning(
+          'T',
+          "injected field 'greeting' on 'T' was not imported\n" +
+            `note: ${boundElsewhere("an 'operaton:connector'")}`,
+        ),
+      ],
+    ],
+    [
+      'an expression with a result variable, which the connector never writes',
+      'serviceTask',
+      'operaton:expression="${svc.run()}" operaton:resultVariable="r"',
+      BARE,
+      { resultVariable: 'r' },
+      [
+        shadow('expression'),
+        warning(
+          'T',
+          "result variable 'r' on 'T' is never written\n" +
+            'note: it was imported as written, and the printed script draws a warning at the step\n' +
+            'note: the connector writes no result variable',
+          'carriedAsWritten',
+        ),
+      ],
+    ],
+  ])(
+    '%s beside a connector is dropped with a warning naming the connector',
+    async (
+      _title,
+      tag,
+      attrs,
+      children,
+      extra,
+      expectedWarnings,
+      loop = '',
+    ) => {
+      const xml = operatonDefs`  <bpmn:error id="Err" errorCode="E1" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:${tag} id="T" ${attrs}>${extensionElements(children)}${loop}</bpmn:${tag}>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+  </bpmn:process>`;
+      const { node, warnings } = await importOnly(xml, 'serviceTask');
+      expect(node).toEqual({
+        kind: 'serviceTask',
+        id: 'T',
+        binding: BARE_BINDING,
+        ...extra,
+      });
+      expect(warnings).toEqual(expectedWarnings);
+    },
+  );
+
+  it('two connectors on a service task are refused, since the Connect plugin fails on them', async () => {
+    await expectExtensionRefusal(
+      connectorTask('serviceTask', BARE + BARE),
+      'T',
+      "2 'operaton:connector' blocks",
+      [
+        "note: 'Element.elementNS' throws on them when 'BpmnParseUtil.findOperatonExtensionElement' reads them for the Connect plugin (\"Parsing exception: multiple elements with tag name 'connector' found\")",
+        "note: 'BpmnParse.execute' lets that fail the deployment",
+      ],
+    );
+  });
+
+  it('a response name is a variable, so one the script cannot spell is refused', async () => {
+    await expectExtensionRefusal(
+      connectorTask(
+        'serviceTask',
+        connector('http-connector', ioOf(response('out', '${statusCode}'))),
+      ),
+      'T',
+      "'operaton:outputParameter' 'out' names a variable the script cannot spell",
+      [
+        "note: a name is letters, digits and '_', with '-' between them, and no keyword",
+        'note: the engine sets the variable under that name, so writing another would change what runs',
+      ],
+    );
+  });
+
+  it.each<[string, string, string, ImportWarning[]]>([
+    [
+      'two connectors on a user task, which the Connect plugin never reads',
+      connectorTask('userTask', BARE + BARE),
+      'userTask',
+      [0, 1].map(() =>
+        unread("'operaton:connector'", 'T', "a 'bpmn:userTask'"),
+      ),
+    ],
+    [
+      'a connector on an end event without a message',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E">${extensionElements(BARE)}</bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      'endEvent',
+      [unread("'operaton:connector'", 'E', "a 'bpmn:endEvent'")],
+    ],
+    [
+      'an attribute on a connector the Connect plugin reads',
+      connectorTask(
+        'serviceTask',
+        '<operaton:connector retries="3"><operaton:connectorId>http-connector</operaton:connectorId></operaton:connector>',
+      ),
+      'serviceTask',
+      [
+        unread(
+          "'retries' on an 'operaton:connector'",
+          'T',
+          "an 'operaton:connector'",
+        ),
+      ],
+    ],
+  ])(
+    '%s is reported as content the rebuild drops',
+    async (_title, xml, kind, expected) => {
+      const { warnings } = await importOnly(xml, kind as FlowElement['kind']);
+      expect(warnings).toEqual(expected);
+      expect(warnings.filter((w) => w.engineReads === true)).toEqual([]);
     },
   );
 });
@@ -8139,6 +8679,47 @@ describe('xmlToIr: process settings, start form references, business key fields 
       { formKey: 'app:never-shown' },
     ],
     [
+      'a form key beside a form reference without a binding on a message start beside a plain start, carried as written since Operaton ignores both',
+      twoStartDoc('operaton:formKey="app:a" operaton:formRef="b"'),
+      'MS',
+      { formKey: 'app:a', formRef: { key: 'b' } },
+    ],
+    [
+      'a version beside a latest binding on a message start beside a plain start, carried as written',
+      twoStartDoc(
+        'operaton:formRef="b" operaton:formRefBinding="latest" operaton:formRefVersion="3"',
+      ),
+      'MS',
+      { formRef: { key: 'b', binding: { kind: 'latest' }, version: '3' } },
+    ],
+    [
+      'a version without a binding on a message start beside a plain start, written back pinned to that version',
+      twoStartDoc('operaton:formRef="b" operaton:formRefVersion="3"'),
+      'MS',
+      { formRef: { key: 'b', binding: { kind: 'version', version: '3' } } },
+      [
+        warning(
+          'MS',
+          "'operaton:formRefVersion' on 'MS' is written back with 'operaton:formRefBinding=\"version\"'\n" +
+            "note: Operaton ignores a form reference on a start other than the process's default start",
+          'rewritten',
+        ),
+      ],
+    ],
+    [
+      'a form key beside a form reference on one of two message starts, since neither is the initial start',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:message id="M2" name="m2" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="MS1"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:startEvent id="MS2" operaton:formKey="app:a" operaton:formRef="b"><bpmn:messageEventDefinition messageRef="M2" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="MS1" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS2" targetRef="E" />
+  </bpmn:process>`,
+      'MS2',
+      { formKey: 'app:a', formRef: { key: 'b' } },
+    ],
+    [
       'a business key field on the start form',
       startDoc('', keyForm('key')),
       'S',
@@ -8228,10 +8809,10 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       ),
     ],
     [
-      'a form key beside a form reference on a message start beside a plain start is dropped whole, since Operaton deploys and ignores it',
+      'a form reference pinned by a version tag on a message start beside a plain start is dropped, since the script has no version tag setting',
       operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
-    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:startEvent id="MS" operaton:formRef="b" operaton:formRefBinding="versionTag"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
     <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
@@ -8242,10 +8823,10 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       ),
     ],
     [
-      'a form reference with a version and no binding on a message start beside a plain start is dropped with one warning',
+      'a form key and a form reference whose version is no positive whole number on a message start beside a plain start are dropped, since the script cannot write that version',
       operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
-    <bpmn:startEvent id="MS" operaton:formRef="b" operaton:formRefVersion="3"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b" operaton:formRefBinding="latest" operaton:formRefVersion="abc"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
     <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
@@ -8253,21 +8834,6 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       warning(
         'MS',
         `form reference on start 'MS' was not imported\n${NOT_SHOWN}`,
-      ),
-    ],
-    [
-      'a form key beside a form reference on one of two message starts is dropped, since neither is the initial start',
-      operatonDefs`${MESSAGE_ROOT}  <bpmn:message id="M2" name="m2" />
-  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
-    <bpmn:startEvent id="MS1"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
-    <bpmn:startEvent id="MS2" operaton:formKey="app:a" operaton:formRef="b"><bpmn:messageEventDefinition messageRef="M2" /></bpmn:startEvent>
-    <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="MS1" targetRef="E" />
-    <bpmn:sequenceFlow id="F2" sourceRef="MS2" targetRef="E" />
-  </bpmn:process>`,
-      warning(
-        'MS2',
-        `form reference on start 'MS2' was not imported\n${NOT_SHOWN}`,
       ),
     ],
     [
@@ -8417,6 +8983,14 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
         "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '' for attribute 'taskPriority' is not a valid number\")",
     ],
     [
+      'a job priority on the process one past the integer range',
+      processWith('operaton:jobPriority="2147483648"'),
+      UnsupportedExtensionFormError,
+      'p',
+      "the Operaton extension content on 'p' cannot be imported: 'operaton:jobPriority=\"2147483648\"' is not a whole number or an expression\n" +
+        "note: 'BpmnParse.parsePriority' refuses to deploy it (\"Value '2147483648' for attribute 'jobPriority' is not a valid number\")",
+    ],
+    [
       'a process listener on the take event',
       processWith(
         '',
@@ -8440,7 +9014,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
     },
   );
 
-  it.each(['', 'high'])(
+  it.each(['', 'high', '2147483648', '-2147483649'])(
     'the priority "%s" on a user task is refused, since Operaton fails to create the task',
     async (value) => {
       const error = await expectRefusal(
@@ -8459,4 +9033,91 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       ]);
     },
   );
+
+  it('priorities at the bounds of the integer range import as written', async () => {
+    const { ir, warnings } = await xmlToIr(
+      operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE} operaton:jobPriority="2147483647">
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="U" operaton:priority="-2147483648" />
+    <bpmn:serviceTask id="X" operaton:type="external" operaton:topic="t" operaton:taskPriority="+7" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="U" />
+    <bpmn:sequenceFlow id="F2" sourceRef="U" targetRef="X" />
+    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" />
+  </bpmn:process>`,
+    );
+    expect([ir.jobPriority, byId(ir, 'U'), byId(ir, 'X'), warnings]).toEqual([
+      '2147483647',
+      { kind: 'userTask', id: 'U', priority: '-2147483648' },
+      {
+        kind: 'serviceTask',
+        id: 'X',
+        binding: { kind: 'external', topic: 't', taskPriority: '+7' },
+      },
+      [],
+    ]);
+  });
+});
+
+describe('xmlToIr: a pinned version the engine cannot read as a version number is refused', () => {
+  it.each<
+    [
+      string,
+      string,
+      abstract new (...args: never[]) => UnsupportedConstructError,
+      string,
+    ]
+  >([
+    [
+      'a call pinned to a word',
+      oneNodeDoc('callActivity', {
+        attrs:
+          'calledElement="sub" operaton:calledElementBinding="version" operaton:calledElementVersion="abc"',
+      }),
+      UnsupportedCallActivityError,
+      "call activity 'T' cannot be imported: 'calledElementVersion=\"abc\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time the call is reached, and fails the instance on anything else',
+    ],
+    [
+      'a decision pinned to zero',
+      oneNodeDoc('businessRuleTask', {
+        attrs:
+          'operaton:decisionRef="d" operaton:decisionRefBinding="version" operaton:decisionRefVersion="0"',
+      }),
+      UnsupportedServiceTaskFormError,
+      "business rule task 'T' uses an unsupported execution form: 'decisionRefVersion=\"0\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time the decision is evaluated, and fails the instance on anything else',
+    ],
+    [
+      'a user task form pinned to a number past the integer range',
+      oneNodeDoc('userTask', {
+        attrs:
+          'operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="2147483648"',
+      }),
+      UnsupportedFormReferenceError,
+      "form reference on 'T' cannot be imported: 'formRefVersion=\"2147483648\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+    ],
+    [
+      'a default start form pinned to a padded number',
+      operatonDoc`    <bpmn:startEvent id="S" operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion=" 3" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      UnsupportedFormReferenceError,
+      "form reference on 'S' cannot be imported: 'formRefVersion=\" 3\"' is not a positive whole number or an expression\n" +
+        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+    ],
+    [
+      'a default start form pinned to an expression',
+      operatonDoc`    <bpmn:startEvent id="S" operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="\${v}" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+      UnsupportedFormReferenceError,
+      "form reference on 'S' cannot be imported: 'formRefVersion=\"${v}\"' on the default start is an expression\n" +
+        "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+    ],
+  ])('%s', async (_title, xml, errorClass, message) => {
+    const e = await expectRefusal(xmlToIr(xml), errorClass);
+    expect(e.message.split('\n').slice(0, 2).join('\n')).toBe(message);
+  });
 });

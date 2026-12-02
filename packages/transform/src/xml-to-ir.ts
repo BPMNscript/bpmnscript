@@ -17,12 +17,15 @@ import {
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
+  isJavaInt,
   FORM_CONSTRAINT_TYPES,
   formatPlainWordList,
   formatWordList,
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
   isPlainName,
+  isVersionNumber,
+  isVersionText,
   ON_TRIGGERS,
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
@@ -63,6 +66,7 @@ import type {
   FormFieldType,
   FormFieldValue,
   FormReference,
+  FormRef,
   InclusiveGateway,
   IntermediateCatchEvent,
   IntermediateThrowEvent,
@@ -364,6 +368,8 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:Properties', [...SERVICE_TASK_LIKE_OWNERS, ...THROW_EVENT_TAGS]],
   ['operaton:ErrorEventDefinition', IMPLEMENTATION_OWNERS],
   ['operaton:PotentialStarter', ['bpmn:Process']],
+  // A thrown message's connector refuses before the sweep runs.
+  ['operaton:Connector', SERVICE_TASK_LIKE_OWNERS],
 ]);
 
 /**
@@ -415,6 +421,7 @@ const CONSUMED_CHILD_ATTRS = consumptionTable([
     'operaton:Out',
     ['source', 'sourceExpression', 'variables', 'target', 'local'],
   ],
+  ['operaton:Connector', []],
   ['operaton:InputOutput', []],
   ['operaton:InputParameter', ['name']],
   ['operaton:OutputParameter', ['name']],
@@ -3837,6 +3844,14 @@ function tenantPinDetail(
   ];
 }
 
+/** Where the engine parses a pinned version, failing on text that is no number. */
+const VERSION_READ_POINT = {
+  calledElement: 'the call is reached, and fails the instance on anything else',
+  decisionRef:
+    'the decision is evaluated, and fails the instance on anything else',
+  formRef: 'it looks the form up, and fails there on anything else',
+} as const;
+
 /**
  * A word outside `parseBinding`'s four runs as latest; `parseFormDefinition`
  * refuses it on a form reference.
@@ -3868,6 +3883,12 @@ function readVersionBinding(
             ? 'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with ' +
                 `"No Operaton Form Definition was found" ('AbstractGetDeployedFormCmd')`
             : 'note: the engine cannot resolve which version to use',
+        );
+      }
+      if (!isVersionText(version)) {
+        throw refusal(
+          `'${prefix}Version="${version}"' is not a positive whole number or an expression`,
+          `note: the engine reads it as a version number each time ${VERSION_READ_POINT[prefix]}`,
         );
       }
       binding = { kind: 'version', version };
@@ -4637,22 +4658,68 @@ function readStartFormReference(
   id: string,
   warnings: ImportWarning[],
 ): FormReference {
-  const read = (sink: ImportWarning[]): FormReference =>
-    defined({
-      formKey: readNamespacedText(el, 'formKey'),
-      formRef: readFormRef(el, id, START_FORM_OWNER, sink),
+  const formKey = readNamespacedText(el, 'formKey');
+  if (isInitialStart(el)) {
+    return defined({
+      formKey,
+      formRef: readFormRef(el, id, START_FORM_OWNER, warnings),
     });
-  if (isInitialStart(el)) return read(warnings);
-  // A dropped reference takes its partial warnings with it.
-  const local: ImportWarning[] = [];
-  try {
-    const formReference = read(local);
-    warnings.push(...local);
-    return formReference;
-  } catch (error) {
-    if (!(error instanceof UnsupportedFormReferenceError)) throw error;
+  }
+  const formRef = readIgnoredFormRef(el, id, warnings);
+  if (formRef === null) {
     warnStartFormReferenceDrop(id, warnings);
     return {};
+  }
+  return defined({ formKey, formRef });
+}
+
+/**
+ * Operaton ignores a form reference on a start other than the initial one, so
+ * it is read as written, whatever the engine would refuse on the initial
+ * start. `null` is a shape the script cannot write (a version tag or unknown
+ * binding, a version binding without a version, a version the validator
+ * refuses).
+ */
+function readIgnoredFormRef(
+  el: ModdleElement,
+  id: string,
+  warnings: ImportWarning[],
+): FormRef | undefined | null {
+  const key = readNamespacedText(el, 'formRef');
+  if (key === undefined) {
+    warnDanglingModifiers(
+      el,
+      id,
+      FORM_REF_MODIFIER_ATTRS,
+      'operaton:formRef',
+      warnings,
+    );
+    return undefined;
+  }
+  const word = readNamespacedText(el, 'formRefBinding');
+  const version = readNamespacedText(el, 'formRefVersion');
+  if (version !== undefined && !isVersionText(version)) return null;
+  switch (word) {
+    case undefined:
+      if (version === undefined) return { key };
+      // The script spells a bare version as a version binding.
+      warnings.push({
+        elementId: id,
+        category: 'rewritten',
+        message:
+          `'operaton:formRefVersion' on '${id}' is written back with 'operaton:formRefBinding="version"'\n` +
+          "note: Operaton ignores a form reference on a start other than the process's default start",
+      });
+      return { key, binding: { kind: 'version', version } };
+    case 'latest':
+    case 'deployment':
+      return { key, binding: { kind: word }, ...defined({ version }) };
+    case 'version':
+      return version === undefined
+        ? null
+        : { key, binding: { kind: 'version', version } };
+    default:
+      return null;
   }
 }
 
@@ -5010,8 +5077,10 @@ function hasConnector(el: ModdleElement): boolean {
 }
 
 /**
- * A thrown message without an implementation records and continues. A connector
- * cannot be kept, so it refuses rather than become a no-op.
+ * A thrown message without an implementation records and continues. The
+ * Connect plugin runs a connector on a thrown message too, but a throw opens
+ * no member block for its parameters, so it refuses rather than become a
+ * no-op.
  */
 function readThrownMessageBinding(
   defEl: ModdleElement,
@@ -5633,11 +5702,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
  */
 function readTaskPriority(el: ModdleElement, id: string): string | undefined {
   const value = readNamespacedText(el, 'priority');
-  if (
-    value === undefined ||
-    FORM_BOUND_TEXT.test(value) ||
-    EXPRESSION_OPEN.test(value)
-  ) {
+  if (value === undefined || isJavaInt(value) || EXPRESSION_OPEN.test(value)) {
     return value;
   }
   throw new UnsupportedExtensionFormError(
@@ -5910,6 +5975,17 @@ function readFormRef(
       `note: Operaton refuses to deploy a ${owner.element} whose form reference has no binding`,
     );
   }
+  // A task form's version is evaluated, the start form's parsed as written.
+  if (
+    owner === START_FORM_OWNER &&
+    binding.kind === 'version' &&
+    !isVersionNumber(binding.version)
+  ) {
+    throw refusal(
+      `'formRefVersion="${binding.version}"' on the default start is an expression`,
+      "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+    );
+  }
   return { key, binding };
 }
 
@@ -5969,6 +6045,19 @@ function mapReceiveTask(
   };
 }
 
+const TYPE_WRITES_NO_RESULT =
+  "note: 'BpmnParse.parseServiceTaskLike' hands it to an expression binding " +
+  "alone, so an 'operaton:type' binding never writes it";
+
+/** The bindings beside which the engine ignores a result variable. */
+const UNWRITTEN_RESULT_VARIABLE: Partial<
+  Record<ServiceTaskBinding['kind'], string>
+> = {
+  external: TYPE_WRITES_NO_RESULT,
+  builtin: TYPE_WRITES_NO_RESULT,
+  connector: 'note: the connector writes no result variable',
+};
+
 function mapServiceTask(
   el: ModdleElement,
   warnings: ImportWarning[],
@@ -5978,19 +6067,15 @@ function mapServiceTask(
   const named = readNamed(el, id, warnings);
   const binding = readServiceTaskBinding(el, id, element, warnings);
   const resultVariable = readResultVariable(el, id, warnings);
-  // Under a `type` binding the engine ignores the variable.
-  if (
-    resultVariable !== undefined &&
-    (binding.kind === 'external' || binding.kind === 'builtin')
-  ) {
+  const unwritten = UNWRITTEN_RESULT_VARIABLE[binding.kind];
+  if (resultVariable !== undefined && unwritten !== undefined) {
     warnings.push({
       elementId: id,
       category: 'carriedAsWritten',
       message:
         `result variable '${resultVariable}' on '${id}' is never written\n` +
         'note: it was imported as written, and the printed script draws a warning at the step\n' +
-        "note: 'BpmnParse.parseServiceTaskLike' hands it to an expression binding " +
-        "alone, so an 'operaton:type' binding never writes it",
+        unwritten,
     });
   }
   return {
@@ -6044,19 +6129,13 @@ const SERVICE_TASK_LIKE_SUBJECT = {
   businessRule: 'Business rule task',
 } as const;
 
+const DEPLOY_REFUSED = 'note: Operaton refuses to deploy it';
+
 /**
- * On a Connect-enabled engine a connector overrides the task's behaviour, so
- * the file has two possible executions.
+ * The Connect plugin reads a connector on every service, send and business
+ * rule task and replaces whatever behaviour the step's attributes built, so
+ * the connector is the binding and an attribute binding beside it is dropped.
  */
-export const CONNECTOR_CONSTRUCT = "an 'operaton:connector' element";
-
-const CONNECTOR_NOTES = [
-  "note: the Connect plugin runs it in place of whatever 'operaton:class', " +
-    "'expression', 'delegateExpression' or 'type' names beside it",
-  'note: an engine without the plugin runs that binding instead of it, so ' +
-    'the same file has two possible executions',
-];
-
 function readServiceTaskBinding(
   el: ModdleElement,
   id: string,
@@ -6067,12 +6146,22 @@ function readServiceTaskBinding(
   const refusal: Refusal = (construct, ...notes) =>
     new UnsupportedServiceTaskFormError(id, construct, subject, ...notes);
 
-  // A connector wins at runtime, so it refuses before any binding is read.
-  if (hasConnector(el)) {
-    throw refusal(
-      CONNECTOR_CONSTRUCT,
-      ...CONNECTOR_NOTES,
-      ...SERVICE_TASK_FORM_LINES,
+  const connectorEl = onlyExtensionElement(
+    el,
+    'operaton:Connector',
+    id,
+    'BpmnParseUtil.findOperatonExtensionElement',
+    ' for the Connect plugin',
+  );
+  if (connectorEl !== undefined) {
+    refuseShadowedBinding(el, id, element, refusal);
+    warnShadowedByConnector(el, id, element, warnings);
+    const connector = readConnectorBinding(connectorEl, id, refusal, warnings);
+    return withExternalExtras(
+      withInjectedFields(connector, el, id, `'${id}'`, warnings),
+      el,
+      id,
+      warnings,
     );
   }
 
@@ -6106,6 +6195,148 @@ function readServiceTaskBinding(
     refuseBuiltinShapes(bound, id, refusal, warnings);
   }
   return withExternalExtras(bound, el, id, warnings);
+}
+
+/**
+ * The engine parses the step's attributes before the Connect plugin replaces
+ * what they built, so the deploy refusals of that parse still apply. A
+ * business rule task with a decision reference never parses the code
+ * attributes. Warnings of the dropped binding are discarded with it.
+ */
+function refuseShadowedBinding(
+  el: ModdleElement,
+  id: string,
+  element: ServiceTask['element'],
+  refusal: Refusal,
+): void {
+  if (
+    element === 'businessRule' &&
+    readNamespacedAttr(el, 'decisionRef') !== undefined
+  ) {
+    refuseShadowedDecision(el, refusal);
+    return;
+  }
+  const discarded: ImportWarning[] = [];
+  const binding = readCodeOrExternalBinding(el, id, discarded, 'task');
+  if (binding === undefined) {
+    if (readNamespacedAttr(el, 'type') === undefined) return;
+    throw refusal(
+      ...detectUnsupportedServiceTaskForm(el, 'task'),
+      ...SERVICE_TASK_FORM_LINES,
+    );
+  }
+  refuseResultVariableBeside(
+    binding,
+    el,
+    `${element ?? 'service'}Task`,
+    refusal,
+  );
+  const bound = withInjectedFields(binding, el, id, `'${id}'`, discarded);
+  if (bound.kind === 'builtin') {
+    refuseBuiltinShapes(bound, id, refusal, discarded);
+  }
+  withExternalExtras(bound, el, id, discarded);
+}
+
+/** The attribute each pinning binding needs beside it. */
+const DECISION_PIN_ATTRS: ReadonlyMap<string, string> = new Map([
+  ['version', 'decisionRefVersion'],
+  ['versionTag', 'decisionRefVersionTag'],
+]);
+
+/**
+ * Only what the decision parse refuses to deploy; a tenant or version tag
+ * the dropped decision would have pinned changes nothing.
+ */
+function refuseShadowedDecision(el: ModdleElement, refusal: Refusal): void {
+  const mapping = readNamespacedAttr(el, 'mapDecisionResult');
+  if (
+    mapping !== undefined &&
+    !DECISION_RESULT_MAPPINGS.some((known) => known === mapping)
+  ) {
+    throw refusal(`'operaton:mapDecisionResult="${mapping}"'`, DEPLOY_REFUSED);
+  }
+  const pin = readNamespacedAttr(el, 'decisionRefBinding');
+  const pinned = pin === undefined ? undefined : DECISION_PIN_ATTRS.get(pin);
+  if (pinned !== undefined && readNamespacedAttr(el, pinned) === undefined) {
+    throw refusal(
+      `'decisionRefBinding="${pin}"' is set without a '${pinned}'`,
+      DEPLOY_REFUSED,
+    );
+  }
+}
+
+function warnShadowedByConnector(
+  el: ModdleElement,
+  id: string,
+  element: ServiceTask['element'],
+  warnings: ImportWarning[],
+): void {
+  const attrs = [
+    ...IMPLEMENTATION_ATTRS,
+    ...(element === 'businessRule'
+      ? ['decisionRef', ...DECISION_MODIFIER_ATTRS]
+      : []),
+  ];
+  for (const attr of attrs) {
+    if (readNamespacedAttr(el, attr) === undefined) continue;
+    warnings.push(
+      attr === 'decisionRef' && decisionAloneScopesStep(el)
+        ? {
+            elementId: id,
+            category: 'extensionAttribute',
+            message:
+              `setting 'decisionRef' on '${id}' was not imported\n` +
+              "note: 'operaton:connector' runs in its place\n" +
+              "note: the engine still runs the step as its own scope ('BpmnParse.parseDmnBusinessRuleTask'), " +
+              'and the rebuilt step runs without one',
+            ...ENGINE_READS,
+          }
+        : buildShadowedImplementationWarning(id, attr, "'operaton:connector'"),
+    );
+  }
+}
+
+/**
+ * `parseActivityInputOutput` makes a step with its own mapping a scope too,
+ * except a repeated one, whose repetition takes the scope instead. A boundary
+ * event makes the step a scope as well, and such a step is still flagged.
+ */
+function decisionAloneScopesStep(el: ModdleElement): boolean {
+  return (
+    extensionsOf(el, 'operaton:InputOutput').length === 0 ||
+    getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE
+  );
+}
+
+/**
+ * The plugin trims the id and refuses an empty one. Request names are keys of
+ * the connector's request and set no variable; response names do.
+ */
+function readConnectorBinding(
+  connectorEl: ModdleElement,
+  id: string,
+  refusal: Refusal,
+  warnings: ImportWarning[],
+): ServiceTaskBinding {
+  const connectorId = (readText(connectorEl, 'connectorId') ?? '').trim();
+  if (connectorId === '') {
+    throw refusal(
+      "an 'operaton:connector' without a 'connectorId'",
+      DEPLOY_REFUSED,
+    );
+  }
+  const io = connectorEl.get('inputOutput') as ModdleElement | undefined;
+  return {
+    kind: 'connector',
+    connectorId,
+    ...(io === undefined
+      ? {}
+      : ioMapped(
+          readIoParameters(io, 'input', id, warnings, 'keys'),
+          readIoParameters(io, 'output', id, warnings),
+        )),
+  };
 }
 
 function refuseResultVariableBeside(
@@ -6230,14 +6461,18 @@ function withExternalExtras(
           (defEl.id === undefined ? '' : ` '${defEl.id}'`),
       ),
     ];
+    const reader =
+      binding.kind === 'connector' &&
+      readNamespacedAttr(el, 'type') === 'external'
+        ? 'note: the connector runs in place of the external task that reads it'
+        : "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
+          `'operaton:type="external"' reaches`;
     for (const what of present) {
       warnings.push({
         elementId: id,
         category: 'extensionAttribute',
         message:
-          `${what} on '${id}' was not imported\n` +
-          "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
-          `'operaton:type="external"' reaches\n` +
+          `${what} on '${id}' was not imported\n${reader}\n` +
           'note: the step runs as written without it',
       });
     }
@@ -7270,11 +7505,7 @@ function requireIntegerOrExpression(
   ownerId: string,
   attr: string,
 ): string | undefined {
-  if (
-    value === undefined ||
-    FORM_BOUND_TEXT.test(value) ||
-    EXPRESSION_OPEN.test(value)
-  ) {
+  if (value === undefined || isJavaInt(value) || EXPRESSION_OPEN.test(value)) {
     return value;
   }
   throw new UnsupportedExtensionFormError(
@@ -7848,11 +8079,13 @@ function readIoMapping(
   );
 }
 
+/** `keys` reads a connector's request parameters, whose names set no variable. */
 function readIoParameters(
   io: ModdleElement,
   direction: 'input' | 'output',
   ownerId: string,
   warnings: ImportWarning[],
+  names: 'variables' | 'keys' = 'variables',
 ): IoParameter[] {
   const tag = `operaton:${direction}Parameter`;
   const params = io.get(`${direction}Parameters`) as ModdleElement[];
@@ -7865,7 +8098,9 @@ function readIoParameters(
         'note: without a name there is nothing to bind its value to',
       );
     }
-    refuseUnspellableVariable(name, `'${tag}'`, ownerId);
+    if (names === 'variables') {
+      refuseUnspellableVariable(name, `'${tag}'`, ownerId);
+    }
     return {
       name,
       value: readParameterValue(param, ownerId, `'${tag}' '${name}'`, warnings),
@@ -8345,11 +8580,15 @@ function fieldChildren(carrier: ModdleElement): ModdleElement[] {
 }
 
 const FIELDLESS_BINDING: Readonly<
-  Record<'expression' | 'external' | 'decision' | 'script', string>
+  Record<
+    'expression' | 'external' | 'decision' | 'connector' | 'script',
+    string
+  >
 > = {
   expression: "'operaton:expression'",
   external: `'operaton:type="external"'`,
   decision: "an 'operaton:decisionRef'",
+  connector: "an 'operaton:connector'",
   script: "an 'operaton:script' child",
 };
 

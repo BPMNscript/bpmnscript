@@ -27,6 +27,8 @@ import {
   flowChain,
   ioParam,
   linkDef,
+  mapEntry,
+  mapValue,
   messageDef,
   minimalProcess,
   scriptTask,
@@ -284,6 +286,68 @@ describe('irToXml: service-task-like tags and their bindings', () => {
     expect(
       rootsOfType(await parseDefs(xml), 'bpmn:Error').map((r) => r.errorCode),
     ).toEqual(['DECLINED', 'TIMEOUT']);
+  });
+});
+
+describe('irToXml: connector bindings', () => {
+  it.each<[string, Omit<ServiceTask, 'kind' | 'id'>, string]>([
+    [
+      "a connector with parameters writes them inside it, before the step's own mapping",
+      {
+        binding: {
+          kind: 'connector',
+          connectorId: 'http-connector',
+          inputParameters: [
+            ioParam('url', textValue('${base}/version')),
+            ioParam(
+              'headers',
+              mapValue([mapEntry('Accept', textValue('application/json'))]),
+            ),
+          ],
+          outputParameters: [ioParam('status', textValue('${statusCode}'))],
+        },
+        inputParameters: [ioParam('base', textValue('http://localhost'))],
+        outputParameters: [ioParam('reachable', textValue('${status == 200}'))],
+      },
+      `<bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>http-connector</operaton:connectorId>
+          <operaton:inputOutput>
+            <operaton:inputParameter name="url">\${base}/version</operaton:inputParameter>
+            <operaton:inputParameter name="headers">
+              <operaton:map>
+                <operaton:entry key="Accept">application/json</operaton:entry>
+              </operaton:map>
+            </operaton:inputParameter>
+            <operaton:outputParameter name="status">\${statusCode}</operaton:outputParameter>
+          </operaton:inputOutput>
+        </operaton:connector>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="base">http://localhost</operaton:inputParameter>
+          <operaton:outputParameter name="reachable">\${status == 200}</operaton:outputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>`,
+    ],
+    [
+      'a connector with an id alone writes no inputOutput',
+      {
+        element: 'send',
+        binding: { kind: 'connector', connectorId: 'mail-send' },
+      },
+      `<bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>mail-send</operaton:connectorId>
+        </operaton:connector>
+      </bpmn:extensionElements>`,
+    ],
+  ])('%s', async (_title, task, extension) => {
+    const xml = await irToXml(
+      around({ kind: 'serviceTask', id: 'T', ...task }),
+    );
+    expect([openingTag(xml, 'T'), extensionBlock(xml)]).toEqual([
+      `<${serviceTaskLikeXmlTag(task.element)} id="T" name="T">`,
+      extension,
+    ]);
   });
 });
 

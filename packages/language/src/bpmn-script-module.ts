@@ -30,6 +30,7 @@ import {
 } from './bpmn-script-parser-error-message-provider.js';
 import { BpmnScriptSemanticTokenProvider } from './bpmn-script-semantic-tokens.js';
 import { BpmnScriptValueConverter } from './bpmn-script-value-converter.js';
+import { BpmnScriptDefinitionProvider } from './bpmn-script-definition.js';
 import { BpmnScriptHoverProvider } from './bpmn-script-hover.js';
 import {
   BpmnScriptReferences,
@@ -81,6 +82,8 @@ export const BpmnScriptModule: Module<
       new BpmnScriptCompletionProvider(services),
     SemanticTokenProvider: (services) =>
       new BpmnScriptSemanticTokenProvider(services),
+    DefinitionProvider: (services) =>
+      new BpmnScriptDefinitionProvider(services),
     HoverProvider: (services) => new BpmnScriptHoverProvider(services),
     RenameProvider: (services) => new BpmnScriptRenameProvider(services),
     DocumentSymbolProvider: (services) =>

@@ -93,6 +93,7 @@ import {
   isGotoStatement,
   isIfStatement,
   isIntermediateCatchEvent,
+  isIoParameter,
   isListener,
   isLiteralBool,
   isLiteralDecimal,
@@ -148,6 +149,8 @@ import {
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
   CATCH_TRIGGERS,
+  CONNECTOR_BINDING_KEY,
+  CONNECTOR_DIRECTIONS,
   DATE_PATTERN_KEY,
   DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
@@ -169,6 +172,9 @@ import {
   EXECUTION_LISTENER_EVENTS,
   FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
+  isVersionText,
+  nestsTemplate,
+  TEMPLATE_BODIES,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -187,6 +193,7 @@ import {
   IO_DIRECTIONS,
   ISO_DATE_ONLY_TEXT,
   ISO_DATE_TIME_BODY,
+  isJavaInt,
   JODA_PERIOD_BODY,
   JOIN_ENGINE_KEYS,
   JOIN_KEY_BY_ENGINE_KEY,
@@ -204,6 +211,7 @@ import {
   PROCESS_NON_PRIORITY_HEADER_KEYS,
   PROPERTY_DIRECTION,
   type RequiredFieldGroup,
+  RESPONSE_DIRECTION,
   RUN_ENGINE_KEYS,
   runSettingKey,
   SCRIPT_FORMAT_ALIASES,
@@ -335,9 +343,6 @@ const TEXT_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...USER_TASK_DUE_DATE_KEYS,
 ]);
 
-/** `version` names no variable, so a bare name is refused; a raw template computes one. */
-const VERSION_TEXT = /^[1-9]\d*$/;
-
 /** `ParseUtil.parseHistoryTimeToLive`: `P<n>D`, else `Integer.parseInt`. */
 const HISTORY_TIME_TO_LIVE_TEXT = /^(P\d+D|\d+)$/;
 
@@ -413,6 +418,14 @@ const ENGINE_KEY_BY_JOIN_KEY: Readonly<Record<string, string>> =
     Object.entries(JOIN_KEY_BY_ENGINE_KEY).map(([key, join]) => [join, key]),
   );
 const IO_DIRECTION_SET: ReadonlySet<string> = new Set(IO_DIRECTIONS);
+const VARIABLE_DIRECTION_SET: ReadonlySet<string> = new Set([
+  INPUT_DIRECTION,
+  OUTPUT_DIRECTION,
+  RESPONSE_DIRECTION,
+]);
+const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
+  CONNECTOR_DIRECTIONS,
+);
 const FIELD_BINDING_KEY_SET: ReadonlySet<string> = new Set(FIELD_BINDING_KEYS);
 const FIELDLESS_BINDING_KEYS: readonly string[] =
   BUSINESS_RULE_BINDING_KEYS.filter((key) => !FIELD_BINDING_KEY_SET.has(key));
@@ -542,6 +555,40 @@ export const noMappingHostMessage = (description: string) =>
     'note: only an external worker reports a failure',
   );
 
+/** `ConnectorParseListener` reads a connector off these elements alone. */
+const CONNECTOR_HOSTS_PHRASE = `${formatPlainWordList(
+  Object.values(ATTRIBUTE_BLOCK_RULES)
+    .filter((rule) => rule.connector)
+    .map((rule) => rule.description),
+)} bound with '${CONNECTOR_BINDING_KEY}'`;
+
+export const connectorHostMessage = (description: string, direction: string) =>
+  diagnosticText(
+    `${description} cannot declare a '${direction}' line`,
+    `note: a ${formatPlainWordList(CONNECTOR_DIRECTIONS)} line belongs on ${CONNECTOR_HOSTS_PHRASE}`,
+  );
+
+export const connectorBindingMessage = (
+  description: string,
+  direction: string,
+  written: readonly string[],
+) =>
+  diagnosticText(
+    `${description} has a '${direction}' line but no '${CONNECTOR_BINDING_KEY}' binding`,
+    written.length > 0 &&
+      `note: the binding written with ${formatWordList(written)} calls no connector`,
+  );
+
+export const EMPTY_CONNECTOR_ID_MESSAGE = diagnosticText(
+  'connector id is empty',
+  'note: Operaton refuses to deploy a connector without an id',
+);
+
+export const CONNECTOR_ID_TEMPLATE_MESSAGE = diagnosticText(
+  'connector id is never evaluated',
+  'note: Operaton looks the connector up by this exact text',
+);
+
 export const topicBindingMessage = (
   subject: string,
   item: string,
@@ -569,6 +616,12 @@ export const MAPPING_WHEN_MESSAGE = diagnosticText(
 export const MAPPING_STRING_MESSAGE = diagnosticText(
   'string in error mapping never matches',
   `help: write an expression, e.g. \`${ERROR_MAPPING_WHEN} code == "DECLINED"\``,
+);
+
+export const START_FORM_VERSION_EXPRESSION_MESSAGE = diagnosticText(
+  "the start form's 'version' is an expression",
+  "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+  'help: write the version number',
 );
 
 export const priorityShapeMessage = (key: string) =>
@@ -894,6 +947,7 @@ function bindingValueMessage(
   value: Expr,
   onListener: boolean,
 ): ['error' | 'warning', string] | undefined {
+  if (key === CONNECTOR_BINDING_KEY) return connectorIdMessage(value);
   const noun = EMPTY_BINDING_NOUN[key];
   if (noun === undefined) return undefined;
   if (isLiteralString(value)) {
@@ -935,6 +989,19 @@ function bindingValueMessage(
   return DELEGATE_BINDING_KEYS.has(key) &&
     singleTemplateBody(value.raw) === undefined
     ? ['error', compositeDelegateMessage(key)]
+    : undefined;
+}
+
+/** The Connect plug-in trims the id, refuses an empty one, and never evaluates it. */
+function connectorIdMessage(
+  value: Expr,
+): ['error' | 'warning', string] | undefined {
+  if (isLiteralString(value) && value.value.trim().length === 0) {
+    return ['error', EMPTY_CONNECTOR_ID_MESSAGE];
+  }
+  return isRawExpr(value) ||
+    (isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value))
+    ? ['warning', CONNECTOR_ID_TEMPLATE_MESSAGE]
     : undefined;
 }
 
@@ -2551,7 +2618,11 @@ export class BpmnScriptValidator {
         if (!isBareLookupName && !isCatchBindingTarget(expr)) {
           checkRenderedNames(expr, accept);
         }
-        if (variableUse && !symbols.has(expr.ref.$refText)) {
+        if (
+          variableUse &&
+          !symbols.has(expr.ref.$refText) &&
+          !readsConnectorResponse(expr)
+        ) {
           accept(
             'warning',
             diagnosticText(
@@ -2850,6 +2921,19 @@ export class BpmnScriptValidator {
     if (writes('formKey')) {
       accept('error', formKeyAndRefMessage(description), target);
     }
+    const version = attrs.find((attr) => attr.key === 'version');
+    if (
+      isStartEvent(owner) &&
+      version !== undefined &&
+      (isRawExpr(version.value) ||
+        (isLiteralString(version.value) &&
+          EXPRESSION_ANYWHERE.test(version.value.value)))
+    ) {
+      accept('error', START_FORM_VERSION_EXPRESSION_MESSAGE, {
+        node: version,
+        property: 'value',
+      });
+    }
     if (!writes('binding') && !writes('version')) {
       accept('error', FORM_REF_BINDING_MESSAGE, target);
       return;
@@ -2961,8 +3045,8 @@ export class BpmnScriptValidator {
   }
 
   /**
-   * A `topic` or `type` binding deploys with the variable and never writes it,
-   * so only a warning.
+   * A `topic`, `type` or `connector` binding deploys with the variable and
+   * never writes it, so only a warning.
    */
   private checkResultVariableBinding(
     task: ServiceTask | SendTask | BusinessRuleTask,
@@ -2988,7 +3072,10 @@ export class BpmnScriptValidator {
       return;
     }
     const unread = settings.find(
-      (a) => a.key === EXTERNAL_BINDING_KEY || a.key === TYPE_BINDING_KEY,
+      (a) =>
+        a.key === EXTERNAL_BINDING_KEY ||
+        a.key === TYPE_BINDING_KEY ||
+        a.key === CONNECTOR_BINDING_KEY,
     );
     if (unread !== undefined) {
       accept('warning', resultVariableUnreadMessage(unread.key), target);
@@ -3628,6 +3715,18 @@ export class BpmnScriptValidator {
             property: 'direction',
           });
         }
+      } else if (CONNECTOR_DIRECTION_SET.has(param.direction)) {
+        const connectorRefusal = rule.connector
+          ? connectorRefusalOf(rule, settings, param.direction)
+          : connectorHostMessage(rule.description, param.direction);
+        if (connectorRefusal !== undefined) {
+          accept('error', connectorRefusal, {
+            node: param,
+            property: 'direction',
+          });
+        } else {
+          recognized.push(param);
+        }
       } else if (!rule.parameters) {
         accept('error', noParameterHostMessage(rule.description), {
           node: param,
@@ -3638,7 +3737,11 @@ export class BpmnScriptValidator {
           'error',
           unknownDirectionMessage(
             param.direction,
-            parameterDirectionsFor(rule),
+            parameterDirectionsFor(rule).filter(
+              (direction) =>
+                !CONNECTOR_DIRECTION_SET.has(direction) ||
+                bindsAConnector(settings),
+            ),
           ),
           { node: param, property: 'direction' },
         );
@@ -3667,8 +3770,10 @@ export class BpmnScriptValidator {
 
     this.checkDuplicateParameters(recognized, accept);
 
-    const directed = recognized.filter((param) =>
-      IO_DIRECTION_SET.has(param.direction),
+    const directed = recognized.filter(
+      (param) =>
+        IO_DIRECTION_SET.has(param.direction) ||
+        CONNECTOR_DIRECTION_SET.has(param.direction),
     );
     this.checkRepeatedOutput(owner, directed, accept);
     for (const param of directed) {
@@ -4712,13 +4817,13 @@ export class BpmnScriptValidator {
   }
 
   /**
-   * A field or property key is any string to the engine, but an 'input' or
-   * 'output' name is the variable it sets, which an expression reads plain.
+   * A field, property or request key is any string to the engine, but an
+   * 'input', 'output' or 'response' name is the variable it sets, which an
+   * expression reads plain.
    */
   checkIoParameterName(param: IoParameter, accept: ValidationAcceptor): void {
     if (
-      (param.direction !== INPUT_DIRECTION &&
-        param.direction !== OUTPUT_DIRECTION) ||
+      !VARIABLE_DIRECTION_SET.has(param.direction) ||
       GrammarUtils.findNodeForProperty(param.$cstNode, 'name')?.text.startsWith(
         '`',
       ) !== true
@@ -4729,7 +4834,7 @@ export class BpmnScriptValidator {
       'error',
       diagnosticText(
         `'${param.name}' in backticks is not a variable`,
-        `note: an '${param.direction}' parameter names the variable it sets`,
+        `note: ${param.direction === RESPONSE_DIRECTION ? 'a' : 'an'} '${param.direction}' parameter names the variable it sets`,
         'note: backticks spell a key, or the name of a step, a process or a code',
       ),
       { node: param, property: 'name' },
@@ -5635,7 +5740,14 @@ export function isVariableUse(ref: VarRef): boolean {
 }
 
 function isPriorityValue(value: Expr): boolean {
-  return isIntegerValue(value) || isVarRef(value) || isRawExpr(value);
+  const text =
+    integerLiteralText(value) ??
+    (isLiteralString(value) ? value.value : undefined);
+  return (
+    (text !== undefined && isJavaInt(text)) ||
+    isVarRef(value) ||
+    isRawExpr(value)
+  );
 }
 
 /** JUEL arithmetic yields a number, which the engine truncates with intValue(). */
@@ -5661,14 +5773,14 @@ const isQuotedTemplate = (value: Expr): boolean =>
   EXPRESSION_ANYWHERE.test(value.value) &&
   !nestsTemplate(value.value);
 
+/** `version` refers to no variable, so a bare name is refused; a raw template computes one. */
 function isVersionValue(value: Expr): boolean {
   const text = integerLiteralText(value);
   return (
     isRawExpr(value) ||
-    isQuotedTemplate(value) ||
     (text === undefined
-      ? isQuotedMatching(value, VERSION_TEXT)
-      : VERSION_TEXT.test(text))
+      ? isLiteralString(value) && isVersionText(value.value)
+      : isVersionText(text))
   );
 }
 
@@ -5726,6 +5838,29 @@ function topicRefusalOf(
         bindingKeysOf(settings, BUSINESS_RULE_BINDING_KEYS),
       );
 }
+
+function connectorRefusalOf(
+  rule: AttributeBlockRule,
+  settings: readonly Setting[],
+  direction: string,
+): string | undefined {
+  return bindsAConnector(settings)
+    ? undefined
+    : connectorBindingMessage(
+        rule.description,
+        direction,
+        bindingKeysOf(settings, BUSINESS_RULE_BINDING_KEYS),
+      );
+}
+
+function bindsAConnector(settings: readonly Setting[]): boolean {
+  return settings.some((attr) => attr.key === CONNECTOR_BINDING_KEY);
+}
+
+/** Evaluated beside the connector's own response values, whose names vary by connector. */
+const readsConnectorResponse = (expr: Expr): boolean =>
+  AstUtils.getContainerOfType(expr, isIoParameter)?.direction ===
+  RESPONSE_DIRECTION;
 
 function namesFieldBinding(attrs: readonly Setting[]): boolean {
   return attrs.some((attr) => FIELD_BINDING_KEY_SET.has(attr.key));
@@ -5933,18 +6068,6 @@ function checkRenderedName(
     accept('error', hyphenNameMessage(name, key), target);
   }
 }
-
-/** A `}` inside a JUEL string literal is string text. */
-const TEMPLATE_BODIES =
-  /[$#]\{((?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^'"}])*)\}/g;
-
-/** A JUEL string literal inside a body may spell '${' as text. */
-const nestsTemplate = (text: string): boolean =>
-  [...text.matchAll(TEMPLATE_BODIES)].some(([, body]) =>
-    EXPRESSION_ANYWHERE.test(
-      body!.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, ''),
-    ),
-  );
 
 const STRING_OR_PROPERTY_READ =
   /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\.\s*([A-Za-z_$][\w$]*)/g;

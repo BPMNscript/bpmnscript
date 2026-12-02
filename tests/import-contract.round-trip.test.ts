@@ -174,8 +174,8 @@ const oneStep = (id: string, element: string, extra = '') =>
       extra,
   );
 
-const CONNECTOR =
-  '<bpmn:extensionElements><operaton:connector><operaton:connectorId>http-connector' +
+const connector = (id: string) =>
+  `<bpmn:extensionElements><operaton:connector><operaton:connectorId>${id}` +
   '</operaton:connectorId></operaton:connector></bpmn:extensionElements>';
 
 const COMPENSATED_ROOM =
@@ -188,12 +188,6 @@ const association = (target: string) =>
   `\n    <bpmn:association id="Assoc1" sourceRef="CompensationBoundary" targetRef="${target}" />`;
 
 // Notes several refusals share.
-const CONNECTOR_NOTES = [
-  "note: the Connect plugin runs it in place of whatever 'operaton:class', 'expression', 'delegateExpression' or 'type' names beside it",
-  'note: an engine without the plugin runs that binding instead of it, so the same file has two possible executions',
-  'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, or a decision reference on a business rule task',
-  "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, and 'operaton:decisionRef'",
-];
 const COMPENSATION_BOUNDARY_REFUSAL = [
   "element 'CompensationBoundary' cannot be imported: a compensation boundary event is not imported",
   "note: BPMN attaches compensation through 'isForCompensation' and a 'bpmn:association' on the activity being compensated, not a boundary event",
@@ -237,27 +231,27 @@ describe('every construct the import refuses names itself in its own message', (
       ].join('\n'),
     ],
     [
-      'a connector as the only implementation names the connector',
+      'a connector without an id names the connector',
       oneStep(
         'Notify',
-        `<bpmn:serviceTask id="Notify">${CONNECTOR}</bpmn:serviceTask>`,
+        `<bpmn:serviceTask id="Notify">${connector(' ')}</bpmn:serviceTask>`,
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'Notify' uses an unsupported execution form: an 'operaton:connector' element",
-        ...CONNECTOR_NOTES,
+        "service task 'Notify' uses an unsupported execution form: an 'operaton:connector' without a 'connectorId'",
+        'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
     [
-      'a connector beside a class names the connector, not the class',
+      'a class with a result variable beside a connector names the class, not the connector',
       oneStep(
         'NotifyBeta',
-        `<bpmn:serviceTask id="NotifyBeta" operaton:class="com.example.Svc">${CONNECTOR}</bpmn:serviceTask>`,
+        `<bpmn:serviceTask id="NotifyBeta" operaton:class="com.example.Svc" operaton:resultVariable="r">${connector('http-connector')}</bpmn:serviceTask>`,
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'NotifyBeta' uses an unsupported execution form: an 'operaton:connector' element",
-        ...CONNECTOR_NOTES,
+        "service task 'NotifyBeta' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
       ].join('\n'),
     ],
     [
