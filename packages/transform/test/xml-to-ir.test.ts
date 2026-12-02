@@ -2466,7 +2466,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
 
   const DEPLOY_REFUSES = 'note: Operaton refuses to deploy it';
   const NO_ENGINE =
-    'note: no script engine has that name, so Operaton fails the script whenever it runs';
+    'note: no known script engine has that name, so Operaton fails the script whenever it runs';
   const FAILS_EMPTY = 'note: Operaton fails the run whenever it evaluates it';
 
   it.each<[string, ScriptSlot, string, string, string, string]>([
@@ -2736,7 +2736,7 @@ describe('xmlToIr: a script language in every slot', () => {
       expect([e.elementId, e.message]).toEqual([
         owner,
         `${SLOT_SUBJECT[slot as keyof typeof SLOT_DOCS].replace('%', language)} is no script language name\n` +
-          'note: no script engine has that name, so Operaton fails the script whenever it runs',
+          'note: no known script engine has that name, so Operaton fails the script whenever it runs',
       ]);
     },
   );

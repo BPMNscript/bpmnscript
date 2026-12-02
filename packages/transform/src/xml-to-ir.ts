@@ -8929,7 +8929,7 @@ function checkScriptLanguage(
   if (!isFenceTag(language)) {
     throw refuse(
       `the language '${language}' of ${where} is no script language name`,
-      'note: no script engine has that name, so Operaton fails the script whenever it runs',
+      'note: no known script engine has that name, so Operaton fails the script whenever it runs',
     );
   }
   if (scriptFormatOf(language) !== undefined) return;
