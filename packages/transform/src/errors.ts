@@ -78,6 +78,7 @@ const SERVICE_TASK_FORMS = [
     `'operaton:type="mail"' or 'operaton:type="shell"' with their 'operaton:field' children`,
   ],
   ['a decision reference on a business rule task', "'operaton:decisionRef'"],
+  ['a connector', "'operaton:connector' with its 'operaton:connectorId'"],
 ] as const;
 
 export const SERVICE_TASK_FORM_ATTRIBUTES = formatPlainWordList(

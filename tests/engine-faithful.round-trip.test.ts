@@ -108,6 +108,68 @@ const keyForm = extension(
     '</operaton:formData>',
 );
 
+const connector = (id: string, params = '') =>
+  `<operaton:connector><operaton:connectorId>${id}</operaton:connectorId>` +
+  (params === ''
+    ? ''
+    : `<operaton:inputOutput>${params}</operaton:inputOutput>`) +
+  '</operaton:connector>';
+
+/** The connector shapes of the corpus, each on the step that carries it. */
+const CONNECTOR_SHAPES = [
+  [
+    'an HTTP connector with a headers map, an expression payload and a script response',
+    `<bpmn:serviceTask id="T">${extension(
+      connector(
+        'http-connector',
+        inputParam('url', 'http://example.com/orders') +
+          inputParam('method', 'POST') +
+          inputParam(
+            'headers',
+            '<operaton:map><operaton:entry key="Content-Type">application/json</operaton:entry></operaton:map>',
+          ) +
+          inputParam('payload', '${order}') +
+          outputParam('status', '${statusCode}') +
+          outputParam(
+            'body',
+            '<operaton:script scriptFormat="groovy">S(response).prop("id")</operaton:script>',
+          ),
+      ),
+    )}</bpmn:serviceTask>`,
+  ],
+  [
+    'a mail connector on a send task with a list of recipients',
+    `<bpmn:sendTask id="T">${extension(
+      connector(
+        'mail-send',
+        inputParam(
+          'to',
+          '<operaton:list><operaton:value>a@example.com</operaton:value><operaton:value>b@example.com</operaton:value></operaton:list>',
+        ) + inputParam('subject', 'Hello'),
+      ),
+    )}</bpmn:sendTask>`,
+  ],
+  [
+    'a connector with no parameters on a business rule task',
+    `<bpmn:businessRuleTask id="T">${extension(connector('soap-http-connector'))}</bpmn:businessRuleTask>`,
+  ],
+  [
+    "a connector beside the step's own mapping, with request names that are no variables",
+    `<bpmn:serviceTask id="T" operaton:asyncBefore="true">${extension(
+      connector(
+        'http-connector',
+        inputParam('in', '${base}/version') +
+          inputParam('Content Type', 'text/plain') +
+          outputParam('status', '${statusCode}'),
+      ) +
+        '<operaton:inputOutput>' +
+        inputParam('base', 'http://localhost:8080') +
+        outputParam('reachable', '${status == 200}') +
+        '</operaton:inputOutput>',
+    )}</bpmn:serviceTask>`,
+  ],
+] as const;
+
 /** Imports, prints, validates, rebuilds through the XML writer and compares. */
 async function carried(xml: string) {
   const { ir, warnings } = await xmlToIr(xml);
@@ -338,6 +400,40 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ),
       [['warning', 'this start form is never shown']],
     ],
+    [
+      'a form key beside a form reference with a version beside a latest binding on a message start beside a plain start, which Operaton ignores',
+      bpmnDoc(
+        '    <bpmn:startEvent id="S" />\n' +
+          '    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b" operaton:formRefBinding="latest" operaton:formRefVersion="3"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>\n' +
+          '    <bpmn:endEvent id="E" />\n' +
+          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />\n' +
+          '    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />',
+        MESSAGE_ROOT,
+      ),
+      [
+        ['warning', 'this start form is never shown'],
+        ['warning', 'this start form is never shown'],
+      ],
+    ],
+    [
+      'a class beside a connector, which the Connect plugin runs in its place',
+      oneStep(
+        'T',
+        `<bpmn:serviceTask id="T" operaton:class="com.example.Svc">${extension(connector('http-connector'))}</bpmn:serviceTask>`,
+      ),
+      [],
+    ],
+    [
+      'a connector id written as an expression, which the Connect plugin looks up as written',
+      oneStep(
+        'T',
+        `<bpmn:serviceTask id="T">${extension(connector('${connectorName}'))}</bpmn:serviceTask>`,
+      ),
+      [['warning', 'connector id is never evaluated']],
+    ],
+    ...CONNECTOR_SHAPES.map(
+      ([title, element]) => [title, oneStep('T', element), []] as const,
+    ),
     [
       'a business key field on the start form and on a user task form',
       bpmnDoc(
