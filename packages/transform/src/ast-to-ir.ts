@@ -51,6 +51,7 @@ import {
   CALL_MAPPER_KEY_BY_KIND,
   BUSINESS_KEY_FIELD_KEY,
   CATCH_TRIGGERS,
+  CONNECTOR_BINDING_KEY,
   DATE_PATTERN_KEY,
   DECISION_RESULT_MAPPINGS,
   EMIT_TRIGGERS,
@@ -64,6 +65,8 @@ import {
   ON_TRIGGERS,
   OUTPUT_DIRECTION,
   PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
+  RESPONSE_DIRECTION,
   START_TRIGGERS,
   STARTABLE_KEY,
   TASK_PRIORITY_KEY,
@@ -130,6 +133,7 @@ import type {
   CallVariableMapping,
   CatchEventDefinition,
   CodeBinding,
+  ConnectorBinding,
   EmitEventDefinition,
   EndEventDefinition,
   EngineAttributes,
@@ -705,18 +709,13 @@ function lowerServiceTaskLike(
   const settings = settingsOf(stmt.items);
   const binding =
     element === 'businessRule'
-      ? businessRuleBinding(settings)
-      : serviceTaskBinding(settings);
+      ? businessRuleBinding(settings, stmt.params)
+      : serviceTaskBinding(settings, stmt.params);
   builder.flowElements.push({
     kind: 'serviceTask',
     id: stmt.name,
     ...namedAttrs(stmt),
-    binding:
-      binding.kind === 'external'
-        ? withExternalExtras(binding, stmt)
-        : binding.kind === 'decision'
-          ? binding
-          : withDeclaredFields(binding, stmt.params),
+    binding: withBindingExtras(binding, stmt),
     ...defined({
       resultVariable: attrValue(settings, 'resultVariable'),
       element,
@@ -747,8 +746,47 @@ function codeBinding(attrs: KeyValueAttr[]): CodeBinding | undefined {
 /** A binding block with no key; the validator reports it. */
 const NO_BINDING: CodeBinding = { kind: 'class', className: '' };
 
-function serviceTaskBinding(attrs: KeyValueAttr[]): ServiceTaskBinding {
-  return writtenBinding(attrs) ?? NO_BINDING;
+/**
+ * A thrown message reads {@link writtenBinding} alone: it has no member block
+ * for a connector's parameters.
+ */
+function serviceTaskBinding(
+  attrs: KeyValueAttr[],
+  params: AstIoParameter[],
+): ServiceTaskBinding {
+  return writtenBinding(attrs) ?? connectorBinding(attrs, params) ?? NO_BINDING;
+}
+
+function connectorBinding(
+  attrs: KeyValueAttr[],
+  params: AstIoParameter[],
+): ConnectorBinding | undefined {
+  const connectorId = attrValue(attrs, CONNECTOR_BINDING_KEY);
+  if (connectorId === undefined) return undefined;
+  return {
+    kind: 'connector',
+    connectorId,
+    ...ioMapped(
+      lowerIoParameters(params, REQUEST_DIRECTION),
+      lowerIoParameters(params, RESPONSE_DIRECTION),
+    ),
+  };
+}
+
+/** Fields, worker extras and connector parameters each ride their own binding. */
+function withBindingExtras(
+  binding: ServiceTaskBinding,
+  stmt: AstServiceTask | AstSendTask | AstBusinessRuleTask,
+): ServiceTaskBinding {
+  switch (binding.kind) {
+    case 'external':
+      return withExternalExtras(binding, stmt);
+    case 'decision':
+    case 'connector':
+      return binding;
+    default:
+      return withDeclaredFields(binding, stmt.params);
+  }
 }
 
 function writtenBinding(attrs: KeyValueAttr[]): ServiceTaskBinding | undefined {
@@ -800,10 +838,13 @@ function lowerReceiveTask(builder: Builder, stmt: AstReceiveTask): Frontier {
 }
 
 /** Without `decision` the block reads as a service task's. */
-function businessRuleBinding(attrs: KeyValueAttr[]): ServiceTaskBinding {
+function businessRuleBinding(
+  attrs: KeyValueAttr[],
+  params: AstIoParameter[],
+): ServiceTaskBinding {
   const decisionRef = attrValue(attrs, 'decision');
   if (decisionRef === undefined) {
-    return serviceTaskBinding(attrs);
+    return serviceTaskBinding(attrs, params);
   }
   const mapping = attrValue(attrs, 'mapDecisionResult');
   return {

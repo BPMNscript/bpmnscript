@@ -27,6 +27,7 @@ import type {
   CallVariableMapper,
   CallVariableMapping,
   CodeBinding,
+  ConnectorBinding,
   ErrorMapping,
   EventDefinition,
   ExecutionListener,
@@ -363,6 +364,9 @@ function serviceTaskBindingAttrs(
       };
     case 'builtin':
       return { 'operaton:type': binding.type };
+    // The Connect plug-in reads the connector off the extension elements.
+    case 'connector':
+      return {};
   }
 }
 
@@ -968,11 +972,14 @@ function buildExtensionElements(
   roots: RootElementIndex,
 ): ModdleElement | undefined {
   const values: ModdleElement[] = [];
-  // Fields configure the implementation, so they precede the io block. A thrown
-  // message's binding has no field slot (ADR 0017).
+  // Fields and a connector configure the implementation, so they precede the
+  // io block. A thrown message's binding has no slot for either (ADR 0017).
   if (node.kind === 'serviceTask') {
     for (const field of codeBindingFields(node.binding)) {
       values.push(buildField(moddle, field));
+    }
+    if (node.binding.kind === 'connector') {
+      values.push(buildConnector(moddle, node.binding));
     }
   }
   const inputOutput = buildInputOutput(moddle, node);
@@ -1030,10 +1037,21 @@ function buildExecutionListeners(
   );
 }
 
+function buildConnector(
+  moddle: BpmnModdleInstance,
+  binding: ConnectorBinding,
+): ModdleElement {
+  const inputOutput = buildInputOutput(moddle, binding);
+  return moddle.create('operaton:Connector', {
+    connectorId: binding.connectorId,
+    ...(inputOutput === undefined ? {} : { inputOutput }),
+  });
+}
+
 /** An empty direction still writes its list; only both absent drops the block. */
 function buildInputOutput(
   moddle: BpmnModdleInstance,
-  node: EngineNode,
+  node: EngineNode | ConnectorBinding,
 ): ModdleElement | undefined {
   const inputs = 'inputParameters' in node ? node.inputParameters : undefined;
   const outputs =

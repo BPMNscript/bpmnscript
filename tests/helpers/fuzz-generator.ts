@@ -5,6 +5,7 @@
 // workspace package `@bpmn-script/language`.
 
 import {
+  CONNECTOR_BINDING_KEY,
   DECISION_RESULT_MAPPINGS,
   EMIT_TRIGGERS,
   ENGINE_KEYS,
@@ -23,6 +24,11 @@ import {
 } from '@bpmn-script/language';
 
 const JUEL_WORDS: readonly string[] = JUEL_RESERVED_WORDS;
+
+// Connectors are left out so a seed keeps generating the same program.
+const GENERATED_BINDING_KEYS = SERVICE_TASK_BINDING_KEYS.filter(
+  (key) => key !== CONNECTOR_BINDING_KEY,
+);
 
 class Rng {
   private state: number;
@@ -1305,7 +1311,7 @@ export class Generator {
       }
       case 'service':
       case 'send': {
-        binding = r.pick(SERVICE_TASK_BINDING_KEYS);
+        binding = r.pick(GENERATED_BINDING_KEYS);
         items.push({ key: binding, value: this.bindingValue(binding) });
         if (binding === 'expression' && r.chance(0.5))
           items.push({ key: 'resultVariable', value: '"result"' });
@@ -1330,7 +1336,7 @@ export class Generator {
               });
           }
         } else {
-          binding = r.pick(SERVICE_TASK_BINDING_KEYS);
+          binding = r.pick(GENERATED_BINDING_KEYS);
           items.push({ key: binding, value: this.bindingValue(binding) });
         }
         break;

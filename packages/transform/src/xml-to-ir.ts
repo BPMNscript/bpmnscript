@@ -8345,11 +8345,15 @@ function fieldChildren(carrier: ModdleElement): ModdleElement[] {
 }
 
 const FIELDLESS_BINDING: Readonly<
-  Record<'expression' | 'external' | 'decision' | 'script', string>
+  Record<
+    'expression' | 'external' | 'decision' | 'connector' | 'script',
+    string
+  >
 > = {
   expression: "'operaton:expression'",
   external: `'operaton:type="external"'`,
   decision: "an 'operaton:decisionRef'",
+  connector: "an 'operaton:connector'",
   script: "an 'operaton:script' child",
 };
 

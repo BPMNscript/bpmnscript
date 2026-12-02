@@ -624,7 +624,20 @@ export type ServiceTaskBinding =
       kind: 'builtin';
       type: BuiltinTaskType;
       fields?: FieldInjection[];
-    };
+    }
+  | ConnectorBinding;
+
+/**
+ * Input parameters are written into the connector's request and set no
+ * variable; output parameters read its response and set process variables.
+ * Both lists keep document order and are absent rather than empty.
+ */
+export interface ConnectorBinding {
+  kind: 'connector';
+  connectorId: string;
+  inputParameters?: IoParameter[];
+  outputParameters?: IoParameter[];
+}
 
 /** The IR side of `FIELD_BINDING_KEYS` in the language package. */
 export function carriesFields(

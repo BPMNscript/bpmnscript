@@ -385,6 +385,11 @@ const BINDINGS: Item[] = [
 
 const TOPIC: Item = ['topic', SETTING, 'topic: "${1:topic-name}"'];
 const TYPE: Item = ['type', SETTING, 'type: "${1|mail,shell|}"'];
+const CONNECTOR: Item = [
+  'connector',
+  SETTING,
+  'connector: "${1:http-connector}"',
+];
 const RESULT_VARIABLE: Item = [
   'resultVariable',
   SETTING,
@@ -418,6 +423,7 @@ const SERVICE_PARENS: Item[] = [
   ...BINDINGS,
   TOPIC,
   TYPE,
+  CONNECTOR,
   RESULT_VARIABLE,
   TASK_PRIORITY,
   ...ENGINE_SETTINGS,
@@ -462,6 +468,7 @@ const DECIDE_PARENS: Item[] = [
   ...BINDINGS,
   TOPIC,
   TYPE,
+  CONNECTOR,
   ['decision', SETTING, 'decision: "${1:decision-key}"'],
   BINDING,
   VERSION,
@@ -1062,6 +1069,7 @@ const REQUIRED_BINDINGS = new Set([
   'delegate',
   'topic',
   'type',
+  'connector',
   'decision',
   'process',
 ]);

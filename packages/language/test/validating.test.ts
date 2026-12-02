@@ -329,9 +329,9 @@ const quotedBoolean = (key: string) => booleanShapeMessage(key);
 const unquotedText = (key: string) =>
   `setting '${key}' is not a quoted string or a "\${...}" expression\n` +
   'help: put the value in quotes';
-const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', or 'type'`;
-const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'decision'`;
-/** No `type`: a thrown message has no member block for a built-in behaviour's fields. */
+const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'connector'`;
+const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', 'connector', or 'decision'`;
+/** No `type` or `connector`: a thrown message has no member block for a built-in behaviour's fields or a connector's parameters. */
 const THROW_BINDINGS = `'class', 'expression', 'delegate', or 'topic'`;
 const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
@@ -4169,7 +4169,14 @@ checks('Validation - injected fields', [
       fieldBinding('a service task', 'topic'),
       fieldBinding('a decision step', 'decision'),
       fieldValueMessage('greeting'),
-      unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
+      unknownDirectionMessage('fld', [
+        'input',
+        'output',
+        'field',
+        'property',
+        'request',
+        'response',
+      ]),
       noFieldHostMessage('a user task'),
       fieldValueMessage('retries'),
       fieldValueMessage('greeting'),
@@ -4177,7 +4184,14 @@ checks('Validation - injected fields', [
       fieldValueMessage('text'),
       fieldValueMessage('body'),
       duplicateParameter('field', 'greeting'),
-      unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
+      unknownDirectionMessage('fld', [
+        'input',
+        'output',
+        'field',
+        'property',
+        'request',
+        'response',
+      ]),
       fieldBindingMessage(
         `the 'on start' listener`,
         ['expression'],

@@ -45,6 +45,7 @@ import {
 import type { PrintWarning } from '../src/ir-to-dsl.js';
 import type {
   BpmnProcess,
+  ConnectorBinding,
   ExecutionListener,
   FieldInjection,
   FlowContainer,
@@ -340,6 +341,118 @@ describe('irToDsl: an external task prints its priority, properties and mappings
     expect(dsl).toContain(expected);
     const back = byId(await reDesugar(dsl), 'V');
     expect(back.kind === 'serviceTask' && back.binding).toEqual(binding);
+  });
+});
+
+describe('irToDsl: connector bindings', () => {
+  const connector = (
+    connectorId: string,
+    lists: Pick<ConnectorBinding, 'inputParameters' | 'outputParameters'> = {},
+  ): ConnectorBinding => ({ kind: 'connector', connectorId, ...lists });
+
+  it.each<[string, ServiceTask, string]>([
+    [
+      'an id alone prints the setting and no member block',
+      serviceTask('V', connector('http-connector')),
+      'service V(connector: "http-connector")',
+    ],
+    [
+      'every request value form prints as the same form an input takes',
+      serviceTask(
+        'V',
+        connector('http-connector', {
+          inputParameters: [
+            ioParam('method', textValue('GET')),
+            ioParam('url', textValue('${base}/version')),
+            ioParam(
+              'headers',
+              mapValue([mapEntry('Accept', textValue('application/json'))]),
+            ),
+            ioParam('ids', listValue([textValue('a'), textValue('${b}')])),
+            ioParam('payload', scriptValue('groovy', 'out = 1')),
+          ],
+        }),
+      ),
+      'service V(connector: "http-connector") {\n' +
+        '    request method = "GET"\n' +
+        '    request url = "${base}/version"\n' +
+        '    request headers = { "Accept": "application/json" }\n' +
+        '    request ids = ["a", "${b}"]\n' +
+        '    request payload = ```groovy\nout = 1```\n' +
+        '  }',
+    ],
+    [
+      "request then response lines print before the step's own input and output",
+      {
+        ...serviceTask(
+          'V',
+          connector('http-connector', {
+            inputParameters: [ioParam('url', textValue('${base}/version'))],
+            outputParameters: [
+              ioParam('status', textValue('${statusCode}')),
+              ioParam('body', scriptValue('javascript', 'response')),
+            ],
+          }),
+        ),
+        inputParameters: [ioParam('base', textValue('http://localhost'))],
+        outputParameters: [ioParam('reachable', textValue('${status == 200}'))],
+      },
+      'service V(connector: "http-connector") {\n' +
+        '    request url = "${base}/version"\n' +
+        '    response status = "${statusCode}"\n' +
+        '    response body = ```javascript\nresponse```\n' +
+        '    input base = "http://localhost"\n' +
+        '    output reachable = "${status == 200}"\n' +
+        '  }',
+    ],
+    [
+      'a send step and a request name that is a keyword',
+      {
+        ...serviceTask(
+          'V',
+          connector('mail-send', {
+            inputParameters: [ioParam('in', textValue('ops@example.com'))],
+          }),
+        ),
+        element: 'send',
+      },
+      'send V(connector: "mail-send") {\n' +
+        '    request `in` = "ops@example.com"\n' +
+        '  }',
+    ],
+    [
+      'a decide step with a raw-template id',
+      {
+        ...serviceTask('V', connector('${connectorName}')),
+        element: 'businessRule',
+      },
+      'decide V(connector: "${connectorName}")',
+    ],
+  ])('%s', async (_title, el, statement) => {
+    const dsl = irToDsl(around(el));
+    expect(dsl).toBe(`process p {\n  start S\n  ${statement}\n  end E\n}\n`);
+    expect(byId(await reDesugar(dsl), 'V')).toEqual(el);
+  });
+
+  it('a response name is a known variable and a request name is not', () => {
+    const dsl = irToDsl({
+      ...around(
+        serviceTask(
+          'V',
+          connector('http-connector', {
+            inputParameters: [ioParam('url', textValue('x'))],
+            outputParameters: [ioParam('status', textValue('${statusCode}'))],
+          }),
+        ),
+      ),
+      sequenceFlows: [
+        edge('S', 'V'),
+        { ...edge('V', 'E'), conditionExpression: '${status == url}' },
+      ],
+    });
+    expect(dsl.split('\n').filter((line) => line.includes('var '))).toEqual([
+      '  var url: any',
+    ]);
   });
 });
 

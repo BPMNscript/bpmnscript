@@ -84,6 +84,8 @@ import {
   EVENT_MESSAGE_FIELD,
   eventBindingFieldsFor,
   EXECUTION_LISTENER_EVENTS,
+  CONNECTOR_BINDING_KEY,
+  CONNECTOR_DIRECTIONS,
   EXTERNAL_BINDING_KEY,
   FIELD_BINDING_KEYS,
   FIELD_DIRECTION,
@@ -267,6 +269,7 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   mapperDelegate: 'mapperDelegate: "${1:\\${callMapperBean}}"',
   [EXTERNAL_BINDING_KEY]: `${EXTERNAL_BINDING_KEY}: "\${1:topic-name}"`,
   [TYPE_BINDING_KEY]: `${TYPE_BINDING_KEY}: "\${1|${TYPE_BINDING_VALUES.join(',')}|}"`,
+  [CONNECTOR_BINDING_KEY]: `${CONNECTOR_BINDING_KEY}: "\${1:http-connector}"`,
   taskPriority: 'taskPriority: ${1:50}',
   decision: 'decision: "${1:decision-key}"',
   mapDecisionResult:
@@ -523,6 +526,10 @@ function bindsAField(owner: AstNode): boolean {
 const bindsATopic = (owner: AstNode): boolean =>
   writtenKeysOf(owner).has(EXTERNAL_BINDING_KEY);
 
+/** The Connect plug-in reads request and response lines off it. */
+const bindsAConnector = (owner: AstNode): boolean =>
+  writtenKeysOf(owner).has(CONNECTOR_BINDING_KEY);
+
 const mappingOffered = (owner: AstNode): boolean =>
   (attributeBlockRuleOf(owner)?.externalExtras ?? false) && bindsATopic(owner);
 
@@ -544,7 +551,9 @@ function parameterDirectionsOf(owner: AstNode): readonly string[] {
       ? bindsAField(owner)
       : direction === PROPERTY_DIRECTION
         ? bindsATopic(owner)
-        : true,
+        : CONNECTOR_DIRECTIONS.includes(direction)
+          ? bindsAConnector(owner)
+          : true,
   );
 }
 

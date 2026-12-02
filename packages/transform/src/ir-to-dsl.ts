@@ -11,6 +11,7 @@ import {
   DATE_PATTERN_KEY,
   DOCUMENTATION_KEY,
   ELSE_FAIL_WORD,
+  CONNECTOR_BINDING_KEY,
   END_TRIGGERS,
   ENGINE_KEYS,
   type EngineKey,
@@ -34,6 +35,8 @@ import {
   PROCESS_PRIORITY_KEYS,
   STARTABLE_KEY,
   PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
+  RESPONSE_DIRECTION,
   runSettingKey,
   singleTemplateBody,
   TASK_PRIORITY_KEY,
@@ -3545,17 +3548,25 @@ function fieldMembers(binding: ServiceTaskBinding | ListenerBinding): Lines[] {
   ]);
 }
 
-/** IR order is the engine's evaluation order. */
 function ioParameters(el: IoMapped): Lines[] {
+  return parameterLines(el, INPUT_DIRECTION, OUTPUT_DIRECTION);
+}
+
+/** IR order is the engine's evaluation order. */
+function parameterLines(
+  el: IoMapped,
+  inputWord: string,
+  outputWord: string,
+): Lines[] {
   const members: Lines[] = [];
   for (const param of el.inputParameters ?? []) {
     members.push([
-      `${INPUT_DIRECTION} ${printName(param.name)} = ${renderIoValue(param.value)}`,
+      `${inputWord} ${printName(param.name)} = ${renderIoValue(param.value)}`,
     ]);
   }
   for (const param of el.outputParameters ?? []) {
     members.push([
-      `${OUTPUT_DIRECTION} ${printName(param.name)} = ${renderIoValue(param.value)}`,
+      `${outputWord} ${printName(param.name)} = ${renderIoValue(param.value)}`,
     ]);
   }
   return members;
@@ -4116,6 +4127,9 @@ function renderServiceTask(
         binding.kind === 'external' ? binding.errorMappings : undefined,
         names,
       ),
+      ...(binding.kind === 'connector'
+        ? parameterLines(binding, REQUEST_DIRECTION, RESPONSE_DIRECTION)
+        : []),
       ...structuredMembers(el),
     ],
   );
@@ -4151,6 +4165,8 @@ function bindingSettings(binding: ServiceTaskBinding): string[] {
       ];
     case 'builtin':
       return [setting(TYPE_BINDING_KEY, quote(binding.type))];
+    case 'connector':
+      return [setting(CONNECTOR_BINDING_KEY, quote(binding.connectorId))];
     default: {
       const exhaustive: never = binding;
       throw new Error(
@@ -4417,6 +4433,12 @@ function variableDecls(process: BpmnProcess): string[] {
       if ('inputParameters' in el || 'outputParameters' in el) {
         for (const param of el.inputParameters ?? []) typed.add(param.name);
         for (const param of el.outputParameters ?? []) typed.add(param.name);
+      }
+      // A request parameter sets no variable; a response parameter sets one.
+      if (el.kind === 'serviceTask' && el.binding.kind === 'connector') {
+        for (const param of el.binding.outputParameters ?? []) {
+          typed.add(param.name);
+        }
       }
       const loop = 'loop' in el ? el.loop : undefined;
       if (repeats(loop)) {

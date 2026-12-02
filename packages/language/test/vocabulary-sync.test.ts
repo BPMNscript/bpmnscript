@@ -6,18 +6,23 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { AstUtils, EmptyFileSystem, GrammarAST } from 'langium';
 import {
+  ATTRIBUTE_BLOCK_RULES,
   CATCH_TRIGGERS,
   ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
   END_TRIGGERS,
   EXECUTION_LISTENER_EVENTS,
   FLAG_WORD_RULE,
+  LISTENER_BINDING_KEYS,
   ON_TRIGGERS,
+  parameterDirectionsFor,
+  SERVICE_TASK_BINDING_KEYS,
   SETTING_KEY_RULE,
   splitFencedScript,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
   TEMPLATE_START,
+  THROW_BINDING_KEYS,
   THROW_TRIGGERS,
   createBpmnScriptServices,
   reservedWordsOf,
@@ -99,6 +104,68 @@ describe('lists that must not drift apart', () => {
     expect(
       [SETTING_KEY_RULE, FLAG_WORD_RULE].filter((name) => !rules.has(name)),
     ).toEqual([]);
+  });
+});
+
+describe('binding keys and parameter directions', () => {
+  test('throws and listeners never take the connector key, every service-like step does', () => {
+    const withParameters = Object.entries(ATTRIBUTE_BLOCK_RULES)
+      .map(([type, rule]) => [type, parameterDirectionsFor(rule)] as const)
+      .filter(([, directions]) => directions.length > 0);
+    expect({
+      service: SERVICE_TASK_BINDING_KEYS,
+      throw: THROW_BINDING_KEYS,
+      listener: LISTENER_BINDING_KEYS,
+      directions: Object.fromEntries(withParameters),
+    }).toEqual({
+      service: [
+        'class',
+        'expression',
+        'delegate',
+        'topic',
+        'type',
+        'connector',
+      ],
+      throw: ['class', 'expression', 'delegate', 'topic'],
+      listener: ['class', 'expression', 'delegate'],
+      directions: {
+        EndEvent: ['input'],
+        UserTask: ['input', 'output'],
+        ServiceTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        ScriptTask: ['input', 'output'],
+        GenericTask: ['input', 'output'],
+        SendTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        ReceiveTask: ['input', 'output'],
+        BusinessRuleTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        SubProcess: ['input', 'output'],
+        CallActivity: ['input', 'output'],
+        ThrowStatement: ['input'],
+        EmitStatement: ['input', 'output'],
+        IntermediateCatchEvent: ['input', 'output'],
+        RaceBranch: ['input', 'output'],
+      },
+    });
   });
 });
 
