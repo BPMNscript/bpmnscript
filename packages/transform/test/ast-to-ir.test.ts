@@ -760,9 +760,30 @@ describe('astToIr: compensation', () => {
       'process P { user A for each x in xs on A: compensation { subprocess Undo { user Inner } } }',
     );
     const undo = subProcess(result, 'Undo');
-    expect(shape(undo).flows).toHaveLength(2);
-    expect(byId(result, 'A')).toHaveProperty('loop');
-    expect(undo).not.toHaveProperty('loop');
+    const flow = (from: string, to: string) => edge(from, to).id;
+    expect({
+      undo: shape(undo),
+      host: byId(result, 'A'),
+      handlerLoop: undo.loop,
+    }).toEqual({
+      undo: {
+        elements: [
+          'startEvent StartEvent_Undo',
+          'userTask Inner',
+          'endEvent EndEvent_Undo',
+        ],
+        flows: [
+          flow('StartEvent_Undo', 'Inner'),
+          flow('Inner', 'EndEvent_Undo'),
+        ],
+      },
+      host: {
+        kind: 'userTask',
+        id: 'A',
+        loop: { collection: 'xs', elementVariable: 'x' },
+      },
+      handlerLoop: undefined,
+    });
   });
 
   it('a throw or emit compiles to its activityRef when it names a step, and to none otherwise', async () => {

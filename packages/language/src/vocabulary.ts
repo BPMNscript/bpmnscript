@@ -68,6 +68,13 @@ export function diagnosticText(
   return [headline, ...details.filter((line) => !!line)].join('\n');
 }
 
+/**
+ * Where `BpmnParse.parseThrowCompensateEventDefinition` looks a compensation
+ * target up, shared by the linker and the importer.
+ */
+export const COMPENSATION_REACH_NOTE =
+  'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it';
+
 /** The flags that create a continuation job. */
 export const ASYNC_FLAG_KEYS = ['asyncBefore', 'asyncAfter'] as const;
 

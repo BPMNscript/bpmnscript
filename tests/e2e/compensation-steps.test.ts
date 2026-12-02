@@ -138,6 +138,29 @@ ${chain('Start', 'Attempt', 'End')}
 ${chain('OnAttempt', 'Apologize', 'Cancelled')}`,
 );
 
+// A sub-process with its own undo block that also carries a compensation
+// boundary without a handler.
+const BARE_BOUNDARY = definitions(
+  'saga-bare-boundary',
+  `${START}
+    <bpmn:subProcess id="Trip">
+      <bpmn:startEvent id="TripStart" />
+      <bpmn:scriptTask id="BookTrip" scriptFormat="groovy"><bpmn:script>Thread.sleep(25)</bpmn:script></bpmn:scriptTask>
+      <bpmn:endEvent id="TripEnd" />
+${chain('TripStart', 'BookTrip', 'TripEnd')}
+      <bpmn:subProcess id="TripReversal" triggeredByEvent="true">
+        <bpmn:startEvent id="ReversalStart"><bpmn:compensateEventDefinition /></bpmn:startEvent>
+        <bpmn:scriptTask id="UndoTrip" scriptFormat="groovy"><bpmn:script>Thread.sleep(25)</bpmn:script></bpmn:scriptTask>
+        <bpmn:endEvent id="ReversalEnd" />
+${chain('ReversalStart', 'UndoTrip', 'ReversalEnd')}
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="OnTrip" attachedToRef="Trip"><bpmn:compensateEventDefinition /></bpmn:boundaryEvent>
+${THROW()}
+${END}
+${chain('Start', 'Trip', 'Compensate', 'End')}`,
+);
+
 async function rebuild(xml: string): Promise<string> {
   const {
     processes: [ir],
@@ -218,6 +241,13 @@ describe.skipIf(SKIP)(
         key: 'saga-attempt',
         xml: ATTEMPT,
         undone: ['UndoHold', 'Apologize', 'Cancelled'],
+      },
+      {
+        title:
+          'a sub-process with its own undo block runs it, also beside a compensation boundary without a handler',
+        key: 'saga-bare-boundary',
+        xml: BARE_BOUNDARY,
+        undone: ['UndoTrip'],
       },
     ])(
       '$title',

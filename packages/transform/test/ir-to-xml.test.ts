@@ -1193,21 +1193,30 @@ describe('irToXml: compensation handlers', () => {
 
   // The event sub-process row resolves a target one block out, where
   // `BpmnParse` looks when the throw sits in an event sub-process.
-  it.each<[string, BpmnProcess, string, string]>([
+  it.each<[string, BpmnProcess, string, string | undefined, string]>([
     [
-      'a throw targeting one step',
+      'a throw targeting one step writes activityRef',
       sagaIr,
       'UndoAll',
+      'BookCar',
       '<bpmn:compensateEventDefinition activityRef="BookCar" />',
     ],
     [
-      'an end targeting one step',
+      'an end targeting one step writes activityRef',
       nestedSagaIr,
       'TEnd',
+      'BookCar',
       '<bpmn:compensateEventDefinition activityRef="BookCar" />',
     ],
     [
-      'a throw in an event sub-process targeting a step around it',
+      'an untargeted throw writes no activityRef',
+      sagaIr,
+      'UndoAll',
+      undefined,
+      '<bpmn:compensateEventDefinition />',
+    ],
+    [
+      'a throw in an event sub-process targeting a step around it writes activityRef',
       {
         ...sagaIr,
         flowElements: [
@@ -1223,10 +1232,13 @@ describe('irToXml: compensation handlers', () => {
         ],
       },
       'LateUndo',
+      'BookCar',
       '<bpmn:compensateEventDefinition activityRef="BookCar" />',
     ],
-  ])('%s writes activityRef', async (_title, ir, throwId, expected) => {
-    const xml = await irToXml([withThrowTarget(ir, throwId, 'BookCar')]);
+  ])('%s', async (_title, ir, throwId, target, expected) => {
+    const xml = await irToXml([
+      target === undefined ? ir : withThrowTarget(ir, throwId, target),
+    ]);
     await expectNoModdleWarnings(xml);
     expect(childBlock(xml, throwId, 'bpmn:compensateEventDefinition')).toBe(
       expected,
@@ -1241,6 +1253,16 @@ describe('irToXml: compensation handlers', () => {
     ],
     [edge('Begin', 'Done')],
   );
+
+  it('a process after one with a targeted throw resolves only its own targets', async () => {
+    const xml = await irToXml([
+      withThrowTarget(sagaIr, 'UndoAll', 'BookCar'),
+      billingIr,
+    ]);
+    expect(childBlock(xml, 'UndoAll', 'bpmn:compensateEventDefinition')).toBe(
+      '<bpmn:compensateEventDefinition activityRef="BookCar" />',
+    );
+  });
 
   it.each<[string, BpmnProcess[], [host: string, handler: string][]]>([
     [
@@ -1321,13 +1343,6 @@ describe('irToXml: compensation handlers', () => {
       );
     },
   );
-
-  it('an untargeted throw writes no activityRef', async () => {
-    const xml = await irToXml([sagaIr]);
-    expect(childBlock(xml, 'UndoAll', 'bpmn:compensateEventDefinition')).toBe(
-      '<bpmn:compensateEventDefinition />',
-    );
-  });
 });
 
 describe('irToXml: engine settings', () => {

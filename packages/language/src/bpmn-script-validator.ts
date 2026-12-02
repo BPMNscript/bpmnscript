@@ -68,6 +68,7 @@ import {
   hasFlag,
   hasQuotedPayload,
   isCodePosition,
+  isRefusedCode,
   isStepTarget,
   nameTriggerOf,
   payloadItemOf,
@@ -5287,8 +5288,9 @@ export class BpmnScriptValidator {
       subscriptionScopeOf,
     )) {
       if (scope === undefined) continue;
+      checkUndoBlockDuplicates(scope, siblings, accept);
       forEachDuplicate(
-        siblings,
+        siblings.filter((handler) => handler.trigger !== 'compensation'),
         (handler) =>
           duplicateKey(
             catchKindOf(handler),
@@ -5298,9 +5300,7 @@ export class BpmnScriptValidator {
         (handler) =>
           accept(
             handler.trigger === 'error' ? 'warning' : 'error',
-            handler.trigger === 'compensation'
-              ? twoUndoBlocksMessage(scopeNameOf(scope) ?? '?')
-              : handlerDuplicateMessage(handler, scope),
+            handlerDuplicateMessage(handler, scope),
             { node: handler, property: 'trigger' },
           ),
       );
@@ -6007,6 +6007,46 @@ function catchKindOf(handler: OnHandler): string {
   return 'boundary';
 }
 
+/**
+ * A step has one compensation handler, a boundary's or an event
+ * sub-process's. An empty hosted block exports as a boundary without an
+ * association, which Operaton deploys beside the sub-process's own undo block
+ * and which runs nothing.
+ */
+function checkUndoBlockDuplicates(
+  scope: AstNode,
+  siblings: readonly OnHandler[],
+  accept: ValidationAcceptor,
+): void {
+  // A scope without a name is a handler body or a process, where the
+  // placement check already refuses a host-less undo block.
+  const step = scopeNameOf(scope);
+  if (step === undefined) return;
+  let hosted = false;
+  let filledHosted = false;
+  let hostless = false;
+  for (const handler of siblings) {
+    if (handler.trigger !== 'compensation') continue;
+    const filled = handler.body.statements.length > 0;
+    const collides =
+      handler.host === undefined
+        ? hostless || filledHosted
+        : hosted || (hostless && filled);
+    if (collides) {
+      accept('error', twoUndoBlocksMessage(step), {
+        node: handler,
+        property: 'trigger',
+      });
+    }
+    if (handler.host === undefined) {
+      hostless = true;
+    } else {
+      hosted = true;
+      filledHosted ||= filled;
+    }
+  }
+}
+
 function scopeNameOf(scope: AstNode): string | undefined {
   return isProcess(scope) || isNamedStatement(scope) ? scope.name : undefined;
 }
@@ -6088,6 +6128,7 @@ export function isVariableUse(ref: VarRef): boolean {
     ) &&
     !isCodePosition(ref) &&
     !isStepTarget(ref) &&
+    !isRefusedCode(ref) &&
     nameTriggerOf(ref) === undefined &&
     !readsExternalTask(ref)
   );

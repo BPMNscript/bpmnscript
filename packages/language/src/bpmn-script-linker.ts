@@ -27,7 +27,11 @@ import {
   type NamedStatement,
 } from './bpmn-script-scope-provider.js';
 import { codeTriggerOf, isStepTarget, payloadTextOf } from './paren-items.js';
-import { diagnosticText, printName } from './vocabulary.js';
+import {
+  COMPENSATION_REACH_NOTE,
+  diagnosticText,
+  printName,
+} from './vocabulary.js';
 
 /** First match wins: duplicate names are a validator error. */
 function findNamedStatement(
@@ -126,7 +130,7 @@ export class BpmnScriptLinker extends DefaultLinker {
         info: refInfo,
         message: diagnosticText(
           `no step named '${name}' to compensate here`,
-          'note: a compensation throw reaches the steps of its own block',
+          COMPENSATION_REACH_NOTE,
         ),
       };
     }

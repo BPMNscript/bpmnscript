@@ -32,7 +32,7 @@ The question this decision settles is how the DSL exposes both attachment shapes
 - A new keyword for the per-step form, such as `undo X { }`, which gives a second word to what `on` already reads as.
 - Targeted throws spelled `throw compensation(BookCar)` and `emit compensation Undo(BookCar)`, with the target as a cross-reference to a step of the block the engine searches.
 - A target in the name slot or a keyed `(of: BookCar)`, where the name slot is the throw's own `goto` id and every other code is positional.
-- A dedicated `compensate` verb, kept separate from `emit`, which reads unambiguously as compensation but grows the continuing-throw vocabulary to two words for one behavior and would have to be a reserved keyword, unlike every trigger name and binding field.
+- A dedicated `compensate` verb, kept separate from `emit`, which reads unambiguously as compensation but grows the continuing-throw vocabulary to two words for one behavior and would have to be a reserved keyword.
 
 ## Decision Outcome
 
@@ -70,13 +70,14 @@ The validator mirrors the engine rules the two forms share:
 - A `goto` cannot enter an undo step, because Operaton refuses a flow into a handler.
 - An undo step cannot host a handler, because the engine cannot attach a boundary event to one.
 - A step or sub-process has one undo block, because Operaton allows one per step.
+  An empty hosted block on a sub-process that holds its own undo block is the exception, since it lowers to a boundary without an association, which Operaton deploys beside the sub-process's block.
 - A compensation target is a step of the block the engine searches.
 
 On import, a compensation boundary pairs with its handler through the associations of its own block or of any block around it, since the engine resolves both ends of an association with a search through nested scopes.
 The pairing has one exception.
 A boundary on a repeated host pairs only through an association in its own block, because the engine otherwise runs the handler outside the repetition, where the rebuild would run it inside.
 A boundary without an association imports as an empty undo block.
-A compensation boundary that has no handler and sits on a sub-process holding its own undo block is dropped with a warning, because the script allows one undo block per step.
+A boundary without an association on a sub-process holding its own undo block imports as an empty undo block beside that block, the one pair the validator allows.
 `cancelActivity="false"` on a compensation boundary and an `activityRef` or `waitForCompletion="false"` on a compensation catch are dropped with a warning, since the engine ignores each.
 An `isForCompensation="true"` on a compensation event sub-process imports without a warning, because the engine sets the same flag itself.
 
@@ -94,6 +95,9 @@ The import refuses the shapes with no faithful form in the script, each with a d
 - two undo blocks on one step
 - `isForCompensation` on an event sub-process without a compensation start
 - a throw whose `activityRef` refers to no activity
+- a throw whose `activityRef` refers to an activity outside the block the engine searches
+- a throw whose `activityRef` refers to an element the script writes no step for, such as a gateway
+- two compensation boundaries on one step
 
 The export lays the handler out below and right of its host and draws the association as an edge.
 `bpmn-auto-layout` draws no association and puts a node without flows into the start column, so the layout runs with each association written as a sequence flow of the same id and binds the resulting edge back as the association's.
@@ -116,7 +120,7 @@ The `isForCompensation` mark is derived from the boundaries that refer to a hand
 `xml-to-ir.test.ts` pins the pairing through enclosing associations, the repeated-host exception, the empty undo block, each refusal as a distinct message, and the dropped attributes with their warnings.
 `packages/language/test` pins the validator rules with exact messages in `validating.test.ts`, and the target's resolution, completion and rename in `scoping.test.ts`, `completion.test.ts` and `navigation.test.ts`.
 `tests/import-contract.round-trip.test.ts` pins the import contract for the shapes above, and `tests/compensation-steps.round-trip.test.ts` with the golden pair `tests/golden/compensation-steps.{bpmnscript,bpmn}` pins the DSL -> XML -> IR -> DSL cycle of a saga with hosted undo steps and targeted throws.
-Three suites under `tests/e2e/` deploy to a real Operaton and confirm that the undo runs on a running engine rather than only lowering to the right shape: an `emit compensation` raised by a process-level error handler reaching the undo block of a subprocess that had already completed, a completed subprocess's undo steps running once the `attempt` block around it is given up, and `compensation-steps.test.ts`, which runs a saga with hosted undo steps and targeted throws.
+Three suites under `tests/e2e/` deploy to a real Operaton and run the undo on a running engine: an `emit compensation` raised by a process-level error handler reaching the undo block of a subprocess that had already completed, a completed subprocess's undo steps running once the `attempt` block around it is given up, and `compensation-steps.test.ts`, which runs a saga with hosted undo steps and targeted throws, and a sub-process whose own undo block runs beside a compensation boundary without a handler.
 
 ## More Information
 

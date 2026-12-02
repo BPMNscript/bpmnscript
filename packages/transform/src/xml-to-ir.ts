@@ -8,6 +8,7 @@ import {
   BUILTIN_FIELD_VALIDATOR,
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
+  COMPENSATION_REACH_NOTE,
   DECISION_RESULT_MAPPINGS,
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
@@ -1802,7 +1803,7 @@ function mapProcess(
   }
 
   // Before the sweeps, which skip the associations that carry a pairing.
-  pairCompensationHandlers(processEl, warnings);
+  pairCompensationHandlers(processEl);
   collectLaneDrops(processEl, id, warnings);
   collectExtensionDrops(processEl, id, warnings);
   collectUnmappedBpmnDrops(processEl, id, warnings);
@@ -1814,6 +1815,7 @@ function mapProcess(
     warnings,
     'process',
   );
+  checkCompensationTargets({ id, flowElements });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
   if (historyTimeToLive === undefined) {
@@ -2097,13 +2099,11 @@ const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
 /**
  * Compensation pairing, filled per process by {@link pairCompensationHandlers}
  * before the containers map: each paired boundary's handler id, the paired
- * handlers, the associations that carry the pairing, and the boundaries left
- * out of the import.
+ * handlers, and the associations that carry the pairing.
  */
 const HANDLER_OF_BOUNDARY = new WeakMap<ModdleElement, string>();
 const PAIRED_HANDLERS = new WeakSet<ModdleElement>();
 const PAIRING_ASSOCIATIONS = new WeakSet<ModdleElement>();
-const DROPPED_BOUNDARIES = new WeakSet<ModdleElement>();
 
 function isCompensationBoundary(el: ModdleElement): boolean {
   if (el.$type !== 'bpmn:BoundaryEvent') return false;
@@ -2150,10 +2150,8 @@ function addTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  * a compensation boundary of its own block or of any block inside it, and an
  * association elsewhere pairs nothing.
  */
-function pairCompensationHandlers(
-  processEl: ModdleElement,
-  warnings: ImportWarning[],
-): void {
+function pairCompensationHandlers(processEl: ModdleElement): void {
+  refuseSecondCompensationBoundary(processEl);
   const handlersOf = new Map<ModdleElement, ModdleElement[]>();
   const boundariesOf = new Map<ModdleElement, ModdleElement[]>();
   for (const container of containersDeep(processEl)) {
@@ -2276,19 +2274,77 @@ function pairCompensationHandlers(
         'note: a compensation boundary only starts its handler',
       );
     }
-    // The engine deploys this boundary and gives it nothing to run, but the
-    // script allows one undo block per step.
-    if (HANDLER_OF_BOUNDARY.has(el)) continue;
+  }
+}
+
+/**
+ * `BpmnParse.parseThrowCompensateEventDefinition` looks an `activityRef` up
+ * among the activities of the throw's own block, and from an event
+ * sub-process also among those of the block around it. Nested blocks are
+ * outside its reach.
+ */
+function checkCompensationTargets(
+  container: PrintContainer & { triggeredByEvent?: true },
+  outer?: PrintContainer,
+): void {
+  const scopes =
+    container.triggeredByEvent === true && outer !== undefined
+      ? [container, outer]
+      : [container];
+  for (const el of container.flowElements) {
+    if (el.kind === 'subProcess') checkCompensationTargets(el, container);
+    if (el.kind !== 'intermediateThrowEvent' && el.kind !== 'endEvent') {
+      continue;
+    }
+    const def = el.eventDefinition;
+    if (def?.kind !== 'compensation' || def.activityRef === undefined) continue;
+    const target = def.activityRef;
+    const scope = scopes.find((s) =>
+      s.flowElements.some((child) => child.id === target),
+    );
+    if (scope === undefined) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' sits in another block`,
+        COMPENSATION_REACH_NOTE,
+        'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
+          `'activityRef': no activity with id '${target}' in scope '${scopes.at(-1)!.id}'")`,
+      );
+    }
+    const targetEl = scope.flowElements.find((child) => child.id === target)!;
+    if (
+      isElidedOnPrint(
+        targetEl,
+        scope,
+        scope === container && container.triggeredByEvent === true,
+      )
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' is no step the script can refer to`,
+        'note: the script writes no statement under that name',
+      );
+    }
+  }
+}
+
+function refuseSecondCompensationBoundary(processEl: ModdleElement): void {
+  const firstOn = new Map<ModdleElement, ModdleElement>();
+  for (const el of flowElementsDeep(processEl)) {
+    if (!isCompensationBoundary(el)) continue;
     const host = getEl(el, 'attachedToRef');
-    if (host === undefined || !holdsUndoBlock(host)) continue;
-    DROPPED_BOUNDARIES.add(el);
-    warnings.push({
-      elementId: requireId(el),
-      category: 'unmappedConstruct',
-      message:
-        `compensation boundary '${requireId(el)}' was not imported\n` +
-        `note: '${requireId(host)}' holds its own undo block, and the boundary has no handler`,
-    });
+    if (host === undefined) continue;
+    const first = firstOn.get(host);
+    if (first === undefined) {
+      firstOn.set(host, el);
+      continue;
+    }
+    throw new UnsupportedEventFeatureError(
+      requireId(el),
+      `'${requireId(host)}' has two compensation boundaries, '${requireId(first)}' and '${requireId(el)}'`,
+      'note: Operaton refuses to deploy it ("multiple boundary events with ' +
+        'compensateEventDefinition not supported on same activity")',
+    );
   }
 }
 
@@ -2413,7 +2469,6 @@ function mapContainerChildren(
 
   const children = el.get('flowElements') as ModdleElement[];
   for (const child of children) {
-    if (DROPPED_BOUNDARIES.has(child)) continue;
     if (child.$type === 'bpmn:SequenceFlow') {
       sequenceFlows.push(mapSequenceFlow(child, warnings));
     } else if (DATA_CONSTRUCT_TAGS.has(child.$type)) {

@@ -977,10 +977,12 @@ A named emit writes the name first: `emit compensation Undo(BookCar)`.
 The target is a step of the block holding the throw, or, for a throw inside a host-less undo block, also of the block around it, and resolves like a `goto` target.
 
 A step or sub-process has one undo block.
+An empty hosted block on a sub-process with its own undo block is allowed beside it, since Operaton deploys it and runs only the sub-process's block.
 A hosted block holds one step, or nothing, which gives the step no undo, and a `subprocess` in the block holds several.
 No `goto` can enter the step of a hosted block, and the step cannot host a handler.
 The undo block carries no payload, and `on compensation` at process level is an error, since a process has no completed scope to reverse.
-An undo block sees the variables as they were when its step completed.
+The undo block of a sub-process sees that sub-process's variables as they were when it completed.
+The undo step of a step that is neither a sub-process nor repeated sees the variables as they are when the compensation runs.
 Operaton doesn't carry compensation into the process a `call` starts, so a called process compensates its own work.
 
 ### Awaiting an event inline

@@ -3976,7 +3976,7 @@ describe('xmlToIr: compensation import', () => {
       ),
     ],
     [
-      'without a handler on a sub-process holding its own undo block, which is dropped',
+      'without a handler on a sub-process holding its own undo block, which Operaton deploys beside that block',
       saga(
         'Booking',
         booking(
@@ -3987,15 +3987,8 @@ describe('xmlToIr: compensation import', () => {
             '</bpmn:subProcess>',
         ) + undo('UndoBookingStep', 'Booking'),
       ),
-      [['UndoBookingStep', undefined]],
-      [
-        warning(
-          'UndoBookingStep',
-          "compensation boundary 'UndoBookingStep' was not imported\n" +
-            "note: 'Booking' holds its own undo block, and the boundary has no handler",
-          'unmappedConstruct',
-        ),
-      ],
+      [compensated('UndoBookingStep', 'Booking')],
+      [],
     ],
   ])(
     'a compensation boundary imports with the handler its association targets: %s',
@@ -4045,7 +4038,7 @@ describe('xmlToIr: compensation import', () => {
       [],
     ],
     [
-      'an end event targets a step of its own block',
+      'an end event inside an event sub-process targets a step of the block around it',
       saga(
         'BookCar',
         `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}` +
@@ -4284,6 +4277,55 @@ describe('xmlToIr: compensation import', () => {
       'its compensation target (\'activityRef="Gone"\') names no activity',
       [
         'note: Operaton refuses to deploy it ("Invalid attribute value for \'activityRef\'")',
+      ],
+    ],
+    [
+      'a throw whose target sits inside a sub-process beside it',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${booking(`${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`, handles('UndoCar', 'CancelCar'))}
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Booking" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Booking" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Undo" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'BookCar' sits in another block",
+      [
+        'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it',
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'p'\")",
+      ],
+    ],
+    [
+      'a throw whose target is a gateway, which the script writes no step for',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:task id="A" />
+    <bpmn:task id="B" />
+    <bpmn:parallelGateway id="Join" />
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="Split" /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Split" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Split" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Split" targetRef="B" />
+    <bpmn:sequenceFlow id="F4" sourceRef="A" targetRef="Join" />
+    <bpmn:sequenceFlow id="F5" sourceRef="B" targetRef="Join" />
+    <bpmn:sequenceFlow id="F6" sourceRef="Join" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F7" sourceRef="Undo" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'Split' is no step the script can refer to",
+      ['note: the script writes no statement under that name'],
+    ],
+    [
+      'two compensation boundaries on one step',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${undo('UndoCarAgain', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'UndoCarAgain',
+      "'BookCar' has two compensation boundaries, 'UndoCar' and 'UndoCarAgain'",
+      [
+        'note: Operaton refuses to deploy it ("multiple boundary events with compensateEventDefinition not supported on same activity")',
       ],
     ],
   ])(

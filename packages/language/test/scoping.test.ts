@@ -464,7 +464,7 @@ describe('Scoping - container-scoped goto (compensation handler boundary)', () =
 
 const NO_STEP_TO_COMPENSATE = (name: string) =>
   `error: no step named '${name}' to compensate here\n` +
-  'note: a compensation throw reaches the steps of its own block';
+  'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it';
 
 describe('Scoping - compensation target', () => {
   test.each<Row>([

@@ -231,8 +231,9 @@ function buildCollaboration(
 function buildProcess(
   moddle: BpmnModdleInstance,
   process: BpmnProcess,
-  roots: RootElementIndex,
+  documentRoots: RootElementIndex,
 ): ModdleElement {
+  const roots = { ...documentRoots, activityRefs: new Map() };
   const processElement = moddle.create('bpmn:Process', {
     id: process.id,
     name: process.name ?? humanize(process.id),
@@ -303,7 +304,6 @@ function resolveActivityRefs(
     }
     definition.activityRef = target;
   }
-  activityRefs.clear();
 }
 
 function writtenXml(xml: string): string {
@@ -354,9 +354,10 @@ interface RootElementIndex {
   signalByName: Map<string, ModdleElement>;
   taken: Set<string>;
   /**
-   * Compensation definitions of the process being built, by the id of the
-   * activity they target. A target can sit in the block around the throw, which
-   * is created after it, so references resolve once the process is complete.
+   * Compensation definitions of the process being built, with the id of the
+   * activity each targets, fresh per process. A target can sit in the block
+   * around the throw, which is created after it, so references resolve once
+   * the process is complete.
    */
   activityRefs: Map<ModdleElement, string>;
 }

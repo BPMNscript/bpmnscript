@@ -32,8 +32,9 @@ const association = (boundary: string, target: string): string =>
 // The shape Camunda Modeler writes: handlers sit beside their step without a
 // flow, every association lives in the process artifacts (also the ones whose
 // handler is inside the sub-process or the transaction), the repeated step
-// keeps its association at its own level, and the throws sit in an event
-// sub-process.
+// keeps its association at its own level, the sub-process with its own undo
+// block also carries a compensation boundary without a handler, and the throws
+// sit in an event sub-process.
 const MODELER_SAGA = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_modeler_saga" targetNamespace="http://bpmn.io/schema/bpmn">
   <bpmn:error id="Error_Failure" name="Failure" errorCode="FAILURE" />
@@ -58,6 +59,7 @@ ${chain('TripBegin', 'BookHotel', 'TripEnd')}
 ${chain('UndoTripStart', 'RefundTrip', 'UndoTripEnd')}
       </bpmn:subProcess>
     </bpmn:subProcess>
+${undo('UndoTrip', 'Trip')}
     <bpmn:serviceTask id="ReserveSeats" operaton:class="com.example.ReserveSeatsDelegate">
       <bpmn:multiInstanceLoopCharacteristics>
         <bpmn:loopCardinality>3</bpmn:loopCardinality>
@@ -130,7 +132,8 @@ describe('a modeler-drawn saga with associations', () => {
             'modeler-saga/Boundary_BookCar_compensation',
             'modeler-saga/Boundary_Pay_compensation',
             'modeler-saga/Boundary_ReserveSeats_compensation',
-            'modeler-saga/EventSubProcess_modeler-saga_9',
+            'modeler-saga/Boundary_Trip_compensation',
+            'modeler-saga/EventSubProcess_modeler-saga_10',
             'modeler-saga/OnFailure',
             'modeler-saga/Trip/Boundary_BookHotel_compensation',
             'modeler-saga/Trip/EventSubProcess_modeler-saga_2_4',
@@ -139,6 +142,7 @@ describe('a modeler-drawn saga with associations', () => {
             'modeler-saga/UndoCar',
             'modeler-saga/UndoPay',
             'modeler-saga/UndoSeats',
+            'modeler-saga/UndoTrip',
           ],
         },
         {

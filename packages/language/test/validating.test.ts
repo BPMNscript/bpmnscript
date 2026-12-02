@@ -3331,6 +3331,15 @@ checks('Validation - compensation', [
     [noFlowSteps('p'), COMPENSATION_PLACEMENT_MESSAGE],
   ],
   [
+    'two undo blocks in a handler body are refused for their placement alone',
+    `process p { error X on error(X) { on compensation { user A } on compensation { user B } } }`,
+    [
+      noFlowSteps('p'),
+      COMPENSATION_PLACEMENT_MESSAGE,
+      COMPENSATION_PLACEMENT_MESSAGE,
+    ],
+  ],
+  [
     'two undo blocks in one subprocess merge into one',
     `process p { subprocess S { on compensation { user A } on compensation { user B } } }`,
     [twoUndoBlocksMessage('S'), blockNoFlowSteps('a subprocess', 'S')],
@@ -3445,6 +3454,19 @@ checks('Validation - an undo block refuses what Operaton refuses', [
     [twoUndoBlocksMessage('S')],
   ],
   [
+    'an empty undo block on a subprocess beside its host-less one is a bare boundary Operaton deploys',
+    `process p {
+  subprocess S { user A on compensation { user U1 } }
+  on S: compensation { }
+}`,
+    [],
+  ],
+  [
+    'two undo blocks on one step collide even when one is empty',
+    `process p { user A on A: compensation { } on A: compensation { user U } }`,
+    [twoUndoBlocksMessage('A')],
+  ],
+  [
     'a step takes one undo block, repeated or not',
     `process p {
   var items: json
@@ -3473,21 +3495,12 @@ checks('Validation - an undo block refuses what Operaton refuses', [
   emit compensation("BookCar")
   throw compensation(order.id)
 }`,
-    [
-      "no step named 'order' to compensate here\nnote: a compensation throw reaches the steps of its own block",
-      COMPENSATION_TARGET_MESSAGE,
-      COMPENSATION_TARGET_MESSAGE,
-    ],
+    [COMPENSATION_TARGET_MESSAGE, COMPENSATION_TARGET_MESSAGE],
   ],
   [
     'an undo block takes no target, the throw picks what to undo',
     `process p { user A user BookCar on A: compensation(BookCar) { user U } }`,
-    [
-      warn(
-        "variable 'BookCar' is not declared\nhelp: add 'var BookCar: <type>' to the process",
-      ),
-      COMPENSATION_NO_CODE_MESSAGE,
-    ],
+    [COMPENSATION_NO_CODE_MESSAGE],
   ],
 ]);
 

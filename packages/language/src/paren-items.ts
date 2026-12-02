@@ -132,6 +132,22 @@ export function isStepTarget(node: AstNode): boolean {
   );
 }
 
+/**
+ * The unkeyed value of `on A: compensation(X)` or `on cancel(X)`: a code the
+ * trigger refuses, so no variable read. A timer's and a condition's own value
+ * stays an expression.
+ */
+export function isRefusedCode(node: AstNode): boolean {
+  const trigger = payloadTriggerOf(node);
+  const rule = trigger === undefined ? undefined : TRIGGER_PAYLOAD[trigger];
+  return (
+    rule !== undefined &&
+    rule.code === 'forbidden' &&
+    !rule.timer &&
+    rule.parens !== 'condition'
+  );
+}
+
 export function triggerWordOf(owner: AstNode): string | undefined {
   return 'trigger' in owner && typeof owner.trigger === 'string'
     ? owner.trigger

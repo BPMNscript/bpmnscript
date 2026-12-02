@@ -1,9 +1,9 @@
 /**
- * Drops the link failures of identifiers outside a code position or a
- * compensation target, which never
- * resolve by design; the undeclared-variable warning speaks for them. Not the
- * linker: skipping the reference there would leave a stale `_ref` that
- * `unlink()` never walks.
+ * Drops the link failures of identifiers outside a code position or a bare
+ * compensation target, which never resolve by design: the undeclared-variable
+ * warning speaks for the first, the compensation-target error for a target
+ * with accessors. Not the linker: skipping the reference there would leave a
+ * stale `_ref` that `unlink()` never walks.
  */
 
 import {
@@ -17,7 +17,11 @@ import { isVarRef } from './generated/ast.js';
 import { isCodePosition, isStepTarget } from './paren-items.js';
 
 function isExpectedToResolve(source: AstNode): boolean {
-  return !isVarRef(source) || isCodePosition(source) || isStepTarget(source);
+  return (
+    !isVarRef(source) ||
+    isCodePosition(source) ||
+    (isStepTarget(source) && source.accessors.length === 0)
+  );
 }
 
 export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {

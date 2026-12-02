@@ -1,8 +1,8 @@
 // A trip booked in three steps, each with its own undo step. Started with
 // `paymentDeclined` set, the payment fails and `emit compensation` runs the
-// undo step of every finished booking, the latest first: `CancelFlight`,
-// `CancelHotel`, then `CancelCar`. Started without it, the trip is confirmed
-// and nothing is undone.
+// undo step of every finished booking: `CancelCar`, `CancelHotel` and
+// `CancelFlight`. Started without it, the trip is confirmed and nothing is
+// undone.
 //
 // An undo step hangs off its booking as `on <step>: compensation { ... }`. In
 // a modeler it appears below its booking, joined by a dotted association.

@@ -628,7 +628,8 @@ function opensProcessBody(handler: OnHandler): boolean {
 
 /**
  * Host-less, `compensation` belongs in a subprocess; hosted, `cancel` only on a
- * transaction and no undo block on an undo step. An unresolved host keeps the whole list.
+ * transaction and no undo block on an undo step. An unresolved host keeps the
+ * whole list.
  */
 function handlerTriggerWords(
   handler: OnHandler,
