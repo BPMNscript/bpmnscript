@@ -40,10 +40,12 @@ Two narrower questions ride along with it: how a timer's payload text becomes on
 - Dropping them on import without a word, which would leave the imported process re-checking its condition on every variable change instead of the one the original author scoped it to.
 - Message and signal roots derived from usage, keyed by name, with no declaration form, since the name is both the root's only data and its key.
 - An explicit root declaration mirroring the error message declaration, which generalizes a mechanism that exists only because the error message text has no other source to two triggers for which usage already supplies every property in full.
+- A thrown signal's payload in the call step's forms, `in` mappings in the braces and `businessKey` and `async` in the parens, since Operaton reads the payload with the reader it uses for a call activity.
+- A payload map in the signal's parens, which gives the language a second syntax for the mappings a `call` already writes.
 
 ## Decision Outcome
 
-Chosen: one paren slot disambiguated structurally, timer particles mapping one-to-one with no inference, conditional narrowing deferred and refused rather than dropped, and message and signal roots derived from usage.
+Chosen: one paren slot disambiguated structurally, timer particles mapping one-to-one with no inference, conditional narrowing deferred and refused rather than dropped, message and signal roots derived from usage, and a thrown signal's payload in the call step's forms.
 Each keeps the same principle: spend a new payload shape or a new reserved word only where the alternative loses something the surface cannot get back, whether round-trip fidelity, execution-accurate scheduling, or truthful runtime semantics, and nowhere else.
 
 The parentheses after a trigger word are the settings parens every statement carries, and the code or name, the catch bindings, a condition and the engine settings all sit in them.
@@ -68,12 +70,20 @@ A message or signal name has neither need, so no declaration form is introduced 
 A throw of a message may leave the name out, since the engine never reads the reference of a thrown message, and a throw without a name derives no root.
 On import, the reference of a thrown message to a nameless root or to no root is not carried and is reported with a warning.
 
+A thrown signal carries a payload, which `BpmnParse.parseSignalEventDefinition` reads off the signal event definition with `parseInputParameter`, the reader of a call activity's `operaton:in`.
+The payload therefore takes the call step's forms: `in` mappings in the braces pass variables to the catching side, and `businessKey:` in the parens passes a business key, which a signal start gives the instance it creates.
+`async: true` in the parens lets the throwing path continue and delivers the signal to each catch in a job of its own, and leaving it out keeps the delivery synchronous.
+`emit signal("Shipped", async: true, businessKey: "${orderId}") { in orderId }` compiles to `operaton:async="true"` and two `operaton:in` children on the definition, and the import reads them back into the same script.
+The engine reads nothing back from the catching side, so an `out` mapping on a thrown signal is an error, and so is a mapping on any element other than a `call` and a thrown signal.
+`async` and `businessKey` on any other throw are errors, and a catch never carries them, since Operaton reads both only off a thrown signal.
+
 ### Consequences
 
 - Good, because none of the four decisions spends a new reserved word: message, signal, timer, and conditional slot into the existing soft-word and paren machinery at zero reservation cost, the same guarantee the error/escalation design already made for the trigger set as a whole.
 - Good, because one verb pair, `throw` and `emit`, continues to span every trigger kind that has a throw form at all.
   Signal joins error and escalation under the same rule instead of growing its own vocabulary, so the reader who has learned the rule once for error and escalation does not have to relearn it for signal.
 - Good, because the condition payload stays a real, checkable expression rather than an opaque string, so a condition handler gets the same variable checking, symbol participation, and highlighting an `if` statement already gets.
+- Good, because a thrown signal's payload is written as a `call` writes its mappings and business key, so the language gains no second mapping syntax.
 - Bad, because a document carrying the conditional narrowing attributes cannot be imported at all, even though the underlying evaluation difference is invisible to a reader who does not already know Camunda's narrowing mechanism exists.
   The refusal is correct but reads as stricter than the visible difference suggests.
 - Bad, because timer's three particles are one more small vocabulary to learn than a single particle would have been, paid once in exchange for a scheduling decision that cannot resolve to the wrong timer kind unnoticed.

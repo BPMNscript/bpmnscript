@@ -509,7 +509,7 @@ Each element owns further keys on top, and any other key is an error naming the 
 | `receive`                              | `label`, `documentation`, `message`                                                                                                                                   |
 | `decide`                               | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `decision`, `binding`, `version`, `mapDecisionResult`, `resultVariable`, `taskPriority` |
 | `call`                                 | `label`, `documentation`, `process`, `binding`, `version`, `businessKey`, `mapper`, `mapperDelegate`                                                                  |
-| `throw`, `emit`                        | `class`, `expression`, `delegate`, `topic`, on a `message` trigger only                                                                                               |
+| `throw`, `emit`                        | `class`, `expression`, `delegate`, `topic`, on a `message` trigger only, and `async`, `businessKey`, on a `signal` trigger only                                       |
 | `on`                                   | the flag `alongside`                                                                                                                                                  |
 | `await`, a branch of `await { }`       | none                                                                                                                                                                  |
 
@@ -518,6 +518,7 @@ The same key twice in one element is an error, and so is a value in a shape the 
 
 The parens hold at most one unkeyed value, the payload of a trigger such as `message("Name")`.
 An unkeyed value where nothing reads one is an error (on a task, a call, a subprocess, a listener, the process header, or a `start` or `end` without a trigger, where `start S("PT30M")` is a timer missing its `timer` word), and so is a second unkeyed value.
+A setting written in the braces, such as `user T { assignee = "demo" }`, is a parse error that says the word opens no block member and suggests the parens.
 
 ### Input and output parameters
 
@@ -567,9 +568,10 @@ A repeated step can't map an `output`, since the engine refuses that combination
 
 `field <name> = <value>` sets a property on the Java object a step's binding names: the `class`, the object a `delegate` resolves to, or the mail or shell behaviour of a `type` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 The value is a quoted string, injected as is, or a `"${...}"` expression, evaluated on each invocation.
-A list, a map, a script, an empty value, and a string opening with an escaped `\${` or `#{` are errors.
+A string opening with an escaped `\${` or `#{` is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
+A list, a map, a script, and an empty value are errors.
 
-A field is legal on a `service`, `send`, or `decide` task bound with `class`, `delegate`, or `type`, and in a listener bound with `class` or `delegate`.
+A field is legal on a `service`, `send`, or `decide` task bound with `class`, `delegate`, or `type`, on a `throw message` or `emit message` bound with `class` or `delegate`, and in a listener bound with `class` or `delegate`.
 On any other binding, `expression`, `topic`, or `decision`, the engine would never inject it, so it is an error.
 
 ```bpmnscript
@@ -820,6 +822,7 @@ Its body uses the same statements as a process body, including another `subproce
 In the braces, `in target = source` passes a value into it and `out target = source` reads one back, the left side naming the variable in the receiving process; `in x` and `out x` copy a variable under its own name, and `in *` and `out *` copy every variable.
 `in local x = y` reads from or writes to variables of the call step itself rather than the whole process, which is mostly useful for imported diagrams.
 A mapping repeated within one direction draws a warning, since the engine applies each in order and the later one wins.
+A mapping stands only on a `call` and on a thrown signal, see [The event layer](#the-event-layer), and anywhere else it is an error.
 
 `version: <n>`, `binding: latest`, or `binding: deployment` picks the deployed version of the called process, never more than one.
 `businessKey: "<value>"` sets the started instance's business key.
@@ -948,13 +951,35 @@ What each trigger means:
   An empty name `""` is an error, so a missing name has one spelling.
   Every position that catches a message needs its name: a handler, a message start, an `await`, and a boundary.
   More than one binding is an error, and so is a binding on any other trigger.
+  A `class` or `delegate` binding takes [`field`](#field-injection) lines in the braces, which the engine injects as it does into a service task's class.
 - `signal` is a broadcast: `emit signal("Name")` notifies every catch anywhere waiting on that name.
+  A thrown signal can carry a payload, written as below.
 - `timer` reads its form from the parens: `"PT1H"` is a duration, `at: "2026-08-01T09:00:00"` a fixed moment, `every: "R/PT10M"` a cycle, see [Timers](#timers).
   The clock starts when the guarded scope starts, and an interrupting `every` fires once, since firing ends the scope, so it draws a warning; `alongside` keeps it firing.
 - `condition` is checked when the guarded scope starts, and again whenever a variable it reads changes.
 - `compensation` is the undo block of a subprocess or of one step, see [Undoing finished work](#undoing-finished-work).
 - `cancel` gives up an `attempt` block, see [Giving a block of work up](#giving-a-block-of-work-up).
 - `link` is a jump drawn as two events, see [Link events](#link-events).
+
+A thrown signal's payload takes the forms a [call](#call-activities) writes, since the engine reads it with the call activity's reader ([ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
+`in` mappings in the braces pass variables to the catching side, and `businessKey:` in the parens passes a business key, which a signal start gives the instance it creates.
+`async: true` lets the throwing path continue and delivers the signal to each catch in a job of its own.
+An `out` mapping on a thrown signal is an error, since the engine reads nothing back, and `async` or `businessKey` on any other trigger is an error too.
+
+```bpmnscript
+process order-shipping {
+  var orderId: string
+  var carrier: string
+
+  emit signal("Shipped", async: true, businessKey: "${orderId}") {
+    in orderId
+    in shippedBy = carrier
+  }
+  throw message("Shipped", class: "com.example.NotifyCustomer") {
+    field channel = "email"
+  }
+}
+```
 
 Two handlers that register the same catch on one scope are an error; for a message or a signal, a handler inside a block and one attached to that block share the scope.
 So is an escalation catch-all beside a coded escalation catch on the same scope.

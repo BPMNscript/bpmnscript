@@ -48,6 +48,7 @@ A composite condition such as `${a}=="ok"` prints verbatim for the same reason, 
 Only a body with no opener at all is wrapped in `${...}`.
 A variable read only inside a quoted body is not declared, since the printer does not parse it.
 A prose value that happens to open with either opener, a label, a map key, a form value, goes through `quoteLiteral()`, which puts a backslash before it, `"\${..."`, so the value lexes as `STRING` and reads back byte for byte.
+An injected field Operaton reads as text prints the same way, so `field template = "\${orderId}"` compiles to a `stringValue` the engine injects as written ([ADR-0018](0018-forms-and-field-injection.md)).
 The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys.
 A message start keeps its refusal, since the engine rejects an expression there.
 
