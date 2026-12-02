@@ -259,6 +259,7 @@ export async function historicVariables(
 
 export interface HistoricActivityInstance {
   activityId: string;
+  activityName: string | null;
   endTime: string | null;
   canceled: boolean;
 }
@@ -755,4 +756,26 @@ export async function definitionByKey(
     `/engine-rest/process-definition/key/${encodeURIComponent(key)}`,
     `definitionByKey(${key})`,
   );
+}
+
+// Evaluates the conditional start events of one deployed definition against
+// the given variables and returns the ids of the instances it started. Naming
+// the definition keeps a condition on another file's process from starting.
+export async function evaluateStartConditions(
+  fixture: FixtureAdapter,
+  processDefinitionId: string,
+  variables: Record<string, unknown>,
+): Promise<string[]> {
+  const response = await engineSend(
+    fixture,
+    '/engine-rest/condition',
+    {
+      processDefinitionId,
+      variables: Object.fromEntries(
+        Object.entries(variables).map(([name, value]) => [name, { value }]),
+      ),
+    },
+    `evaluateStartConditions(${processDefinitionId})`,
+  );
+  return ((await response.json()) as { id: string }[]).map((i) => i.id);
 }
