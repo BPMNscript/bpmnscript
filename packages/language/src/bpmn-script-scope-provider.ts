@@ -14,7 +14,7 @@ import {
   type ReferenceInfo,
   type Scope,
 } from 'langium';
-import { codeTriggerOf } from './paren-items.js';
+import { codeTriggerOf, isStepTarget } from './paren-items.js';
 import {
   isBusinessRuleTask,
   isCallActivity,
@@ -31,6 +31,7 @@ import {
   isSendTask,
   isServiceTask,
   isStartEvent,
+  isStatement,
   isSubProcess,
   isThrowStatement,
   isUserTask,
@@ -116,9 +117,32 @@ export function enclosingFlowContainer(
   return container;
 }
 
+/**
+ * Where Operaton looks up a compensation throw's `activityRef`: the throw's own
+ * block, and for a throw in a host-less handler also the block around it.
+ */
+function compensationScopes(from: AstNode): FlowContainer[] {
+  const own = enclosingFlowContainer(from)!;
+  const outer = isOnHandler(own) ? enclosingFlowContainer(own) : undefined;
+  return outer ? [own, outer] : [own];
+}
+
+function stepsOf(container: FlowContainer): AstNode[] {
+  return AstUtils.streamAllContents(container)
+    .filter(
+      (node) => isStatement(node) && enclosingFlowContainer(node) === container,
+    )
+    .toArray();
+}
+
 /** All four cross-references sit under a `Process`, so neither branch falls back to the default. */
 export class BpmnScriptScopeProvider extends DefaultScopeProvider {
   override getScope(context: ReferenceInfo): Scope {
+    if (isVarRef(context.container) && isStepTarget(context.container)) {
+      return this.createScopeForNodes(
+        compensationScopes(context.container).flatMap(stepsOf),
+      );
+    }
     if (isVarRef(context.container) || isErrorMapping(context.container)) {
       // Never the default scope, which would resolve against both kinds.
       const trigger = codeTriggerOf(context.container);

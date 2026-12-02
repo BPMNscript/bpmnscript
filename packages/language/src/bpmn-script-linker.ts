@@ -26,7 +26,7 @@ import {
   type FlowContainer,
   type NamedStatement,
 } from './bpmn-script-scope-provider.js';
-import { codeTriggerOf, payloadTextOf } from './paren-items.js';
+import { codeTriggerOf, isStepTarget, payloadTextOf } from './paren-items.js';
 import { diagnosticText, printName } from './vocabulary.js';
 
 /** First match wins: duplicate names are a validator error. */
@@ -120,6 +120,15 @@ export class BpmnScriptLinker extends DefaultLinker {
             )
           : `'${name}' is declared as an ${declaredKind}, not an ${codeTrigger}`;
       return { info: refInfo, message };
+    }
+    if (isStepTarget(source)) {
+      return {
+        info: refInfo,
+        message: diagnosticText(
+          `no step named '${name}' to compensate here`,
+          'note: a compensation throw reaches the steps of its own block',
+        ),
+      };
     }
     const isHost = isOnHandler(source) && refInfo.property === 'host';
     const isGotoTarget =

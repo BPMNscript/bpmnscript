@@ -50,6 +50,7 @@ import {
   isActivityStatement,
   isAttemptBlock,
   isEscalationLegalHost,
+  isUndoStep,
   isVariableUse,
   NON_VARIABLE_ATTR_KEYS,
 } from './bpmn-script-validator.js';
@@ -627,7 +628,7 @@ function opensProcessBody(handler: OnHandler): boolean {
 
 /**
  * Host-less, `compensation` belongs in a subprocess; hosted, `cancel` only on a
- * transaction. An unresolved host keeps the whole list.
+ * transaction and no undo block on an undo step. An unresolved host keeps the whole list.
  */
 function handlerTriggerWords(
   handler: OnHandler,
@@ -646,6 +647,7 @@ function handlerTriggerWords(
   if (host === undefined) return words;
   return BOUNDARY_TRIGGERS.filter(
     (word) =>
+      (word !== 'compensation' || !isUndoStep(host)) &&
       (word !== 'cancel' || isAttemptBlock(host)) &&
       (word !== 'escalation' || isEscalationLegalHost(host)),
   );
@@ -737,7 +739,7 @@ const STATEMENT_TRIGGERS: Readonly<
 > = {
   OnHandler: {
     words: ON_TRIGGERS,
-    details: { compensation: 'the undo block of this subprocess' },
+    details: { compensation: 'the undo block of this subprocess or step' },
   },
   ThrowStatement: {
     words: THROW_TRIGGERS,

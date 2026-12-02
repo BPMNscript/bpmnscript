@@ -5825,7 +5825,7 @@ export function isActivityStatement(stmt: Statement): boolean {
  * compensation handler: Operaton parses those after every flow and boundary
  * event of their scope, so neither may refer to one.
  */
-function isUndoStep(stmt: Statement): boolean {
+export function isUndoStep(stmt: Statement): boolean {
   const handler = stmt.$container?.$container;
   return (
     handler !== undefined &&

@@ -18,6 +18,7 @@ import {
   isOnHandler,
   isProcess,
   isSubProcess,
+  isStepTarget,
   isVarRef,
   payloadTextOf,
 } from '@bpmn-script/language';
@@ -76,6 +77,8 @@ async function resolutionsOf(source: string): Promise<string[]> {
       lines.push(`goto ${node.target.$refText} -> ${targetOf(node.target)}`);
     } else if (isOnHandler(node) && node.host) {
       lines.push(`host ${node.host.$refText} -> ${targetOf(node.host)}`);
+    } else if (isVarRef(node) && isStepTarget(node)) {
+      lines.push(`compensate ${node.ref.$refText} -> ${targetOf(node.ref)}`);
     }
   }
   for (const diagnostic of withTextMessages(document.diagnostics ?? [])) {
@@ -455,6 +458,49 @@ describe('Scoping - container-scoped goto (compensation handler boundary)', () =
       'a goto reaches a named `throw compensation`, whose code is optional',
       `process p { subprocess Sub { goto Undo throw compensation Undo } }`,
       ['goto Undo -> p/Sub/Undo:ThrowStatement'],
+    ],
+  ])('%s', checkRow);
+});
+
+const NO_STEP_TO_COMPENSATE = (name: string) =>
+  `error: no step named '${name}' to compensate here\n` +
+  'note: a compensation throw reaches the steps of its own block';
+
+describe('Scoping - compensation target', () => {
+  test.each<Row>([
+    [
+      'a target resolves to a step of the throw own block',
+      `process p { service Book(topic: "t") throw compensation(Book) }`,
+      ['compensate Book -> p/Book:ServiceTask'],
+    ],
+    [
+      'a throw inside a host-less handler reaches the block around the handler',
+      `process p { subprocess S { service Book(topic: "t") on compensation { throw compensation(Book) } } }`,
+      ['compensate Book -> p/S/Book:ServiceTask'],
+    ],
+    [
+      'a throw inside a hosted body resolves in the host container, undo step included',
+      `process p { service Book(topic: "t") on Book: compensation { service Undo(topic: "u") } on Book: error { throw compensation(Undo) } }`,
+      [
+        'host Book -> p/Book:ServiceTask',
+        'host Book -> p/Book:ServiceTask',
+        'compensate Undo -> p/on Book: compensation/Undo:ServiceTask',
+      ],
+    ],
+    [
+      'a step of a nested subprocess is out of reach',
+      `process p { subprocess S { user Inner } throw compensation(Inner) }`,
+      ['compensate Inner -> unresolved', NO_STEP_TO_COMPENSATE('Inner')],
+    ],
+    [
+      'a step of the block around a subprocess is out of reach of a throw inside it',
+      `process p { service Book(topic: "t") subprocess S { user Inner throw compensation(Book) } }`,
+      ['compensate Book -> unresolved', NO_STEP_TO_COMPENSATE('Book')],
+    ],
+    [
+      'a declared code is not a step',
+      `process p { error E(message: "m") user A throw compensation(E) }`,
+      ['compensate E -> unresolved', NO_STEP_TO_COMPENSATE('E')],
     ],
   ])('%s', checkRow);
 });

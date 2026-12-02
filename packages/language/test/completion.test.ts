@@ -737,8 +737,17 @@ describe('the completions offered at a caret', () => {
       'process p {\n  user Review\n  on Review: |\n}',
       [
         ...ON_TRIGGERS,
-        ['compensation', 'the undo block of this subprocess', 'compensation'],
+        [
+          'compensation',
+          'the undo block of this subprocess or step',
+          'compensation',
+        ],
       ],
+    ],
+    [
+      'the position after the colon of a handler on an undo step offers no undo block',
+      'process p {\n  user Review\n  on Review: compensation {\n    user Undo\n  }\n  on Undo: |\n}',
+      ON_TRIGGERS,
     ],
     [
       'a user task offers the user-task settings and none of the service ones',
@@ -981,6 +990,32 @@ describe('the completions offered at a caret', () => {
       "a mapping's code slot offers the declared errors after a preceding member too",
       'process p {\n  error PAYMENT_DECLINED(message: "x")\n  escalation PAYMENT_REVIEW\n  service S(topic: "t") {\n    property k = "v"\n    error |\n  }\n}',
       [DECLARED_ERROR],
+    ],
+    [
+      'a compensation target offers the steps of the throw own block and no code, variable or nested step',
+      'process p {\n  error E(message: "m")\n  var v: number\n  user Book\n  subprocess Sub {\n    user Inner\n  }\n  throw compensation(|)\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+        ['Sub', 'SubProcess', 'Sub', CompletionItemKind.Reference],
+      ],
+    ],
+    [
+      'an emitted compensation target offers the steps too',
+      'process p {\n  user Book\n  emit compensation(|)\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+      ],
+    ],
+    [
+      'a target in a host-less handler offers its own steps and those of the block around it',
+      'process p {\n  user Outer\n  subprocess Sub {\n    user Book\n    on compensation {\n      user Undo\n      throw compensation(|)\n    }\n  }\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Undo', 'UserTask', 'Undo', CompletionItemKind.Reference],
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+      ],
     ],
     [
       'a class-bound service block offers no code at the head word, since it maps nothing',

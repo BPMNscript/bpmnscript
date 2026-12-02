@@ -1,5 +1,6 @@
 /**
- * Drops the link failures of identifiers outside a code position, which never
+ * Drops the link failures of identifiers outside a code position or a
+ * compensation target, which never
  * resolve by design; the undeclared-variable warning speaks for them. Not the
  * linker: skipping the reference there would leave a stale `_ref` that
  * `unlink()` never walks.
@@ -13,10 +14,10 @@ import {
 } from 'langium';
 import type { Diagnostic } from 'vscode-languageserver-types';
 import { isVarRef } from './generated/ast.js';
-import { isCodePosition } from './paren-items.js';
+import { isCodePosition, isStepTarget } from './paren-items.js';
 
 function isExpectedToResolve(source: AstNode): boolean {
-  return !isVarRef(source) || isCodePosition(source);
+  return !isVarRef(source) || isCodePosition(source) || isStepTarget(source);
 }
 
 export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {

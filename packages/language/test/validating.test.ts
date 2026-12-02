@@ -3473,7 +3473,11 @@ checks('Validation - an undo block refuses what Operaton refuses', [
   emit compensation("BookCar")
   throw compensation(order.id)
 }`,
-    [COMPENSATION_TARGET_MESSAGE, COMPENSATION_TARGET_MESSAGE],
+    [
+      "no step named 'order' to compensate here\nnote: a compensation throw reaches the steps of its own block",
+      COMPENSATION_TARGET_MESSAGE,
+      COMPENSATION_TARGET_MESSAGE,
+    ],
   ],
   [
     'an undo block takes no target, the throw picks what to undo',
