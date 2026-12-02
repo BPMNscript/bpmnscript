@@ -262,3 +262,43 @@ describe('a property without a value', () => {
     ]);
   });
 });
+
+describe('form properties', () => {
+  // Compiled from the parsed tree: the validator's form properties rules are not applied here.
+  const PROPERTIES_SOURCE = `process loan {
+  start RequestReceived {
+    form properties { amount: number "Loan amount" = 5 (required: true) }
+  }
+  user Approve {
+    form { note: string }
+    form properties {
+      kind: enum "Kind" { basic "Basic" plus }
+      memo: any
+      due: date (pattern: "yyyy-MM-dd", readable: false)
+    }
+  }
+}`;
+
+  it('compile to formProperties beside form fields, export as operaton:formProperty, and import back unchanged with no warning', async () => {
+    const process = await ir(PROPERTIES_SOURCE);
+    const xml = await irToXml([process]);
+    expect(
+      xml.match(/<operaton:formProperty [^>]*\/?>/g)?.map((s) => s.trim()),
+    ).toEqual([
+      '<operaton:formProperty id="amount" name="Loan amount" type="long" required="true" default="5" />',
+      '<operaton:formProperty id="kind" name="Kind" type="enum">',
+      '<operaton:formProperty id="memo" />',
+      '<operaton:formProperty id="due" type="date" readable="false" datePattern="yyyy-MM-dd" />',
+    ]);
+
+    const { processes, warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([]);
+    for (const [back, original] of [
+      [startOf(processes[0]), startOf(process)],
+      [userOf(processes[0]), userOf(process)],
+    ] as const) {
+      expect(back.formProperties).toEqual(original.formProperties);
+      expect(back.formFields).toEqual(original.formFields);
+    }
+  });
+});

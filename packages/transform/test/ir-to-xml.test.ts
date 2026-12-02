@@ -45,6 +45,7 @@ import type {
   CatchEventDefinition,
   FlowElement,
   FormField,
+  FormProperty,
   FormReference,
   Gateway,
   IoMapped,
@@ -1922,6 +1923,67 @@ describe('irToXml: user task forms', () => {
           <operaton:formField id="note" type="string" />
         </operaton:formData>
       </bpmn:extensionElements>`);
+  });
+});
+
+describe('irToXml: form properties', () => {
+  // Dropping the builder call or an attribute in it turns the matching line red.
+  it('writes each form property where Operaton reads it, beside the form data, on a user task and on the start, with only the attributes the IR carries', async () => {
+    const formProperties: FormProperty[] = [
+      {
+        id: 'amount',
+        name: 'Amount',
+        type: 'number',
+        required: true,
+        readable: false,
+        writable: false,
+        variable: 'total',
+        expression: '#{bean.x}',
+        defaultValue: '5',
+      },
+      { id: 'memo' },
+      {
+        id: 'kind',
+        type: 'enum',
+        values: [{ id: 'a', label: 'Alpha' }, { id: 'b' }],
+      },
+      { id: 'due', type: 'date', datePattern: 'yyyy-MM-dd' },
+    ];
+    const xml = await irToXml([
+      chained([
+        { kind: 'startEvent', id: 'Start', formProperties },
+        {
+          kind: 'userTask',
+          id: 'Task',
+          formFields: [{ id: 'note', type: 'string' }],
+          formProperties,
+        },
+      ]),
+    ]);
+    const block = `<bpmn:extensionElements>
+        <operaton:formProperty id="amount" name="Amount" type="long" required="true" readable="false" writable="false" variable="total" expression="#{bean.x}" default="5" />
+        <operaton:formProperty id="memo" />
+        <operaton:formProperty id="kind" type="enum">
+          <operaton:value id="a" name="Alpha" />
+          <operaton:value id="b" />
+        </operaton:formProperty>
+        <operaton:formProperty id="due" type="date" datePattern="yyyy-MM-dd" />
+      </bpmn:extensionElements>`;
+    expect(
+      xml.match(/<bpmn:extensionElements>[\s\S]*?<\/bpmn:extensionElements>/g),
+    ).toEqual([
+      block,
+      block.replace(
+        '<bpmn:extensionElements>\n',
+        '<bpmn:extensionElements>\n        <operaton:formData>\n          <operaton:formField id="note" type="string" />\n        </operaton:formData>\n',
+      ),
+    ]);
+    const { processes } = await xmlToIr(xml);
+    expect(
+      processes[0].flowElements.map((el) =>
+        'formProperties' in el ? el.formProperties : undefined,
+      ),
+    ).toEqual([formProperties, formProperties]);
   });
 });
 

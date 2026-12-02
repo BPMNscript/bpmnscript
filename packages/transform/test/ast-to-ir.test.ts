@@ -1391,3 +1391,68 @@ describe("astToIr: a condition trigger's variable name and events", () => {
     );
   });
 });
+
+describe('astToIr: form properties', () => {
+  // Compiled from the parsed tree; the validator's form properties rules are not applied here.
+  const SOURCE = `process p {
+  start S {
+    form properties { ticket: string }
+  }
+  user Review {
+    form { note: string "Note" }
+    form properties {
+      amount: number "Amount" = 5 (required: true, readable: false, writable: false, variable: "total", expression: "#{bean.x}")
+      memo: any
+      kind: enum "Kind" = "a" {
+        a "Alpha"
+        b
+      }
+      due: date (pattern: "yyyy-MM-dd")
+      urgent: boolean = "#{bean.urgent}" (required: false, writable: true)
+    }
+  }
+}`;
+
+  it('a form properties block compiles to the element form properties, beside the form fields, with any as no type', async () => {
+    const result = await ir(SOURCE);
+    expect(byId(result, 'S')).toEqual({
+      kind: 'startEvent',
+      id: 'S',
+      formProperties: [{ id: 'ticket', type: 'string' }],
+    });
+    expect(byId(result, 'Review')).toEqual({
+      kind: 'userTask',
+      id: 'Review',
+      formFields: [{ id: 'note', type: 'string', label: 'Note' }],
+      formProperties: [
+        {
+          id: 'amount',
+          name: 'Amount',
+          type: 'number',
+          defaultValue: '5',
+          required: true,
+          readable: false,
+          writable: false,
+          variable: 'total',
+          expression: '#{bean.x}',
+        },
+        { id: 'memo' },
+        {
+          id: 'kind',
+          name: 'Kind',
+          type: 'enum',
+          defaultValue: 'a',
+          values: [{ id: 'a', label: 'Alpha' }, { id: 'b' }],
+        },
+        { id: 'due', type: 'date', datePattern: 'yyyy-MM-dd' },
+        {
+          id: 'urgent',
+          type: 'boolean',
+          defaultValue: '#{bean.urgent}',
+          required: false,
+          writable: true,
+        },
+      ],
+    });
+  });
+});

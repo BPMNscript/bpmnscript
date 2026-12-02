@@ -64,6 +64,8 @@ import {
   headListenersOf,
   FIELD_DIRECTION,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_UNTYPED,
   INPUT_DIRECTION,
   isFormConstraintName,
   ON_TRIGGERS,
@@ -166,6 +168,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   IoMapped,
   IoParameter,
@@ -569,6 +572,7 @@ function lowerStartEvent(builder: Builder, stmt: AstStartEvent): Frontier {
     ...readFormReference(settingsOf(stmt.items)),
     ...defined({
       formFields: lowerFormFields(stmt),
+      formProperties: lowerFormProperties(stmt),
       eventDefinition: startEventDefinition(stmt),
       initiator: attrValue(settingsOf(stmt.items), 'initiator'),
     }),
@@ -628,6 +632,7 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
     ...defined({
       assignee: attrValue(settings, 'assignee'),
       formFields: lowerFormFields(stmt),
+      formProperties: lowerFormProperties(stmt),
       candidateGroups: attrValue(settings, 'candidateGroups'),
       candidateUsers: attrValue(settings, 'candidateUsers'),
       dueDate: attrValue(settings, 'dueDate'),
@@ -707,20 +712,59 @@ function readFormReference(attrs: KeyValueAttr[]): FormReference {
 function lowerFormFields(
   node: AstStartEvent | AstUserTask,
 ): FormField[] | undefined {
-  const fields = node.forms.flatMap((f) => f.fields);
+  const fields = node.forms
+    .filter((form) => form.kind === undefined)
+    .flatMap((form) => form.fields);
   if (fields.length === 0) {
     return undefined;
   }
   return fields.map(lowerFormField);
 }
 
+function lowerFormProperties(
+  node: AstStartEvent | AstUserTask,
+): FormProperty[] | undefined {
+  const fields = node.forms
+    .filter((form) => form.kind === FORM_PROPERTIES_WORD)
+    .flatMap((form) => form.fields);
+  if (fields.length === 0) {
+    return undefined;
+  }
+  return fields.map(lowerFormProperty);
+}
+
+function lowerFormProperty(f: AstFormField): FormProperty {
+  const settings = settingsOf(f.items);
+  const values = lowerEnumValues(f);
+  return {
+    id: f.id,
+    ...defined({
+      name: f.label,
+      type:
+        f.type === FORM_PROPERTY_UNTYPED ? undefined : toFormFieldType(f.type),
+      datePattern: attrValue(settings, DATE_PATTERN_KEY),
+      required: boolAttrValue(settings, 'required'),
+      readable: boolAttrValue(settings, 'readable'),
+      writable: boolAttrValue(settings, 'writable'),
+      variable: attrValue(settings, 'variable'),
+      expression: attrValue(settings, 'expression'),
+      defaultValue:
+        f.defaultValue === undefined
+          ? undefined
+          : renderFormDefault(f.defaultValue),
+    }),
+    ...(values.length > 0 ? { values } : {}),
+  };
+}
+
+function lowerEnumValues(f: AstFormField): FormFieldValue[] {
+  return f.values.map((v) => ({ id: v.id, ...defined({ label: v.label }) }));
+}
+
 function lowerFormField(f: AstFormField): FormField {
   const settings = settingsOf(f.items);
   const constraints = readFormFieldConstraints(settings);
-  const values: FormFieldValue[] = f.values.map((v) => ({
-    id: v.id,
-    ...defined({ label: v.label }),
-  }));
+  const values = lowerEnumValues(f);
   return {
     id: f.id,
     type: toFormFieldType(f.type),

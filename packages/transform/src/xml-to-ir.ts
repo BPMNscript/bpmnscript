@@ -38,6 +38,7 @@ import {
   isVersionText,
   ON_TRIGGERS,
   SCRIPT_RESOURCE_SCHEMES,
+  formPropertyBoolean,
   isFenceTag,
   scriptFormatOf,
   scriptResourceScheme,
@@ -80,6 +81,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   FormRef,
   InclusiveGateway,
@@ -375,6 +377,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
 
 const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:FormData', ['bpmn:StartEvent', 'bpmn:UserTask']],
+  ['operaton:FormProperty', ['initial:bpmn:StartEvent', 'bpmn:UserTask']],
   ['operaton:FailedJobRetryTimeCycle', JOB_SETTING_OWNERS],
   ['operaton:In', ['bpmn:CallActivity', 'throw:bpmn:SignalEventDefinition']],
   ['operaton:Out', ['bpmn:CallActivity']],
@@ -415,6 +418,22 @@ const CONSUMED_CHILD_ATTRS = consumptionTable([
     ['id', 'label', 'type', 'defaultValue', 'datePattern'],
   ],
   ['operaton:FormField/operaton:Value', ['id', 'name']],
+  [
+    'operaton:FormProperty',
+    [
+      'id',
+      'name',
+      'type',
+      'required',
+      'readable',
+      'writable',
+      'variable',
+      'expression',
+      'datePattern',
+      'default',
+    ],
+  ],
+  ['operaton:FormProperty/operaton:Value', ['id', 'name']],
   ['operaton:Properties', []],
   ['operaton:Property', ['id', 'value']],
   ['bpmn:ExtensionElements/operaton:Properties', []],
@@ -529,14 +548,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   [
     'initial:bpmn:StartEvent/formHandlerClass',
     "reads it on the process's own start",
-  ],
-  [
-    'initial:bpmn:StartEvent/operaton:FormProperty',
-    'reads it as a field of the start form',
-  ],
-  [
-    'bpmn:UserTask/operaton:FormProperty',
-    'reads it as a field of the task form',
   ],
   [
     'bpmn:UserTask/formHandlerClass',
@@ -971,7 +982,6 @@ async function importDocument(
     warnings,
     reportedRootIds,
     recoveredPositions,
-    new Set(processEls.flatMap((el) => [...initialStartIds(el)])),
   );
   return { processes, warnings };
 }
@@ -1499,53 +1509,6 @@ function positionsUnderRoots(
   return positions;
 }
 
-interface FormPropertyOwner {
-  id: string;
-  type: string;
-  qualifier?: 'initial';
-}
-
-/**
- * The operaton moddle package declares no `formProperty`, so moddle reports it
- * as unparsable content with no owner. The owner is read back from the source
- * by the element's position.
- */
-function formPropertyOwners(
-  xml: string,
-  initialStarts: ReadonlySet<string>,
-): Map<string, FormPropertyOwner> {
-  const owners = new Map<string, FormPropertyOwner>();
-  const parser = new Parser();
-  const stack: { local: string; id?: string }[] = [];
-  parser.on(
-    'openTag',
-    (elementName, getAttrs, _decodeEntities, selfClosing, getContext) => {
-      const local = localNameOf(elementName);
-      const owner = stack.at(-2);
-      if (
-        local === 'formProperty' &&
-        stack.at(-1)?.local === 'extensionElements' &&
-        owner?.id !== undefined
-      ) {
-        const { line, column } = getContext();
-        owners.set(positionKey(line, column), {
-          id: owner.id,
-          type: `bpmn:${owner.local.charAt(0).toUpperCase()}${owner.local.slice(1)}`,
-          ...(owner.local === 'startEvent' && initialStarts.has(owner.id)
-            ? { qualifier: 'initial' as const }
-            : {}),
-        });
-      }
-      if (!selfClosing) stack.push({ local, id: getAttrs()['id'] });
-    },
-  );
-  parser.on('closeTag', (_elementName, _decodeEntities, selfClosing) => {
-    if (!selfClosing) stack.pop();
-  });
-  parser.parse(xml);
-  return owners;
-}
-
 interface DroppedCondition {
   xsiType: string;
   body: string;
@@ -1750,13 +1713,11 @@ function collectUnparsableResidualDrops(
   warnings: ImportWarning[],
   reportedRootIds: ReadonlySet<string>,
   recoveredPositions: ReadonlySet<string>,
-  initialStarts: ReadonlySet<string>,
 ): void {
   const underReportedRoot = new Set([
     ...positionsUnderRoots(xml, reportedRootIds),
     ...recoveredPositions,
   ]);
-  let formPropertyAt: Map<string, FormPropertyOwner> | undefined;
   for (const warning of moddleWarnings) {
     const message = String(warning.message ?? '');
     const match = /unparsable content <([^>]+)>/i.exec(message);
@@ -1769,21 +1730,6 @@ function collectUnparsableResidualDrops(
         ? positionKey(+lineMatch[1], +columnMatch[1])
         : undefined;
     if (at !== undefined && underReportedRoot.has(at)) continue;
-    const owner =
-      localNameOf(construct) === 'formProperty' && at !== undefined
-        ? (formPropertyAt ??= formPropertyOwners(xml, initialStarts)).get(at)
-        : undefined;
-    if (owner !== undefined) {
-      warnUnimportedSetting(
-        warnings,
-        owner.id,
-        "'operaton:formProperty'",
-        owner.type,
-        'operaton:FormProperty',
-        owner.qualifier,
-      );
-      continue;
-    }
     const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
     warnings.push({
       elementId: processId,
@@ -2100,15 +2046,6 @@ function isInitialStart(start: ModdleElement): boolean {
   return plainOrTimer === undefined
     ? starts.length === 1
     : plainOrTimer === start;
-}
-
-function initialStartIds(processEl: ModdleElement): Set<string> {
-  const children = (processEl.get('flowElements') ?? []) as ModdleElement[];
-  return new Set(
-    children
-      .filter((el) => el.$type === 'bpmn:StartEvent' && isInitialStart(el))
-      .flatMap((el) => (el.id === undefined ? [] : [el.id])),
-  );
 }
 
 const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
@@ -5190,14 +5127,20 @@ function readStartAttributes(
   id: string,
   hostKind: ContainerHostKind,
   warnings: ImportWarning[],
-): Pick<StartEvent, 'initiator' | 'formFields' | keyof FormReference> {
+): Pick<
+  StartEvent,
+  'initiator' | 'formFields' | 'formProperties' | keyof FormReference
+> {
   const initiator = readNamespacedText(el, 'initiator');
   if (hostKind === 'process') {
     const formReference = readStartFormReference(el, id, warnings);
     const formFields = readFormFields(el, id, warnings);
+    const formProperties = isInitialStart(el)
+      ? readFormProperties(el, id, warnings)
+      : undefined;
     return {
       ...formReference,
-      ...defined({ formFields, initiator }),
+      ...defined({ formFields, formProperties, initiator }),
     };
   }
   if (
@@ -6270,6 +6213,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const formKey = readNamespacedText(el, 'formKey');
   const formRef = readFormRef(el, id, USER_TASK_FORM_OWNER, warnings);
   const formFields = readFormFields(el, id, warnings);
+  const formProperties = readFormProperties(el, id, warnings);
   const taskListeners = readTaskListeners(el, id, warnings);
   const dueDate = readTaskDate(el, id, 'dueDate');
   const followUpDate = readTaskDate(el, id, 'followUpDate');
@@ -6285,6 +6229,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
       formKey,
       formRef,
       formFields,
+      formProperties,
       variableDeclarations,
       dueDate,
       followUpDate,
@@ -8475,6 +8420,102 @@ function readFormField(
   };
 }
 
+/**
+ * Read by `DefaultFormHandler.parseFormProperties` from a user task and from
+ * the process's own start, beside any `operaton:formData`. An absent type is
+ * allowed here.
+ */
+function readFormProperties(
+  el: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): FormProperty[] | undefined {
+  const report = reporter(warnings, ownerId);
+  const properties = extensionsOf(el, 'operaton:FormProperty').map((property) =>
+    readFormProperty(property, ownerId, report),
+  );
+  return properties.length === 0 ? undefined : properties;
+}
+
+function readFormProperty(
+  property: ModdleElement,
+  ownerId: string,
+  report: Report,
+): FormProperty {
+  const id = requireId(property);
+  if (!isPlainName(id)) {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `the form property id '${id}' is one the script cannot spell`,
+      "note: the id keys the property in the form data, so writing another would change what runs, and the script spells an id with letters, digits and '_', with '-' between them, and no keyword",
+    );
+  }
+  const operatonType = readText(property, 'type');
+  const type =
+    operatonType === undefined
+      ? undefined
+      : importFormFieldType(operatonType, id, ownerId);
+  const subject = `form property '${id}' of '${ownerId}'`;
+  let datePattern = readString(property, 'datePattern');
+  if (datePattern !== undefined && type !== 'date') {
+    report(
+      `'datePattern' on ${subject} was not imported\n` +
+        'note: Operaton reads it on a date property alone',
+    );
+    datePattern = undefined;
+  }
+  const values = readEnumValues(
+    property,
+    { type, subject, report },
+    'property',
+  );
+  const flag = (attribute: 'required' | 'readable' | 'writable') =>
+    readFormPropertyFlag(property, attribute, subject, ownerId, report);
+  return {
+    id,
+    ...defined({
+      name: readText(property, 'name'),
+      type,
+      datePattern,
+      required: flag('required'),
+      readable: flag('readable'),
+      writable: flag('writable'),
+      variable: readText(property, 'variable'),
+      expression: readText(property, 'expression'),
+      defaultValue: readText(property, 'default'),
+    }),
+    ...(values.length === 0 ? {} : { values }),
+  };
+}
+
+/** The engine reads ten spellings and fails the deployment on any other text. */
+function readFormPropertyFlag(
+  property: ModdleElement,
+  attribute: 'required' | 'readable' | 'writable',
+  subject: string,
+  ownerId: string,
+  report: Report,
+): boolean | undefined {
+  const written = readText(property, attribute);
+  if (written === undefined) return undefined;
+  const flag = formPropertyBoolean(written);
+  if (flag === undefined) {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${attribute}="${written}" on ${subject} is not a boolean`,
+      'note: Operaton fails the deployment on a flag that is not true, enabled, on, active, yes, false, disabled, off, inactive or no',
+    );
+  }
+  if (written !== String(flag)) {
+    report(
+      `'${attribute}="${written}"' on ${subject} was imported as ${flag}\n` +
+        `note: Operaton reads "${written}" as ${flag}, and the rebuilt document writes it as "${flag}"`,
+      'rewritten',
+    );
+  }
+  return flag;
+}
+
 interface DefaultMisfit {
   reason: string;
   /** Refused where the printed script draws an error, carried where it warns. */
@@ -8539,11 +8580,19 @@ function literalDefaultMisfit(
 
 /**
  * The engine reads enum values into a `LinkedHashMap`: a repeated id keeps its
- * first position and its last `name`.
+ * first position and its last `name`. A form property and a form field read
+ * them the same way; `noun` names the owner in the warnings.
  */
 function readEnumValues(
   field: ModdleElement,
-  { type, subject, report }: FieldContext,
+  {
+    type,
+    subject,
+    report,
+  }: Pick<FieldContext, 'subject' | 'report'> & {
+    type: FormFieldType | undefined;
+  },
+  noun: 'field' | 'property' = 'field',
 ): FormFieldValue[] {
   const valueEls = field.get('values') as ModdleElement[];
   if (valueEls.length === 0) return [];
@@ -8552,7 +8601,7 @@ function readEnumValues(
     report(
       `${n} 'operaton:value' ${n === 1 ? 'child' : 'children'} of ` +
         `${subject} ${n === 1 ? 'was' : 'were'} not imported\n` +
-        'note: Operaton reads them on an enum field alone',
+        `note: Operaton reads them on an enum ${noun} alone`,
     );
     return [];
   }

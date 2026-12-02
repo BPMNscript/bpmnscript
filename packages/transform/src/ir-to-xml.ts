@@ -51,6 +51,7 @@ import type {
   FormReference,
   FormFieldConstraint,
   FormFieldType,
+  FormProperty,
   IoParameter,
   IoValue,
   JobSettings,
@@ -1342,6 +1343,9 @@ function buildExtensionElements(
   if ('formFields' in node && node.formFields !== undefined) {
     values.push(buildFormData(moddle, node.formFields));
   }
+  if ('formProperties' in node) {
+    values.push(...buildFormProperties(moddle, node.formProperties ?? []));
+  }
   if (node.kind === 'callActivity') {
     values.push(...buildCallExtensionValues(moddle, node));
   }
@@ -1604,6 +1608,35 @@ function buildFormData(
     ...(businessKey !== undefined ? { businessKey: businessKey.id } : {}),
     fields,
   });
+}
+
+/** Each flag is written as `true` or `false`, the one spelling of the engine's ten. */
+function buildFormProperties(
+  moddle: BpmnModdleInstance,
+  formProperties: readonly FormProperty[],
+): ModdleElement[] {
+  const text = (value: string | boolean | undefined): string | undefined =>
+    value === undefined ? undefined : String(value);
+  return formProperties.map((property) =>
+    moddle.create('operaton:FormProperty', {
+      id: property.id,
+      name: property.name,
+      type:
+        property.type === undefined
+          ? undefined
+          : FORM_FIELD_TYPE_TO_OPERATON[property.type],
+      required: text(property.required),
+      readable: text(property.readable),
+      writable: text(property.writable),
+      variable: property.variable,
+      expression: property.expression,
+      datePattern: property.datePattern,
+      default: property.defaultValue,
+      values: (property.values ?? []).map((value) =>
+        moddle.create('operaton:Value', { id: value.id, name: value.label }),
+      ),
+    }),
+  );
 }
 
 /** `BpmnParse.parseProperty` reads `name`; `string` is the engine's default type, so it writes none. */
