@@ -17,13 +17,16 @@
       <bpmn:incoming>Flow_Applied_ScreenApplication</bpmn:incoming>
       <bpmn:outgoing>Flow_ScreenApplication_Gateway_loan-application_2_split</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:exclusiveGateway id="Gateway_loan-application_2_split" default="Flow_Gateway_loan-application_2_split_default" operaton:asyncBefore="true" operaton:exclusive="false" operaton:jobPriority="30">
+    <bpmn:exclusiveGateway id="Gateway_loan-application_2_split" name="Which score band?" default="Flow_Gateway_loan-application_2_split_default" operaton:asyncBefore="true" operaton:exclusive="false" operaton:jobPriority="30">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="start" class="com.example.loans.ScoreAuditListener" />
+      </bpmn:extensionElements>
       <bpmn:incoming>Flow_ScreenApplication_Gateway_loan-application_2_split</bpmn:incoming>
       <bpmn:outgoing>Flow_Gateway_loan-application_2_split_PreApprove</bpmn:outgoing>
       <bpmn:outgoing>Flow_Gateway_loan-application_2_split_ReviewScore</bpmn:outgoing>
       <bpmn:outgoing>Flow_Gateway_loan-application_2_split_default</bpmn:outgoing>
     </bpmn:exclusiveGateway>
-    <bpmn:exclusiveGateway id="Gateway_loan-application_2_join" operaton:asyncBefore="true" operaton:jobPriority="20">
+    <bpmn:exclusiveGateway id="Gateway_loan-application_2_join" name="Score banded" operaton:asyncBefore="true" operaton:jobPriority="20">
       <bpmn:incoming>Flow_PreApprove_Gateway_loan-application_2_join</bpmn:incoming>
       <bpmn:incoming>Flow_ReviewScore_Gateway_loan-application_2_join</bpmn:incoming>
       <bpmn:incoming>Flow_FlagRisk_Gateway_loan-application_2_join</bpmn:incoming>
@@ -41,8 +44,9 @@
       <bpmn:incoming>Flow_Gateway_loan-application_2_split_default</bpmn:incoming>
       <bpmn:outgoing>Flow_FlagRisk_Gateway_loan-application_2_join</bpmn:outgoing>
     </bpmn:serviceTask>
-    <bpmn:exclusiveGateway id="Gateway_loan-application_3_loop" default="Flow_Gateway_loan-application_3_loop_default" operaton:asyncAfter="true">
+    <bpmn:exclusiveGateway id="Gateway_loan-application_3_loop" name="Document still missing?" default="Flow_Gateway_loan-application_3_loop_default" operaton:asyncAfter="true">
       <bpmn:extensionElements>
+        <operaton:executionListener event="end" expression="${documentLog.record(execution)}" />
         <operaton:failedJobRetryTimeCycle>R3/PT10M</operaton:failedJobRetryTimeCycle>
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Gateway_loan-application_3_1_join_Gateway_loan-application_3_loop</bpmn:incoming>
@@ -94,13 +98,17 @@
       <bpmn:sequenceFlow id="Flow_StartEvent_CollectReferences_ChaseReference" sourceRef="StartEvent_CollectReferences" targetRef="ChaseReference" />
       <bpmn:sequenceFlow id="Flow_Gateway_loan-application_4_0_loop_default" sourceRef="Gateway_loan-application_4_0_loop" targetRef="EndEvent_CollectReferences" />
     </bpmn:subProcess>
-    <bpmn:parallelGateway id="Gateway_loan-application_5_fork" operaton:asyncBefore="true">
+    <bpmn:parallelGateway id="Gateway_loan-application_5_fork" name="Run the checks" operaton:asyncBefore="true">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="start" class="com.example.loans.CheckTimerListener" />
+      </bpmn:extensionElements>
       <bpmn:incoming>Flow_CollectReferences_Gateway_loan-application_5_fork</bpmn:incoming>
       <bpmn:outgoing>Flow_Gateway_loan-application_5_fork_VerifyIdentity</bpmn:outgoing>
       <bpmn:outgoing>Flow_Gateway_loan-application_5_fork_ScreenFraud</bpmn:outgoing>
     </bpmn:parallelGateway>
-    <bpmn:parallelGateway id="Gateway_loan-application_5_join" operaton:asyncAfter="true" operaton:exclusive="false">
+    <bpmn:parallelGateway id="Gateway_loan-application_5_join" name="Checks done" operaton:asyncAfter="true" operaton:exclusive="false">
       <bpmn:extensionElements>
+        <operaton:executionListener event="end" delegateExpression="${checkReport}" />
         <operaton:failedJobRetryTimeCycle>R2/PT1M</operaton:failedJobRetryTimeCycle>
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_VerifyIdentity_Gateway_loan-application_5_join</bpmn:incoming>
@@ -137,7 +145,10 @@
       <bpmn:incoming>Flow_Gateway_loan-application_6_join_MakeOffer</bpmn:incoming>
       <bpmn:outgoing>Flow_MakeOffer_Gateway_loan-application_8_race</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:eventBasedGateway id="Gateway_loan-application_8_race" operaton:asyncBefore="true" operaton:jobPriority="5">
+    <bpmn:eventBasedGateway id="Gateway_loan-application_8_race" name="Offer answered?" operaton:asyncBefore="true" operaton:jobPriority="5">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="start" class="com.example.loans.OfferClockListener" />
+      </bpmn:extensionElements>
       <bpmn:incoming>Flow_MakeOffer_Gateway_loan-application_8_race</bpmn:incoming>
       <bpmn:outgoing>Flow_Gateway_loan-application_8_race_Catch_loan-application_8_b0</bpmn:outgoing>
       <bpmn:outgoing>Flow_Gateway_loan-application_8_race_Catch_loan-application_8_b1</bpmn:outgoing>

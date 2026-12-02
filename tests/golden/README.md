@@ -32,7 +32,7 @@ A few stand alone as inputs for one direction only.
 | `forms.{bpmnscript,bpmn}`              | Every extension a form field takes: constraints, a date pattern, enum values, properties |
 | `external-task.{bpmnscript,bpmn}`      | The extras a topic-bound task carries: priority, properties, error mappings              |
 | `script-resources.{bpmnscript,bpmn}`   | Scripts loaded from a file, on a task, both listener kinds, an input and an output map   |
-| `gateway-settings.{bpmnscript,bpmn}`   | The job settings on the five gateway statements, for the split and for the join          |
+| `gateway-settings.{bpmnscript,bpmn}`   | Job settings, labels and listeners on the five gateway statements, split and join        |
 | `process-settings.{bpmnscript,bpmn}`   | Process priorities and listeners, a start form key, business key fields, event mappings  |
 | `mail-and-shell.{bpmnscript,bpmn}`     | The mail and shell behaviours, with their fields, on the three tags that take `type`     |
 | `connector.{bpmnscript,bpmn}`          | Connector bindings: request and response lines on service, send and decision steps       |
@@ -212,7 +212,7 @@ A motor-claim settlement narrative carrying the flat engine settings, the ones w
 `versionTag`, `historyTimeToLive`, `candidateStarterUsers`, `candidateStarterGroups`, and `isStartableInTasklist` sit on the process header, `initiator` on the start, and `asyncBefore`, `asyncAfter`, `exclusive`, `jobPriority`, and `retryCycle` are spread across a start, an end, a user task, a service task, a script task, a subprocess, a call, an `await`, an `emit`, and both handler forms.
 Five of the seven keys a user task owns (`assignee`, `formKey`, `candidateGroups`, `candidateUsers`, `priority`) sit together on one task, and `resultVariable` on both a service and a script task.
 `TriageClaim` names its form with `formKey` and `ApprovePayout` with a `formRef` pinned to a version, so both ways of naming a form sit in one artifact on separate tasks, which is the only way they can appear together: Operaton refuses to deploy a user task carrying both.
-The header's `historyTimeToLive` is `P90D` rather than the `P30D` the exporter stamps on a process that wrote none, because the printer leaves that value out of the script and the fixture would otherwise pin nothing.
+The header's `historyTimeToLive` is `P90D` rather than the `P30D` the compiler writes for a script that sets none, because the printer leaves that value out of the script and the fixture would otherwise pin nothing.
 
 Both handler forms are here so the placement rule is pinned in the artifact rather than only in prose.
 A hosted `on ApprovePayout: timer` writes its settings on the boundary event it lowers to, and its `exclusive` on the timer definition as well, since `BpmnParse.parseTimer` locks the timer job from there and the tag's copy reaches only the `asyncAfter` job.
@@ -470,6 +470,7 @@ Contract:
 ## `gateway-settings.{bpmnscript,bpmn}`
 
 A loan-application narrative in which each of the five gateway statements carries a parens of its own, so one artifact freezes all ten spellings a gateway head takes: the five engine keys for the split, the loop gateway, the fork or the race, and the five `join*` keys for the join synthesized beside it.
+Four of the statements also label their gateways with `label` and `joinLabel` and hang execution listeners on them: the `if` and the `while` in a member block between head and body, the first `parallel` and the `await` as listener lines before the first branch, with `on joinEnd` reaching the parallel join.
 The `if` chain carries three head keys and two join keys and its `else if` head none, because the chain lowers to one split and one join and the head parens governs both.
 The `while` carries `asyncAfter` and a retry cycle, and its body holds a plain `if` whose two gateways carry nothing, so a gateway written bare is frozen beside the ones written with settings.
 The `do ... while` sits inside a sub-process, the one nesting the artifact has, and carries `asyncBefore`, `exclusive: false`, and a priority, since a bare priority or `exclusive` needs the async flag beside it to configure a job at all.
@@ -478,13 +479,13 @@ The second weighs one branch, so the pair is `bpmn:inclusiveGateway`, and it put
 The `await` carries `asyncBefore` and a priority on the head and one `join*` key on the exclusive merge behind it, and never `asyncAfter`, which `BpmnParse.parseEventBasedGateway` refuses to deploy.
 
 Every job setting in the artifact sits on a gateway, so a direction that moved one onto a neighbouring node would put an attribute where the contract allows none.
-The comparison at each hop keeps a join that carries a setting rather than inlining it as a pass-through the way `tests/helpers/normalize-ir.ts` treats every other synthesized join, because an inlined join takes its settings out of both sides of the comparison at once and a `join*` key one direction dropped would go unseen.
+The comparison at each hop keeps a join that carries a setting or a listener rather than inlining it as a pass-through the way `tests/helpers/normalize-ir.ts` treats every other synthesized join, because an inlined join takes its settings out of both sides of the comparison at once and a `join*` key one direction dropped would go unseen.
 
 Contract:
 
-- the `(gateway id, JobSettings)` record in `tests/gateway-settings.round-trip.test.ts`, asserting each of the twelve gateways carries exactly its settings at each hop, the bare ones included
-- the `operaton:asyncBefore`, `operaton:asyncAfter`, `operaton:exclusive` and `operaton:jobPriority` attributes and the `operaton:failedJobRetryTimeCycle` child on the gateway elements and nowhere else
-- the printed head of every gateway statement, with its parens or without
+- the per-gateway record in `tests/gateway-settings.round-trip.test.ts`, asserting each of the twelve gateways carries exactly its settings, label and listeners at each hop, the bare ones included
+- the `name`, `operaton:asyncBefore`, `operaton:asyncAfter`, `operaton:exclusive` and `operaton:jobPriority` attributes and the `operaton:executionListener` and `operaton:failedJobRetryTimeCycle` children on the gateway elements, listeners before the retry cycle
+- the printed head of every gateway statement, with its parens or without, and every listener line printed for a gateway
 - an import of the frozen artifact that reports no warning at all
 - every authored id
 
