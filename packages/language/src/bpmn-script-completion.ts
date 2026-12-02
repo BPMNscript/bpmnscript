@@ -782,6 +782,14 @@ function ruleNameOf(node: AstNode): string | undefined {
   return AstUtils.getContainerOfType(node, GrammarAST.isParserRule)?.name;
 }
 
+const opensAHandler = (context: CompletionContext): boolean =>
+  context.features.some(
+    ({ feature }) =>
+      GrammarAST.isKeyword(feature) &&
+      feature.value === 'on' &&
+      ruleNameOf(feature) === OnHandler.$type,
+  );
+
 /** Named by rule, since a datatype rule has no `$type` and `MapKey` assigns `key` too. */
 export const SETTING_KEY_RULE = 'ParenKey';
 
@@ -1345,7 +1353,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       const gateway = gatewayListenerPositionAt(context);
       if (gateway)
         this.acceptGatewayListenerKeyword(context, acceptor, gateway);
-      if (ruleNameOf(keyword) === Listener.$type) {
+      // At the head of a block a listener's `on` comes before a handler's and
+      // Langium completes one keyword once, so there the handler forms stand in.
+      if (ruleNameOf(keyword) === Listener.$type && !opensAHandler(context)) {
         if (!gateway) {
           this.acceptListenerKeyword(
             context,
@@ -1364,6 +1374,11 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
         void super.completionForKeyword(context, keyword, acceptor);
       }
       return;
+    }
+    // Every member block admits a `var` line; only the process offers one.
+    if (keyword.value === 'var') {
+      const owner = owningElement(context);
+      if (owner && attributeBlockRuleOf(owner)) return;
     }
     // Every member block admits a mapping; the rule, and on a throw the
     // trigger, say which take one.

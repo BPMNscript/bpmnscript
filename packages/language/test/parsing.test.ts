@@ -24,6 +24,9 @@ import type {
   Statement,
   Listener,
   Block,
+  ParallelStatement,
+  WhileStatement,
+  DoWhileStatement,
 } from '@bpmn-script/language';
 import {
   attributeBlockRuleOf,
@@ -410,6 +413,12 @@ describe('Parsing - gateway settings', () => {
       ['empty', 'UserTask B'],
     ],
     [
+      'a take line in a block before the then-block is in the member block',
+      'if (x) { on take(class: "a.T") } { user A }',
+      ['take'],
+      ['UserTask A'],
+    ],
+    [
       'an if with settings takes its member block after the parens',
       'if (x) (label: "L") { on joinEnd(class: "a.J") } { user A } else if (y) { user B }',
       ['joinEnd'],
@@ -458,6 +467,83 @@ describe('Parsing - gateway settings', () => {
       ),
     ).toEqual({ listeners, bodies });
   });
+
+  const TAKE = 'on take(class: "a.B") { field f = "v" }';
+  const TAKE_SHAPE =
+    'Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))], params=[IoParameter(direction="field", name="f", value=LiteralString(value="v"))])';
+
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      blockOf: (statement: Statement) => Block,
+      expected: string,
+    ]
+  >([
+    [
+      'the then-block of an if',
+      `if (x) { ${TAKE} user A } else { user B }`,
+      (s) => (s as IfStatement).then,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'an else-if block',
+      `if (x) { user A } else if (y) { ${TAKE} user B }`,
+      (s) => (s as IfStatement).elseIfs[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="B")])`,
+    ],
+    [
+      'an else block holding nothing but the listener',
+      `if (x) { user A } else { ${TAKE} }`,
+      (s) => (s as IfStatement).elseBlock!,
+      `Block(listeners=[${TAKE_SHAPE}])`,
+    ],
+    [
+      'a parallel branch',
+      `parallel { { ${TAKE} user A } { user B } }`,
+      (s) => (s as ParallelStatement).branches[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a parallel branch after a fork listener, which a statement keeps from being its parameter block',
+      `parallel { on start(class: "g") { ${TAKE} user A } { user B } }`,
+      (s) => (s as ParallelStatement).branches[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a while body',
+      `while (x) { ${TAKE} ${TAKE} user A }`,
+      (s) => (s as WhileStatement).body,
+      `Block(listeners=[${TAKE_SHAPE}, ${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a do body',
+      `do { ${TAKE} user A } while (x)`,
+      (s) => (s as DoWhileStatement).body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a listener without a brace after a step, as before',
+      'if (x) { user A on take(class: "a.B") }',
+      (s) => (s as IfStatement).then,
+      'Block(statements=[UserTask(name="A")], listeners=[Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))])])',
+    ],
+    [
+      'a braced line after a step stays a handler, as before',
+      `if (x) { user A ${TAKE} }`,
+      (s) => (s as IfStatement).then,
+      'Block(statements=[UserTask(name="A"), OnHandler(trigger="take", items=[Setting(key="class", value=LiteralString(value="a.B"))], body=Block(params=[IoParameter(direction="field", name="f", value=LiteralString(value="v"))]))])',
+    ],
+  ])(
+    'a listener at the head of a branch block is a listener, fields included: %s',
+    async (_title, statement, blockOf, expected) => {
+      expect(
+        shape(
+          blockOf(await statementAt<Statement>(`process p { ${statement} }`)),
+        ),
+      ).toBe(expected);
+    },
+  );
 
   test('a subprocess member block keeps its listener and its body', async () => {
     await expectBody(
@@ -883,6 +969,33 @@ ${FENCE}
     }
 }`,
       '[UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="demo")), Setting(key="exclusive", value=LiteralBool(value="false"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])], params=[IoParameter(direction="input", name="a", value=LiteralInt(value="1"))], listeners=[Listener(event="create", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))])])]',
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(source, expected);
+  });
+
+  test.each<BodyRow>([
+    [
+      'a user task member block holds var lines, with and without settings, among its other members',
+      `process p { user Review {
+  var draft: string
+  on take(class: "a.B")
+  var copy: json (id: "Property_1", src: "order", dstExpr: "\${x}")
+} }`,
+      [
+        'UserTask(name="Review", vars=[VarDecl(name="draft", type="string"), VarDecl(name="copy", type="json", items=[Setting(key="id", value=LiteralString(value="Property_1")), Setting(key="src", value=LiteralString(value="order")), Setting(key="dstExpr", value=RawExpr(raw="${x}"))])], listeners=[Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))])])',
+      ],
+    ],
+    [
+      'a form block takes an optional word after form, beside a plain one',
+      `process p { user Review {
+  form properties { amount: number "Amount" = 0 (readable: false) state: enum { open "Open" } }
+  form { ok: boolean }
+  form foo { }
+} }`,
+      [
+        'UserTask(name="Review", forms=[FormBlock(kind="properties", fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value="0"), items=[Setting(key="readable", value=LiteralBool(value="false"))]), FormField(id="state", type="enum", values=[EnumValue(id="open", label="Open")])]), FormBlock(fields=[FormField(id="ok", type="boolean")]), FormBlock(kind="foo")])',
+      ],
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);

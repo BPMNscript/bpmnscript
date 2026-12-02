@@ -13,6 +13,8 @@ import {
   END_TRIGGERS,
   EXECUTION_LISTENER_EVENTS,
   FLAG_WORD_RULE,
+  fenceFor,
+  formPropertyBoolean,
   LISTENER_BINDING_KEYS,
   ON_TRIGGERS,
   parameterDirectionsFor,
@@ -279,6 +281,196 @@ describe('splitFencedScript', () => {
       { tag: 'groovy', code: ' 1 + 1' },
       { tag: 'http://www.java.com/java', code: 'x' },
     ]);
+  });
+});
+
+const ticks = (count: number): string => '`'.repeat(count);
+
+describe('fence length', () => {
+  test.each<
+    readonly [
+      title: string,
+      source: string,
+      tokens: readonly string[],
+      split: { tag: string; code: string },
+    ]
+  >([
+    [
+      'a three-backtick fence runs past a four-run in its body',
+      `${ticks(3)}js a${ticks(4)}b${ticks(3)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'js', code: ` a${ticks(4)}b` },
+    ],
+    [
+      'a three-backtick fence closes at its first three-run',
+      `${ticks(3)}js a${ticks(3)} user B`,
+      ['FENCED_SCRIPT', 'user', 'ID'],
+      { tag: 'js', code: ' a' },
+    ],
+    [
+      'a four-backtick fence encloses a three-run',
+      `${ticks(4)}js\nx = "${ticks(3)}"\n${ticks(4)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'js', code: `x = "${ticks(3)}"\n` },
+    ],
+    [
+      'a four-backtick fence encloses a five-run and a body ending on a shorter run',
+      `${ticks(4)}groovy\nx${ticks(5)}y${ticks(3)}\n${ticks(4)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'groovy', code: `x${ticks(5)}y${ticks(3)}\n` },
+    ],
+    [
+      'a five-backtick fence encloses three- and four-runs',
+      `${ticks(5)}py\n${ticks(3)}a${ticks(4)}\n${ticks(5)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'py', code: `${ticks(3)}a${ticks(4)}\n` },
+    ],
+  ])('%s', (_title, source, tokens, split) => {
+    const lexer =
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.parser.Lexer;
+    const lexed = lexer.tokenize(source);
+    expect({
+      errors: lexed.errors.length,
+      tokens: lexed.tokens.map((t) => t.tokenType.name),
+      split: splitFencedScript(lexed.tokens[0]!.image),
+    }).toEqual({ errors: 0, tokens, split });
+  });
+
+  test.each<readonly [title: string, code: string, fence: string]>([
+    ['an empty body takes three', '', ticks(3)],
+    ['a body holding runs of one and two takes three', 'a`b``c', ticks(3)],
+    ['a body holding a three-run takes four', `x = "${ticks(3)}"`, ticks(4)],
+    [
+      'a body holding three- and four-runs takes five',
+      `${ticks(3)} ${ticks(4)}`,
+      ticks(5),
+    ],
+    ['a body holding only a five-run takes three', `a${ticks(5)}b`, ticks(3)],
+  ])(
+    'fenceFor picks the shortest fence that fits: %s',
+    (_title, code, fence) => {
+      const source = `${fence}js\n${code}\n${fence}`;
+      const lexed =
+        createBpmnScriptServices(
+          EmptyFileSystem,
+        ).BpmnScript.parser.Lexer.tokenize(source);
+      expect([
+        fenceFor(code),
+        lexed.tokens.map((t) => splitFencedScript(t.image)),
+      ]).toEqual([fence, [{ tag: 'js', code: `${code}\n` }]]);
+    },
+  );
+});
+
+test("a form property's boolean reads exactly the engine's ten spellings, case-sensitively", () => {
+  const read = (words: string[]) =>
+    words.map((word) => [word, formPropertyBoolean(word) ?? 'refused']);
+  expect(
+    read([
+      'true',
+      'enabled',
+      'on',
+      'active',
+      'yes',
+      'false',
+      'disabled',
+      'off',
+      'inactive',
+      'no',
+      'True',
+      'NO',
+      '1',
+      '',
+      'toString',
+    ]),
+  ).toEqual([
+    ['true', true],
+    ['enabled', true],
+    ['on', true],
+    ['active', true],
+    ['yes', true],
+    ['false', false],
+    ['disabled', false],
+    ['off', false],
+    ['inactive', false],
+    ['no', false],
+    ['True', 'refused'],
+    ['NO', 'refused'],
+    ['1', 'refused'],
+    ['', 'refused'],
+    ['toString', 'refused'],
+  ]);
+});
+
+/** The Monarch tokenizer the web editor runs, which no package exports by path. */
+const MONARCH = new URL(
+  '../../../node_modules/@codingame/monaco-vscode-editor-api/vscode/src/vs/editor/standalone/common/monarch/',
+  import.meta.url,
+).href;
+
+/** Each line as written, the text Monarch colours as a fence in brackets. */
+async function monarchFences(lines: readonly string[]): Promise<string[]> {
+  // Variable specifiers keep tsc out of the generated grammar and the untyped lexer.
+  const grammar = '../syntaxes/bpmn-script.monarch.ts';
+  const compiler = `${MONARCH}monarchCompile.js`;
+  const tokenizer = `${MONARCH}monarchLexer.js`;
+  const { default: definition } = (await import(grammar)) as {
+    default: unknown;
+  };
+  const { compile } = (await import(compiler)) as {
+    compile: (id: string, definition: unknown) => unknown;
+  };
+  type Tokenized = {
+    tokens: { offset: number; type: string }[];
+    endState: unknown;
+  };
+  const { MonarchTokenizer } = (await import(tokenizer)) as {
+    MonarchTokenizer: new (...args: unknown[]) => {
+      getInitialState(): unknown;
+      tokenize(line: string, hasEOL: boolean, state: unknown): Tokenized;
+    };
+  };
+  const configuration = {
+    getValue: () => 20_000,
+    onDidChangeConfiguration: () => ({ dispose() {} }),
+  };
+  const monarch = new MonarchTokenizer(
+    {},
+    {},
+    'bpmn-script',
+    compile('bpmn-script', definition),
+    configuration,
+  );
+  let state = monarch.getInitialState();
+  return lines.map((line) => {
+    const { tokens, endState } = monarch.tokenize(line, true, state);
+    state = endState;
+    return tokens
+      .map(({ offset, type }, index) => {
+        const text = line.slice(offset, tokens[index + 1]?.offset);
+        return type.startsWith('FENCED-SCRIPT') ? `[${text}]` : text;
+      })
+      .join('');
+  });
+}
+
+describe('the Monarch grammar closes a fence on a run as long as its opening', () => {
+  test.each<readonly [title: string, lines: readonly string[]]>([
+    [
+      'three backticks across lines, a four-run inside',
+      ['script S [```js]', '[a````b]', '[```] user A'],
+    ],
+    [
+      'four backticks across lines, a three-run inside',
+      ['script S [````js]', '[x = "```"]', '[````] user A'],
+    ],
+    [
+      'five backticks on one line, three- and four-runs inside',
+      ['script S [`````py ```a```` `````] user A'],
+    ],
+  ])('%s', async (_title, expected) => {
+    const lines = expected.map((line) => line.replace(/[[\]]/g, ''));
+    expect(await monarchFences(lines)).toEqual(expected);
   });
 });
 

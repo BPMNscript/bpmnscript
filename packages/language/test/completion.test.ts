@@ -248,6 +248,12 @@ const PROCESS_BODY: Item[] = [
   ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
 ];
 
+/** A block's head listener lines put `on` ahead of the statements there too. */
+const BLOCK_HEAD: Item[] = [
+  ...HANDLERS,
+  ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
+];
+
 const VARS = 'var amount: number\n  var ok: boolean';
 const VARIABLES: Item[] = [
   ['amount', 'number', 'amount', CompletionItemKind.Variable],
@@ -373,14 +379,7 @@ const LOOP_LISTENER_KEYWORD = gatewayListenerKeyword('start,end');
  * The caret's tokens cannot tell a member block from the body, so the steps
  * stay on offer and the gateway listener stands before the handlers.
  */
-const withGatewayListener = (keyword: Item): Item[] => {
-  const handlers = STATEMENTS.indexOf(HANDLERS[0]!);
-  return [
-    ...STATEMENTS.slice(0, handlers),
-    keyword,
-    ...STATEMENTS.slice(handlers),
-  ];
-};
+const withGatewayListener = (keyword: Item): Item[] => [keyword, ...BLOCK_HEAD];
 
 const FORM_KEYWORD: Item = ['form', KEYWORD, 'form'];
 
@@ -959,12 +958,12 @@ describe('the completions offered at a caret', () => {
     [
       'a subprocess body offers the statements and no member',
       'process p {\n  subprocess S {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an attempt body offers the statements and no member',
       'process p {\n  attempt A {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a subprocess body offers the statements alone after a step too',
@@ -974,7 +973,7 @@ describe('the completions offered at a caret', () => {
     [
       'a branch body offers the statements',
       'process p {\n  var a: boolean\n  if (a) {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an unclosed user block still offers the task listener events',
@@ -990,12 +989,12 @@ describe('the completions offered at a caret', () => {
     [
       'a host-less handler block offers no parameter',
       'process p {\n  start S\n  on error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a hosted handler block offers no parameter either',
       'process p {\n  user U\n  on U: error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a listener offers the three ways a listener binds',

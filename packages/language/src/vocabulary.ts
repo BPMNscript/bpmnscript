@@ -590,7 +590,12 @@ export const GATEWAY_LISTENER_EVENTS: readonly string[] =
 export const GATEWAY_JOIN_LISTENER_EVENTS: readonly string[] =
   GATEWAY_LISTENER_EVENTS.map(joinSettingKey);
 
-/** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
+/**
+ * Operaton's event for a sequence-flow listener, the only one it runs there.
+ * The line stands in the member block of the element the flow leaves, or at
+ * the head of the branch block a gateway's flow enters (the body of a loop for
+ * the loop's flow into it).
+ */
 export const FLOW_LISTENER_EVENT = 'take';
 
 /** User tasks alone, spelled as `BpmnParse.parseTaskListeners` accepts them. */
@@ -601,6 +606,23 @@ export const TASK_LISTENER_EVENTS = [
   'update',
   'delete',
   'timeout',
+] as const;
+
+/**
+ * The settings of a `var` line in a user task, an engine property declaration.
+ * `id` is the element's id; the others are the `operaton:` attributes
+ * `BpmnParse.parsePropertyCustomExtensions` reads: `src`/`srcExpr` and
+ * `link`/`linkExpr` set the variable named by `dst` on the task's own scope
+ * when it starts, and nothing copies back through `dst`/`dstExpr`.
+ */
+export const VARIABLE_DECLARATION_KEYS = [
+  'id',
+  'src',
+  'srcExpr',
+  'dst',
+  'dstExpr',
+  'link',
+  'linkExpr',
 ] as const;
 
 /** In completion order; the keys keep the list in step with the grammar's `VarType`. */
@@ -844,6 +866,43 @@ export const FORM_FIELD_SETTING_KEYS: readonly string[] = [
   BUSINESS_KEY_FIELD_KEY,
 ];
 
+/**
+ * `form properties { }` holds `operaton:formProperty` entries, which Operaton
+ * reads beside `formData` on the same user tasks and initial start.
+ */
+export const FORM_PROPERTIES_WORD = 'properties';
+
+/**
+ * A form property's settings, named as `DefaultFormHandler.parseFormProperties`
+ * reads them, `pattern` standing for `datePattern` as on a form field. The
+ * label is its `name` and `= value` its `default`.
+ */
+export const FORM_PROPERTY_SETTING_KEYS: readonly string[] = [
+  'required',
+  'readable',
+  'writable',
+  'variable',
+  'expression',
+  DATE_PATTERN_KEY,
+];
+
+/** The type of a form property that writes no `type`, which the engine allows there alone. */
+export const FORM_PROPERTY_UNTYPED: VarType = 'any';
+
+const FORM_PROPERTY_TRUE = ['true', 'enabled', 'on', 'active', 'yes'];
+const FORM_PROPERTY_FALSE = ['false', 'disabled', 'off', 'inactive', 'no'];
+
+/**
+ * The value of a form property's `required`, `readable` or `writable` as
+ * `BpmnParse.parseBooleanAttribute` reads it, case-sensitively; any other text
+ * fails the deployment.
+ */
+export function formPropertyBoolean(text: string): boolean | undefined {
+  if (FORM_PROPERTY_TRUE.includes(text)) return true;
+  if (FORM_PROPERTY_FALSE.includes(text)) return false;
+  return undefined;
+}
+
 /** Soft words: an unknown one is a validator diagnostic, not a parse error. */
 export const ON_TRIGGERS = [
   'error',
@@ -1076,13 +1135,34 @@ export function isFenceTag(language: string): boolean {
 }
 
 /**
- * The tag runs to the first whitespace, so a scriptFormat such as
+ * A fence opens with this many backticks or more and closes at the first run
+ * of exactly as many, one rule for the lexer, the Monarch and TextMate
+ * grammars and the split below.
+ */
+export const FENCE_MIN_LENGTH = 3;
+
+/**
+ * The shortest fence no run of backticks in the code would close. A body
+ * ending in a backtick fits no fence, since the closing run would join it, so
+ * callers refuse that body first.
+ */
+export function fenceFor(code: string): string {
+  const runs = new Set(code.match(/`+/g)?.map((run) => run.length));
+  let length = FENCE_MIN_LENGTH;
+  while (runs.has(length)) length++;
+  return '`'.repeat(length);
+}
+
+/**
+ * The fence is as long as its opening run of backticks. The tag runs to the
+ * first whitespace, so a scriptFormat such as
  * `http://www.java.com/java` reads whole. One line terminator after the tag is
  * dropped and `\r\n` becomes `\n`, so a CRLF checkout writes the same
  * `<bpmn:script>` as an LF one.
  */
 export function splitFencedScript(raw: string): { tag: string; code: string } {
-  const inner = raw.slice(3, -3);
+  const fence = /^`*/.exec(raw)![0].length;
+  const inner = raw.slice(fence, -fence);
   const tag = /^\S*/.exec(inner)?.[0] ?? '';
   const rest = inner.slice(tag.length);
   const afterOpeningLine = rest.startsWith('\r\n')
