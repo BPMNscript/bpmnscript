@@ -55,7 +55,7 @@
       <bpmn:subProcess id="EventSubProcess_order-fulfilment_3_5" triggeredByEvent="true">
         <bpmn:startEvent id="LowStockStart" isInterrupting="false">
           <bpmn:outgoing>Flow_LowStockStart_ReorderStock</bpmn:outgoing>
-          <bpmn:conditionalEventDefinition>
+          <bpmn:conditionalEventDefinition operaton:variableName="stockLevel" operaton:variableEvents="create, update">
             <bpmn:condition xsi:type="bpmn:tFormalExpression">${stockLevel &lt; 5}</bpmn:condition>
           </bpmn:conditionalEventDefinition>
         </bpmn:startEvent>

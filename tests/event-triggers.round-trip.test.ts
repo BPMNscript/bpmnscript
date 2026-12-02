@@ -98,7 +98,12 @@ it('keeps the signal throws, and every handler trigger at every hop', () => {
     expect(
       handlerTriggerDef(subProcess(ir, 'FulfilOrder'), isConditional),
       label,
-    ).toEqual({ kind: 'conditional', condition: '${stockLevel < 5}' });
+    ).toEqual({
+      kind: 'conditional',
+      condition: '${stockLevel < 5}',
+      variableName: 'stockLevel',
+      variableEvents: 'create, update',
+    });
     expect(timerExpressions(ir), label).toEqual([
       '2026-08-01T09:00:00',
       'PT2H',

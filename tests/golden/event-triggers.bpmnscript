@@ -4,7 +4,8 @@
 //   - an `on message("...")` handler at process level (the process's inbox);
 //   - a `subprocess` owning three handlers at once: a reminder
 //     `on timer("...", alongside)`, an `on condition(..., alongside)`
-//     watchdog whose condition reads a declared form variable, and an
+//     watchdog whose condition reads a declared form variable and that
+//     re-evaluates only when that variable is created or updated, and an
 //     interrupting `on timer(at: "...")` purge, so the duration and date timer
 //     forms sit side by side on one container;
 //   - an `on signal("...")` handler, plus an `emit signal Notify("...")`
@@ -44,7 +45,7 @@ process order-fulfilment {
       user ChaseWarehouse(label: "Chase the warehouse", assignee: "demo")
       end RemindDone
     }
-    on condition(stockLevel < 5, alongside) {
+    on condition(stockLevel < 5, variableName: "stockLevel", variableEvents: "create, update", alongside) {
       start LowStockStart
       service ReorderStock(label: "Reorder the stock", class: "com.example.orders.ReorderDelegate")
       end LowStockDone

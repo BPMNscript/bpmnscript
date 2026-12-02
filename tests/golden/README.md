@@ -13,7 +13,7 @@ A few stand alone as inputs for one direction only.
 | `structured-control-flow.bpmnscript`   | Round-trip idempotence for `if`, `while`, and `parallel`                                 |
 | `nested-subprocess.{bpmnscript,bpmn}`  | Embedded sub-process round trip                                                          |
 | `event-handlers.{bpmnscript,bpmn}`     | The error and escalation layer                                                           |
-| `event-triggers.{bpmnscript,bpmn}`     | The message, signal, timer, and conditional triggers                                     |
+| `event-triggers.{bpmnscript,bpmn}`     | The message, signal, timer, and conditional triggers, with a narrowed conditional        |
 | `compensation.{bpmnscript,bpmn}`       | The compensation (undo-block) layer                                                      |
 | `compensation-steps.{bpmnscript,bpmn}` | Per-step undo blocks, with a targeted and an untargeted compensation throw               |
 | `boundary-events.{bpmnscript,bpmn}`    | Host-attached handlers, every boundary trigger but `cancel`                              |
@@ -141,12 +141,12 @@ Contract: the deduped roots (one per declared code, each carrying its declared n
 An order-fulfilment narrative exercising the remaining trigger set in one program:
 
 - a process-level `on message("OrderCancelled")` handler
-- a `subprocess` owning a non-interrupting `on timer("PT2H", alongside)` reminder and a non-interrupting `on condition(stockLevel < 5, alongside)` watchdog reading a declared form variable
+- a `subprocess` owning a non-interrupting `on timer("PT2H", alongside)` reminder and a non-interrupting `on condition(stockLevel < 5, variableName: "stockLevel", variableEvents: "create, update", alongside)` watchdog reading a declared form variable and re-evaluating only on its creation and update
 - an `on signal("OrderFulfilled", alongside)` handler together with a continuing `emit signal Notify("OrderFulfilled")` and a terminal `throw signal Announce("OrderFulfilled")` of the same name
 - an `on timer(at: "...")` purge on the same sub-process, so one container carries three handlers
 - a `var timer: string` read in a service expression, pinning that the timer trigger word coexists with a same-named variable
 
-Contract: the deduped name-keyed roots and their order, the shared `signalRef`, `isInterrupting="false"` on the `alongside` handlers, the single time-child per timer, each handler shape inside its parent's bounds, and every authored id.
+Contract: the deduped name-keyed roots and their order, the shared `signalRef`, `operaton:variableName` and `operaton:variableEvents` on the watchdog's `conditionalEventDefinition`, `isInterrupting="false"` on the `alongside` handlers, the single time-child per timer, each handler shape inside its parent's bounds, and every authored id.
 
 ## `compensation.{bpmnscript,bpmn}`
 
