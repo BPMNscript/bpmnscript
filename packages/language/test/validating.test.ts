@@ -279,9 +279,11 @@ const stringAgainstNumber = (name: string, op: string) =>
     `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
       'note: the engine converts the text to a number and fails when it holds none',
   );
-const ONE_PROCESS_ONLY =
-  'only one process is supported per file\n' +
-  'help: move additional processes into separate files';
+const messageStartTwice = (name: string) =>
+  `another process in this file starts on message "${name}"\n` +
+  'note: Operaton refuses to deploy two message starts of one name';
+const SHARED_ID_NOTE =
+  'note: the compiled file can hold only one element with that id';
 const noFlowSteps = (name: string) =>
   `process '${name}' has no flow steps\n` +
   'note: a process needs at least one step on its main flow, and handlers alone do not start it';
@@ -1621,13 +1623,94 @@ checks('Validation - reserved synthesized-id names', [
   ],
 ]);
 
-checks('Validation - one process per file', [
+checks('Validation - several processes per file', [
   [
-    'a second process block is one error on the extra block',
-    `process Invoice { start S end E }\nprocess Shipping { start S end E }`,
-    [ONE_PROCESS_ONLY],
+    'processes that share nothing validate clean, a call and a shared message name included',
+    `process Order {
+  start S message("Paid")
+  call Bill(process: "Billing")
+  emit message("Shipped", topic: "ship")
+  end E
+}
+process Billing {
+  start B
+  await message("Shipped")
+  end F
+}`,
+    [],
+  ],
+  [
+    'processes named order and order_billing are not a generated-id shape',
+    `process order { start S end E }\nprocess order_billing { start S2 end E2 }`,
+    [],
+  ],
+  [
+    'two processes declare one error with one message, or one without',
+    `process a { error X(message: "m") start S end E }\nprocess b { error X start T end F }`,
+    [],
+  ],
+  [
+    'a link catch of one name in two subprocesses stays the existing error',
+    `process p { subprocess A { emit link("L") await link("L") user U } subprocess B { emit link("L") await link("L") user V } }`,
+    [linkNameTaken('L')],
+  ],
+  [
+    'a goto to a step of another process stays the existing unresolved error',
+    `process a { start S goto Other }\nprocess b { user Other }`,
+    [`no step named 'Other' in this process`],
   ],
 ]);
+
+describe('Validation - what the processes of one file share', () => {
+  test.each<Case>([
+    [
+      'a second process of one name is refused on its name',
+      `process P { start S end E }\nprocess P { start T end F }`,
+      [`another process in this file is named 'P'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step name used in an earlier process is refused on the later step',
+      `process a { start S end E }\nprocess b { start S end F }`,
+      [`step name 'S' is already used in process 'a'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step named like another process is refused',
+      `process a { start S end E }\nprocess b { user a end F }`,
+      [`step name 'a' equals the id of process 'a'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step named like the implicit start of another process is refused',
+      `process a { user U }\nprocess b { user StartEvent_a end F }`,
+      [mintedTerminal('StartEvent_a', 'start', 'a')],
+    ],
+    [
+      'a link catch of a name another process catches is refused',
+      `process a { emit link("L") await link("L") user U }\nprocess b { emit link("L") await link("L") user V }`,
+      [linkNameTaken('L')],
+    ],
+    [
+      'a message start of a name another process starts on is refused',
+      `process a { start S message("M") end E }\nprocess b { start T message("M") end F }`,
+      [messageStartTwice('M')],
+    ],
+    [
+      'one error code with two messages is refused on the second message',
+      `process a { error X(message: "one") start S end E }\nprocess b { error X(message: "two") start T end F }`,
+      [
+        `error code 'X' has another message in process 'a'\nnote: the compiled file holds one error per code`,
+      ],
+    ],
+    [
+      'a process named like an id generated inside another is refused, in either order',
+      `process order_2 { start S end E }\nprocess order { start T end F }`,
+      [
+        `process name 'order_2' has the shape of an id generated inside process 'order'\nhelp: choose another name`,
+      ],
+    ],
+  ])('%s', async (_title, source, expected) => {
+    expect(await diagnosticsOf(source)).toEqual(expected);
+  });
+});
 
 checks('Validation - where a start may sit', [
   [

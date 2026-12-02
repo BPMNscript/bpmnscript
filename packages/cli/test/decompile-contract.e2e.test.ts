@@ -212,7 +212,7 @@ process Flow {
   }
   goto A
 }
-process Second {
+process Flow {
   start S
   end E
 }
@@ -229,8 +229,8 @@ process Second {
       diagnostics.map((d) => Diagnostic.getMessageString(d)).sort(),
     ).toEqual(
       [
-        'only one process is supported per file\n' +
-          'help: move additional processes into separate files',
+        "another process in this file is named 'Flow'\n" +
+          'note: the compiled file can hold only one element with that id',
         intoBranchMessage('goto A', 'goto', 'parallel'),
       ].sort(),
     );

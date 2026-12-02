@@ -1443,6 +1443,81 @@ export const START_AFTER_IMPLICIT_START_MESSAGE = diagnosticText(
   'help: open the body with this start, or give it a message, signal, or condition trigger',
 );
 
+export function anotherProcessNamedMessage(name: string | undefined): string {
+  return diagnosticText(
+    `another process in this file is named '${name}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+export function stepNameUsedInProcessMessage(
+  name: string,
+  process: string,
+): string {
+  return diagnosticText(
+    `step name '${name}' is already used in process '${process}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+export function stepNameEqualsProcessMessage(name: string): string {
+  return diagnosticText(
+    `step name '${name}' equals the id of process '${name}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+export function mintedTerminalMessage(
+  name: string,
+  role: 'start' | 'end',
+  container: string,
+): string {
+  return diagnosticText(
+    `statement name '${name}' is the id generated for the implicit ${role} event of '${container}'`,
+    'help: choose another name',
+  );
+}
+
+export function duplicateLinkCatchMessage(name: string): string {
+  return diagnosticText(
+    `another 'await link("${name}")' already catches this link`,
+    'note: the engine keeps one catch per link name in the whole file, even across subprocesses',
+  );
+}
+
+export function anotherProcessStartsOnMessageMessage(name: string): string {
+  return diagnosticText(
+    `another process in this file starts on message "${name}"`,
+    'note: Operaton refuses to deploy two message starts of one name',
+  );
+}
+
+export function errorCodeMessageClashMessage(
+  code: string,
+  process: string,
+): string {
+  return diagnosticText(
+    `error code '${code}' has another message in process '${process}'`,
+    'note: the compiled file holds one error per code',
+  );
+}
+
+export function processNameShapedLikeIdMessage(
+  name: string,
+  process: string,
+): string {
+  return diagnosticText(
+    `process name '${name}' has the shape of an id generated inside process '${process}'`,
+    'help: choose another name',
+  );
+}
+
+/** The coordinate segments the lowering appends to a process name: `_<n>`, `_t`, `_e<n>`, `_b<n>`. */
+function generatedIdShape(process: string): RegExp {
+  const escaped = process.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}(?:_(?:\\d+|t|e\\d*|b\\d+))+$`);
+}
+
 export function duplicateNamedStartMessage(
   trigger: string,
   name: string,
@@ -2039,22 +2114,180 @@ export class BpmnScriptValidator {
     this.variables = services.references.VariableSymbolProvider;
   }
 
-  /** The transform converts only the first process. */
+  /**
+   * What the processes of one file share: ids (one `xs:ID` per document), link
+   * catch names and message start subscriptions (one per parse and deployment)
+   * and error roots (one per code). A clash inside one process is reported by
+   * the per-process checks, so each rule here looks only at earlier processes.
+   */
   checkModel = (model: Model, accept: ValidationAcceptor): void => {
     forEachDuplicate(
       model.processes,
-      () => 'process',
+      (process) => process.name,
       (extra) =>
-        accept(
-          'error',
-          diagnosticText(
-            'only one process is supported per file',
-            'help: move additional processes into separate files',
-          ),
-          { node: extra, property: 'name' },
-        ),
+        accept('error', anotherProcessNamedMessage(extra.name), {
+          node: extra,
+          property: 'name',
+        }),
     );
+
+    const processes = model.processes.filter(
+      (process) => process.name !== undefined,
+    );
+    this.checkProcessNameShapes(processes, accept);
+
+    const nodesOf = new Map(
+      processes.map((p) => [p, AstUtils.streamAst(p).toArray()] as const),
+    );
+    this.checkStepNamesAcrossProcesses(processes, nodesOf, accept);
+    this.checkLinkCatchesAcrossProcesses(processes, nodesOf, accept);
+    this.checkMessageStartsAcrossProcesses(processes, accept);
+    this.checkErrorMessagesAcrossProcesses(processes, accept);
   };
+
+  private checkProcessNameShapes(
+    processes: readonly Process[],
+    accept: ValidationAcceptor,
+  ): void {
+    for (const process of processes) {
+      const root = processes.find(
+        (other) =>
+          other !== process &&
+          other.name !== process.name &&
+          generatedIdShape(other.name!).test(process.name!),
+      );
+      if (root === undefined) continue;
+      accept(
+        'error',
+        processNameShapedLikeIdMessage(process.name!, root.name!),
+        {
+          node: process,
+          property: 'name',
+        },
+      );
+    }
+  }
+
+  private checkStepNamesAcrossProcesses(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const owners = new Map<string, string>();
+    for (const process of processes) {
+      const named = nodesOf.get(process)!.filter(isNamedStatement);
+      for (const node of named) {
+        const report = (message: string): void =>
+          accept('error', message, { node, property: 'name' });
+        const owner = owners.get(node.name);
+        if (owner !== undefined) {
+          report(stepNameUsedInProcessMessage(node.name, owner));
+        }
+        for (const other of processes) {
+          if (other === process) continue;
+          if (other.name === node.name) {
+            report(stepNameEqualsProcessMessage(node.name));
+          }
+          const role = mintedTerminalRole(node.name, other.name!);
+          if (role !== undefined) {
+            report(mintedTerminalMessage(node.name, role, other.name!));
+          }
+        }
+      }
+      for (const node of named) {
+        if (!owners.has(node.name)) owners.set(node.name, process.name!);
+      }
+    }
+  }
+
+  private checkLinkCatchesAcrossProcesses(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const earlier = new Set<string>();
+    for (const process of processes) {
+      const catches = nodesOf
+        .get(process)!
+        .filter(isLinkCatch)
+        .flatMap((c) => {
+          const name = payloadTextOf(c.items);
+          return name === undefined ? [] : [{ node: c, name }];
+        });
+      for (const { node, name } of catches) {
+        if (earlier.has(name)) {
+          accept('error', duplicateLinkCatchMessage(name), {
+            node,
+            property: 'trigger',
+          });
+        }
+      }
+      for (const { name } of catches) earlier.add(name);
+    }
+  }
+
+  private checkMessageStartsAcrossProcesses(
+    processes: readonly Process[],
+    accept: ValidationAcceptor,
+  ): void {
+    const earlier = new Set<string>();
+    for (const process of processes) {
+      const starts = process.body
+        .filter(isStartEvent)
+        .filter((start) => start.trigger === 'message')
+        .flatMap((start) => {
+          const name = payloadTextOf(start.items);
+          return name === undefined ? [] : [{ node: start, name }];
+        });
+      for (const { node, name } of starts) {
+        if (earlier.has(name)) {
+          accept('error', anotherProcessStartsOnMessageMessage(name), {
+            node,
+            property: 'trigger',
+          });
+        }
+      }
+      for (const { name } of starts) earlier.add(name);
+    }
+  }
+
+  private checkErrorMessagesAcrossProcesses(
+    processes: readonly Process[],
+    accept: ValidationAcceptor,
+  ): void {
+    const owners = new Map<string, { message: string; process: string }>();
+    for (const process of processes) {
+      const declared: Array<[string, string]> = [];
+      for (const decl of process.decls.filter(isCodeDecl)) {
+        if (decl.kind !== 'error') continue;
+        const code = declaredCodeOf(decl);
+        const setting = settingsOf(decl.items).find(
+          (item) => item.key === EVENT_MESSAGE_FIELD,
+        );
+        if (
+          code === undefined ||
+          setting === undefined ||
+          !isLiteralString(setting.value)
+        ) {
+          continue;
+        }
+        const message = setting.value.value;
+        const owner = owners.get(code);
+        if (owner !== undefined && owner.message !== message) {
+          accept('error', errorCodeMessageClashMessage(code, owner.process), {
+            node: setting,
+            property: 'value',
+          });
+        }
+        declared.push([code, message]);
+      }
+      for (const [code, message] of declared) {
+        if (!owners.has(code)) {
+          owners.set(code, { message, process: process.name! });
+        }
+      }
+    }
+  }
 
   /**
    * Operaton runs a flow into a start as a pass-through, so a start after a live
@@ -2309,14 +2542,7 @@ export class BpmnScriptValidator {
     });
 
     forEachDuplicate(catches, nameOf, (extra) =>
-      accept(
-        'error',
-        diagnosticText(
-          `another 'await link("${nameOf(extra)}")' already catches this link`,
-          'note: the engine keeps one catch per link name in the whole file, even across subprocesses',
-        ),
-        at(extra),
-      ),
+      accept('error', duplicateLinkCatchMessage(nameOf(extra)), at(extra)),
     );
 
     for (const throwEvent of throws) {
@@ -2455,14 +2681,10 @@ export class BpmnScriptValidator {
           ? undefined
           : mintedTerminalRole(node.name, container);
       if (role !== undefined) {
-        accept(
-          'error',
-          diagnosticText(
-            `statement name '${node.name}' is the id generated for the implicit ${role} event of '${container}'`,
-            'help: choose another name',
-          ),
-          { node, property: 'name' },
-        );
+        accept('error', mintedTerminalMessage(node.name, role, container!), {
+          node,
+          property: 'name',
+        });
       } else if (isReservedName(node.name)) {
         accept(
           'error',
