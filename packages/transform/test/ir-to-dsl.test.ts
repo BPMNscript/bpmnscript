@@ -123,7 +123,6 @@ const MODEL_REFUSAL = {
   mintedId: 'is the id generated for the implicit',
   orphanStep: 'this step can never run',
   deadElse: "this 'else' branch can never run",
-  escapedLiteralField: 'holds quoted text opening with',
 } as const;
 
 // Re-parsing alone accepts a statement a printed jump cut off.
@@ -874,7 +873,6 @@ describe('irToDsl: a field prints in the slot it was injected from', () => {
       '  service T(class: "com.example.D") {\n' +
         '    field f = "\\${x}"\n' +
         '  }\n',
-      'escapedLiteralField',
     ],
     [
       'an evaluated field prints its opener raw',
