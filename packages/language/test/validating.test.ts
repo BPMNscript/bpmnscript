@@ -1594,6 +1594,96 @@ describe('Validation - scripts loaded from a file', () => {
   });
 });
 
+const EMPTY_CONDITION_SCRIPT =
+  "this condition's script is empty\n" +
+  'note: Operaton fails the run whenever it evaluates it';
+const SCRIPT_OUTSIDE_CONDITION = "only 'condition(...)' takes a script";
+
+checks('Validation - a script condition', [
+  ...CONDITION_POSITIONS.flatMap(([title, at]): Case[] => [
+    [`${title} takes an inline script`, at(`${FENCE}groovy n > 1${FENCE}`), []],
+    [
+      `${title} takes a loaded script`,
+      at(`${FENCE}groovy${FENCE} from "deployment://c.groovy"`),
+      [],
+    ],
+  ]),
+  [
+    'a scripted parallel branch keeps the inclusive-fork rules',
+    `process p { parallel { if (${FENCE}groovy a${FENCE}) { user A } else { user B } } }`,
+    [],
+  ],
+  [
+    'an empty script in an if is refused',
+    `process p { if (${FENCE}groovy${FENCE}) { user A } }`,
+    [EMPTY_CONDITION_SCRIPT],
+  ],
+  [
+    'a whitespace-only script in an awaited condition is refused',
+    `process p { await condition(${FENCE}groovy   ${FENCE}) user A }`,
+    [EMPTY_CONDITION_SCRIPT],
+  ],
+  [
+    'a script with an unknown tag draws the unsupported-tag warning alone',
+    `process p { if (${FENCE}lxs x${FENCE}) { user A } }`,
+    [unsupportedScriptTag('this condition', 'lxs')],
+  ],
+  [
+    'a loaded script condition with an unknown scheme is refused',
+    `process p { if (${FENCE}groovy${FENCE} from "ftp://c") { user A } }`,
+    [unknownScheme('ftp')],
+  ],
+  [
+    'a script as a step setting is refused',
+    `process p { user T(${FENCE}groovy x${FENCE}) }`,
+    [SCRIPT_OUTSIDE_CONDITION],
+  ],
+  [
+    'a script as a message payload is refused',
+    `process p { await message(${FENCE}groovy x${FENCE}) user A }`,
+    [
+      'an awaited message has no message name\n' +
+        'note: the engine matches messages by name',
+      SCRIPT_OUTSIDE_CONDITION,
+    ],
+  ],
+  [
+    'a script as the second item of a condition trigger is refused',
+    `process p { var n: number await condition(n > 1, ${FENCE}groovy x${FENCE}) user A }`,
+    [SCRIPT_OUTSIDE_CONDITION],
+  ],
+  [
+    'a value after a script payload is a second unkeyed value',
+    `process p { await condition(${FENCE}groovy x${FENCE}, "q") user A }`,
+    [SECOND_PAREN_VALUE_MESSAGE],
+  ],
+  [
+    'a script after a flow condition is the condition-item error alone',
+    `process p { var n: number if (n > 1, ${FENCE}groovy x${FENCE}) { user A } }`,
+    [
+      "only 'conditionDocumentation' can follow a condition inside its parentheses",
+    ],
+  ],
+  [
+    'two conditional starts with one script code collide, whatever the language and whitespace',
+    `process p { start A condition(${FENCE}groovy  a ${FENCE}) start B condition(${FENCE}javascript a${FENCE}) user T }`,
+    [warn(noDefaultStartMessage('p')), duplicateConditionStartMessage('a')],
+  ],
+  [
+    'a script and an expression of identical text collide',
+    `process p { var x: number start A condition(x > 1) start B condition(${FENCE}groovy \${x > 1}${FENCE}) user T }`,
+    [
+      warn(noDefaultStartMessage('p')),
+      duplicateConditionStartMessage('${x > 1}'),
+    ],
+  ],
+  [
+    'conditional starts with different script codes coexist',
+    `process p { start A condition(${FENCE}groovy a${FENCE}) start B condition(${FENCE}groovy b${FENCE}) user T }`,
+    [warn(noDefaultStartMessage('p'))],
+  ],
+]);
+
 checks('Validation - goto', [
   [
     'a goto resolves to any flow step kind, or is an unresolved linker error alone',

@@ -44,6 +44,7 @@ import type {
   RaceBranch,
   RaceStatement,
   Relational,
+  ScriptLiteral,
   ScriptTask,
   SendTask,
   ServiceTask,
@@ -60,13 +61,13 @@ import type {
 import {
   caughtBindingsOf,
   codeTriggerOf,
+  conditionPayloadOf,
   configuredSettingsOf,
   declaredCodeOf,
   flagOf,
   flagsOf,
   hasExpressionPayload,
   hasFlag,
-  hasQuotedPayload,
   isCodePosition,
   isRefusedCode,
   isStepTarget,
@@ -77,6 +78,7 @@ import {
   timerParticleOf,
   timerPayloadOf,
   type TimerPayload,
+  triggerWordOf,
 } from './paren-items.js';
 import {
   isAccessor,
@@ -101,6 +103,7 @@ import {
   isLiteralDecimal,
   isLiteralInt,
   isLiteralNull,
+  isListLiteral,
   isLiteralString,
   isLogical,
   isMapEntry,
@@ -288,6 +291,7 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     IntermediateCatchEvent: validator.checkIntermediateCatchEvent,
     ParenValue: validator.checkParenValue,
     ParenItem: validator.checkConditionItem,
+    ScriptLiteral: validator.checkScriptLiteral,
     Block: validator.checkBlock,
     IoParameter: validator.checkIoParameterName,
   };
@@ -1970,8 +1974,9 @@ function startSubscriptionKey(start: StartEvent): string | undefined {
 }
 
 function conditionTextOf(start: StartEvent): string | undefined {
-  const value = payloadItemOf(start.items)?.value;
-  if (value === undefined || !isExpr(value)) return undefined;
+  const value = conditionOf(start.items);
+  if (value === undefined) return undefined;
+  if (isScriptLiteral(value)) return conditionScriptText(value);
   // A partial parse leaves a slot empty and the render throws.
   try {
     return renderExpression(value);
@@ -3867,6 +3872,25 @@ export class BpmnScriptValidator {
     }
   }
 
+  /**
+   * The grammar admits a fence in any parentheses so that one rule refuses it
+   * everywhere Operaton runs no script. A fence among a flow condition's items
+   * is the condition-item error's.
+   */
+  checkScriptLiteral = (
+    node: ScriptLiteral,
+    accept: ValidationAcceptor,
+  ): void => {
+    if (isConditionScript(node)) {
+      checkFencedScript(node, 'this condition', accept, [
+        'error',
+        EMPTY_CONDITION_SCRIPT_MESSAGE,
+      ]);
+    } else if (isParenItemScript(node)) {
+      accept('error', SCRIPT_OUTSIDE_CONDITION_MESSAGE, { node });
+    }
+  };
+
   /** The parentheses around a condition hold the condition's documentation alone. */
   checkConditionItem = (item: ParenItem, accept: ValidationAcceptor): void => {
     const property = item.$containerProperty;
@@ -4945,8 +4969,9 @@ export class BpmnScriptValidator {
     const { subject, clause, only } = PAYLOAD_PHRASING[position];
     const form = `${clause}(amount > 100)`;
     const payload = payloadItemOf(node.items);
+    const condition = conditionOf(node.items);
 
-    if (rule.parens === 'condition' && payload === undefined) {
+    if (rule.parens === 'condition' && condition === undefined) {
       accept(
         'error',
         diagnosticText(`${subject} has no condition`, `help: write '${form}'`),
@@ -4957,14 +4982,14 @@ export class BpmnScriptValidator {
       );
     }
 
-    if (node.trigger === 'condition' && hasQuotedPayload(node.items)) {
+    if (node.trigger === 'condition' && isLiteralString(condition)) {
       accept(
         'error',
         diagnosticText(
           `${subject} holds a quoted string instead of a condition`,
           `help: write the condition itself: '${form}'`,
         ),
-        { node: payload!, property: 'value' },
+        { node: condition },
       );
     }
 
@@ -5399,7 +5424,11 @@ export class BpmnScriptValidator {
       ParenValue['$container'],
       ElseIf | ParallelBranch
     >;
-    if (payloadItemOf(owner.items) !== value) {
+    // A fence is unkeyed too, so a value after a script payload is a second one.
+    const firstUnkeyed = owner.items.find(
+      (item) => isParenValue(item) || isScriptLiteral(item),
+    );
+    if (firstUnkeyed !== value) {
       accept('error', SECOND_PAREN_VALUE_MESSAGE, { node: value });
       return;
     }
@@ -5626,10 +5655,60 @@ export const JUEL_SCRIPT_PATH_MESSAGE = diagnosticText(
   'note: Operaton loads the file named exactly this text',
 );
 
+// `ScriptCondition.evaluate` fails on the null an empty script returns.
+export const EMPTY_CONDITION_SCRIPT_MESSAGE = diagnosticText(
+  "this condition's script is empty",
+  'note: Operaton fails the run whenever it evaluates it',
+);
+export const SCRIPT_OUTSIDE_CONDITION_MESSAGE =
+  "only 'condition(...)' takes a script";
+
+/**
+ * A script counts only as the first item, the one place the validator admits
+ * it; an expression counts wherever it stands, as the compiler reads it.
+ */
+function conditionOf(items: ParenItem[]): Expr | ScriptLiteral | undefined {
+  return conditionPayloadOf(items) ?? payloadItemOf(items)?.value;
+}
+
+/** A list literal's items are values, where a script is the value itself. */
+function isParenItemScript(node: ScriptLiteral): boolean {
+  return node.$containerProperty === 'items' && !isListLiteral(node.$container);
+}
+
+/** A flow condition, or the payload of a `condition` trigger. */
+function isConditionScript(node: ScriptLiteral): boolean {
+  if (node.$containerProperty === 'condition') return true;
+  const owner = node.$container;
+  return (
+    isParenItemScript(node) &&
+    triggerWordOf(owner) === 'condition' &&
+    conditionPayloadOf((owner as { items: ParenItem[] }).items) === node
+  );
+}
+
+/** Operaton keys a script condition by its trimmed text, as it does an expression. */
+function conditionScriptText(node: ScriptLiteral): string | undefined {
+  const code = splitFencedScript(node.body ?? '').code.trim();
+  return code.length > 0 ? code : undefined;
+}
+
+type ScriptDiagnostic = readonly [
+  severity: 'error' | 'warning',
+  message: string,
+];
+
 function checkFencedScript(
   node: ScriptSourceNode,
   subject: string,
   accept: ValidationAcceptor,
+  emptyBody: ScriptDiagnostic = [
+    'warning',
+    diagnosticText(
+      `${subject} has an empty script body`,
+      'note: the engine runs it and it does nothing',
+    ),
+  ],
 ): void {
   const { tag, code } = splitFencedScript(node.body ?? '');
   const format = scriptFormatOf(tag);
@@ -5659,14 +5738,7 @@ function checkFencedScript(
   } else if (code.trim().length === 0) {
     // `ScriptUtil.getScript` checks the source for null only, so the engine
     // deploys an empty body and evaluates it to nothing.
-    accept(
-      'warning',
-      diagnosticText(
-        `${subject} has an empty script body`,
-        'note: the engine runs it and it does nothing',
-      ),
-      body,
-    );
+    accept(emptyBody[0], emptyBody[1], body);
   }
 }
 

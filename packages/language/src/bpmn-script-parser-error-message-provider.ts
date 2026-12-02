@@ -22,6 +22,7 @@ import {
 } from './vocabulary.js';
 
 const ID_TOKEN_NAME = 'ID';
+const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
 const EOF_TOKEN_NAME = 'EOF';
 const ELSE_KEYWORD = 'else';
 
@@ -43,6 +44,7 @@ const TERMINAL_NOUNS: Readonly<Record<string, string>> = {
 
 /** These three starting the alternatives mean any value fits. */
 const VALUE_START_TOKENS = ['ID', 'INT', 'STRING'];
+const ANY_VALUE = 'a value';
 
 /** More choices than this read as noise, so the message names the found token instead. */
 const MAX_LISTED_CHOICES = 4;
@@ -98,7 +100,7 @@ function choiceNouns(paths: readonly (readonly TokenType[])[]): string[] {
     ...new Set(paths.flatMap((path) => (path[0] ? [path[0].name] : []))),
   ];
   if (VALUE_START_TOKENS.every((name) => names.includes(name))) {
-    return ['a value'];
+    return [ANY_VALUE];
   }
   return [...new Set(names.map(tokenNoun))];
 }
@@ -109,6 +111,15 @@ function expectedOrUnexpected(
   previous: Token | undefined,
 ): string {
   const nouns = choiceNouns(paths);
+  // Where a fence fails but any value fits, an expression is expected, as in
+  // `until (...)` or `error X when ...`, which Operaton reads as UEL alone.
+  if (
+    actual?.tokenType.name === FENCED_SCRIPT_TOKEN_NAME &&
+    nouns.length === 1 &&
+    nouns[0] === ANY_VALUE
+  ) {
+    return SCRIPT_OUT_OF_PLACE_MESSAGE;
+  }
   if (nouns.length > 0 && nouns.length <= MAX_LISTED_CHOICES) {
     return `expected ${formatPlainWordList(nouns)}${afterPhrase(previous)}`;
   }
@@ -264,6 +275,11 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     );
   }
 }
+
+const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
+  'a script cannot stand here',
+  "note: only a flow condition and 'condition(...)' run a script",
+);
 
 const VAR_PLACEMENT_MESSAGE = diagnosticText(
   "a variable declaration ('var ...') comes after the first step",

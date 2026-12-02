@@ -55,6 +55,7 @@ import {
   NON_VARIABLE_ATTR_KEYS,
 } from './bpmn-script-validator.js';
 import {
+  conditionPayloadOf,
   isStructuralParenKey,
   payloadDocumentationKeyOf,
   payloadItemOf,
@@ -403,7 +404,10 @@ function payloadRequired(owner: AstNode): boolean {
  */
 function payloadWritten(owner: AstNode, context: CompletionContext): boolean {
   const items = itemsOf(owner);
-  const payload = payloadItemOf(items) ?? timerParticleOf(items)?.node;
+  const payload =
+    payloadItemOf(items) ??
+    conditionPayloadOf(items) ??
+    timerParticleOf(items)?.node;
   return (
     payload?.$cstNode !== undefined &&
     payload.$cstNode.end <= context.tokenOffset

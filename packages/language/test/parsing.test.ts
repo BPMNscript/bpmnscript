@@ -1595,6 +1595,10 @@ describe('Parsing - a script loaded from a file', () => {
   });
 });
 
+const SCRIPT_HERE =
+  'a script cannot stand here\n' +
+  "note: only a flow condition and 'condition(...)' run a script";
+
 describe('Parsing - a condition is an expression or a fenced script', () => {
   type Locate = (process: Model['processes'][number]) => unknown;
   const first = (process: Model['processes'][number]) => process.body[0] as any;
@@ -1698,12 +1702,12 @@ describe('Parsing - a condition is an expression or a fenced script', () => {
     [
       'a completion condition',
       `process p { user T for 3 until (${FENCE}groovy x${FENCE}) }`,
-      [`32: ${FENCE}groovy x${FENCE}: expected a value after '('`],
+      [`32: ${FENCE}groovy x${FENCE}: ${SCRIPT_HERE}`],
     ],
     [
       'an error mapping',
       `process p { service S(class: "a.B") { error E when ${FENCE}groovy x${FENCE} } }`,
-      [`51: ${FENCE}groovy x${FENCE}: expected a value after 'when'`],
+      [`51: ${FENCE}groovy x${FENCE}: ${SCRIPT_HERE}`],
     ],
   ])(
     'a fenced script is a parse error in %s',
