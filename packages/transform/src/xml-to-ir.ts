@@ -300,7 +300,8 @@ function ownedRows(
 
 /**
  * A row silences the sweep for every shape of its owner, so a name read on one
- * shape only is reported by hand.
+ * shape only is reported by hand. A `throw:` owner silences it on a throw
+ * alone.
  */
 const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ...ownedRows(
@@ -348,12 +349,13 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ['errorMessageVariable', ['bpmn:ErrorEventDefinition']],
   ['escalationCodeVariable', ['bpmn:EscalationEventDefinition']],
   ['errorMessage', ['bpmn:Error']],
+  ['async', ['throw:bpmn:SignalEventDefinition']],
 ]);
 
 const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:FormData', ['bpmn:StartEvent', 'bpmn:UserTask']],
   ['operaton:FailedJobRetryTimeCycle', JOB_SETTING_OWNERS],
-  ['operaton:In', ['bpmn:CallActivity']],
+  ['operaton:In', ['bpmn:CallActivity', 'throw:bpmn:SignalEventDefinition']],
   ['operaton:Out', ['bpmn:CallActivity']],
   // A link throw and a link catch report theirs by hand.
   [
@@ -460,8 +462,14 @@ function isConsumedHere(
   table: ReadonlyMap<string, ReadonlySet<string>>,
   ownerType: string,
   name: string,
+  qualifier?: string,
 ): boolean {
-  return table.get(name)?.has(ownerType) === true;
+  const owners = table.get(name);
+  return (
+    owners !== undefined &&
+    (owners.has(ownerType) ||
+      (qualifier !== undefined && owners.has(`${qualifier}:${ownerType}`)))
+  );
 }
 
 /** Leaves out every undefined value, so an absent setting writes no key. */
@@ -495,14 +503,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   string
 >([
   [
-    'throw:bpmn:SignalEventDefinition/async',
-    'reads it on a thrown signal as its async delivery',
-  ],
-  [
-    'throw:bpmn:SignalEventDefinition/operaton:In',
-    'reads it on a thrown signal as its payload',
-  ],
-  [
     'initial:bpmn:StartEvent/formHandlerClass',
     "reads it on the process's own start",
   ],
@@ -526,13 +526,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:UserTask/formHandlerClass',
     'reads it as the class that handles the task form',
   ],
-  ...[
-    'initial:bpmn:StartEvent/operaton:FormData/businessKey',
-    'bpmn:UserTask/operaton:FormData/businessKey',
-  ].map((key): [string, string] => [
-    key,
-    'reads it as the form field that holds the business key',
-  ]),
 ]);
 
 const IMPORTED_FLOW_NOTE =
@@ -3795,6 +3788,35 @@ function readThrownMessage(
   return { kind: 'message', ...defined({ messageName }) };
 }
 
+const MAPPING_HELP =
+  "help: map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'";
+
+/**
+ * `parseSignalEventDefinition` reads the payload with the call activity's own
+ * `operaton:in` reader, and `async` only as the exact text `true`. It reads
+ * neither off a catch.
+ */
+function readThrownSignal(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): EventDefinition {
+  const signalName = resolveNamedRootRef(defEl, 'signalRef', ownerId, 'signal');
+  const { businessKey, inMappings } = readCallMappings(
+    extensionsOf(defEl, 'operaton:In'),
+    ownerId,
+    (detail, ...notes) =>
+      new UnsupportedEventFeatureError(ownerId, detail, ...notes, MAPPING_HELP),
+    warnings,
+  );
+  return {
+    kind: 'signal',
+    signalName,
+    ...(defEl.get('operaton:async') === true ? { async: true } : {}),
+    ...defined({ businessKey, inMappings }),
+  };
+}
+
 /**
  * A catch position: the engine evaluates every message and signal name as an
  * expression, so it is carried as written, and refuses to deploy a catch whose
@@ -3969,8 +3991,6 @@ function readThrowEventDefinition(
   ownerId: string,
   warnings: ImportWarning[],
 ): EventDefinition {
-  // Every position reaching here runs `parseSignalEventDefinition` with
-  // `isThrowing=true`, which reads `async` and `operaton:in`.
   sweepEventDefinition(defEl, ownerId, warnings, 'throw');
   warnThrowSideBindingAttrs(defEl, ownerId, warnings);
 
@@ -4007,8 +4027,9 @@ function readThrowEventDefinition(
   if (defEl.$type === 'bpmn:MessageEventDefinition') {
     return readThrownMessage(defEl, ownerId, warnings);
   }
-  const shared = readSharedEventDefinition(defEl, ownerId);
-  if (shared !== undefined) return shared;
+  if (defEl.$type === 'bpmn:SignalEventDefinition') {
+    return readThrownSignal(defEl, ownerId, warnings);
+  }
 
   if (defEl.$type === 'bpmn:LinkEventDefinition') {
     return readLinkDefinition(defEl, ownerId);
@@ -4287,8 +4308,10 @@ function mapCallActivity(
     warnings,
   );
   const { businessKey, inMappings, outMappings } = readCallMappings(
-    el,
+    extensionValues(el),
     id,
+    (detail, ...notes) =>
+      new UnsupportedCallActivityError(id, detail, ...notes),
     warnings,
   );
   const mapper = readCallVariableMapper(el, id, warnings);
@@ -4481,12 +4504,11 @@ function warnMappingAttrIgnored(
  * `operaton:in`; the last wins.
  */
 function readCallMappings(
-  el: ModdleElement,
+  values: readonly ModdleElement[],
   id: string,
+  refusal: Refusal,
   warnings: ImportWarning[],
 ): CallMappings {
-  const values = extensionValues(el);
-
   let businessKey: string | undefined;
   const inMappings: CallVariableMapping[] = [];
   const outMappings: CallVariableMapping[] = [];
@@ -4525,11 +4547,11 @@ function readCallMappings(
         continue;
       }
       inMappings.push(
-        readCallVariableMapping(value, id, 'operaton:in', warnings),
+        readCallVariableMapping(value, id, 'operaton:in', refusal, warnings),
       );
     } else if (value.$type === 'operaton:Out') {
       outMappings.push(
-        readCallVariableMapping(value, id, 'operaton:out', warnings),
+        readCallVariableMapping(value, id, 'operaton:out', refusal, warnings),
       );
     }
   }
@@ -4549,6 +4571,7 @@ function readCallVariableMapping(
   value: ModdleElement,
   ownerId: string,
   tag: 'operaton:in' | 'operaton:out',
+  refusal: Refusal,
   warnings: ImportWarning[],
 ): CallVariableMapping {
   const source = readString(value, 'source');
@@ -4561,8 +4584,7 @@ function readCallVariableMapping(
 
   if (variables !== undefined) {
     if (variables !== 'all') {
-      throw new UnsupportedCallActivityError(
-        ownerId,
+      throw refusal(
         `an '${tag}' carries a variables value other than all ('variables="${variables}"')`,
       );
     }
@@ -4578,8 +4600,7 @@ function readCallVariableMapping(
   }
 
   if (value.get('source') === '') {
-    throw new UnsupportedCallActivityError(
-      ownerId,
+    throw refusal(
       `an '${tag}' carries an empty source ('source=""')`,
       'note: Operaton refuses to deploy it ("Empty ' +
         "attribute 'source' when passing variables\")",
@@ -4591,10 +4612,7 @@ function readCallVariableMapping(
       ignored('sourceExpression', "'source'", "Operaton reads 'source' first");
     }
     if (target === undefined) {
-      throw new UnsupportedCallActivityError(
-        ownerId,
-        `an '${tag}' carries 'source' without a 'target'`,
-      );
+      throw refusal(`an '${tag}' carries 'source' without a 'target'`);
     }
     refuseUnspellableMappingName(ownerId, tag, 'source', source);
     refuseUnspellableMappingName(ownerId, tag, 'target', target);
@@ -4603,8 +4621,7 @@ function readCallVariableMapping(
 
   if (sourceExpression !== undefined) {
     if (target === undefined) {
-      throw new UnsupportedCallActivityError(
-        ownerId,
+      throw refusal(
         `an '${tag}' carries 'sourceExpression' without a 'target'`,
       );
     }
@@ -4612,10 +4629,7 @@ function readCallVariableMapping(
     return { kind: 'expression', sourceExpression, target, ...local };
   }
 
-  throw new UnsupportedCallActivityError(
-    ownerId,
-    `an '${tag}' carries none of the recognized shapes`,
-  );
+  throw refusal(`an '${tag}' carries none of the recognized shapes`);
 }
 
 function refuseUnspellableMappingName(
@@ -4840,7 +4854,11 @@ function warnUnreadPrefixedAttrs(
     const prefix = key.slice(0, colon);
     const localName = key.slice(colon + 1);
     if (prefix !== 'operaton') continue;
-    if (isConsumedHere(CONSUMED_EXTENSION_ATTRS, el.$type, localName)) continue;
+    if (
+      isConsumedHere(CONSUMED_EXTENSION_ATTRS, el.$type, localName, qualifier)
+    ) {
+      continue;
+    }
     if (localName === 'failedJobRetryTimeCycle') {
       warnings.push({
         elementId: ownerId,
@@ -4864,7 +4882,8 @@ function warnUnreadPrefixedAttrs(
 }
 
 const FIELD_HAS_NO_HOME =
-  'BPMNscript carries an injected field on the step or the listener whose ' +
+  'BPMNscript carries an injected field on the step, the listener or the ' +
+  'thrown message whose ' +
   'class or delegate binding receives it, on the step whose built-in mail ' +
   'or shell behaviour does, and on no other position';
 
@@ -4879,7 +4898,14 @@ function warnUnreadExtensionElements(
   qualifier?: string,
 ): void {
   for (const value of extensionValues(el)) {
-    if (isConsumedHere(CONSUMED_EXTENSION_ELEMENTS, el.$type, value.$type)) {
+    if (
+      isConsumedHere(
+        CONSUMED_EXTENSION_ELEMENTS,
+        el.$type,
+        value.$type,
+        qualifier,
+      )
+    ) {
       const key = consumedKeyOf(value.$type, 'bpmn:ExtensionElements');
       warnUnreadChildAttrs(
         value,
@@ -4925,7 +4951,14 @@ function warnUnreadDeclaredAttrs(
   for (const prop of el.$descriptor?.properties ?? []) {
     if (prop.ns === undefined || prop.ns.prefix !== 'operaton') continue;
     if (prop.isAttr !== true) continue;
-    if (isConsumedHere(CONSUMED_EXTENSION_ATTRS, el.$type, prop.ns.localName)) {
+    if (
+      isConsumedHere(
+        CONSUMED_EXTENSION_ATTRS,
+        el.$type,
+        prop.ns.localName,
+        qualifier,
+      )
+    ) {
       continue;
     }
     if (!isAuthored(el, prop.name)) continue;
@@ -5147,7 +5180,13 @@ function readStartAttributes(
         'the rebuilt document runs the same',
     });
     if (readText(formData, 'businessKey') !== undefined) {
-      warnBusinessKeyDrop(el, id, warnings);
+      warnUnimportedSetting(
+        warnings,
+        id,
+        "'businessKey' on an 'operaton:formData'",
+        'operaton:FormData',
+        'businessKey',
+      );
     }
   }
   return {};
@@ -5594,12 +5633,7 @@ function readThrownMessageBinding(
     );
   }
 
-  const binding = readCodeOrExternalBinding(
-    defEl,
-    id,
-    warnings,
-    'thrownMessage',
-  );
+  let binding = readCodeOrExternalBinding(defEl, id, warnings, 'thrownMessage');
   if (
     binding === undefined &&
     readNamespacedAttr(defEl, 'type') !== undefined
@@ -5667,21 +5701,22 @@ function readThrownMessageBinding(
     });
   }
 
+  // `parseServiceTaskLike` injects the definition's fields into its class or
+  // delegate.
   const where = `the message definition of '${id}'`;
-  const receiver =
-    binding !== undefined && carriesFields(binding) ? binding : undefined;
-  for (const field of fieldChildren(defEl)) {
-    warnFieldDrop(
-      field,
-      id,
-      where,
-      `${FIELD_HAS_NO_HOME}, ` +
-        (receiver !== undefined
-          ? `and Operaton reads it off the definition into the ${receiver.kind} it names, so the rebuilt document runs that without it`
-          : 'and Operaton injects a field into a class or a delegate binding and into no other'),
-      warnings,
-      receiver !== undefined,
-    );
+  if (binding !== undefined && carriesFields(binding)) {
+    binding = withInjectedFields(binding, defEl, id, where, warnings);
+  } else {
+    for (const field of fieldChildren(defEl)) {
+      warnFieldDrop(
+        field,
+        id,
+        where,
+        `${FIELD_HAS_NO_HOME}, and Operaton injects a field into a class or ` +
+          'a delegate binding and into no other',
+        warnings,
+      );
+    }
   }
 
   const external = binding?.kind === 'external';
@@ -6888,7 +6923,9 @@ function refuseBuiltinShapes(
   const fields = binding.fields ?? [];
   const named = `'operaton:type="${type}"'`;
   if (type === 'shell') {
-    const evaluated = fields.find((field) => EXPRESSION_OPEN.test(field.value));
+    const evaluated = fields.find(
+      (field) => field.literal !== true && EXPRESSION_OPEN.test(field.value),
+    );
     if (evaluated !== undefined) {
       throw refusal(
         `${named} with the field '${evaluated.name}' written as an 'operaton:expression'`,
@@ -8164,15 +8201,7 @@ function readFormFields(
     businessKey !== undefined &&
     !fields.some((field) => field.id === businessKey)
   ) {
-    // Only the process's initial start and a user task read a form.
-    warnBusinessKeyDrop(
-      el,
-      ownerId,
-      warnings,
-      el.$type === 'bpmn:StartEvent' && isInitialStart(el)
-        ? 'initial'
-        : undefined,
-    );
+    warnBusinessKeyDrop(ownerId, warnings);
   }
   if (fields.length === 0) {
     return undefined;
@@ -8182,22 +8211,18 @@ function readFormFields(
   );
 }
 
-/** The engine stores a business key naming no field, so the IR has no slot. */
-function warnBusinessKeyDrop(
-  el: ModdleElement,
-  ownerId: string,
-  warnings: ImportWarning[],
-  qualifier?: 'initial',
-): void {
-  warnUnimportedSetting(
-    warnings,
-    ownerId,
-    "'businessKey' on an 'operaton:formData'",
-    'operaton:FormData',
-    'businessKey',
-    qualifier,
-    `${el.$type}/operaton:FormData`,
-  );
+/**
+ * `DefaultFormHandler` stores the key and only compares it with each field id,
+ * and no engine code or API reads the stored key back.
+ */
+function warnBusinessKeyDrop(ownerId: string, warnings: ImportWarning[]): void {
+  warnings.push({
+    elementId: ownerId,
+    category: 'extensionAttribute',
+    message:
+      `'businessKey' on an 'operaton:formData' on '${ownerId}' was not imported\n` +
+      'note: it refers to no form field, and Operaton marks only a field with that id, so the rebuilt document runs the same',
+  });
 }
 
 type Report = (
@@ -9243,8 +9268,13 @@ function withInjectedFields<B extends ServiceTaskBinding | ListenerBinding>(
     return binding;
   }
 
+  // The shell behaviour casts every field to a fixed value, so a plain-text
+  // expression there fails the deployment rather than read as text.
+  const plainExpressionAsText =
+    binding.kind !== 'builtin' || binding.type !== 'shell';
   const fields = children.flatMap(
-    (field) => readField(field, ownerId, where, warnings) ?? [],
+    (field) =>
+      readField(field, ownerId, where, warnings, plainExpressionAsText) ?? [],
   );
   return fields.length === 0 ? binding : { ...binding, fields };
 }
@@ -9279,6 +9309,7 @@ function readField(
   ownerId: string,
   where: string,
   warnings: ImportWarning[],
+  plainExpressionAsText = true,
 ): FieldInjection | undefined {
   const drop = (reason: string, engineReads = false): undefined => {
     warnFieldDrop(field, ownerId, where, reason, warnings, engineReads);
@@ -9323,10 +9354,25 @@ function readField(
   }
 
   // A value the round trip would move to the other slot, or cannot spell, is
-  // reported.
-  const evaluatedBack = EXPRESSION_OPEN.test(chosen.value);
+  // reported. A literal opening with an opener keeps its slot through the
+  // `literal` flag.
+  const opens = EXPRESSION_OPEN.test(chosen.value);
+  if (
+    chosen.slot.evaluated &&
+    plainExpressionAsText &&
+    isPlainJuelText(chosen.value)
+  ) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'rewritten',
+      message:
+        `injected field '${name}' on ${where} is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n` +
+        'note: its text holds no expression, so the delegate reads the same value',
+    });
+    return { name, value: chosen.value };
+  }
   let writtenBack: string | undefined;
-  if (chosen.slot.evaluated && !evaluatedBack) {
+  if (chosen.slot.evaluated && !opens) {
     writtenBack =
       "a 'stringValue' attribute, and the engine would inject that text " +
       'rather than evaluate it';
@@ -9334,10 +9380,6 @@ function readField(
     writtenBack =
       'a quoted literal the compiler refuses, since a raw template opens ' +
       'directly after its quote';
-  } else if (!chosen.slot.evaluated && evaluatedBack) {
-    writtenBack =
-      "an 'operaton:expression' child, and the engine would evaluate it " +
-      'rather than inject the text';
   }
   if (writtenBack !== undefined) {
     return drop(
@@ -9367,7 +9409,19 @@ function readField(
     });
   }
 
-  return { name, value: chosen.value };
+  return {
+    name,
+    value: chosen.value,
+    ...(!chosen.slot.evaluated && opens ? { literal: true as const } : {}),
+  };
+}
+
+/**
+ * JUEL's scanner returns text holding no `${`, no `#{` and no backslash
+ * unchanged, so such an expression evaluates to its own text.
+ */
+function isPlainJuelText(value: string): boolean {
+  return !EXPRESSION_ANYWHERE.test(value) && !value.includes('\\');
 }
 
 type FieldValueSlot = (typeof FIELD_VALUE_SLOTS)[number];

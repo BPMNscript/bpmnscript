@@ -36,6 +36,7 @@ import type {
   BpmnProcess,
   ConditionValue,
   EventDefinition,
+  FieldInjection,
   FlowElement,
   FormField,
   ScriptValue,
@@ -1645,8 +1646,8 @@ ${content}
     "message'), and has no effect on a catch";
 
   const FIELD_HOME =
-    'BPMNscript carries an injected field on the step or the listener ' +
-    'whose class or delegate binding receives it, on the step whose ' +
+    'BPMNscript carries an injected field on the step, the listener or the ' +
+    'thrown message whose class or delegate binding receives it, on the step whose ' +
     'built-in mail or shell behaviour does, and on no other position';
 
   const ERROR_ROOTS =
@@ -1696,19 +1697,42 @@ ${content}
       ],
     },
     {
-      case: 'a field beside a class is dropped, naming the definition the engine reads it off',
+      case: 'a field beside a class carries into the class the engine injects it into, read by the rules of a step',
       xml: endTriggerXml(
         messageDefWith(
           'operaton:class="com.example.Send"',
-          '          <operaton:field name="to" stringValue="ops" />',
+          '          <operaton:field name="to" stringValue="ops" />\n' +
+            '          <operaton:field name="body"><operaton:expression>${text}</operaton:expression></operaton:field>\n' +
+            '          <operaton:field name="raw" stringValue="${text}" />',
         ),
       ),
       id: 'Typed',
-      binding: classBinding('com.example.Send'),
+      binding: {
+        ...classBinding('com.example.Send'),
+        fields: [
+          { name: 'to', value: 'ops' },
+          { name: 'body', value: '${text}' },
+          { name: 'raw', value: '${text}', literal: true },
+        ],
+      },
+      warnings: [],
+    },
+    {
+      case: 'a field beside a delegate expression carries into the delegate, and a plain-text expression field is rewritten as on a step',
+      xml: endTriggerXml(
+        messageDefWith(
+          'operaton:delegateExpression="${sender}"',
+          '          <operaton:field name="to"><operaton:expression>ops</operaton:expression></operaton:field>',
+        ),
+      ),
+      id: 'Typed',
+      binding: {
+        ...delegateBinding('${sender}'),
+        fields: [{ name: 'to', value: 'ops' }],
+      },
       warnings: [
-        "injected field 'to' on the message definition of 'Typed' was not imported\n" +
-          `note: ${FIELD_HOME}, and Operaton reads it off the definition ` +
-          'into the class it names, so the rebuilt document runs that without it',
+        "injected field 'to' on the message definition of 'Typed' is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n" +
+          'note: its text holds no expression, so the delegate reads the same value',
       ],
     },
     {
@@ -2910,30 +2934,16 @@ ${children}
     },
     {
       title:
-        "async and an operaton:in on a thrown signal's definition are drops the engine reads",
-      xml: signalDoc('intermediateThrowEvent', 'operaton:async="true"'),
+        "async and an operaton:in on a caught signal's definition read nowhere, since the engine only reads them on a throw",
+      xml: signalDoc('intermediateCatchEvent', 'operaton:async="true"'),
       warnings: [
         unread(
           "'operaton:in' named 'a'",
           'Ev',
           "a 'bpmn:signalEventDefinition'",
-          'reads it on a thrown signal as its payload',
         ),
         unread(
           "setting 'operaton:async'",
-          'Ev',
-          "a 'bpmn:signalEventDefinition'",
-          'reads it on a thrown signal as its async delivery',
-        ),
-      ],
-    },
-    {
-      title:
-        "an operaton:in on a caught signal's definition reads nowhere, since the engine only reads it on a throw",
-      xml: signalDoc('intermediateCatchEvent'),
-      warnings: [
-        unread(
-          "'operaton:in' named 'a'",
           'Ev',
           "a 'bpmn:signalEventDefinition'",
         ),
@@ -6494,6 +6504,147 @@ describe('xmlToIr: task listeners', () => {
   });
 });
 
+describe('xmlToIr: a thrown signal carries its async flag and payload in the forms of a call step', () => {
+  const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
+  const BODIES: Record<string, (event: string) => string> = {
+    'intermediate throw': (
+      definition,
+    ) => `    <bpmn:intermediateThrowEvent id="Ev">${definition}</bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Ev" targetRef="E" />`,
+    end: (
+      definition,
+    ) => `    <bpmn:endEvent id="Ev">${definition}</bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />`,
+  };
+  const signalThrowDoc = (
+    position: string,
+    defAttrs: string,
+    children: string,
+  ): string =>
+    rootedDoc(
+      SIGNAL_ROOT,
+      BODIES[position](
+        `<bpmn:signalEventDefinition signalRef="Sig" ${defAttrs}>` +
+          (children === '' ? '' : extensionElements(children)) +
+          '</bpmn:signalEventDefinition>',
+      ),
+      operatonDefs,
+    );
+
+  const shapes: readonly [
+    string,
+    string,
+    string,
+    EventDefinition,
+    ImportWarning[],
+  ][] = [
+    [
+      'a source and a target map one variable',
+      '',
+      '<operaton:in source="a" target="b" />',
+      {
+        ...signalDef('sig'),
+        inMappings: [{ kind: 'variable', source: 'a', target: 'b' }],
+      },
+      [],
+    ],
+    [
+      'a source expression and a target map one value',
+      '',
+      '<operaton:in sourceExpression="${a + 1}" target="b" />',
+      {
+        ...signalDef('sig'),
+        inMappings: [
+          { kind: 'expression', sourceExpression: '${a + 1}', target: 'b' },
+        ],
+      },
+      [],
+    ],
+    [
+      'variables="all" passes every variable, and local narrows it to the local ones',
+      '',
+      '<operaton:in variables="all" /><operaton:in variables="all" local="true" />',
+      {
+        ...signalDef('sig'),
+        inMappings: [{ kind: 'all' }, { kind: 'all', local: true }],
+      },
+      [],
+    ],
+    [
+      'a business key is the payload key, and an empty one beside a mapping is no key',
+      '',
+      '<operaton:in businessKey="${bk}" /><operaton:in businessKey="" source="a" target="b" />',
+      {
+        ...signalDef('sig'),
+        businessKey: '${bk}',
+        inMappings: [{ kind: 'variable', source: 'a', target: 'b' }],
+      },
+      [],
+    ],
+    [
+      'async="true" is asynchronous delivery',
+      'operaton:async="true"',
+      '',
+      { ...signalDef('sig'), async: true },
+      [],
+    ],
+    [
+      'async="false" is the default delivery and leaves no flag',
+      'operaton:async="false"',
+      '',
+      signalDef('sig'),
+      [],
+    ],
+    [
+      'an operaton:out reads nowhere, since the engine reads only the in direction of a signal',
+      '',
+      '<operaton:out source="a" target="b" />',
+      signalDef('sig'),
+      [
+        unread(
+          "'operaton:out' named 'a'",
+          'Ev',
+          "a 'bpmn:signalEventDefinition'",
+        ),
+      ],
+    ],
+  ];
+
+  it.each(
+    Object.keys(BODIES).flatMap((position) =>
+      shapes.map(
+        ([title, ...rest]) =>
+          [`${title} (${position})`, position, ...rest] as const,
+      ),
+    ),
+  )(
+    '%s',
+    async (_title, position, defAttrs, children, definition, expected) => {
+      const { processes, warnings } = await xmlToIr(
+        signalThrowDoc(position, defAttrs, children),
+      );
+      const event = byId(onlyProcess(processes), 'Ev');
+      expect('eventDefinition' in event && event.eventDefinition).toEqual(
+        definition,
+      );
+      expect(warnings).toEqual(expected);
+    },
+  );
+
+  it('a payload mapping the call step refuses is refused at the throw', async () => {
+    await expectEventRefusal(
+      signalThrowDoc('end', '', '<operaton:in variables="some" />'),
+      'Ev',
+      "an 'operaton:in' carries a variables value other than all ('variables=\"some\"')",
+      [
+        "help: map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'",
+      ],
+    );
+  });
+});
+
 const field = (attrs: string, body = ''): string =>
   body === ''
     ? `        <operaton:field ${attrs} />`
@@ -6543,6 +6694,14 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
     className: 'com.example.Svc',
     fields: INJECTED,
   };
+  const withFields = (...fields: FieldInjection[]): ServiceTaskBinding => ({
+    ...SVC,
+    fields,
+  });
+  const STRING_CHILD_REWRITTEN = rewrote(
+    "injected field 'greeting' on 'Svc' is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n" +
+      'note: the engine injects the same text either way',
+  );
 
   const cases: readonly [
     string,
@@ -6558,42 +6717,99 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       CLASS,
       field('name="greeting"', '<operaton:string>hello</operaton:string>'),
       SVC_INJECTED,
-      [
-        rewrote(
-          "injected field 'greeting' on 'Svc' is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n" +
-            'note: the engine injects the same text either way',
-        ),
-      ],
+      [STRING_CHILD_REWRITTEN],
     ],
     [
-      'a stringValue that reads as an expression drops, because export would write it back as an operaton:expression the engine evaluates',
+      'a stringValue opening with an expression opener carries as literal text, which the engine injects unevaluated',
       'serviceTask',
       CLASS,
       field('name="greeting" stringValue="${who}"'),
-      SVC,
-      [
-        respelled(
-          "a 'stringValue' attribute holding '${who}' would be written back " +
-            "as an 'operaton:expression' child, and the engine would evaluate " +
-            'it rather than inject the text',
-        ),
-      ],
+      withFields({ name: 'greeting', value: '${who}', literal: true }),
+      [],
     ],
     [
-      'an operaton:expression child that does not read as an expression drops, because export would write it back as the literal stringValue, and its text is quoted on one line',
+      'an operaton:string child opening with an opener after whitespace carries as literal text, and warns of the stringValue it is written back as',
+      'serviceTask',
+      CLASS,
+      field('name="greeting"', '<operaton:string>  ${who}</operaton:string>'),
+      withFields({ name: 'greeting', value: '  ${who}', literal: true }),
+      [STRING_CHILD_REWRITTEN],
+    ],
+    [
+      'an operaton:expression child of plain text carries as a stringValue, since the engine evaluates such text to itself',
       'serviceTask',
       CLASS,
       field(
         'name="greeting"',
         '<operaton:expression>hello\n          world</operaton:expression>',
       ),
+      withFields({ name: 'greeting', value: 'hello\n          world' }),
+      [
+        rewrote(
+          "injected field 'greeting' on 'Svc' is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n" +
+            'note: its text holds no expression, so the delegate reads the same value',
+        ),
+      ],
+    ],
+    [
+      'an operaton:expression child holding an expression after text drops, because the script cannot spell a template that opens late',
+      'serviceTask',
+      CLASS,
+      field(
+        'name="greeting"',
+        '<operaton:expression>Hello ${who}</operaton:expression>',
+      ),
       SVC,
       [
         respelled(
-          "an 'operaton:expression' child holding " +
-            "'hello\\n          world' would be written back as a 'stringValue' " +
-            'attribute, and the engine would inject that text rather than ' +
-            'evaluate it',
+          "an 'operaton:expression' child holding 'Hello ${who}' would be " +
+            "written back as a 'stringValue' attribute, and the engine would " +
+            'inject that text rather than evaluate it',
+        ),
+      ],
+    ],
+    [
+      'an operaton:expression child holding a backslash drops, because the engine reads the backslash as an escape',
+      'serviceTask',
+      CLASS,
+      field(
+        'name="greeting"',
+        '<operaton:expression>a\\b</operaton:expression>',
+      ),
+      SVC,
+      [
+        respelled(
+          "an 'operaton:expression' child holding 'a\\b' would be written " +
+            "back as a 'stringValue' attribute, and the engine would inject " +
+            'that text rather than evaluate it',
+        ),
+      ],
+    ],
+    [
+      'a shell field of literal text opening with an opener carries, since the shell behaviour reads it as the fixed value it is',
+      'serviceTask',
+      'operaton:type="shell"',
+      field('name="command" stringValue="${cmd}"'),
+      builtinBinding('shell', [
+        { name: 'command', value: '${cmd}', literal: true },
+      ]),
+      [],
+    ],
+    [
+      'a shell field written as a plain-text operaton:expression child still drops, since the shell behaviour refuses every evaluated field',
+      'serviceTask',
+      'operaton:type="shell"',
+      [
+        field('name="command" stringValue="echo"'),
+        field('name="wait"', '<operaton:expression>true</operaton:expression>'),
+      ].join('\n'),
+      builtinBinding('shell', [{ name: 'command', value: 'echo' }]),
+      [
+        respelled(
+          "an 'operaton:expression' child holding 'true' would be written " +
+            "back as a 'stringValue' attribute, and the engine would inject " +
+            'that text rather than evaluate it',
+          "'wait'",
         ),
       ],
     ],
@@ -6676,7 +6892,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
         category: 'extensionAttribute',
         message:
           "injected field 'greeting' on 'Review' was not imported\n" +
-          'note: BPMNscript carries an injected field on the step or the listener whose class or delegate binding receives it, on the step whose built-in mail or shell behaviour does, and on no other position',
+          'note: BPMNscript carries an injected field on the step, the listener or the thrown message whose class or delegate binding receives it, on the step whose built-in mail or shell behaviour does, and on no other position',
       },
     ]);
   });
@@ -9676,7 +9892,6 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
 
 describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => {
   const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
-  const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
   const listener = extensionElements(
     '        <operaton:executionListener event="start" class="com.example.L" />',
   );
@@ -9766,17 +9981,6 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       [['ToL', 'extensionAttribute']],
     ],
     [
-      'a thrown signal payload and async delivery',
-      throwDoc(
-        `<bpmn:signalEventDefinition signalRef="Sig" operaton:async="true">${extensionElements('<operaton:in source="a" target="b" />')}</bpmn:signalEventDefinition>`,
-        SIGNAL_ROOT,
-      ),
-      [
-        ['Ev', 'extensionAttribute', READ],
-        ['Ev', 'extensionAttribute', READ],
-      ],
-    ],
-    [
       'a form handler class on the start',
       startDoc('operaton:formHandlerClass="com.example.Forms"'),
       [['S', 'extensionAttribute', READ]],
@@ -9822,21 +10026,11 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       [['T', 'extensionAttribute', READ]],
     ],
     [
-      'a business key naming no field of the start form',
-      startDoc('', danglingKey),
-      [['S', 'extensionAttribute', READ]],
-    ],
-    [
-      'a business key naming no field of a user task form',
-      oneNodeDoc('userTask', { children: danglingKey }),
-      [['T', 'extensionAttribute', READ]],
-    ],
-    [
       'a field the round trip would move to the other slot',
       oneNodeDoc('serviceTask', {
         attrs: 'operaton:class="com.example.W"',
         children: extensionElements(
-          '<operaton:field name="to"><operaton:expression>plain</operaton:expression></operaton:field>',
+          '<operaton:field name="to"><operaton:expression>Hello ${name}</operaton:expression></operaton:field>',
         ),
       }),
       [['T', 'extensionAttribute', READ]],
@@ -9845,14 +10039,6 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       'a property list beside a thrown external message',
       throwDoc(
         '<bpmn:messageEventDefinition messageRef="M" operaton:type="external" operaton:topic="t" operaton:taskPriority="7" />',
-        MESSAGE_ROOT,
-      ),
-      [['Ev', 'extensionAttribute', READ]],
-    ],
-    [
-      'a field beside the class of a thrown message',
-      throwDoc(
-        `<bpmn:messageEventDefinition messageRef="M" operaton:class="com.example.Send">${extensionElements('<operaton:field name="to" stringValue="ops" />')}</bpmn:messageEventDefinition>`,
         MESSAGE_ROOT,
       ),
       [['Ev', 'extensionAttribute', READ]],
@@ -10001,6 +10187,13 @@ ${endOnly}
     );
   });
 
+  const danglingBusinessKey = (id: string): ImportWarning => ({
+    elementId: id,
+    category: 'extensionAttribute',
+    message:
+      `'businessKey' on an 'operaton:formData' on '${id}' was not imported\n` +
+      'note: it refers to no form field, and Operaton marks only a field with that id, so the rebuilt document runs the same',
+  });
   const reads = (what: string, id: string, tag: string, how: string) => ({
     elementId: id,
     category: 'extensionAttribute',
@@ -10037,28 +10230,14 @@ ${endOnly}
       ],
     ],
     [
-      "a business key naming no field of the process's own start form is labelled as the key field",
+      "a business key naming no field of the process's own start form drops without an engine read, since Operaton marks only the field it names",
       startDoc('', danglingKey),
-      [
-        reads(
-          "'businessKey' on an 'operaton:formData'",
-          'S',
-          "an 'operaton:formData'",
-          'reads it as the form field that holds the business key',
-        ),
-      ],
+      [danglingBusinessKey('S')],
     ],
     [
-      'a business key naming no field of a user task form is labelled as the key field',
+      'a business key naming no field of a user task form drops without an engine read, since Operaton marks only the field it names',
       oneNodeDoc('userTask', { children: danglingKey }),
-      [
-        reads(
-          "'businessKey' on an 'operaton:formData'",
-          'T',
-          "an 'operaton:formData'",
-          'reads it as the form field that holds the business key',
-        ),
-      ],
+      [danglingBusinessKey('T')],
     ],
   ])('%s', async (_title, xml, expected) => {
     const { warnings } = await xmlToIr(xml);
