@@ -5935,3 +5935,557 @@ describe('irToDsl: a gateway prints its label and listeners on the statement tha
     expect(await diagnosticTexts(source)).toEqual(diagnostics);
   });
 });
+
+const takeCount = (process: BpmnProcess): number =>
+  process.sequenceFlows.reduce(
+    (sum, f) => sum + (f.takeListeners?.length ?? 0),
+    0,
+  ) +
+  process.flowElements.reduce(
+    (sum, el) =>
+      sum + (el.kind === 'subProcess' ? takeCount({ ...process, ...el }) : 0),
+    0,
+  );
+
+describe("irToDsl: a flow's take listeners print where the flow starts", () => {
+  it.each([
+    [
+      'a start, a step, an emit, an await, a script and a sub-process carry the take lines of the flow they start, after their own listeners',
+      `process p {
+  start S {
+    on take(class: "com.acme.Started")
+  }
+  user Review {
+    on start(class: "com.acme.Open")
+    on create(class: "com.acme.Assign")
+    on take(class: "com.acme.Audit") {
+      field level = "high"
+    }
+    on take(expression: "\${audit.twice()}")
+  }
+  emit signal("Done") {
+    on take(expression: "\${audit.emitted()}")
+  }
+  await message("Reply") {
+    on take(delegate: "\${onReply}")
+  }
+  script Calc {
+    on take \`\`\`groovy
+audit()\`\`\`
+  } \`\`\`groovy
+x = 1\`\`\`
+  subprocess Sub {
+    on take(class: "com.acme.Left")
+  } {
+    user Inner {
+      on take(class: "com.acme.Inside")
+    }
+  }
+  end E
+}
+`,
+      8,
+      [],
+    ],
+    [
+      'a boundary handler and an event sub-process carry the take line of the flow their trigger starts',
+      `process p {
+  start S
+  user A
+  end E
+  on A: timer("PT1H") {
+    on take(class: "com.acme.Late")
+  } {
+    user Escalate
+  }
+  on message("Cancel") {
+    on take(class: "com.acme.Cancelled")
+  } {
+    user Undo
+  }
+}
+`,
+      2,
+      [],
+    ],
+    [
+      "an if's branches open with the take lines of the routes into them, a branch holding nothing else included",
+      `process p {
+  var big: any
+  var small: any
+  start S
+  if (big) {
+    on take(class: "com.acme.Big")
+    user Approve
+  } else if (small) {
+    on take(class: "com.acme.Small")
+  } else {
+    on take(class: "com.acme.Other")
+    user Check
+  }
+  user Archive
+}
+`,
+      3,
+      ["the 'else if' branch has no steps"],
+    ],
+    [
+      'the default route straight into the join prints as an else holding only its take line',
+      `process p {
+  var big: any
+  start S
+  if (big) {
+    user Approve
+  } else {
+    on take(class: "com.acme.Skipped")
+  }
+  user Archive
+}
+`,
+      1,
+      ["the 'else' branch has no steps"],
+    ],
+    [
+      'a then-branch holding only its take line keeps the else after it',
+      `process p {
+  var big: any
+  start S
+  if (big) {
+    on take(class: "com.acme.Big")
+  } else {
+    user Check
+  }
+  user Archive
+}
+`,
+      1,
+      ["the 'if' branch has no steps"],
+    ],
+    [
+      'parallel and inclusive branches open with the take lines of the routes into them, after the fork listeners',
+      `process p {
+  var calm: any
+  var rush: any
+  start S
+  parallel {
+    on start(class: "com.acme.Fork")
+    {
+      on take(class: "com.acme.First")
+    }
+    {
+      on take(class: "com.acme.Second")
+      user B
+    }
+  }
+  parallel {
+    if (rush) {
+      on take(class: "com.acme.Rush")
+      user C
+    }
+    if (calm) {
+      user D
+    }
+    else {
+      on take(class: "com.acme.Calm")
+    }
+  }
+  user Archive
+}
+`,
+      4,
+      [
+        "branch 1 of the 'parallel' statement has no steps",
+        "branch 3 of the 'parallel' statement has no steps",
+      ],
+    ],
+    [
+      "a loop body opens with the take line of the route the loop's test takes into it",
+      `process p {
+  var again: any
+  var more: any
+  start S
+  while (more) {
+    on take(class: "com.acme.Round")
+    user Work
+  }
+  do {
+    on take(class: "com.acme.Again")
+    user Retry
+  } while (again)
+}
+`,
+      2,
+      [],
+    ],
+    [
+      "a race's wait carries the take line of the route into its body",
+      `process p {
+  start S
+  await {
+    message("Reply") {
+      on take(class: "com.acme.Replied")
+    } {
+      user Handle
+    }
+    timer("PT1H") {
+      user Remind
+    }
+  }
+  user Close
+}
+`,
+      1,
+      [],
+    ],
+  ] as const)('%s', async (_title, authored, listenerCount, diagnostics) => {
+    const compiled = await reDesugar(authored);
+    const { source, warnings } = printDsl([compiled]);
+
+    expect(takeCount(compiled)).toBe(listenerCount);
+    expect(source).toBe(authored);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual(diagnostics);
+  });
+
+  const audit = (className: string): SequenceFlow['takeListeners'] => [
+    { kind: 'class', className },
+  ];
+  const withTake = (flow: SequenceFlow, className: string): SequenceFlow => ({
+    ...flow,
+    takeListeners: audit(className),
+  });
+  const unplaced = (flowId: string): PrintWarning => ({
+    elementId: flowId,
+    category: 'droppedSetting',
+    message:
+      `listeners on flow '${flowId}' were not written to the script\n` +
+      'note: the script has no block where this flow starts, so the process runs without them',
+  });
+
+  it.each([
+    [
+      'a merge the print removes hands its take line to the step before it',
+      minimalProcess(
+        [start('S'), user('A'), gateway('M'), user('B'), end('E')],
+        [
+          edge('S', 'A'),
+          withTake(edge('A', 'M'), 'com.acme.ToMerge'),
+          withTake(edge('M', 'B'), 'com.acme.FromMerge'),
+          edge('B', 'E'),
+        ],
+      ),
+      `  start S
+  user A {
+    on take(class: "com.acme.ToMerge")
+    on take(class: "com.acme.FromMerge")
+  }
+  user B
+  end E`,
+      [],
+      2,
+    ],
+    [
+      'a merge a handler jumps through hands its take line to each route in',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          boundaryEvent('Boundary_A_timer', 'A', timerDef('duration', 'PT1H')),
+          user('Late'),
+          gateway('M'),
+          user('B'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'M'),
+          edge('Boundary_A_timer', 'Late'),
+          edge('Late', 'M'),
+          withTake(edge('M', 'B'), 'com.acme.FromMerge'),
+          edge('B', 'E'),
+        ],
+      ),
+      `  start S
+  user A {
+    on take(class: "com.acme.FromMerge")
+  }
+  user B
+  end E
+  on A: timer("PT1H") {
+    user Late {
+      on take(class: "com.acme.FromMerge")
+    }
+    goto B
+  }`,
+      [],
+      2,
+    ],
+    [
+      'a merge a jump with no statement before it crosses is reported, though another route carries its line',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          boundaryEvent('Boundary_A_timer', 'A', timerDef('duration', 'PT1H')),
+          gateway('M'),
+          user('B'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'M'),
+          edge('Boundary_A_timer', 'M'),
+          withTake(edge('M', 'B', { id: 'Merged' }), 'com.acme.Merged'),
+          edge('B', 'E'),
+        ],
+      ),
+      `  start S
+  user A {
+    on take(class: "com.acme.Merged")
+  }
+  user B
+  end E
+  on A: timer("PT1H") {
+    goto B
+  }`,
+      [unplaced('Merged')],
+      1,
+    ],
+    [
+      'a synchronizing join the print skips runs its route out once, so no route in takes its line',
+      minimalProcess(
+        [
+          start('S'),
+          user('A'),
+          boundaryEvent('Boundary_A_timer', 'A', timerDef('duration', 'PT1H')),
+          user('Late'),
+          { kind: 'parallelGateway', id: 'M' },
+          user('B'),
+          end('E'),
+        ],
+        [
+          edge('S', 'A'),
+          edge('A', 'M'),
+          edge('Boundary_A_timer', 'Late'),
+          edge('Late', 'M'),
+          withTake(edge('M', 'B', { id: 'Joined' }), 'com.acme.Joined'),
+          edge('B', 'E'),
+        ],
+      ),
+      `  start S
+  user A
+  user B
+  end E
+  on A: timer("PT1H") {
+    user Late
+    goto B
+  }`,
+      [
+        {
+          elementId: 'M',
+          category: 'skippedJoin',
+          message:
+            "a jump was printed past gateway 'M' and its join was lost\n" +
+            "note: each route jumps to 'B' without waiting, so 'B' and what follows run once per route instead of once",
+        },
+        unplaced('Joined'),
+      ],
+      0,
+    ],
+    [
+      "a join's route out has no block to start in",
+      minimalProcess(
+        [
+          start('S'),
+          gateway('X'),
+          user('A'),
+          user('B'),
+          gateway('J'),
+          user('C'),
+          end('E'),
+        ],
+        [
+          edge('S', 'X'),
+          edge('X', 'A', { condition: '${big}' }),
+          edge('X', 'B'),
+          edge('A', 'J'),
+          edge('B', 'J'),
+          withTake(edge('J', 'C', { id: 'Out' }), 'com.acme.Joined'),
+          edge('C', 'E'),
+        ],
+      ),
+      `  var big: any
+  start S
+  if (big) {
+    user A
+  } else {
+    user B
+  }
+  user C
+  end E`,
+      [unplaced('Out')],
+      0,
+    ],
+    [
+      "a loop's exit has no block to start in",
+      minimalProcess(
+        [start('S'), gateway('L', 'Exit'), user('W'), user('C'), end('E')],
+        [
+          edge('S', 'L'),
+          edge('L', 'W', { condition: '${more}' }),
+          withTake(edge('L', 'C', { id: 'Exit' }), 'com.acme.Done'),
+          edge('W', 'L'),
+          edge('C', 'E'),
+        ],
+      ),
+      `  var more: any
+  start S
+  while (more) {
+    user W
+  }
+  user C
+  end E`,
+      [unplaced('Exit')],
+      0,
+    ],
+    [
+      'the route from an event-based gateway to its wait has no block to start in',
+      minimalProcess(
+        [
+          start('S'),
+          { kind: 'eventBasedGateway', id: 'R' },
+          typedEvent('intermediateCatchEvent', 'M1', messageDef('Reply')),
+          typedEvent(
+            'intermediateCatchEvent',
+            'T1',
+            timerDef('duration', 'PT1H'),
+          ),
+          end('E'),
+        ],
+        [
+          edge('S', 'R'),
+          withTake(edge('R', 'M1', { id: 'ToReply' }), 'com.acme.Waiting'),
+          edge('R', 'T1'),
+          edge('M1', 'E'),
+          edge('T1', 'E'),
+        ],
+      ),
+      `  start S
+  await {
+    message("Reply") {
+      goto E
+    }
+    timer("PT1H") {
+      goto E
+    }
+  }
+  end E`,
+      [unplaced('ToReply')],
+      0,
+    ],
+    [
+      'a step with two routes out has no block for either',
+      minimalProcess(
+        [start('S'), user('A'), user('B'), user('C'), end('E')],
+        [
+          edge('S', 'A'),
+          withTake(edge('A', 'B', { id: 'AB' }), 'com.acme.One'),
+          withTake(edge('A', 'C', { id: 'AC' }), 'com.acme.Two'),
+          edge('B', 'E'),
+          edge('C', 'E'),
+        ],
+      ),
+      `  start S
+  user A
+  parallel {
+    {
+      user B
+      goto E
+    }
+    {
+      user C
+      goto E
+    }
+  }
+  end E`,
+      [unplaced('AB'), unplaced('AC')],
+      0,
+    ],
+  ] as const)('%s', async (_title, model, body, expected, listenersBack) => {
+    const { source, warnings } = printDsl([model]);
+
+    expect(source).toBe(`process p {\n${body}\n}\n`);
+    expect(warnings).toEqual(expected);
+    await printed(model);
+    expect(takeCount(await reDesugar(source))).toBe(listenersBack);
+  });
+});
+
+describe("irToDsl: a user task's declarations print as var lines", () => {
+  it('prints each declaration in order with its id and copy settings', async () => {
+    const declared: UserTask = {
+      ...user('Review'),
+      variableDeclarations: [
+        { name: 'plain', type: 'string' },
+        {
+          name: 'amount',
+          type: 'number',
+          id: 'Property_1',
+          src: 'total',
+          dst: 'amount',
+          link: 'shared',
+        },
+        {
+          name: '__targetRef_placeholder',
+          type: 'any',
+          srcExpr: '${order.total}',
+          dstExpr: '${target}',
+          linkExpr: '${link}',
+        },
+      ],
+    };
+    const { source, warnings } = printDsl([around(declared)]);
+
+    expect(source).toBe(`process p {
+  start S
+  user Review {
+    var plain: string
+    var amount: number (id: "Property_1", src: "total", dst: "amount", link: "shared")
+    var __targetRef_placeholder: any (srcExpr: "\${order.total}", dstExpr: "\${target}", linkExpr: "\${link}")
+  }
+  end E
+}
+`);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(byId(await reDesugar(source), 'Review')).toEqual(declared);
+  });
+});
+
+describe('irToDsl: a script prints in the shortest fence that fits', () => {
+  it.each([
+    ['a body without backticks takes three', 'x = 1', '```'],
+    ['a body holding a run of three takes four', 'x = "```"', '````'],
+    [
+      'a body holding runs of three and four takes five',
+      'a = "```"; b = "````"',
+      '`````',
+    ],
+    [
+      'a body holding shorter and longer runs keeps three when no run is three',
+      'a = `x`; b = "````"',
+      '```',
+    ],
+  ] as const)('%s', async (_title, code, fence) => {
+    const model = around(scriptTask('Calc', 'groovy', code));
+    const { source } = printDsl([model]);
+
+    expect(source).toBe(
+      `process p {\n  start S\n  script Calc ${fence}groovy\n${code}${fence}\n  end E\n}\n`,
+    );
+    expect(byId(await reDesugar(source), 'Calc')).toEqual(
+      model.flowElements[1],
+    );
+    await printed(model);
+  });
+});

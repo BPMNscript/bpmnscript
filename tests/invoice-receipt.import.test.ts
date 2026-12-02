@@ -47,7 +47,9 @@ const PRINTED = [
   '    } else fail',
   '  } while (clarified) (label: "Review\\nsuccessful?")',
   '  end invoiceNotProcessed(label: "Invoice not\\nprocessed")',
-  '  user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}")',
+  '  user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}") {',
+  '    var __targetRef_placeholder: string (id: "Property_0bzbsgl")',
+  '  }',
   '  service ServiceTask_1(label: "Archive Invoice", class: "org.operaton.bpm.example.invoice.service.ArchiveInvoiceService", asyncBefore: true)',
   '  end invoiceProcessed(label: "Invoice\\nprocessed")',
   '}',
@@ -70,7 +72,9 @@ const PRINTED_NO_FALLBACK = [
   '  }',
   '  if (approved) (label: "Invoice\\napproved?") {',
   '    service ServiceTask_06mdb3v(label: "Notify Creditor", class: "org.operaton.bpm.example.invoice.service.NotifyCreditorService")',
-  '    user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}")',
+  '    user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}") {',
+  '      var __targetRef_placeholder: string (id: "Property_16iplb1")',
+  '    }',
   '    service ServiceTask_1(label: "Archive Invoice", class: "org.operaton.bpm.example.invoice.service.ArchiveInvoiceService", asyncBefore: true)',
   '    end invoiceProcessed(label: "Invoice\\nprocessed")',
   '  } else if (!approved) {',
@@ -151,29 +155,7 @@ describe('the Operaton invoice example', () => {
       imported,
       onlyProcess(rebuilt.processes),
     );
-    // The printer has no `var` line yet, so the imported property declaration
-    // is the one thing the rebuilt model lacks.
-    expect({ level, differences }).toEqual({
-      level: 'changed',
-      differences: [
-        {
-          container: 'invoice',
-          element: 'prepareBankTransfer',
-          fields: [
-            {
-              path: 'variableDeclarations',
-              a: [
-                {
-                  id: 'Property_16iplb1',
-                  name: '__targetRef_placeholder',
-                  type: 'string',
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
+    expect({ level, differences }).toEqual({ level: 'same', differences: [] });
     expect(irToDsl(rebuilt.processes).source).toEqual(dsl);
   });
 });
