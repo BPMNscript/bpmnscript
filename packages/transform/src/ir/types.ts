@@ -720,7 +720,9 @@ export type ServiceTaskBinding =
   | {
       kind: 'decision';
       decisionRef: string;
-      binding?: VersionBinding;
+      binding?: CallableBinding;
+      /** Absent means the caller's own tenant. Text or an expression. */
+      tenantId?: string;
       mapDecisionResult?: DecisionResultMapping;
     }
   | {
@@ -874,6 +876,14 @@ export type VersionBinding =
   { kind: CallBindingValue } | { kind: 'version'; version: string };
 
 /**
+ * What a call or decision step resolves its callee by: a {@link VersionBinding}
+ * or the version tag the callee carries. Operaton has no tag lookup for a
+ * case, and refuses it on a form reference, so those keep `VersionBinding`.
+ */
+export type CallableBinding =
+  VersionBinding | { kind: 'versionTag'; versionTag: string };
+
+/**
  * `target` is the receiving side: the callee for an in-mapping, the caller for
  * an out-mapping.
  */
@@ -903,9 +913,14 @@ export interface CallActivity
   extends EngineAttributes, IoMapped, Activity, Named {
   kind: 'callActivity';
   id: string;
+  /** The process key, or the case key when {@link calls} is `'case'`. */
   calledElement: string;
+  /** Absent calls a process. */
+  calls?: 'case';
   /** Absent means the engine default, latest. */
-  binding?: VersionBinding;
+  binding?: CallableBinding;
+  /** Absent means the caller's own tenant. Text or an expression. */
+  tenantId?: string;
   businessKey?: string;
   mapper?: CallVariableMapper;
   inMappings?: CallVariableMapping[];

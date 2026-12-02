@@ -34,6 +34,7 @@ import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
   BpmnDocument,
   BpmnProcess,
+  CallableBinding,
   CallActivity,
   CallVariableMapper,
   CallVariableMapping,
@@ -62,7 +63,6 @@ import type {
   ServiceTaskBinding,
   TaskListener,
   VariableDeclaration,
-  VersionBinding,
 } from './ir/types.js';
 import {
   carriesFields,
@@ -575,6 +575,7 @@ function serviceTaskBindingAttrs(
         ...(binding.binding === undefined
           ? {}
           : versionBindingAttrs('operaton:decisionRef', binding.binding)),
+        ...tenantAttr('operaton:decisionRef', binding.tenantId),
         ...(binding.mapDecisionResult === undefined
           ? {}
           : { 'operaton:mapDecisionResult': binding.mapDecisionResult }),
@@ -1054,15 +1055,22 @@ function createFlowNode(
     }
 
     case 'callActivity': {
+      const isCase = node.calls === 'case';
+      const prefix = isCase ? 'operaton:case' : 'operaton:calledElement';
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        calledElement: node.calledElement,
+        ...(isCase
+          ? { 'operaton:caseRef': node.calledElement }
+          : { calledElement: node.calledElement }),
+        ...tenantAttr(prefix, node.tenantId),
       };
-      if (node.binding !== undefined) {
-        Object.assign(
-          attrs,
-          versionBindingAttrs('operaton:calledElement', node.binding),
-        );
+      // The engine has no version-tag lookup for a case, so the call would
+      // fail on every run.
+      if (
+        node.binding !== undefined &&
+        !(isCase && node.binding.kind === 'versionTag')
+      ) {
+        Object.assign(attrs, versionBindingAttrs(prefix, node.binding));
       }
       if (node.mapper !== undefined) {
         attrs[`operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[node.mapper.kind]}`] =
@@ -1111,14 +1119,24 @@ export const VARIABLE_MAPPING_ATTR_BY_KIND: Record<
 
 function versionBindingAttrs(
   prefix: string,
-  binding: VersionBinding,
+  binding: CallableBinding,
 ): Record<string, unknown> {
   return {
     [`${prefix}Binding`]: binding.kind,
     ...(binding.kind === 'version'
       ? { [`${prefix}Version`]: binding.version }
       : {}),
+    ...(binding.kind === 'versionTag'
+      ? { [`${prefix}VersionTag`]: binding.versionTag }
+      : {}),
   };
+}
+
+function tenantAttr(
+  prefix: string,
+  tenantId: string | undefined,
+): Record<string, unknown> {
+  return tenantId === undefined ? {} : { [`${prefix}TenantId`]: tenantId };
 }
 
 /**

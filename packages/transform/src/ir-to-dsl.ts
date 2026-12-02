@@ -69,6 +69,7 @@ import type {
   BpmnDocument,
   BpmnProcess,
   ConditionValue,
+  CallableBinding,
   CallVariableMapping,
   CodeBinding,
   EndEventDefinition,
@@ -95,7 +96,6 @@ import type {
   ServiceTaskBinding,
   SettingsCarrier,
   VariableDeclaration,
-  VersionBinding,
 } from './ir/types.js';
 import {
   carriesFields,
@@ -5338,13 +5338,15 @@ function throwMembers(
   ];
 }
 
-function versionBindingSetting(binding: VersionBinding): string {
+function versionBindingSetting(binding: CallableBinding): string {
   switch (binding.kind) {
     case 'latest':
     case 'deployment':
       return setting('binding', binding.kind);
     case 'version':
       return setting('version', renderNumericValue(binding.version));
+    case 'versionTag':
+      return setting('versionTag', quote(binding.versionTag));
     default: {
       const exhaustive: never = binding;
       throw new Error(
