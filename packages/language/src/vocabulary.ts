@@ -5,9 +5,17 @@
 
 import type { AstNode, Grammar } from 'langium';
 import { AstUtils, GrammarAST, GrammarUtils } from 'langium';
-import { isSubProcess } from './generated/ast.js';
+import {
+  isDoWhileStatement,
+  isElseIf,
+  isIfStatement,
+  isParallelBranch,
+  isSubProcess,
+  isWhileStatement,
+} from './generated/ast.js';
 import { BpmnScriptGrammar } from './generated/grammar.js';
 import type {
+  Block,
   BusinessRuleTask,
   CallActivity,
   EmitStatement,
@@ -598,6 +606,32 @@ export const GATEWAY_JOIN_LISTENER_EVENTS: readonly string[] =
  */
 export const FLOW_LISTENER_EVENT = 'take';
 
+/**
+ * The listener lines before a block's first statement, every one when it has
+ * none. A head listener of a gateway's branch block observes the flow the
+ * gateway takes into it; any other listener in a body observes nothing.
+ */
+export function headListenersOf(block: Block): Listener[] {
+  const first = block.statements[0]?.$cstNode?.offset;
+  return first === undefined
+    ? block.listeners
+    : block.listeners.filter(
+        (listener) => (listener.$cstNode?.offset ?? first) < first,
+      );
+}
+
+/** The blocks a gateway's flow enters: an `if` chain's, a loop's body and a parallel branch. */
+export function isGatewayBranchBlock(block: Block): boolean {
+  const container = block.$container;
+  return (
+    isIfStatement(container) ||
+    isElseIf(container) ||
+    isWhileStatement(container) ||
+    isDoWhileStatement(container) ||
+    isParallelBranch(container)
+  );
+}
+
 /** User tasks alone, spelled as `BpmnParse.parseTaskListeners` accepts them. */
 export const TASK_LISTENER_EVENTS = [
   'create',
@@ -615,8 +649,10 @@ export const TASK_LISTENER_EVENTS = [
  * `link`/`linkExpr` set the variable named by `dst` on the task's own scope
  * when it starts, and nothing copies back through `dst`/`dstExpr`.
  */
+export const VARIABLE_DECLARATION_ID_KEY = 'id';
+
 export const VARIABLE_DECLARATION_KEYS = [
-  'id',
+  VARIABLE_DECLARATION_ID_KEY,
   'src',
   'srcExpr',
   'dst',
@@ -624,6 +660,13 @@ export const VARIABLE_DECLARATION_KEYS = [
   'link',
   'linkExpr',
 ] as const;
+
+/** The declaration settings the engine evaluates as an expression; the rest it reads as text. */
+export const VARIABLE_DECLARATION_EXPRESSION_KEYS = [
+  'srcExpr',
+  'dstExpr',
+  'linkExpr',
+] as const satisfies ReadonlyArray<(typeof VARIABLE_DECLARATION_KEYS)[number]>;
 
 /** In completion order; the keys keep the list in step with the grammar's `VarType`. */
 export const VAR_TYPES = Object.keys({
@@ -1231,6 +1274,8 @@ export interface AttributeBlockRule {
   /** `in` and `out` lines, the variables handed to the receiving side. */
   readonly mappings: boolean;
   readonly taskListeners: boolean;
+  /** `var` lines: Operaton reads `bpmn:property` on a user task alone. */
+  readonly variableDeclarations: boolean;
   /**
    * `taskPriority`, `property` and `error ... when` lines, each checked against
    * the binding. A thrown message could bind a topic, but none is written for it.
@@ -1254,6 +1299,7 @@ function withDefaults(spec: BlockRuleSpec): Omit<AttributeBlockRule, 'keys'> {
     fields: false,
     mappings: false,
     taskListeners: false,
+    variableDeclarations: false,
     externalExtras: false,
     connector: false,
     ...spec,
@@ -1314,6 +1360,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     repeats: true,
     parameters: true,
     taskListeners: true,
+    variableDeclarations: true,
   }),
   ServiceTask: withKeys({
     description: 'a service task',

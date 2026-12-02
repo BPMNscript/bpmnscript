@@ -412,7 +412,13 @@ const ERROR_MAPPING: Item = [
   'error ${1:CODE} when ${2:condition}',
 ];
 
-const BLOCK_MEMBERS: Item[] = [FORM_KEYWORD, ...PARAMETERS, LISTENER_KEYWORD];
+/** A user task's block, the one taking a form and a var line. */
+const BLOCK_MEMBERS: Item[] = [
+  FORM_KEYWORD,
+  ...PARAMETERS,
+  LISTENER_KEYWORD,
+  HEADER_DECLS[0]!,
+];
 
 const CLASS_BLOCK_MEMBERS: Item[] = [...PARAMETERS, FIELD, LISTENER_KEYWORD];
 
@@ -617,6 +623,16 @@ const START_PARENS: Item[] = [
 
 const LISTENER_PARENS: Item[] = BINDINGS;
 
+const DECLARATION_PARENS: Item[] = [
+  ['id', SETTING, 'id: "${1:id}"'],
+  ['src', SETTING, 'src: "${1:src}"'],
+  ['srcExpr', SETTING, 'srcExpr: "${1:srcExpr}"'],
+  ['dst', SETTING, 'dst: "${1:dst}"'],
+  ['dstExpr', SETTING, 'dstExpr: "${1:dstExpr}"'],
+  ['link', SETTING, 'link: "${1:link}"'],
+  ['linkExpr', SETTING, 'linkExpr: "${1:linkExpr}"'],
+];
+
 const listenerEvent = (event: string): Item => [
   event,
   LISTENER_EVENT,
@@ -624,6 +640,8 @@ const listenerEvent = (event: string): Item => [
 ];
 
 const EXECUTION_EVENTS: Item[] = [listenerEvent('start'), listenerEvent('end')];
+
+const TAKE_EVENT: Item = listenerEvent('take');
 
 const TASK_EVENTS: Item[] = [
   ...EXECUTION_EVENTS,
@@ -771,9 +789,9 @@ describe('the completions offered at a caret', () => {
       ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
     ],
     [
-      'the first `on` after a do head offers the split events alone, before the handler triggers the parser cannot yet rule out',
+      'the first `on` after a do head offers the split events and, since the block may be the body, take, before the handler triggers the parser cannot yet rule out',
       'process p {\n  var a: boolean\n  do {\n    on |\n  } {\n    user A\n  } while (a)\n}',
-      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+      [...EXECUTION_EVENTS, TAKE_EVENT, ...ON_TRIGGERS],
     ],
     [
       'an `on` after a listener in the member block of an if offers the split and join events alone',
@@ -978,7 +996,7 @@ describe('the completions offered at a caret', () => {
     [
       'an unclosed user block still offers the task listener events',
       'process p {\n  user T {\n    on |',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       "a listener's block holds an injected field and nothing else",
@@ -1012,19 +1030,59 @@ describe('the completions offered at a caret', () => {
       LISTENER_PARENS,
     ],
     [
-      'a user block offers the task listener events as well as the execution ones',
+      'a user block offers the task listener events as well as the execution ones and take',
       'process p {\n  user T {\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       'a user block offers the task listener events after a preceding member',
       'process p {\n  user T {\n    input x = 1\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
-      'a service block offers only the execution listener events',
+      'a service block offers the execution listener events and take',
       'process p {\n  service S {\n    on |\n  }\n}',
+      [...EXECUTION_EVENTS, TAKE_EVENT],
+    ],
+    [
+      'an end block offers no take, since no flow leaves an end',
+      'process p {\n  start S\n  end E {\n    on |\n  }\n}',
       EXECUTION_EVENTS,
+    ],
+    [
+      'the head of an else branch offers take before the handler triggers',
+      'process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on |\n  }\n}',
+      [
+        ['A', 'UserTask', 'A', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'the head of a parallel branch offers take before the handler triggers',
+      'process p {\n  parallel {\n    {\n      on |\n      user A\n    }\n    { user B }\n  }\n}',
+      [
+        ['B', 'UserTask', 'B', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'a subprocess body head offers no take',
+      'process p {\n  subprocess S {\n    on |\n    user A\n  }\n}',
+      [
+        ...ON_TRIGGERS,
+        [
+          'compensation',
+          'the undo block of this subprocess or step',
+          'compensation',
+        ],
+      ],
+    ],
+    [
+      'the parens of a var line in a user block offer the declaration keys',
+      'process p {\n  user T {\n    var x: string (|)\n  }\n}',
+      DECLARATION_PARENS,
     ],
     [
       'the VarType slot keeps plain keyword completions, not snippets',
@@ -1366,8 +1424,20 @@ describe('a scaffold parses and validates once accepted', () => {
       (binding) => `process p {\n  user T {\n    on create(${binding})\n  }\n}`,
     ),
     scaffolds(
+      'the parens of a var line',
+      DECLARATION_PARENS,
+      (setting) =>
+        `process p {\n  user T {\n    var x: string (${setting})\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position at a branch head',
+      [TAKE_EVENT],
+      (listener) =>
+        `process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
       'the listener event position',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
       (listener) => `process p {\n  user T {\n    on ${listener}\n  }\n}`,
     ),
     scaffolds(
