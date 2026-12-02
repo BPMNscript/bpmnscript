@@ -1,0 +1,91 @@
+// Round-trip fixture for per-step undo: one trip-booking saga where each step
+// that books something carries its own undo step.
+//
+// A traveler books a car, a hotel and a flight:
+//
+//   - `on BookCar: compensation` and `on BookFlight: compensation` hang a
+//     one-step undo on a process-level step and on a step inside an `attempt`;
+//   - `BookHotel` repeats once per guest, so its undo step runs for every
+//     instance that finished;
+//   - `on ReserveRoom: compensation` holds a `subprocess` as its undo step, so
+//     the undo itself has several steps;
+//   - `on SendReceipt: compensation { }` is an undo block with nothing in it,
+//     which marks a step as compensable without saying how to reverse it;
+//   - a guard on the declined card ends the `attempt` with a cancel end, which
+//     undoes the finished steps inside it and hands the run to its cancel
+//     handler;
+//   - the process-level `on error` handler raises `emit compensation
+//     Undo(BookHotel)` to undo the hotel alone, keeps going, and then ends with
+//     an untargeted `throw compensation CancelAll` that undoes everything.
+//
+// Every handler opens with an explicit trigger `start`, and every throw is
+// named, so its printed id re-parses as an authored name. The guard variable
+// is declared on the start form and the guest collection in the header, so
+// both survive an import-and-back round trip. See README.md.
+
+process car-hotel-flight {
+  error BOOKING_FAILED(message: "A booking could not be completed")
+
+  var guests: any
+
+  start TripRequested {
+    form {
+      cardDeclined: boolean "Whether the card issuer declined the charge"
+    }
+  }
+
+  service BookCar(label: "Book the rental car", class: "com.example.saga.BookCarDelegate")
+  service BookHotel for each guest in guests(label: "Book a room per guest", class: "com.example.saga.BookHotelDelegate")
+  service ReserveRoom(label: "Reserve the room block", class: "com.example.saga.ReserveRoomDelegate")
+
+  attempt BookFlight(label: "Try to book and pay for the flight") {
+    start FlightOpened
+    service ReserveSeat(label: "Reserve the seat", class: "com.example.saga.ReserveSeatDelegate")
+    service ChargeCard(label: "Charge the card", class: "com.example.saga.ChargeCardDelegate")
+
+    if (cardDeclined) {
+      end FlightAbandoned cancel(label: "Give up the flight")
+    }
+
+    end FlightBooked
+
+    on ReserveSeat: compensation {
+      service ReleaseSeat(label: "Release the seat", class: "com.example.saga.ReleaseSeatDelegate")
+    }
+  }
+
+  service SendReceipt(label: "Send the receipt", class: "com.example.saga.SendReceiptDelegate")
+  end TripConfirmed
+
+  on BookCar: compensation {
+    service CancelCar(label: "Cancel the rental car", class: "com.example.saga.CancelCarDelegate")
+  }
+
+  on BookHotel: compensation {
+    service ReleaseRoom(label: "Release the room", class: "com.example.saga.ReleaseRoomDelegate")
+  }
+
+  on ReserveRoom: compensation {
+    subprocess ReturnRooms(label: "Return the room block") {
+      start ReturnOpened
+      service RefundDeposit(label: "Refund the deposit", class: "com.example.saga.RefundDepositDelegate")
+      service NotifyHotel(label: "Tell the hotel", class: "com.example.saga.NotifyHotelDelegate")
+      end ReturnDone
+    }
+  }
+
+  on SendReceipt: compensation {
+  }
+
+  on BookFlight: cancel {
+    user ApologizeToTraveler(label: "Apologize to the traveler", assignee: "demo")
+    end FlightCancelled
+  }
+
+  on error(BOOKING_FAILED, code: c, message: m) {
+    start CaughtFailure
+    emit compensation Undo(BookHotel)
+    user ReviewFailure(label: "Review the failure", assignee: "demo")
+    throw compensation CancelAll
+  }
+}

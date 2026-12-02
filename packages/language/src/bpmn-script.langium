@@ -408,10 +408,13 @@ LiteralNull:
 // a cross-reference alternative in `ParenItem` makes Chevrotain report
 // ambiguous alternatives and parse the condition as a reference. So every
 // identifier in every expression is a reference, `BpmnScriptScopeProvider`
-// resolves it only in a code position, and `BpmnScriptDocumentValidator` drops
-// the link failure everywhere else.
+// resolves it only in a code position, to a declaration, and in a compensation
+// target, `throw compensation(BookCar)`, to a step, and
+// `BpmnScriptDocumentValidator` drops the link failure everywhere else.
+type CodeOrStep = CodeDecl | Statement;
+
 VarRef:
-    ref=[CodeDecl:Name] (accessors+=Accessor)*;
+    ref=[CodeOrStep:Name] (accessors+=Accessor)*;
 
 Accessor:
     '.' prop=ID | '[' index=Expr ']';

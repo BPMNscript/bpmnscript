@@ -20,6 +20,11 @@ import { layoutProcess } from 'bpmn-auto-layout';
 
 import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
+import {
+  holdsAssociations,
+  layoutInputXml,
+  processDiagram,
+} from './compensation-layout.js';
 import { composePools } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
@@ -54,6 +59,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  eachElement,
   eventIdentities,
   isGateway,
   repeats,
@@ -146,41 +152,49 @@ export async function irToXml(
     );
   }
 
-  if (collaboration !== undefined) {
-    let laidOut: string[];
-    try {
-      laidOut = await Promise.all(
-        processElements.map((processElement) =>
-          layoutAlone(moddle, processElement, sharedRoots),
-        ),
-      );
-    } catch (cause) {
-      // The expansion hints live only in the per-process documents, so `xml`
-      // already has no diagram.
-      throw new LayoutError(writtenXml(xml), cause);
-    }
-    definitions.diagrams = [await composePools(moddle, collaboration, laidOut)];
-    const { xml: pooled } = await moddle.toXML(definitions, { format: true });
-    return writtenXml(pooled);
-  }
-
-  try {
-    return writtenXml(await layoutProcess(xml));
-  } catch (cause) {
-    // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
-    // deployment on a bounds-less shape, so the fallback drops the diagram.
+  // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
+  // deployment on a bounds-less shape, so the fallback drops the diagram.
+  const failed = async (cause: unknown): Promise<never> => {
     definitions.diagrams = undefined;
     const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
       format: true,
     });
     throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
+  };
+
+  if (collaboration === undefined && !holdsAssociations(processElements[0]!)) {
+    try {
+      return writtenXml(await layoutProcess(xml));
+    } catch (cause) {
+      return failed(cause);
+    }
   }
+
+  let laidOut: string[];
+  try {
+    laidOut = await Promise.all(
+      processElements.map((processElement) =>
+        layoutAlone(moddle, processElement, sharedRoots),
+      ),
+    );
+  } catch (cause) {
+    return failed(cause);
+  }
+  definitions.diagrams = [
+    collaboration === undefined
+      ? await processDiagram(moddle, processElements[0]!, laidOut[0]!)
+      : await composePools(moddle, collaboration, laidOut),
+  ];
+  const { xml: laidOutXml } = await moddle.toXML(definitions, { format: true });
+  return writtenXml(laidOutXml);
 }
 
 /**
  * `bpmn-auto-layout` lays out only a document's first process, so each one is
  * laid out from a document of its own. The shared roots come along, or the
- * library's re-parse leaves the process's event references unresolved.
+ * library's re-parse leaves the process's event references unresolved. Only
+ * the diagram of the result is used, so the layout input may differ from the
+ * written process.
  */
 async function layoutAlone(
   moddle: BpmnModdleInstance,
@@ -193,8 +207,7 @@ async function layoutAlone(
     rootElements: [processElement, ...sharedRoots],
     ...(diagrams.length > 0 ? { diagrams } : {}),
   });
-  const { xml } = await moddle.toXML(alone, { format: true });
-  return layoutProcess(xml);
+  return layoutProcess(await layoutInputXml(moddle, alone, processElement));
 }
 
 /** A participant shows its process under the name the process carries. */
@@ -218,9 +231,10 @@ function buildCollaboration(
 function buildProcess(
   moddle: BpmnModdleInstance,
   process: BpmnProcess,
-  roots: RootElementIndex,
+  documentRoots: RootElementIndex,
 ): ModdleElement {
-  return moddle.create('bpmn:Process', {
+  const roots = { ...documentRoots, activityRefs: new Map() };
+  const processElement = moddle.create('bpmn:Process', {
     id: process.id,
     name: process.name ?? humanize(process.id),
     ...documentationChild(moddle, process.documentation),
@@ -262,8 +276,34 @@ function buildProcess(
           }),
         }
       : {}),
-    flowElements: buildContainerChildren(moddle, process, roots),
+    ...buildContainerChildren(moddle, process, roots),
   });
+  resolveActivityRefs(processElement, roots.activityRefs);
+  return processElement;
+}
+
+/** The validator refuses a target outside the throw's process, so a miss is an internal bug. */
+function resolveActivityRefs(
+  processElement: ModdleElement,
+  activityRefs: Map<ModdleElement, string>,
+): void {
+  const byId = new Map<string, ModdleElement>();
+  const visit = (container: ModdleElement): void => {
+    for (const element of container.flowElements ?? []) {
+      byId.set(element.id, element);
+      visit(element);
+    }
+  };
+  visit(processElement);
+  for (const [definition, activityRef] of activityRefs) {
+    const target = byId.get(activityRef);
+    if (target === undefined) {
+      throw new Error(
+        `A compensation throw in process "${processElement.id}" targets "${activityRef}", which that process does not hold.`,
+      );
+    }
+    definition.activityRef = target;
+  }
 }
 
 function writtenXml(xml: string): string {
@@ -313,6 +353,13 @@ interface RootElementIndex {
   messageByName: Map<string, ModdleElement>;
   signalByName: Map<string, ModdleElement>;
   taken: Set<string>;
+  /**
+   * Compensation definitions of the process being built, with the id of the
+   * activity each targets, fresh per process. A target can sit in the block
+   * around the throw, which is created after it, so references resolve once
+   * the process is complete.
+   */
+  activityRefs: Map<ModdleElement, string>;
 }
 
 /**
@@ -328,8 +375,8 @@ function synthesizeRootElements(
   const escalationCodes = new Set<string>();
   const messageNames = new Set<string>();
   const signalNames = new Set<string>();
-  const errorDecls = new Map<string, CodeDeclaration>();
-  const escalationDecls = new Map<string, CodeDeclaration>();
+  const errorDecls = new Map<string, MergedDeclaration>();
+  const escalationDecls = new Map<string, MergedDeclaration>();
   const taken = new Set<string>();
   for (const process of document) {
     const identities = eventIdentities(process);
@@ -337,20 +384,21 @@ function synthesizeRootElements(
     for (const code of identities.escalationCodes) escalationCodes.add(code);
     for (const name of identities.messageNames) messageNames.add(name);
     for (const name of identities.signalNames) signalNames.add(name);
+    const thrown = thrownErrorCodes(process);
     for (const decl of process.errorDecls ?? []) {
       errorCodes.add(decl.code);
-      mergeDeclaration(errorDecls, decl);
+      mergeDeclaration(errorDecls, decl, thrown.has(decl.code));
     }
     for (const decl of process.escalationDecls ?? []) {
       escalationCodes.add(decl.code);
-      mergeDeclaration(escalationDecls, decl);
+      mergeDeclaration(escalationDecls, decl, false);
     }
     collectElementIds(process, taken);
   }
 
   const errorByCode = new Map<string, ModdleElement>();
   for (const code of errorCodes) {
-    const decl = errorDecls.get(code);
+    const decl = errorDecls.get(code)?.decl;
     const attrs: Record<string, unknown> = {
       id: claimRootId('Error_', code, taken),
       name: decl?.name ?? code,
@@ -368,7 +416,7 @@ function synthesizeRootElements(
       code,
       moddle.create('bpmn:Escalation', {
         id: claimRootId('Escalation_', code, taken),
-        name: escalationDecls.get(code)?.name ?? code,
+        name: escalationDecls.get(code)?.decl.name ?? code,
         escalationCode: code,
       }),
     );
@@ -390,7 +438,14 @@ function synthesizeRootElements(
     taken,
   );
 
-  return { errorByCode, escalationByCode, messageByName, signalByName, taken };
+  return {
+    errorByCode,
+    escalationByCode,
+    messageByName,
+    signalByName,
+    taken,
+    activityRefs: new Map(),
+  };
 }
 
 /** The name is the engine-side identity, so every use shares one root. */
@@ -409,26 +464,60 @@ function synthesizeNamedRoots(
   return byName;
 }
 
+interface MergedDeclaration {
+  decl: CodeDeclaration;
+  /** A declaration without a message whose process throws the code. */
+  thrownWithout: boolean;
+}
+
+/** Only an error end event carries its root's message; a catch reads the code alone. */
+function thrownErrorCodes(process: BpmnProcess): Set<string> {
+  const codes = new Set<string>();
+  for (const el of eachElement(process)) {
+    if (
+      el.kind === 'endEvent' &&
+      el.eventDefinition?.kind === 'error' &&
+      el.eventDefinition.errorCode !== undefined
+    ) {
+      codes.add(el.eventDefinition.errorCode);
+    }
+  }
+  return codes;
+}
+
 /**
  * One root per code, named by the first declaration. Its message is what every
- * throw of the code carries, so declarations that differ in it are refused.
+ * error end event of the code throws, so declarations that differ in it are
+ * refused, except a declaration without one whose process never throws it.
  */
 function mergeDeclaration(
-  byCode: Map<string, CodeDeclaration>,
+  byCode: Map<string, MergedDeclaration>,
   decl: CodeDeclaration,
+  throws: boolean,
 ): void {
+  const thrownWithout = decl.message === undefined && throws;
   const known = byCode.get(decl.code);
   if (known === undefined) {
-    byCode.set(decl.code, decl);
+    byCode.set(decl.code, { decl, thrownWithout });
     return;
   }
-  if (decl.message !== known.message) {
-    const shown = (message: string | undefined): string =>
-      message === undefined ? 'no message' : `"${message}"`;
+  const message = known.decl.message ?? decl.message;
+  if (
+    (known.decl.message !== undefined &&
+      decl.message !== undefined &&
+      known.decl.message !== decl.message) ||
+    (message !== undefined && (known.thrownWithout || thrownWithout))
+  ) {
+    const shown = (text: string | undefined): string =>
+      text === undefined ? 'no message' : `"${text}"`;
     throw new Error(
-      `Error code "${decl.code}" is declared with different messages: ${shown(known.message)} and ${shown(decl.message)}.`,
+      `Error code "${decl.code}" is declared with different messages: ${shown(known.decl.message)} and ${shown(decl.message)}.`,
     );
   }
+  byCode.set(decl.code, {
+    decl: message === undefined ? known.decl : { ...known.decl, message },
+    thrownWithout: known.thrownWithout || thrownWithout,
+  });
 }
 
 function claimRootId(prefix: string, code: string, taken: Set<string>): string {
@@ -517,10 +606,14 @@ function buildEventDefinition(
   roots: RootElementIndex,
   owner: DefinitionOwner = {},
 ): ModdleElement {
-  return moddle.create(
+  const definition = moddle.create(
     EVENT_DEFINITION_TAG[def.kind],
     definitionAttrs(moddle, def, roots, owner),
   );
+  if (def.kind === 'compensation' && def.activityRef !== undefined) {
+    roots.activityRefs.set(definition, def.activityRef);
+  }
+  return definition;
 }
 
 /** No code means no `errorRef`/`escalationRef`: a ref-less definition catches any. */
@@ -666,12 +759,17 @@ function collectSubProcessElements(container: ModdleElement): ModdleElement[] {
   return result;
 }
 
+interface ContainerChildren {
+  flowElements: ModdleElement[];
+  artifacts?: ModdleElement[];
+}
+
 /** Every node and flow is created before the attach passes, which need moddle objects. */
 function buildContainerChildren(
   moddle: BpmnModdleInstance,
   container: FlowContainer,
   roots: RootElementIndex,
-): ModdleElement[] {
+): ContainerChildren {
   const flowNodeById = new Map<string, ModdleElement>();
   const sequenceFlowById = new Map<string, ModdleElement>();
 
@@ -689,11 +787,22 @@ function buildContainerChildren(
   attachIncomingOutgoing(container, flowNodeById, sequenceFlowById);
   attachDefaultFlows(container, flowNodeById, sequenceFlowById);
   attachBoundaryHosts(container, flowNodeById);
+  const associations = pairCompensationHandlers(
+    moddle,
+    container,
+    flowNodeById,
+    roots.taken,
+  );
 
-  return [
-    ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
-    ...container.sequenceFlows.map((f) => requireById(sequenceFlowById, f.id)),
-  ];
+  return {
+    flowElements: [
+      ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
+      ...container.sequenceFlows.map((f) =>
+        requireById(sequenceFlowById, f.id),
+      ),
+    ],
+    ...(associations.length > 0 ? { artifacts: associations } : {}),
+  };
 }
 
 function createFlowNode(
@@ -822,7 +931,7 @@ function createFlowNode(
     case 'subProcess': {
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        flowElements: buildContainerChildren(moddle, node, roots),
+        ...buildContainerChildren(moddle, node, roots),
       };
       if (node.triggeredByEvent === true) {
         attrs.triggeredByEvent = true;
@@ -1541,6 +1650,69 @@ function attachBoundaryHosts(
       );
     }
     boundaryElement.attachedToRef = host;
+  }
+}
+
+/**
+ * Operaton pairs a compensation boundary with its handler only through an
+ * association, and parses `isForCompensation` activities after every flow, so
+ * a handler with a sequence flow fails deployment. The association sits beside
+ * the boundary: for a repeated host, only there does the engine parse the
+ * handler into the repetition.
+ */
+function pairCompensationHandlers(
+  moddle: BpmnModdleInstance,
+  container: FlowContainer,
+  flowNodeById: Map<string, ModdleElement>,
+  taken: Set<string>,
+): ModdleElement[] {
+  const associations: ModdleElement[] = [];
+  for (const node of container.flowElements) {
+    if (node.kind !== 'boundaryEvent' || node.compensationHandler === undefined)
+      continue;
+    const handlerId = node.compensationHandler;
+    const handler = container.flowElements.find((el) => el.id === handlerId);
+    if (handler === undefined || !isActivity(handler)) {
+      throw new Error(
+        `BoundaryEvent "${node.id}" refers to compensation handler "${handlerId}", which is not an activity of this container.`,
+      );
+    }
+    const flow = container.sequenceFlows.find(
+      (f) => f.sourceRef === handlerId || f.targetRef === handlerId,
+    );
+    if (flow !== undefined) {
+      throw new Error(
+        `Compensation handler "${handlerId}" has sequence flow "${flow.id}", which the engine refuses.`,
+      );
+    }
+    const handlerElement = requireById(flowNodeById, handlerId);
+    handlerElement.isForCompensation = true;
+    associations.push(
+      moddle.create('bpmn:Association', {
+        id: claimId(`Association_${node.id}`, taken),
+        associationDirection: 'One',
+        sourceRef: requireById(flowNodeById, node.id),
+        targetRef: handlerElement,
+      }),
+    );
+  }
+  return associations;
+}
+
+/** The kinds `BpmnParse` can mark `isForCompensation`: tasks, sub-processes and calls. */
+function isActivity(node: FlowElement): boolean {
+  if (isGateway(node)) return false;
+  switch (node.kind) {
+    case 'startEvent':
+    case 'endEvent':
+    case 'intermediateThrowEvent':
+    case 'intermediateCatchEvent':
+    case 'boundaryEvent':
+      return false;
+    case 'subProcess':
+      return node.triggeredByEvent !== true;
+    default:
+      return true;
   }
 }
 

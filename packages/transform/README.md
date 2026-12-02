@@ -112,7 +112,9 @@ What it changes is that the engine accepts a cancel end inside the block and a c
 Event semantics ride on an `eventDefinition` field, optional on a start or end event and required on an intermediate throw, an intermediate catch, and a boundary event.
 `terminate` and `cancel` join the union on an end event, `cancel` also on a boundary event, and both are payload-free: one stops every running path of its scope at once and the other gives up the block the end sits in.
 Neither raises anything for a handler to catch by name, which is why the surface spells both on `end` instead of `throw`.
-A compensation definition may sit on a start, an end, or an intermediate throw, but not on an intermediate catch or a `BoundaryEvent`, since BPMN's compensation boundary works through `isForCompensation` and an association, which the IR does not model.
+A compensation definition may sit on a start, an end, an intermediate throw, or a `BoundaryEvent`, but not on an intermediate catch.
+On a throw or an end, an optional `activityRef` limits the compensation to one activity.
+On a boundary event, `compensationHandler` holds the id of the handler activity, an ordinary flow element of the same container without sequence flows, and the export writes `isForCompensation="true"` on it and a `bpmn:association` with the id `Association_<boundary id>` beside the boundary.
 `IntermediateCatchEvent` is restricted to message, signal, timer, condition, or link: the first four are the triggers a linear flow can block on and then continue past ([ADR-0026](../../docs/decisions/0026-intermediate-catch-events.md)), and link is the catching end of a pair added for the import direction ([ADR-0030](../../docs/decisions/0030-link-events-for-import-round-trip-symmetry.md)).
 The document-level `bpmn:Error`, `bpmn:Escalation`, `bpmn:Message`, and `bpmn:Signal` roots are synthesized rather than modeled ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md), [ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
 A message or signal root comes from the names in use, an error or escalation root from the codes in use together with `errorDecls` and `escalationDecls`, which is where a declared root's `name` and message text live.
@@ -183,7 +185,7 @@ The engine parses the error, escalation, message and signal roots once per file,
 Each process receives the error and escalation declarations of the codes it uses, and an unused declaration goes to the first process.
 Warnings about the document as a whole, such as the `camunda` namespace, fall back to the first process as their element.
 `irToXml` merges the roots again: errors and escalations by code, messages and signals by name, and every id is unique across the file.
-One error code declared with two messages, or with a message in one process and without one in another, makes `irToXml` throw, since BPMNscript writes one error root per code.
+One error code declared with two messages, or with a message in one process and without one in another process that throws it, makes `irToXml` throw, since BPMNscript writes one error root per code.
 A pool of the original and a message flow are diagram data to the engine and stay dropped with a warning each, and the rebuild of several processes draws one pool per process, named after the process.
 
 ### Refusals
@@ -198,7 +200,7 @@ It is an id written on two elements, which the same validation refuses as a dupl
 It is a `bpmn:import`, which `BpmnParse.parseImports` fails on for every type but WSDL.
 It is a process without an id, and a start event, a timer event, an event-based gateway, or a message or signal boundary event without one, which Operaton fails the deployment on.
 It is also an error, escalation, cancel or conditional boundary event without an id, which Operaton deploys and then fails the run on, and the message names the method that fails it; an id minted for it would make the rebuilt document run where the source does not.
-Any other flow element without an id imports under a minted one, and a compensation boundary event among them is then refused like every compensation boundary event ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
+Any other flow element without an id imports under a minted one ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 A refusal names such an element by its tag and container, as in `(a 'bpmn:userTask' without an id in 'p')`, since the minted id appears nowhere in the file.
 And it is no `bpmn:process` at all, or several processes of which none is marked `isExecutable="true"`, which `parseProcessDefinitions` deploys none of.
 The first three of those are refused by `refuseDocumentShapes` on the raw document text, before it is parsed, on a copy with the comments and CDATA sections cut out, so a `<!DOCTYPE` or an `&name;` inside a script body does not refuse the file.
@@ -237,14 +239,18 @@ Among them, on the surface's side, is a process start carrying an error, escalat
 A thrown message refuses when it carries a connector, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
 A link definition naming no link refuses, and so does a sequence flow leaving a link throw or entering a link catch.
 A branch of a wait with several branches that leads to anything other than another wait refuses, and so does a branch-opening wait that another path also flows into.
-A compensation boundary event or an `isForCompensation` activity refuses, with the `subprocess`/`on compensation` rewrite named when the two pair up through a `bpmn:association`.
+A compensation boundary event pairs with its handler through the associations of its own block or of a block around it, and imports as `on <step>: compensation { }` ([ADR-0028](../../docs/decisions/0028-compensation-as-subprocess-undo-block.md)).
+Without an association it imports as an empty undo block.
+The import refuses a handler without a boundary event, a boundary with two handlers, a handler for two boundaries, a handler in another block than its step, an association outside the block of a repeated step, a flow into or out of a handler, a boundary event on a handler, an outgoing flow from a compensation boundary, two undo blocks on one step, and a throw whose `activityRef` refers to no activity.
+`waitForCompletion="false"` on a throw and `cancelActivity="false"` on a compensation boundary drop with a warning.
 A cancel boundary carrying `cancelActivity="false"` refuses.
 An error root carrying an `operaton:errorMessage` and no code refuses, since nothing can key the message, and so do two error roots declaring one code with two different messages, since usage cannot recover which text was meant.
-Two roots of one code where only one carries a message refuse too, when an event refers to the one without it, since the engine throws that event without the message and one declaration holds one.
+Two roots of one code where only one carries a message refuse too, when an error end event throws the one without it, since the engine throws that end event without the message and one declaration holds one.
+A catch reads the code alone, so a root without a message merges into the declaration when only catches refer to it.
 A `messageRef` or `signalRef` naming no root refuses, as one written with a prefix does, since `BpmnParse.resolveName` maps a prefix through the xmlns table and this tool matches the id as written.
 On the engine's side, each naming the method: two or more plain or timer starts on the process (`selectInitial`), and a process or a sub-process with no start (`parseStartEvents`).
 A sequence flow into or out of an event handler refuses (`parseSequenceFlow`), and so does a thrown message's `resultVariable` beside `operaton:class` or `operaton:delegateExpression` (`parseServiceTaskLike`).
-A second catch of one link name anywhere in the file refuses (`parseIntermediateLinkEventCatchBehavior`), and so do two processes of the file that start on one message name (`BpmnDeployer.addMessageStartEventSubscription`).
+A second catch of one link name anywhere in the file refuses (`parseIntermediateLinkEventCatchBehavior`), and so do two message starts of one name, in one process (`addEventSubscriptionDeclaration`) or in two (`BpmnDeployer.addMessageStartEventSubscription`).
 An error end with no `errorRef` refuses, and so does an error or escalation throw whose root carries no code (`parseEndEvents`, `parseIntermediateThrowEvent`).
 An escalation throw with no `escalationRef` or one naming no root refuses, and so does an escalation catch naming no root (`findEscalationForEscalationEventDefinition`, `createEscalationEventDefinitionForEscalationHandler`).
 Two `bpmn:signal` roots sharing a name refuse (`parseSignals`).

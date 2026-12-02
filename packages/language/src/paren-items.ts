@@ -6,11 +6,13 @@ import {
   EVENT_CODE_FIELD,
   namesACode,
   TIMER_PARTICLE_BY_KIND,
+  TRIGGER_PAYLOAD,
   type TimerParticle,
   VALUE_DOCUMENTATION_KEYS,
 } from './vocabulary.js';
 import type { AstNode } from 'langium';
 import {
+  isEmitStatement,
   isErrorMapping,
   isLiteralString,
   isOnHandler,
@@ -19,6 +21,7 @@ import {
   isFlag,
   isParenValue,
   isSetting,
+  isThrowStatement,
   type CodeDecl,
   type ErrorMapping,
   type Expr,
@@ -101,15 +104,48 @@ export function configuredSettingsOf(
  * by its operator, so it answers `undefined`.
  */
 function payloadTriggerOf(node: AstNode): string | undefined {
+  const owner = payloadOwnerOf(node);
+  return owner === undefined ? undefined : triggerWordOf(owner);
+}
+
+function payloadOwnerOf(node: AstNode): AstNode | undefined {
   // Langium's completion stand-in sits in a `ref` slot under the caret's node.
   if (node.$containerProperty === 'ref' && node.$container !== undefined) {
     const caret = node.$container;
-    return payloadTriggerOf(caret) ?? triggerWordOf(caret);
+    return payloadOwnerOf(caret) ?? caret;
   }
   const item = node.$container;
-  return item !== undefined && isParenValue(item)
-    ? triggerWordOf(item.$container)
-    : undefined;
+  return item !== undefined && isParenValue(item) ? item.$container : undefined;
+}
+
+/**
+ * The unkeyed value of `throw compensation(BookCar)` or `emit compensation
+ * Undo(BookCar)`: a step of the throw's block, never a code or a variable.
+ */
+export function isStepTarget(node: AstNode): boolean {
+  const owner = payloadOwnerOf(node);
+  return (
+    owner !== undefined &&
+    (isThrowStatement(owner) || isEmitStatement(owner)) &&
+    owner.trigger !== undefined &&
+    TRIGGER_PAYLOAD[owner.trigger]?.stepTarget === true
+  );
+}
+
+/**
+ * The unkeyed value of `on A: compensation(X)` or `on cancel(X)`: a code the
+ * trigger refuses, so no variable read. A timer's and a condition's own value
+ * stays an expression.
+ */
+export function isRefusedCode(node: AstNode): boolean {
+  const trigger = payloadTriggerOf(node);
+  const rule = trigger === undefined ? undefined : TRIGGER_PAYLOAD[trigger];
+  return (
+    rule !== undefined &&
+    rule.code === 'forbidden' &&
+    !rule.timer &&
+    rule.parens !== 'condition'
+  );
 }
 
 export function triggerWordOf(owner: AstNode): string | undefined {

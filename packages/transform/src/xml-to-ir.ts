@@ -8,6 +8,7 @@ import {
   BUILTIN_FIELD_VALIDATOR,
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
+  COMPENSATION_REACH_NOTE,
   DECISION_RESULT_MAPPINGS,
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
@@ -131,8 +132,6 @@ import {
 import { humanize } from './humanize.js';
 import {
   BARE_CARDINALITY,
-  INDENT,
-  irToDsl,
   isElidedOnPrint,
   type PrintContainer,
 } from './ir-to-dsl.js';
@@ -153,9 +152,7 @@ import {
   claimDeclarationName,
   endIdOf,
   makeEndEventId,
-  makeEventSubProcessId,
   makeSequenceFlowId,
-  makeStartEventId,
   claimId,
 } from './synthesize-ids.js';
 
@@ -900,19 +897,19 @@ async function importDocument(
 
   // An error and an escalation declaration share one name scope.
   const declaredNames = new Set<string>();
-  const thrownOrCaught = referencedErrorRoots(parsed.references);
+  const thrown = thrownErrorRoots(parsed.references);
   const errorDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Error'),
     'error',
     declaredNames,
-    thrownOrCaught,
+    thrown,
     warnings,
   );
   const escalationDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Escalation'),
     'escalation',
     declaredNames,
-    thrownOrCaught,
+    thrown,
     warnings,
   );
   const processes = withCodeDecls(mapped, errorDecls, escalationDecls);
@@ -1168,16 +1165,27 @@ function refuseDuplicateSignalNames(signalRoots: ModdleElement[]): void {
 /**
  * Each process deploys its message starts as subscriptions, and
  * `BpmnDeployer.addMessageStartEventSubscription` fails on one whose name an
- * earlier definition of the same deployment holds.
+ * earlier definition of the same deployment holds. Inside one process the
+ * parse already fails on the second.
  */
 function refuseSharedMessageStarts(processes: BpmnDocument): void {
   const starters = new Map<string, string>();
   for (const process of processes) {
     const names = new Map<string, string>();
     for (const el of process.flowElements) {
-      if (el.kind === 'startEvent' && el.eventDefinition?.kind === 'message') {
-        names.set(el.eventDefinition.messageName, el.id);
+      if (el.kind !== 'startEvent' || el.eventDefinition?.kind !== 'message') {
+        continue;
       }
+      const name = el.eventDefinition.messageName;
+      const prior = names.get(name);
+      if (prior !== undefined) {
+        throw new UnsupportedEventFeatureError(
+          el.id,
+          `starts '${prior}' and '${el.id}' of process '${process.id}' both start on message '${name}'`,
+          "note: 'BpmnParse.addEventSubscriptionDeclaration' fails the deployment on a second message subscription of one name in one scope",
+        );
+      }
+      names.set(name, el.id);
     }
     for (const [name, startId] of names) {
       const prior = starters.get(name);
@@ -1219,28 +1227,39 @@ function refuseDuplicateLinkCatches(processes: BpmnDocument): void {
 type CodeDecl = NonNullable<BpmnProcess['errorDecls']>[number];
 
 /**
- * The ids of the error roots an event or an external-task error mapping refers
- * to, as moddle records every `errorRef` it resolves.
+ * The ids of the error roots an error end event refers to, the one place the
+ * engine reads a root's message (`ErrorEndEventActivityBehavior`); a catch
+ * keeps the code alone. moddle records every `errorRef` it resolves.
  */
-function referencedErrorRoots(references: readonly unknown[]): Set<string> {
+function thrownErrorRoots(references: readonly unknown[]): Set<string> {
   return new Set(
-    (references as ReadonlyArray<{ property: string; id: string }>)
-      .filter((ref) => ref.property === 'bpmn:errorRef')
+    (
+      references as ReadonlyArray<{
+        element: ModdleElement;
+        property: string;
+        id: string;
+      }>
+    )
+      .filter(
+        (ref) =>
+          ref.property === 'bpmn:errorRef' &&
+          ref.element.$type === 'bpmn:ErrorEventDefinition' &&
+          ref.element.$parent?.$type === 'bpmn:EndEvent',
+      )
       .map((ref) => ref.id),
   );
 }
 
 /**
- * Deduped by code. The engine gives each referring event its own root's
+ * Deduped by code. The engine gives each error end event its own root's
  * `operaton:errorMessage`, and one declaration holds one, so roots that
- * disagree refuse, unless the only one without a message has no event
- * referring to it.
+ * disagree refuse, unless no end event throws the one without a message.
  */
 function readCodeDecls(
   roots: ModdleElement[],
   label: 'error' | 'escalation',
   takenNames: Set<string>,
-  referenced: ReadonlySet<string>,
+  thrown: ReadonlySet<string>,
   warnings: ImportWarning[],
 ): CodeDecl[] {
   const seen = new Map<
@@ -1287,7 +1306,7 @@ function readCodeDecls(
       else if (prior.decl.message !== message) disagree();
       if (
         prior.decl.message !== undefined &&
-        prior.messageless.some((id) => referenced.has(id))
+        prior.messageless.some((id) => thrown.has(id))
       ) {
         disagree();
       }
@@ -1783,6 +1802,8 @@ function mapProcess(
     });
   }
 
+  // Before the sweeps, which skip the associations that carry a pairing.
+  pairCompensationHandlers(processEl);
   collectLaneDrops(processEl, id, warnings);
   collectExtensionDrops(processEl, id, warnings);
   collectUnmappedBpmnDrops(processEl, id, warnings);
@@ -1794,6 +1815,7 @@ function mapProcess(
     warnings,
     'process',
   );
+  checkCompensationTargets({ id, flowElements });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
   if (historyTimeToLive === undefined) {
@@ -1911,8 +1933,9 @@ function mapContainer(
 
 /**
  * Operaton keys these events by id, and `anonymousFailure` names where a
- * missing one fails. Every other element, a compensation boundary included,
- * imports under a minted id.
+ * missing one fails. Every other element imports under a minted id. A
+ * compensation boundary without an id cannot be an association's end, so it
+ * imports without a handler.
  */
 function refuseAnonymousEvents(container: ModdleElement): void {
   for (const child of container.get('flowElements') as ModdleElement[]) {
@@ -2073,90 +2096,298 @@ function initialStartIds(processEl: ModdleElement): Set<string> {
 
 const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
 
-const COMPENSATION_HELP =
-  "help: wrap the steps in their own subprocess and target it with 'on compensation'";
+/**
+ * Compensation pairing, filled per process by {@link pairCompensationHandlers}
+ * before the containers map: each paired boundary's handler id, the paired
+ * handlers, and the associations that carry the pairing.
+ */
+const HANDLER_OF_BOUNDARY = new WeakMap<ModdleElement, string>();
+const PAIRED_HANDLERS = new WeakSet<ModdleElement>();
+const PAIRING_ASSOCIATIONS = new WeakSet<ModdleElement>();
 
-const IS_FOR_COMPENSATION_DETAIL = `'isForCompensation="true"' marks this activity as excluded from normal flow`;
-
-const IS_FOR_COMPENSATION_LINES = [
-  "note: that is BPMN's boundary-event compensation-handler pattern, which BPMNscript cannot import",
-  COMPENSATION_HELP,
-];
-
-const COMPENSATION_BOUNDARY_DETAIL =
-  'a compensation boundary event is not imported';
-
-const COMPENSATION_BOUNDARY_LINES = [
-  "note: BPMN attaches compensation through 'isForCompensation' and a " +
-    "'bpmn:association' on the activity being compensated, not a boundary event",
-  COMPENSATION_HELP,
-];
-
-function refuseIfForCompensation(
-  child: ModdleElement,
-  containerEl: ModdleElement,
-): void {
-  if (!ACTIVITY_TYPES.has(child.$type)) return;
-  if (child.get('isForCompensation') !== true) return;
-  const id = child.id ?? '(unknown)';
-  throw new UnsupportedEventFeatureError(
-    id,
-    ...(describePairedHandler(containerEl, id, child) ?? [
-      IS_FOR_COMPENSATION_DETAIL,
-      ...IS_FOR_COMPENSATION_LINES,
-    ]),
+function isCompensationBoundary(el: ModdleElement): boolean {
+  if (el.$type !== 'bpmn:BoundaryEvent') return false;
+  const defs = eventDefinitionsOf(el);
+  return (
+    defs.length === 1 && defs[0].$type === 'bpmn:CompensateEventDefinition'
   );
 }
 
-function describePairedHandler(
-  containerEl: ModdleElement,
-  handlerId: string,
-  handlerEl: ModdleElement,
-): [detail: string, ...lines: string[]] | undefined {
-  const boundaryEl = findAssociationEnd(containerEl, 'targetRef', handlerId);
-  const boundary =
-    boundaryEl === undefined ? undefined : compensationBoundaryOf(boundaryEl);
-  if (boundary === undefined) return undefined;
-  const rewrite = describeCompensationRewrite(
-    boundary.hostEl,
-    boundary.id,
-    handlerEl,
+function startsOnCompensation(el: ModdleElement): boolean {
+  const children = (el.get('flowElements') ?? []) as ModdleElement[];
+  return children.some(
+    (child) =>
+      child.$type === 'bpmn:StartEvent' &&
+      eventDefinitionsOf(child).some(
+        (def) => def.$type === 'bpmn:CompensateEventDefinition',
+      ),
   );
-  if (rewrite === undefined) return undefined;
-  return [
-    `'isForCompensation="true"' marks '${handlerId}' as the handler a ` +
-      `'bpmn:association' targets from boundary event '${boundary.id}' on ` +
-      `'${requireId(boundary.hostEl)}'`,
-    "note: BPMN's boundary-plus-association pattern is not imported",
-    ...rewrite,
-  ];
 }
 
-function findAssociationEnd(
-  containerEl: ModdleElement,
-  knownEnd: 'sourceRef' | 'targetRef',
-  id: string,
-): ModdleElement | undefined {
-  const artifacts = containerEl.get('artifacts') as ModdleElement[];
-  const otherEnd = knownEnd === 'sourceRef' ? 'targetRef' : 'sourceRef';
-  const association = artifacts.find(
-    (a) => a.$type === 'bpmn:Association' && getEl(a, knownEnd)?.id === id,
-  );
-  return association === undefined ? undefined : getEl(association, otherEnd);
-}
-
-function compensationBoundaryOf(
-  boundaryEl: ModdleElement,
-): { id: string; hostEl: ModdleElement } | undefined {
-  if (boundaryEl.$type !== 'bpmn:BoundaryEvent') return undefined;
-  const defs = eventDefinitionsOf(boundaryEl);
-  if (defs.length !== 1 || defs[0].$type !== 'bpmn:CompensateEventDefinition') {
-    return undefined;
+function isWithin(el: ModdleElement, container: ModdleElement): boolean {
+  for (let at = el.$parent; at !== undefined; at = at.$parent) {
+    if (at === container) return true;
   }
-  const hostEl = getEl(boundaryEl, 'attachedToRef');
-  return hostEl === undefined
-    ? undefined
-    : { id: requireId(boundaryEl), hostEl };
+  return false;
+}
+
+function* containersDeep(container: ModdleElement): Generator<ModdleElement> {
+  yield container;
+  for (const child of (container.get('flowElements') ??
+    []) as ModdleElement[]) {
+    if (child.get('flowElements') !== undefined) yield* containersDeep(child);
+  }
+}
+
+function addTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const values = map.get(key) ?? [];
+  if (!values.includes(value)) map.set(key, [...values, value]);
+}
+
+/**
+ * `BpmnParse.parseAssociations` runs per block and resolves both ends with
+ * `findActivity`, which also searches nested blocks. So an association pairs
+ * a compensation boundary of its own block or of any block inside it, and an
+ * association elsewhere pairs nothing.
+ */
+function pairCompensationHandlers(processEl: ModdleElement): void {
+  refuseSecondCompensationBoundary(processEl);
+  const handlersOf = new Map<ModdleElement, ModdleElement[]>();
+  const boundariesOf = new Map<ModdleElement, ModdleElement[]>();
+  for (const container of containersDeep(processEl)) {
+    const artifacts = (container.get('artifacts') ?? []) as ModdleElement[];
+    for (const association of artifacts) {
+      if (association.$type !== 'bpmn:Association') continue;
+      const boundary = getEl(association, 'sourceRef');
+      const target = getEl(association, 'targetRef');
+      if (boundary === undefined || target === undefined) continue;
+      if (!isCompensationBoundary(boundary)) continue;
+      if (!isWithin(boundary, container) || !isWithin(target, container)) {
+        continue;
+      }
+      if (!target.$instanceOf('bpmn:FlowNode')) continue;
+      const boundaryId = requireId(boundary);
+      if (target.get('isForCompensation') !== true) {
+        throw new UnsupportedEventFeatureError(
+          boundaryId,
+          `its association targets '${requireId(target)}', which lacks 'isForCompensation="true"'`,
+          'note: Operaton refuses to deploy it ("compensation boundary catch ' +
+            'must be connected to element with isForCompensation=true")',
+        );
+      }
+      // `parseCompensationHandlerForCompensationBoundaryEvent` moves the
+      // handler into a repeated host's repetition only when it pairs at the
+      // boundary's own level.
+      const host = getEl(boundary, 'attachedToRef');
+      if (
+        container !== boundary.$parent &&
+        host !== undefined &&
+        getEl(host, 'loopCharacteristics')?.$type === MULTI_INSTANCE
+      ) {
+        throw new UnsupportedEventFeatureError(
+          boundaryId,
+          `its association sits outside the block of the repeated step '${requireId(host)}'`,
+          'note: Operaton then runs the handler outside the repetition',
+        );
+      }
+      addTo(handlersOf, boundary, target);
+      addTo(boundariesOf, target, boundary);
+      PAIRING_ASSOCIATIONS.add(association);
+    }
+  }
+
+  for (const [boundary, handlers] of handlersOf) {
+    if (handlers.length > 1) {
+      throw new UnsupportedEventFeatureError(
+        requireId(boundary),
+        `the compensation boundary has two handlers, '${requireId(handlers[0])}' and '${requireId(handlers[1])}'`,
+        'note: Operaton runs only the last one',
+      );
+    }
+  }
+  for (const [handler, boundaries] of boundariesOf) {
+    const hosts = boundaries.map(
+      (boundary) => getEl(boundary, 'attachedToRef')?.id ?? requireId(boundary),
+    );
+    if (boundaries.length > 1) {
+      throw new UnsupportedEventFeatureError(
+        requireId(handler),
+        `the handler undoes two steps, '${hosts[0]}' and '${hosts[1]}'`,
+        'help: give each step its own undo step',
+      );
+    }
+    const [boundary] = boundaries;
+    if (handler.$parent !== boundary.$parent) {
+      throw new UnsupportedEventFeatureError(
+        requireId(handler),
+        `the handler sits in another block than its step '${hosts[0]}'`,
+        'note: an undo step sits beside the step it undoes',
+      );
+    }
+    checkHandlerIsolated(handler);
+    const host = getEl(boundary, 'attachedToRef');
+    if (host !== undefined && holdsUndoBlock(host)) {
+      throw new UnsupportedEventFeatureError(
+        requireId(boundary),
+        `'${requireId(host)}' has two undo blocks`,
+        'note: Operaton allows one undo block per step',
+      );
+    }
+    HANDLER_OF_BOUNDARY.set(boundary, requireId(handler));
+    PAIRED_HANDLERS.add(handler);
+  }
+
+  for (const el of flowElementsDeep(processEl)) {
+    if (!ACTIVITY_TYPES.has(el.$type)) continue;
+    if (el.get('isForCompensation') !== true || PAIRED_HANDLERS.has(el)) {
+      continue;
+    }
+    if (el.get('triggeredByEvent') === true) {
+      // The engine sets the flag on a compensation event sub-process itself.
+      if (startsOnCompensation(el)) continue;
+      throw new UnsupportedEventFeatureError(
+        requireId(el),
+        '\'isForCompensation="true"\' marks an event handler without a compensation start',
+        'note: the script gives that mark only to an undo block',
+      );
+    }
+    throw new UnsupportedEventFeatureError(
+      requireId(el),
+      'the compensation handler has no boundary event',
+      'note: Operaton never runs it',
+      "help: attach it with 'on <step>: compensation { ... }'",
+    );
+  }
+
+  for (const el of flowElementsDeep(processEl)) {
+    if (!isCompensationBoundary(el)) continue;
+    const siblings = (el.$parent?.get('flowElements') ?? []) as ModdleElement[];
+    const outgoing = siblings.find(
+      (sibling) =>
+        sibling.$type === 'bpmn:SequenceFlow' &&
+        getEl(sibling, 'sourceRef') === el,
+    );
+    if (outgoing !== undefined) {
+      throw new UnsupportedEventFeatureError(
+        requireId(el),
+        `the compensation boundary has an outgoing flow, '${requireId(outgoing)}'`,
+        'note: a compensation boundary only starts its handler',
+      );
+    }
+  }
+}
+
+/**
+ * `BpmnParse.parseThrowCompensateEventDefinition` looks an `activityRef` up
+ * among the activities of the throw's own block, and from an event
+ * sub-process also among those of the block around it. Nested blocks are
+ * outside its reach.
+ */
+function checkCompensationTargets(
+  container: PrintContainer & { triggeredByEvent?: true },
+  outer?: PrintContainer,
+): void {
+  const scopes =
+    container.triggeredByEvent === true && outer !== undefined
+      ? [container, outer]
+      : [container];
+  for (const el of container.flowElements) {
+    if (el.kind === 'subProcess') checkCompensationTargets(el, container);
+    if (el.kind !== 'intermediateThrowEvent' && el.kind !== 'endEvent') {
+      continue;
+    }
+    const def = el.eventDefinition;
+    if (def?.kind !== 'compensation' || def.activityRef === undefined) continue;
+    const target = def.activityRef;
+    const scope = scopes.find((s) =>
+      s.flowElements.some((child) => child.id === target),
+    );
+    if (scope === undefined) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' sits in another block`,
+        COMPENSATION_REACH_NOTE,
+        'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
+          `'activityRef': no activity with id '${target}' in scope '${scopes.at(-1)!.id}'")`,
+      );
+    }
+    const targetEl = scope.flowElements.find((child) => child.id === target)!;
+    if (
+      isElidedOnPrint(
+        targetEl,
+        scope,
+        scope === container && container.triggeredByEvent === true,
+      )
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' is no step the script can refer to`,
+        'note: the script writes no statement under that name',
+      );
+    }
+  }
+}
+
+function refuseSecondCompensationBoundary(processEl: ModdleElement): void {
+  const firstOn = new Map<ModdleElement, ModdleElement>();
+  for (const el of flowElementsDeep(processEl)) {
+    if (!isCompensationBoundary(el)) continue;
+    const host = getEl(el, 'attachedToRef');
+    if (host === undefined) continue;
+    const first = firstOn.get(host);
+    if (first === undefined) {
+      firstOn.set(host, el);
+      continue;
+    }
+    throw new UnsupportedEventFeatureError(
+      requireId(el),
+      `'${requireId(host)}' has two compensation boundaries, '${requireId(first)}' and '${requireId(el)}'`,
+      'note: Operaton refuses to deploy it ("multiple boundary events with ' +
+        'compensateEventDefinition not supported on same activity")',
+    );
+  }
+}
+
+function holdsUndoBlock(host: ModdleElement): boolean {
+  const children = (host.get('flowElements') ?? []) as ModdleElement[];
+  return children.some(
+    (child) =>
+      child.$type === 'bpmn:SubProcess' &&
+      child.get('triggeredByEvent') === true &&
+      startsOnCompensation(child),
+  );
+}
+
+/**
+ * `BpmnParse.parseScope` parses handlers after the boundary events and the
+ * flows of their block, so a flow to or from one and a boundary on one fail
+ * the deployment.
+ */
+function checkHandlerIsolated(handler: ModdleElement): void {
+  const id = requireId(handler);
+  const siblings = (handler.$parent?.get('flowElements') ??
+    []) as ModdleElement[];
+  for (const sibling of siblings) {
+    if (sibling.$type === 'bpmn:SequenceFlow') {
+      const entering = getEl(sibling, 'targetRef') === handler;
+      if (!entering && getEl(sibling, 'sourceRef') !== handler) continue;
+      throw new UnsupportedEventFeatureError(
+        id,
+        `the flow '${requireId(sibling)}' ${entering ? 'enters' : 'leaves'} the compensation handler`,
+        'note: Operaton refuses a flow into or out of a compensation handler',
+      );
+    }
+    if (
+      sibling.$type === 'bpmn:BoundaryEvent' &&
+      getEl(sibling, 'attachedToRef') === handler
+    ) {
+      throw new UnsupportedEventFeatureError(
+        requireId(sibling),
+        `a boundary event attaches to the compensation handler '${id}'`,
+        'note: Operaton cannot attach a boundary event to a compensation handler',
+      );
+    }
+  }
 }
 
 const SERVICE_TASK_ELEMENT_BY_TAG: Readonly<
@@ -2199,101 +2430,6 @@ function mapActivityByTag(
   }
 }
 
-function mapActivityStandalone(
-  el: ModdleElement,
-  warnings: ImportWarning[],
-): FlowElement {
-  return withRepetition(
-    el.$type === 'bpmn:SubProcess'
-      ? mapSubProcess(el, warnings)
-      : mapActivityByTag(el, warnings),
-    el,
-    warnings,
-  );
-}
-
-function describePairedBoundary(
-  containerEl: ModdleElement,
-  boundaryId: string,
-  hostEl: ModdleElement,
-): [detail: string, ...lines: string[]] | undefined {
-  const handlerEl = findAssociationEnd(containerEl, 'sourceRef', boundaryId);
-  if (handlerEl === undefined) return undefined;
-  // The engine rejects an association to a non-handler too.
-  if (handlerEl.get('isForCompensation') !== true) return undefined;
-  const rewrite = describeCompensationRewrite(hostEl, boundaryId, handlerEl);
-  if (rewrite === undefined) return undefined;
-  return [
-    `boundary event '${boundaryId}' compensates '${requireId(hostEl)}' ` +
-      `through the handler '${requireId(handlerEl)}' its 'bpmn:association' targets`,
-    'note: a compensation boundary event is not imported',
-    ...rewrite,
-  ];
-}
-
-/**
- * A help line followed by the script, indented under it. `undefined` when
- * either activity refuses: the preview only decorates a refusal already in
- * flight.
- */
-function describeCompensationRewrite(
-  hostEl: ModdleElement,
-  boundaryId: string,
-  handlerEl: ModdleElement,
-): string[] | undefined {
-  const hostId = requireId(hostEl);
-  let compensated: FlowElement;
-  let handler: FlowElement;
-  try {
-    compensated = mapActivityStandalone(hostEl, []);
-    handler = mapActivityStandalone(handlerEl, []);
-  } catch (e) {
-    if (e instanceof UnsupportedConstructError) return undefined;
-    throw e;
-  }
-
-  const wrapperId = `Compensated_${hostId}`;
-  const handlerId = makeEventSubProcessId(wrapperId);
-  const compensationStart: FlowElement = {
-    kind: 'startEvent',
-    // Minted as the compiler mints it, so the printer elides it the same way.
-    id: makeStartEventId(handlerId, new Set()),
-    eventDefinition: { kind: 'compensation' },
-  };
-  const onCompensation: SubProcess = {
-    kind: 'subProcess',
-    id: handlerId,
-    triggeredByEvent: true,
-    flowElements: [compensationStart, handler],
-    sequenceFlows: [
-      {
-        id: `Flow_${compensationStart.id}_${handler.id}`,
-        sourceRef: compensationStart.id,
-        targetRef: handler.id,
-      },
-    ],
-  };
-  const wrapper: SubProcess = {
-    kind: 'subProcess',
-    id: wrapperId,
-    flowElements: [compensated, onCompensation],
-    sequenceFlows: [],
-  };
-  const preview: BpmnProcess = {
-    id: 'Preview',
-    isExecutable: true,
-    flowElements: [wrapper],
-    sequenceFlows: [],
-  };
-
-  // Strip the `process Preview { ... }` shell and its indent.
-  const lines = irToDsl([preview]).source.split('\n').slice(1, -2);
-  return [
-    'help: write it by hand instead',
-    ...lines.map((line) => `    ${line.slice(INDENT.length)}`),
-  ];
-}
-
 /**
  * `BpmnParse` reads neither. A BPMN-declared attribute escapes both generic
  * sweeps, so it is reported by hand.
@@ -2333,7 +2469,6 @@ function mapContainerChildren(
 
   const children = el.get('flowElements') as ModdleElement[];
   for (const child of children) {
-    refuseIfForCompensation(child, el);
     if (child.$type === 'bpmn:SequenceFlow') {
       sequenceFlows.push(mapSequenceFlow(child, warnings));
     } else if (DATA_CONSTRUCT_TAGS.has(child.$type)) {
@@ -3174,16 +3309,6 @@ function mapBoundaryEvent(
   }
   const [defEl] = defs;
 
-  if (defEl.$type === 'bpmn:CompensateEventDefinition') {
-    throw new UnsupportedEventFeatureError(
-      id,
-      ...(describePairedBoundary(containerEl, id, hostEl) ?? [
-        COMPENSATION_BOUNDARY_DETAIL,
-        ...COMPENSATION_BOUNDARY_LINES,
-      ]),
-    );
-  }
-
   const eventDefinition = readCatchEventDefinition(
     defEl,
     id,
@@ -3191,6 +3316,10 @@ function mapBoundaryEvent(
     'boundary',
   );
   warnNamedDrop(el, id, 'a boundary event', warnings);
+
+  if (eventDefinition.kind === 'compensation') {
+    return mapCompensationBoundary(el, id, requireId(hostEl), warnings);
+  }
 
   const cancelActivity = el.get('cancelActivity') === false ? false : undefined;
   const nonInterrupting = NON_INTERRUPTING_REFUSALS[eventDefinition.kind];
@@ -3204,6 +3333,37 @@ function mapBoundaryEvent(
     attachedToRef: requireId(hostEl),
     eventDefinition,
     ...(cancelActivity === false ? { cancelActivity: false } : {}),
+    ...readEngineAttributes(el, id, warnings),
+  };
+}
+
+/**
+ * The engine starts a compensation boundary's handler only through
+ * compensation, so the boundary never interrupts its step. Its flows are
+ * checked in {@link pairCompensationHandlers}.
+ */
+function mapCompensationBoundary(
+  el: ModdleElement,
+  id: string,
+  attachedToRef: string,
+  warnings: ImportWarning[],
+): BoundaryEvent {
+  if (el.get('cancelActivity') === false) {
+    warnings.push({
+      elementId: id,
+      category: 'unmappedConstruct',
+      message:
+        `'cancelActivity' on '${id}' was not imported\n` +
+        'note: a compensation boundary never cancels its step',
+    });
+  }
+  const compensationHandler = HANDLER_OF_BOUNDARY.get(el);
+  return {
+    kind: 'boundaryEvent',
+    id,
+    attachedToRef,
+    eventDefinition: { kind: 'compensation' },
+    ...defined({ compensationHandler }),
     ...readEngineAttributes(el, id, warnings),
   };
 }
@@ -3293,6 +3453,10 @@ function readCatchEventDefinition(
     };
   }
 
+  if (defEl.$type === 'bpmn:CompensateEventDefinition') {
+    warnCatchCompensateFeatures(defEl, ownerId, warnings);
+    return { kind: 'compensation' };
+  }
   const shared = readSharedEventDefinition(defEl, ownerId);
   if (shared !== undefined) return shared;
 
@@ -3416,36 +3580,71 @@ function readSharedEventDefinition(
       signalName: resolveNamedRootRef(defEl, 'signalRef', ownerId, 'signal'),
     };
   }
-  if (defEl.$type === 'bpmn:CompensateEventDefinition') {
-    refuseUnsupportedCompensateFeatures(defEl, ownerId);
-    return { kind: 'compensation' };
-  }
   return undefined;
 }
 
 /**
  * moddle reads an absent `waitForCompletion` back as its default `true`, so
- * only an explicit `false` is refused.
+ * only an explicit `false` counts. The engine waits either way
+ * (`BpmnParse.parseThrowCompensateEventDefinition` only warns).
  */
-function refuseUnsupportedCompensateFeatures(
+function readThrowCompensation(
   defEl: ModdleElement,
   ownerId: string,
-): void {
-  const activityRef = getEl(defEl, 'activityRef');
-  if (activityRef !== undefined) {
+  warnings: ImportWarning[],
+): EventDefinition {
+  if (defEl.get('waitForCompletion') === false) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'unmappedConstruct',
+      message:
+        `'waitForCompletion="false"' on '${ownerId}' was not imported\n` +
+        'note: Operaton always waits for the compensation to finish',
+    });
+  }
+  const target = getEl(defEl, 'activityRef');
+  const dangling =
+    target === undefined ? unresolvedRef(defEl, 'activityRef') : undefined;
+  if (dangling !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      'a compensation definition targets one activity by reference ' +
-        `('activityRef="${requireId(activityRef)}"')`,
-      'note: BPMNscript always addresses the enclosing scope and cannot target a single activity',
+      `its compensation target ('activityRef="${dangling}"') names no activity`,
+      'note: Operaton refuses to deploy it ("Invalid attribute value for \'activityRef\'")',
     );
   }
-  if (defEl.get('waitForCompletion') === false) {
-    throw new UnsupportedEventFeatureError(
-      ownerId,
-      `a compensation definition sets 'waitForCompletion="false"'`,
-      'note: BPMNscript only imports the default behaviour, which waits for the compensation to complete',
-    );
+  return {
+    kind: 'compensation',
+    ...(target === undefined ? {} : { activityRef: requireId(target) }),
+  };
+}
+
+/**
+ * `BpmnParse.validateCatchCompensateEventDefinition` only warns about both and
+ * ignores them. As on a throw, only an explicit `waitForCompletion="false"`
+ * counts.
+ */
+function warnCatchCompensateFeatures(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): void {
+  const written = [
+    ...(getEl(defEl, 'activityRef') !== undefined ||
+    unresolvedRef(defEl, 'activityRef') !== undefined
+      ? ["'activityRef'"]
+      : []),
+    ...(defEl.get('waitForCompletion') === false
+      ? ['\'waitForCompletion="false"\'']
+      : []),
+  ];
+  for (const attr of written) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'unmappedConstruct',
+      message:
+        `${attr} on '${ownerId}' was not imported\n` +
+        'note: Operaton ignores it on a compensation catch',
+    });
   }
 }
 
@@ -3625,6 +3824,9 @@ function readThrowEventDefinition(
     return { kind: 'error', errorCode };
   }
 
+  if (defEl.$type === 'bpmn:CompensateEventDefinition') {
+    return readThrowCompensation(defEl, ownerId, warnings);
+  }
   const shared = readSharedEventDefinition(defEl, ownerId);
   if (shared !== undefined) return shared;
 
@@ -4363,6 +4565,7 @@ function collectUnmappedBpmnDrops(
     for (const item of items) {
       const child = item as ModdleElement | undefined;
       if (typeof child?.$type !== 'string') continue;
+      if (PAIRING_ASSOCIATIONS.has(child)) continue;
       warnings.push({
         elementId: ownerId,
         category: 'unmappedConstruct',
@@ -4904,9 +5107,7 @@ const IGNORED_START_SUBJECTS: ReadonlyMap<
     'bpmn:CompensateEventDefinition',
     {
       subject: 'compensation',
-      remedy:
-        "help: compensation undoes a subprocess's completed work, so put it " +
-        "in an 'on compensation' block inside that subprocess",
+      remedy: "help: undo a step with 'on <step>: compensation { ... }'",
     },
   ],
 ]);
@@ -5395,7 +5596,7 @@ function mapIntermediateCatchEvent(
       `an await cannot carry a '${defEl.$type}'`,
       `note: only ${AWAITABLE_TRIGGERS} triggers can be awaited inline`,
       "note: an error or an escalation is caught by an event handler and raised with 'throw' or 'emit'",
-      'note: compensation is undone by a subprocess block',
+      'note: compensation runs the undo blocks of completed steps',
       'note: a cancel is written on the end that gives up an attempt block',
     );
   }
@@ -6444,9 +6645,8 @@ function warnShadowedByConnector(
 
 /**
  * `parseActivityInputOutput` makes a step with its own mapping a scope too, and
- * so does a boundary event, except on a repeated step, whose repetition takes
- * both instead. A compensation boundary would scope nothing, but the import
- * refuses every one of them.
+ * so does a boundary event other than compensation, except on a repeated step,
+ * whose repetition takes both instead.
  */
 function decisionAloneScopesStep(el: ModdleElement): boolean {
   if (getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE) return true;
@@ -6454,6 +6654,7 @@ function decisionAloneScopesStep(el: ModdleElement): boolean {
   const scopedByBoundary = siblings.some(
     (sibling) =>
       sibling.$type === 'bpmn:BoundaryEvent' &&
+      !isCompensationBoundary(sibling) &&
       getEl(sibling, 'attachedToRef') === el,
   );
   return (

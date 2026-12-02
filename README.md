@@ -173,7 +173,8 @@ docs/
   Process variables are declared with `var` and reach a step through `input` and `output` parameters.
 - An ad hoc sub-process and a complex gateway refuse the import.
 - A standard loop is dropped with a warning, so the activity runs once.
-- A compensation handler is written as an undo block inside a `subprocess`, so a compensation boundary event refuses the import and the message names the rewrite.
+- A compensation boundary event imports with its handler as `on <step>: compensation { }`, and a targeted compensation throw as `compensation(<step>)`.
+  A handler without a boundary event, or one the engine would run outside a repeated step, refuses the import.
 - A `decide` step names a deployed decision table; the table itself is written outside BPMNscript.
 - Hand-placed diagram coordinates are discarded on import without a warning ([ADR-0009](docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 

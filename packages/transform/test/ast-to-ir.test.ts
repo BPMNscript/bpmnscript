@@ -661,3 +661,160 @@ describe('astToIr: connector bindings', () => {
     );
   });
 });
+
+describe('astToIr: compensation', () => {
+  const shape = (container: FlowContainer) => ({
+    elements: container.flowElements.map((fe) =>
+      fe.kind === 'boundaryEvent' && fe.compensationHandler !== undefined
+        ? `${fe.id} -> handler ${fe.compensationHandler}`
+        : `${fe.kind} ${fe.id}`,
+    ),
+    flows: container.sequenceFlows.map((flow) => flow.id),
+  });
+
+  it('a step undo block compiles to a boundary and a handler with no sequence flow, whatever the handler or the host', async () => {
+    const actual = {
+      service: shape(
+        await ir(
+          'process P { service A(class: "a") on A: compensation { service Refund(class: "r") } }',
+        ),
+      ),
+      subprocess: shape(
+        await ir(
+          'process P { service A(class: "a") on A: compensation { subprocess Undo { user Inner } } }',
+        ),
+      ),
+      empty: shape(
+        await ir('process P { service A(class: "a") on A: compensation { } }'),
+      ),
+      repeatedHost: shape(
+        await ir(
+          'process P { user A for each x in xs on A: compensation { user Refund } }',
+        ),
+      ),
+      hostInSubprocess: shape(
+        subProcess(
+          await ir(
+            'process P { subprocess S { service A(class: "a") on A: compensation { user Refund } } }',
+          ),
+          'S',
+        ),
+      ),
+    };
+    const flow = (from: string, to: string) => edge(from, to).id;
+    expect(actual).toEqual({
+      service: {
+        elements: [
+          'startEvent StartEvent_P',
+          'serviceTask A',
+          'Boundary_A_compensation -> handler Refund',
+          'serviceTask Refund',
+          'endEvent EndEvent_P',
+        ],
+        flows: [flow('StartEvent_P', 'A'), flow('A', 'EndEvent_P')],
+      },
+      subprocess: {
+        elements: [
+          'startEvent StartEvent_P',
+          'serviceTask A',
+          'Boundary_A_compensation -> handler Undo',
+          'subProcess Undo',
+          'endEvent EndEvent_P',
+        ],
+        flows: [flow('StartEvent_P', 'A'), flow('A', 'EndEvent_P')],
+      },
+      empty: {
+        elements: [
+          'startEvent StartEvent_P',
+          'serviceTask A',
+          'boundaryEvent Boundary_A_compensation',
+          'endEvent EndEvent_P',
+        ],
+        flows: [flow('StartEvent_P', 'A'), flow('A', 'EndEvent_P')],
+      },
+      repeatedHost: {
+        elements: [
+          'startEvent StartEvent_P',
+          'userTask A',
+          'Boundary_A_compensation -> handler Refund',
+          'userTask Refund',
+          'endEvent EndEvent_P',
+        ],
+        flows: [flow('StartEvent_P', 'A'), flow('A', 'EndEvent_P')],
+      },
+      hostInSubprocess: {
+        elements: [
+          'startEvent StartEvent_S',
+          'serviceTask A',
+          'Boundary_A_compensation -> handler Refund',
+          'userTask Refund',
+          'endEvent EndEvent_S',
+        ],
+        flows: [flow('StartEvent_S', 'A'), flow('A', 'EndEvent_S')],
+      },
+    });
+  });
+
+  it('a subprocess undo step keeps its own body flows, and a repeated host keeps its repetition while the handler carries none', async () => {
+    const result = await ir(
+      'process P { user A for each x in xs on A: compensation { subprocess Undo { user Inner } } }',
+    );
+    const undo = subProcess(result, 'Undo');
+    const flow = (from: string, to: string) => edge(from, to).id;
+    expect({
+      undo: shape(undo),
+      host: byId(result, 'A'),
+      handlerLoop: undo.loop,
+    }).toEqual({
+      undo: {
+        elements: [
+          'startEvent StartEvent_Undo',
+          'userTask Inner',
+          'endEvent EndEvent_Undo',
+        ],
+        flows: [
+          flow('StartEvent_Undo', 'Inner'),
+          flow('Inner', 'EndEvent_Undo'),
+        ],
+      },
+      host: {
+        kind: 'userTask',
+        id: 'A',
+        loop: { collection: 'xs', elementVariable: 'x' },
+      },
+      handlerLoop: undefined,
+    });
+  });
+
+  it('a throw or emit compiles to its activityRef when it names a step, and to none otherwise', async () => {
+    await expectLowering(
+      [
+        [
+          'throw compensation(Refund)',
+          { kind: 'compensation', activityRef: 'Refund' },
+        ],
+        [
+          'throw compensation(`Refund`)',
+          { kind: 'compensation', activityRef: 'Refund' },
+        ],
+        ['throw compensation', { kind: 'compensation' }],
+        [
+          'emit compensation Sent(Refund)',
+          { kind: 'compensation', activityRef: 'Refund' },
+        ],
+        ['emit compensation Sent', { kind: 'compensation' }],
+      ],
+      (written) => `process P { user Refund ${written} }`,
+      (process) => {
+        const node = process.flowElements.find((fe) =>
+          fe.kind === 'endEvent'
+            ? fe.eventDefinition !== undefined
+            : fe.kind === 'intermediateThrowEvent',
+        );
+        return node !== undefined && 'eventDefinition' in node
+          ? node.eventDefinition
+          : undefined;
+      },
+    );
+  });
+});

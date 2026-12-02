@@ -252,6 +252,27 @@ export async function historicActivities(
   );
 }
 
+// The ids of the finished activity instances an instance ran, in start order
+// (the engine's own `occurrence` order is the order the history events were
+// flushed, which differs for compensation handlers). The start time has
+// millisecond resolution, so activities that must be told apart by order need
+// a step long enough to start in a later millisecond.
+export async function activityIdsByStart(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<string[]> {
+  const activities = await waitFor(
+    () =>
+      engineGet<HistoricActivityInstance[]>(
+        fixture,
+        `/engine-rest/history/activity-instance?processInstanceId=${encodeURIComponent(processInstanceId)}&sortBy=startTime&sortOrder=asc`,
+        `activityIdsByStart(${processInstanceId})`,
+      ),
+    (list) => list.every((a) => a.endTime !== null),
+  );
+  return activities.map((a) => a.activityId);
+}
+
 export interface EventSubscription {
   activityId: string;
   eventType: string;

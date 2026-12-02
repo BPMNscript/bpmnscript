@@ -68,6 +68,13 @@ export function diagnosticText(
   return [headline, ...details.filter((line) => !!line)].join('\n');
 }
 
+/**
+ * Where `BpmnParse.parseThrowCompensateEventDefinition` looks a compensation
+ * target up, shared by the linker and the importer.
+ */
+export const COMPENSATION_REACH_NOTE =
+  'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it';
+
 /** The flags that create a continuation job. */
 export const ASYNC_FLAG_KEYS = ['asyncBefore', 'asyncAfter'] as const;
 
@@ -780,10 +787,15 @@ export interface TriggerPayloadRule {
   /** Whether the event carries a message text beside its code. */
   readonly message: boolean;
   readonly alongside: boolean;
-  /** `compensation` attaches through an association, never as a `bpmn:boundaryEvent`. */
+  /** Whether the trigger may open a hosted handler (a `bpmn:boundaryEvent`). */
   readonly boundary: boolean;
   /** Whether the trigger may open a host-less handler (an event sub-process). */
   readonly hostless: boolean;
+  /**
+   * Whether a `throw` or `emit` takes a step as its positional value, raising
+   * the event for that step alone (`activityRef`). A catch never takes one.
+   */
+  readonly stepTarget: boolean;
 }
 
 export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
@@ -795,6 +807,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   escalation: {
     code: 'optional',
@@ -804,6 +817,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   message: {
     code: 'required',
@@ -813,6 +827,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   signal: {
     code: 'required',
@@ -822,6 +837,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   timer: {
     code: 'forbidden',
@@ -831,6 +847,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   condition: {
     code: 'forbidden',
@@ -840,6 +857,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    stepTarget: false,
   },
   compensation: {
     code: 'forbidden',
@@ -847,8 +865,9 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     parens: 'forbidden',
     message: false,
     alongside: false,
-    boundary: false,
+    boundary: true,
     hostless: true,
+    stepTarget: true,
   },
   cancel: {
     code: 'forbidden',
@@ -858,6 +877,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: false,
+    stepTarget: false,
   },
   // The engine's link table is keyed by name alone, so a link opens no handler.
   link: {
@@ -868,6 +888,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: false,
     hostless: false,
+    stepTarget: false,
   },
 } satisfies Record<(typeof ON_TRIGGERS)[number] | 'link', TriggerPayloadRule>;
 

@@ -246,11 +246,15 @@ export type EventDefinition =
     }
   | {
       /**
-       * No `activityRef`, so a throw compensates its whole scope.
        * `waitForCompletion` is unmodeled: moddle defaults it to `true` and the
        * engine warns on any other value.
        */
       kind: 'compensation';
+      /**
+       * Only on a throw: compensates this activity of the throw's level
+       * instead of the whole scope.
+       */
+      activityRef?: string;
     }
   | {
       kind: 'terminate';
@@ -805,15 +809,20 @@ export interface CallActivity
 
 /**
  * Outgoing flow but no incoming, so `cfg-analysis.ts` wires it to the
- * container's virtual entry.
+ * container's virtual entry. A compensation boundary has no flow at all.
  */
 export interface BoundaryEvent extends EngineAttributes {
   kind: 'boundaryEvent';
   id: string;
   /** BPMN requires the host in this same container. */
   attachedToRef: string;
-  /** Never compensation, which BPMN attaches through a `bpmn:association`. */
   eventDefinition: EventDefinition;
+  /**
+   * Id of the activity in the same container the boundary's
+   * `bpmn:association` targets; only with a compensation definition. The
+   * activity has no sequence flow.
+   */
+  compensationHandler?: string;
   /** Stored only when non-interrupting; never with an `error` definition. */
   cancelActivity?: false;
 }

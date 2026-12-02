@@ -141,6 +141,12 @@ const RENAMES: RenameRow[] = [
     'process p {\n  error Declined\n  service S(topic: "t") { error Declined when true }\n  throw error(Declined)\n  on error(Declined) { end Failed }\n}',
   ],
   [
+    'a step renamed at a compensation target edits the step, the target and the handler host',
+    'process p {\n  service Book(topic: "t")\n  throw compensation(<|>Book)\n  on Book: compensation { service Undo(topic: "u") }\n}',
+    'Reserve',
+    'process p {\n  service Reserve(topic: "t")\n  throw compensation(Reserve)\n  on Reserve: compensation { service Undo(topic: "u") }\n}',
+  ],
+  [
     'a step renamed to an id the plain form cannot spell is written in backticks at every site',
     'process p {\n  user Review\n  goto <|>Review\n  on Review: timer("PT1H") { end Late }\n}',
     'Task.1',
@@ -202,6 +208,14 @@ const DEFINITIONS: Row[] = [
     'process p {\n  user <|`Review`|>\n  goto <|>Review\n}',
   ],
   [
+    "a compensation target goes to the step's name",
+    'process p {\n  service <|Book|>(topic: "t")\n  throw compensation(<|>Book)\n}',
+  ],
+  [
+    "a compensation target goes to the undo step's name",
+    'process p {\n  service Book(topic: "t")\n  emit compensation(<|>Undo)\n  on Book: compensation { service <|Undo|>(topic: "u") }\n}',
+  ],
+  [
     "a thrown code goes to the declaration's name",
     'process p {\n  error <|E|>\n  throw error(<|>E)\n}',
   ],
@@ -231,6 +245,10 @@ const REFERENCES: Row[] = [
   [
     'a step lists its name, the goto and the host',
     'process p {\n  user <|Review|>\n  goto <|><|Review|>\n  on <|Review|>: timer("PT1H") { end Late }\n}',
+  ],
+  [
+    'a step lists its name, the host and the compensation target',
+    'process p {\n  service <|Book|>(topic: "t")\n  throw compensation(<|><|Book|>)\n  on <|Book|>: compensation { service Undo(topic: "u") }\n}',
   ],
 ];
 

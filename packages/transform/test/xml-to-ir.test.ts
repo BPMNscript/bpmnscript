@@ -97,7 +97,7 @@ const expectParses = async (source: string): Promise<void> => {
 const HANDLER_TRIGGER =
   "note: an event handler catches one 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation' trigger on its single start event";
 const THROW_CODE =
-  'note: throws and emits carry the code or name their kind requires, and compensation carries neither';
+  'note: throws and emits carry the code or name their kind requires, and compensation at most the step it undoes';
 const THROWN_MESSAGE_FORMS = [
   'note: the supported forms are a Java class, an expression, a delegate expression, or an external task topic',
   "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', and 'operaton:type=\"external\"' with 'operaton:topic'",
@@ -125,13 +125,6 @@ const expectExtensionRefusal = async (
     ].join('\n'),
   ]);
 };
-
-const IS_FOR_COMPENSATION =
-  '\'isForCompensation="true"\' marks this activity as excluded from normal flow';
-const EXCLUDED_FROM_FLOW = [
-  "note: that is BPMN's boundary-event compensation-handler pattern, which BPMNscript cannot import",
-  "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-];
 
 const expectEventRefusal = async (
   xml: string,
@@ -1076,12 +1069,6 @@ ${process(' isExecutable="true"', 'p', content)}`,
   const ELEMENT = (tag: string): string => `(a 'bpmn:${tag}' ${HERE}`;
   it.each([
     [
-      'a compensation boundary, which the engine runs, reaches the compensation refusal',
-      boundary('<bpmn:compensateEventDefinition />'),
-      UnsupportedEventFeatureError,
-      `element ${ELEMENT('boundaryEvent')} cannot be imported`,
-    ],
-    [
       'a boundary with no trigger definition reaches the one-trigger refusal',
       boundary(''),
       UnsupportedEventFeatureError,
@@ -1089,7 +1076,7 @@ ${process(' isExecutable="true"', 'p', content)}`,
     ],
     [
       'a boundary inside a sub-process without an id names neither minted id',
-      `${LINEAR}    <bpmn:subProcess><bpmn:startEvent id="SS" /><bpmn:userTask id="B" /><bpmn:boundaryEvent attachedToRef="B"><bpmn:compensateEventDefinition /></bpmn:boundaryEvent></bpmn:subProcess>`,
+      `${LINEAR}    <bpmn:subProcess><bpmn:startEvent id="SS" /><bpmn:userTask id="B" /><bpmn:boundaryEvent attachedToRef="B" /></bpmn:subProcess>`,
       UnsupportedEventFeatureError,
       "element (a 'bpmn:boundaryEvent' without an id) cannot be imported",
     ],
@@ -1325,6 +1312,23 @@ ${process('b', '', messageStart('b'))}`,
       "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
     ],
     [
+      'two message starts of one name in one process',
+      bpmnDefs`  <bpmn:message id="M_go" name="Go" />
+${process(
+  'a',
+  '',
+  messageStart('a').replace(
+    '<bpmn:endEvent id="a_E" />',
+    `<bpmn:endEvent id="a_E" />
+    <bpmn:startEvent id="a_S2"><bpmn:messageEventDefinition messageRef="M_go" /></bpmn:startEvent>
+    <bpmn:sequenceFlow id="a_F3" sourceRef="a_S2" targetRef="a_A" />`,
+  ),
+)}`,
+      'a_S2',
+      "starts 'a_S' and 'a_S2' of process 'a' both start on message 'Go'",
+      "note: 'BpmnParse.addEventSubscriptionDeclaration' fails the deployment on a second message subscription of one name in one scope",
+    ],
+    [
       'one link name caught in two processes',
       bpmnDefs`${process('a', '', linked('a'))}
 ${process('b', '', linked('b'))}`,
@@ -1466,10 +1470,7 @@ ${content}
       startTriggerXml('<bpmn:compensateEventDefinition id="d" />'),
       'TStart',
       'a process cannot start on compensation',
-      [
-        ...IGNORED,
-        "help: compensation undoes a subprocess's completed work, so put it in an 'on compensation' block inside that subprocess",
-      ],
+      [...IGNORED, "help: undo a step with 'on <step>: compensation { ... }'"],
     ],
     [
       'a message start whose message name embeds an expression',
@@ -3659,7 +3660,7 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         'boundary',
         'bpmn:LinkEventDefinition',
         "boundary event 'Boundary_Review_link' carries an unsupported link definition 'bpmn:LinkEventDefinition'\n" +
-          "note: a boundary event supports 'error', 'escalation', 'message', 'signal', 'timer', or 'condition', plus 'cancel' on a block that can be given up",
+          "note: a boundary event supports 'error', 'escalation', 'message', 'signal', 'timer', 'condition', or 'compensation', plus 'cancel' on a block that can be given up",
       ],
       [
         'the abstract bpmn:eventDefinition tag on a start, named a "special" definition',
@@ -3731,82 +3732,627 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
 });
 
 describe('xmlToIr: compensation import', () => {
-  const undoHandler = (startAttrs = '', definitionAttrs = '') =>
+  const COMPENSATE = '<bpmn:compensateEventDefinition />';
+  const undo = (id: string, host: string, attrs = ''): string =>
+    `<bpmn:boundaryEvent id="${id}" attachedToRef="${host}" ${attrs}>${COMPENSATE}</bpmn:boundaryEvent>`;
+  const handler = (id: string, tag = 'task', attrs = '', children = '') =>
+    `<bpmn:${tag} id="${id}" isForCompensation="true" ${attrs}>${children}</bpmn:${tag}>`;
+  const handles = (from: string, to: string, id = `A_${from}_${to}`) =>
+    `<bpmn:association id="${id}" sourceRef="${from}" targetRef="${to}" />`;
+  const CAR = '<bpmn:task id="BookCar" />';
+  const REPEATED_CAR =
+    '<bpmn:task id="BookCar"><bpmn:multiInstanceLoopCharacteristics>' +
+    '<bpmn:loopCardinality>3</bpmn:loopCardinality>' +
+    '</bpmn:multiInstanceLoopCharacteristics></bpmn:task>';
+  const body = (id: string, inner = '') =>
+    `<bpmn:startEvent id="${id}S" />${inner}<bpmn:endEvent id="${id}E" />` +
+    `<bpmn:sequenceFlow id="${id}F" sourceRef="${id}S" targetRef="${id}E" />`;
+
+  /** `S -> step -> E`, the other nodes and the artifacts beside it. */
+  const saga = (step: string, nodes: string, artifacts = ''): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    ${nodes}
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="${step}" />
+    <bpmn:sequenceFlow id="F2" sourceRef="${step}" targetRef="E" />
+    ${artifacts}`;
+
+  /** A sub-process `Booking` running `BookCar`, with the other nodes beside it. */
+  const booking = (nodes: string, artifacts = '', host = CAR): string =>
+    `<bpmn:subProcess id="Booking"><bpmn:startEvent id="BS" />${host}${nodes}` +
+    '<bpmn:endEvent id="BE" />' +
+    '<bpmn:sequenceFlow id="BF1" sourceRef="BS" targetRef="BookCar" />' +
+    `<bpmn:sequenceFlow id="BF2" sourceRef="BookCar" targetRef="BE" />${artifacts}</bpmn:subProcess>`;
+
+  const findDeep = (
+    elements: readonly FlowElement[],
+    id: string,
+  ): FlowElement | undefined => {
+    for (const el of elements) {
+      if (el.id === id) return el;
+      if (el.kind !== 'subProcess') continue;
+      const nested = findDeep(el.flowElements, id);
+      if (nested !== undefined) return nested;
+    }
+    return undefined;
+  };
+
+  const compensated = (
+    id: string,
+    host: string,
+    compensationHandler?: string,
+  ): FlowElement => ({
+    kind: 'boundaryEvent',
+    id,
+    attachedToRef: host,
+    eventDefinition: { kind: 'compensation' },
+    ...(compensationHandler === undefined ? {} : { compensationHandler }),
+  });
+
+  it.each<
+    [
+      title: string,
+      xml: string,
+      expected: readonly (
+        FlowElement | readonly [id: string, absent: undefined]
+      )[],
+      warnings: readonly ImportWarning[],
+    ]
+  >([
+    [
+      'at process level',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'task', id: 'CancelCar' },
+      ],
+      [],
+    ],
+    [
+      'in a sub-process, with the association at process level',
+      saga(
+        'Booking',
+        booking(`${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`),
+        handles('UndoCar', 'CancelCar'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'task', id: 'CancelCar' },
+      ],
+      [],
+    ],
+    [
+      'on a repeated host, which keeps its repetition while the handler runs once',
+      saga(
+        'BookCar',
+        `${REPEATED_CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar'),
+      ),
+      [
+        { kind: 'task', id: 'BookCar', loop: { cardinality: '3' } },
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'task', id: 'CancelCar' },
+      ],
+      [],
+    ],
+    [
+      'on a transaction host',
+      saga(
+        'BookCar',
+        `<bpmn:transaction id="BookCar">${body('T')}</bpmn:transaction>` +
+          `${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'task', id: 'CancelCar' },
+      ],
+      [],
+    ],
+    [
+      'with a sub-process handler',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}` +
+          handler('CancelCar', 'subProcess', '', body('C')),
+        handles('UndoCar', 'CancelCar'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        {
+          kind: 'subProcess',
+          id: 'CancelCar',
+          flowElements: [
+            { kind: 'startEvent', id: 'CS' },
+            { kind: 'endEvent', id: 'CE' },
+          ],
+          sequenceFlows: [{ id: 'CF', sourceRef: 'CS', targetRef: 'CE' }],
+        },
+      ],
+      [],
+    ],
+    [
+      'with a call activity, a receive task and a user task as handlers',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}` +
+          handler('CancelCar', 'callActivity', 'calledElement="cancel"') +
+          '<bpmn:task id="BookHotel" />' +
+          undo('UndoHotel', 'BookHotel') +
+          handler('CancelHotel', 'receiveTask') +
+          '<bpmn:task id="BookFlight" />' +
+          undo('UndoFlight', 'BookFlight') +
+          handler('CancelFlight', 'userTask'),
+        handles('UndoCar', 'CancelCar') +
+          handles('UndoHotel', 'CancelHotel') +
+          handles('UndoFlight', 'CancelFlight'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'callActivity', id: 'CancelCar', calledElement: 'cancel' },
+        compensated('UndoHotel', 'BookHotel', 'CancelHotel'),
+        { kind: 'receiveTask', id: 'CancelHotel' },
+        compensated('UndoFlight', 'BookFlight', 'CancelFlight'),
+        { kind: 'userTask', id: 'CancelFlight' },
+      ],
+      [],
+    ],
+    [
+      'without an association, as an empty undo block',
+      saga('BookCar', `${CAR}${undo('UndoCar', 'BookCar')}`),
+      [compensated('UndoCar', 'BookCar')],
+      [],
+    ],
+    [
+      'without an id, under a minted id and without a handler',
+      saga(
+        'BookCar',
+        `${CAR}<bpmn:boundaryEvent attachedToRef="BookCar">${COMPENSATE}</bpmn:boundaryEvent>`,
+      ),
+      [compensated('BoundaryEvent_p', 'BookCar')],
+      [],
+    ],
+    [
+      'beside an association to a text annotation, which pairs nothing',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar') +
+          '<bpmn:textAnnotation id="Note"><bpmn:text>undo</bpmn:text></bpmn:textAnnotation>' +
+          handles('UndoCar', 'Note'),
+      ),
+      [
+        compensated('UndoCar', 'BookCar', 'CancelCar'),
+        { kind: 'task', id: 'CancelCar' },
+      ],
+      [
+        ['bpmn:textAnnotation', 'Note'],
+        ['bpmn:association', 'A_UndoCar_Note'],
+      ].map(([tag, id]) =>
+        warning(
+          'p',
+          `'${tag}' element '${id}' on 'p' was not imported\n` +
+            'note: BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+          'unmappedConstruct',
+        ),
+      ),
+    ],
+    [
+      'with \'cancelActivity="false"\', which a compensation boundary never acts on',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar', 'cancelActivity="false"')}`,
+      ),
+      [compensated('UndoCar', 'BookCar')],
+      [
+        warning(
+          'UndoCar',
+          "'cancelActivity' on 'UndoCar' was not imported\n" +
+            'note: a compensation boundary never cancels its step',
+          'unmappedConstruct',
+        ),
+      ],
+    ],
+    [
+      'with a target and \'waitForCompletion="false"\', which Operaton ignores on a catch',
+      saga(
+        'BookCar',
+        `${CAR}<bpmn:boundaryEvent id="UndoCar" attachedToRef="BookCar">` +
+          '<bpmn:compensateEventDefinition activityRef="BookCar" waitForCompletion="false" />' +
+          '</bpmn:boundaryEvent>',
+      ),
+      [compensated('UndoCar', 'BookCar')],
+      ["'activityRef'", '\'waitForCompletion="false"\''].map((attr) =>
+        warning(
+          'UndoCar',
+          `${attr} on 'UndoCar' was not imported\n` +
+            'note: Operaton ignores it on a compensation catch',
+          'unmappedConstruct',
+        ),
+      ),
+    ],
+    [
+      'without a handler on a sub-process holding its own undo block, which Operaton deploys beside that block',
+      saga(
+        'Booking',
+        booking(
+          '<bpmn:subProcess id="UndoBooking" triggeredByEvent="true">' +
+            `<bpmn:startEvent id="US">${COMPENSATE}</bpmn:startEvent>` +
+            '<bpmn:endEvent id="UE" />' +
+            '<bpmn:sequenceFlow id="UF" sourceRef="US" targetRef="UE" />' +
+            '</bpmn:subProcess>',
+        ) + undo('UndoBookingStep', 'Booking'),
+      ),
+      [compensated('UndoBookingStep', 'Booking')],
+      [],
+    ],
+  ])(
+    'a compensation boundary imports with the handler its association targets: %s',
+    async (_title, xml, expected, warnings) => {
+      const result = await xmlToIr(xml);
+      const elements = onlyProcess(result.processes).flowElements;
+      expect(
+        expected.map((el) =>
+          findDeep(
+            elements,
+            Array.isArray(el) ? el[0] : (el as FlowElement).id,
+          ),
+        ),
+      ).toEqual(expected.map((el) => (Array.isArray(el) ? undefined : el)));
+      expect(result.warnings).toEqual(warnings);
+    },
+  );
+
+  const errorHandler = (inner: string) =>
+    '<bpmn:subProcess id="OnFailure" triggeredByEvent="true">' +
+    '<bpmn:startEvent id="FS"><bpmn:errorEventDefinition /></bpmn:startEvent>' +
+    `${inner}<bpmn:sequenceFlow id="FF" sourceRef="FS" targetRef="Undo" />` +
+    '</bpmn:subProcess>';
+
+  it.each<
+    [
+      title: string,
+      xml: string,
+      id: string,
+      definition: EventDefinition,
+      warnings: readonly ImportWarning[],
+    ]
+  >([
+    [
+      'an intermediate throw inside an event sub-process targets a step of the block around it',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}` +
+          errorHandler(
+            `<bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:intermediateThrowEvent>` +
+              '<bpmn:endEvent id="FE" /><bpmn:sequenceFlow id="FF2" sourceRef="Undo" targetRef="FE" />',
+          ),
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'Undo',
+      { kind: 'compensation', activityRef: 'BookCar' },
+      [],
+    ],
+    [
+      'an end event inside an event sub-process targets a step of the block around it',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}` +
+          errorHandler(
+            '<bpmn:endEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:endEvent>',
+          ),
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'Undo',
+      { kind: 'compensation', activityRef: 'BookCar' },
+      [],
+    ],
+    [
+      'a throw with \'waitForCompletion="false"\' imports as the waiting throw Operaton runs',
+      oneNodeDoc('intermediateThrowEvent', {
+        id: 'Undo',
+        children:
+          '<bpmn:compensateEventDefinition waitForCompletion="false" />',
+      }),
+      'Undo',
+      { kind: 'compensation' },
+      [
+        warning(
+          'Undo',
+          "'waitForCompletion=\"false\"' on 'Undo' was not imported\n" +
+            'note: Operaton always waits for the compensation to finish',
+          'unmappedConstruct',
+        ),
+      ],
+    ],
+  ])('%s', async (_title, xml, id, definition, warnings) => {
+    const result = await xmlToIr(xml);
+    const throwing = findDeep(onlyProcess(result.processes).flowElements, id);
+    expect(
+      throwing !== undefined && 'eventDefinition' in throwing
+        ? throwing.eventDefinition
+        : undefined,
+    ).toEqual(definition);
+    expect(result.warnings).toEqual(warnings);
+  });
+
+  it('isForCompensation on a compensation event sub-process imports without a warning, since the engine sets the same flag', async () => {
+    const result = await xmlToIr(
+      saga(
+        'Booking',
+        booking(
+          '<bpmn:subProcess id="UndoBooking" triggeredByEvent="true" isForCompensation="true">' +
+            `<bpmn:startEvent id="US">${COMPENSATE}</bpmn:startEvent>` +
+            '<bpmn:endEvent id="UE" />' +
+            '<bpmn:sequenceFlow id="UF" sourceRef="US" targetRef="UE" />' +
+            '</bpmn:subProcess>',
+        ),
+      ),
+    );
+    expect(result.warnings).toEqual([]);
+  });
+
+  const MESSAGE_ROOT = '  <bpmn:message id="M" name="Cancel" />\n';
+
+  it.each<
+    [
+      title: string,
+      xml: string,
+      elementId: string,
+      detail: string,
+      notes: readonly string[],
+    ]
+  >([
+    [
+      'a compensation handler no association pairs',
+      saga('BookCar', `${CAR}${handler('CancelCar')}`),
+      'CancelCar',
+      'the compensation handler has no boundary event',
+      [
+        'note: Operaton never runs it',
+        "help: attach it with 'on <step>: compensation { ... }'",
+      ],
+    ],
+    [
+      'a compensation handler whose association sits in a block inside the block of its step, which pairs nothing',
+      saga(
+        'Booking',
+        booking('', handles('UndoCar', 'CancelCar')) +
+          `<bpmn:task id="Outer" />${undo('UndoCar', 'Outer')}${handler('CancelCar')}`,
+      ),
+      'CancelCar',
+      'the compensation handler has no boundary event',
+      [
+        'note: Operaton never runs it',
+        "help: attach it with 'on <step>: compensation { ... }'",
+      ],
+    ],
+    [
+      'a compensation boundary with two handlers',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}${handler('RefundCar')}`,
+        handles('UndoCar', 'CancelCar') + handles('UndoCar', 'RefundCar'),
+      ),
+      'UndoCar',
+      "the compensation boundary has two handlers, 'CancelCar' and 'RefundCar'",
+      ['note: Operaton runs only the last one'],
+    ],
+    [
+      'one handler for two boundaries',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}<bpmn:task id="BookHotel" />` +
+          `${undo('UndoHotel', 'BookHotel')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar') + handles('UndoHotel', 'CancelCar'),
+      ),
+      'CancelCar',
+      "the handler undoes two steps, 'BookCar' and 'BookHotel'",
+      ['help: give each step its own undo step'],
+    ],
+    [
+      'a handler in another block than its step',
+      saga(
+        'Booking',
+        booking(handler('CancelCar')) + undo('UndoBooking', 'Booking'),
+        handles('UndoBooking', 'CancelCar'),
+      ),
+      'CancelCar',
+      "the handler sits in another block than its step 'Booking'",
+      ['note: an undo step sits beside the step it undoes'],
+    ],
+    [
+      "an association outside the repeated step's block",
+      saga(
+        'Booking',
+        booking(
+          `${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`,
+          '',
+          REPEATED_CAR,
+        ),
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'UndoCar',
+      "its association sits outside the block of the repeated step 'BookCar'",
+      ['note: Operaton then runs the handler outside the repetition'],
+    ],
+    [
+      'a compensation boundary with an outgoing flow',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}<bpmn:endEvent id="Gone" />` +
+          '<bpmn:sequenceFlow id="F3" sourceRef="UndoCar" targetRef="Gone" />',
+      ),
+      'UndoCar',
+      "the compensation boundary has an outgoing flow, 'F3'",
+      ['note: a compensation boundary only starts its handler'],
+    ],
+    [
+      'an association to a step that is no compensation handler',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}<bpmn:task id="Plain" />`,
+        handles('UndoCar', 'Plain'),
+      ),
+      'UndoCar',
+      "its association targets 'Plain', which lacks 'isForCompensation=\"true\"'",
+      [
+        'note: Operaton refuses to deploy it ("compensation boundary catch must be connected to element with isForCompensation=true")',
+      ],
+    ],
+    [
+      'a flow into a compensation handler',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}` +
+          '<bpmn:sequenceFlow id="F3" sourceRef="BookCar" targetRef="CancelCar" />',
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'CancelCar',
+      "the flow 'F3' enters the compensation handler",
+      ['note: Operaton refuses a flow into or out of a compensation handler'],
+    ],
+    [
+      'a boundary event on a compensation handler',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}
+    <bpmn:boundaryEvent id="OnCancel" attachedToRef="CancelCar"><bpmn:messageEventDefinition messageRef="M" /></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="E" />
+    ${handles('UndoCar', 'CancelCar')}
+  </bpmn:process>`,
+      'OnCancel',
+      "a boundary event attaches to the compensation handler 'CancelCar'",
+      [
+        'note: Operaton cannot attach a boundary event to a compensation handler',
+      ],
+    ],
+    [
+      'a paired boundary on a sub-process holding its own undo block',
+      saga(
+        'Booking',
+        booking(
+          '<bpmn:subProcess id="UndoBooking" triggeredByEvent="true">' +
+            `<bpmn:startEvent id="US">${COMPENSATE}</bpmn:startEvent>` +
+            '<bpmn:endEvent id="UE" />' +
+            '<bpmn:sequenceFlow id="UF" sourceRef="US" targetRef="UE" />' +
+            '</bpmn:subProcess>',
+        ) +
+          undo('UndoBookingStep', 'Booking') +
+          handler('CancelBooking'),
+        handles('UndoBookingStep', 'CancelBooking'),
+      ),
+      'UndoBookingStep',
+      "'Booking' has two undo blocks",
+      ['note: Operaton allows one undo block per step'],
+    ],
+    [
+      'isForCompensation on an event sub-process with a message start',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="OnCancel" triggeredByEvent="true" isForCompensation="true">
+      <bpmn:startEvent id="OS"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+      <bpmn:endEvent id="OE" />
+      <bpmn:sequenceFlow id="OF" sourceRef="OS" targetRef="OE" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+  </bpmn:process>`,
+      'OnCancel',
+      '\'isForCompensation="true"\' marks an event handler without a compensation start',
+      ['note: the script gives that mark only to an undo block'],
+    ],
+    [
+      'a throw whose activityRef names no activity',
+      oneNodeDoc('intermediateThrowEvent', {
+        id: 'Undo',
+        children: '<bpmn:compensateEventDefinition activityRef="Gone" />',
+      }),
+      'Undo',
+      'its compensation target (\'activityRef="Gone"\') names no activity',
+      [
+        'note: Operaton refuses to deploy it ("Invalid attribute value for \'activityRef\'")',
+      ],
+    ],
+    [
+      'a throw whose target sits inside a sub-process beside it',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${booking(`${undo('UndoCar', 'BookCar')}${handler('CancelCar')}`, handles('UndoCar', 'CancelCar'))}
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Booking" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Booking" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Undo" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'BookCar' sits in another block",
+      [
+        'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it',
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'p'\")",
+      ],
+    ],
+    [
+      'a throw whose target is a gateway, which the script writes no step for',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:task id="A" />
+    <bpmn:task id="B" />
+    <bpmn:parallelGateway id="Join" />
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="Split" /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Split" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Split" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Split" targetRef="B" />
+    <bpmn:sequenceFlow id="F4" sourceRef="A" targetRef="Join" />
+    <bpmn:sequenceFlow id="F5" sourceRef="B" targetRef="Join" />
+    <bpmn:sequenceFlow id="F6" sourceRef="Join" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F7" sourceRef="Undo" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'Split' is no step the script can refer to",
+      ['note: the script writes no statement under that name'],
+    ],
+    [
+      'two compensation boundaries on one step',
+      saga(
+        'BookCar',
+        `${CAR}${undo('UndoCar', 'BookCar')}${undo('UndoCarAgain', 'BookCar')}${handler('CancelCar')}`,
+        handles('UndoCar', 'CancelCar'),
+      ),
+      'UndoCarAgain',
+      "'BookCar' has two compensation boundaries, 'UndoCar' and 'UndoCarAgain'",
+      [
+        'note: Operaton refuses to deploy it ("multiple boundary events with compensateEventDefinition not supported on same activity")',
+      ],
+    ],
+  ])(
+    'a shape without a faithful form is refused: %s',
+    async (_title, xml, elementId, detail, notes) => {
+      await expectEventRefusal(xml, elementId, detail, notes);
+    },
+  );
+
+  const undoHandler = (startAttrs = '') =>
     `<bpmn:subProcess id="UndoBooking" triggeredByEvent="true">
         <bpmn:startEvent id="UndoStart" ${startAttrs}>
-          <bpmn:compensateEventDefinition id="d" ${definitionAttrs} />
+          <bpmn:compensateEventDefinition id="d" />
         </bpmn:startEvent>
         <bpmn:endEvent id="UndoEnd" />
         <bpmn:sequenceFlow id="Flow_UndoStart_UndoEnd" sourceRef="UndoStart" targetRef="UndoEnd" />
       </bpmn:subProcess>`;
 
-  const bookingDoc = (body: string) =>
-    oneNodeDoc('subProcess', {
-      id: 'Booking',
-      doc: bpmnDoc,
-      children: `<bpmn:startEvent id="BStart" />
-      <bpmn:endEvent id="BEnd" />
-      ${body}
-      <bpmn:sequenceFlow id="Flow_BStart_BEnd" sourceRef="BStart" targetRef="BEnd" />`,
-    });
-
-  const BOUNDARY = `<bpmn:boundaryEvent id="CompensationBoundary" attachedToRef="ReserveRoom">
-      <bpmn:compensateEventDefinition id="d" />
-    </bpmn:boundaryEvent>`;
-  const HANDLER =
-    '<bpmn:userTask id="CancelReservation" isForCompensation="true" />';
-  const RESERVE =
-    '<bpmn:serviceTask id="ReserveRoom" operaton:class="com.example.Reserve" />';
-
-  const reserveDoc = (nodes: string, association = ''): string =>
-    operatonDoc`    <bpmn:startEvent id="S" />
-    ${nodes}
-    <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="ReserveRoom" />
-    <bpmn:sequenceFlow id="F2" sourceRef="ReserveRoom" targetRef="E" />
-    ${association}`;
-  const association = (from: string, to: string): string =>
-    `<bpmn:association id="Assoc1" sourceRef="${from}" targetRef="${to}" />`;
-
   const HOSTED = [
     'note: a compensation handler must be hosted directly by the block whose completed work it undoes',
     'help: move it inside that block',
   ];
-  const BOUNDARY_REFUSED = [
-    "note: BPMN attaches compensation through 'isForCompensation' and a 'bpmn:association' on the activity being compensated, not a boundary event",
-    "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-  ];
 
   it.each([
     [
-      'an activityRef on a compensation handler-start definition',
-      bookingDoc(
-        `<bpmn:userTask id="ReserveRoom" />
-      ${undoHandler('', 'activityRef="ReserveRoom"')}`,
-      ),
-      'UndoStart',
-      'a compensation definition targets one activity by reference (\'activityRef="ReserveRoom"\')',
-      [
-        'note: BPMNscript always addresses the enclosing scope and cannot target a single activity',
-      ],
-    ],
-    [
-      'waitForCompletion="false" on an intermediate throw',
-      oneNodeDoc('intermediateThrowEvent', {
-        id: 'EmitUndo',
-        doc: bpmnDoc,
-        children:
-          '<bpmn:compensateEventDefinition id="d" waitForCompletion="false" />',
-      }),
-      'EmitUndo',
-      'a compensation definition sets \'waitForCompletion="false"\'',
-      [
-        'note: BPMNscript only imports the default behaviour, which waits for the compensation to complete',
-      ],
-    ],
-    [
       'isInterrupting="false" on a compensation handler start',
-      bookingDoc(undoHandler('isInterrupting="false"')),
+      saga('Booking', booking(undoHandler('isInterrupting="false"'))),
       'UndoBooking',
       'a compensation handler cannot be non-interrupting (\'isInterrupting="false"\')',
       ['note: BPMN requires a compensation trigger to interrupt its scope'],
@@ -3838,124 +4384,10 @@ describe('xmlToIr: compensation import', () => {
       'a compensation handler is hosted by another event subprocess',
       HOSTED,
     ],
-    [
-      'a compensation boundary event no bpmn:association leaves',
-      reserveDoc(`${RESERVE}\n    ${BOUNDARY}`),
-      'CompensationBoundary',
-      'a compensation boundary event is not imported',
-      BOUNDARY_REFUSED,
-    ],
-    [
-      'a compensation boundary event whose bpmn:association targets a plain task that never declared isForCompensation',
-      reserveDoc(
-        `${RESERVE}\n    ${BOUNDARY}\n    <bpmn:task id="NotAHandler" />`,
-        association('CompensationBoundary', 'NotAHandler'),
-      ),
-      'CompensationBoundary',
-      'a compensation boundary event is not imported',
-      BOUNDARY_REFUSED,
-    ],
-    [
-      // Boundary first: only the rewrite preview's mapper meets the host before the container walk.
-      'a paired compensation whose host carries content this tool cannot import at all, with the compensation refusal and not that unrelated one',
-      reserveDoc(
-        `${BOUNDARY}
-    <bpmn:scriptTask id="ReserveRoom" scriptFormat="javascript" operaton:resource="deployment://check.groovy" />
-    ${HANDLER}`,
-        association('CompensationBoundary', 'CancelReservation'),
-      ),
-      'CompensationBoundary',
-      'a compensation boundary event is not imported',
-      BOUNDARY_REFUSED,
-    ],
-    [
-      'a timer boundary associated with an isForCompensation handler, which is not the paired pattern',
-      reserveDoc(
-        `${RESERVE}
-    <bpmn:boundaryEvent id="TimerBoundary" attachedToRef="ReserveRoom">
-      <bpmn:timerEventDefinition>
-        <bpmn:timeDuration>PT1H</bpmn:timeDuration>
-      </bpmn:timerEventDefinition>
-    </bpmn:boundaryEvent>
-    ${HANDLER}`,
-        association('TimerBoundary', 'CancelReservation'),
-      ),
-      'CancelReservation',
-      IS_FOR_COMPENSATION,
-      EXCLUDED_FROM_FLOW,
-    ],
-    [
-      'a bpmn:association from a plain task to an isForCompensation handler, which is not the paired pattern either',
-      reserveDoc(
-        `${RESERVE}\n    <bpmn:task id="NotABoundary" />\n    ${HANDLER}`,
-        association('NotABoundary', 'CancelReservation'),
-      ),
-      'CancelReservation',
-      IS_FOR_COMPENSATION,
-      EXCLUDED_FROM_FLOW,
-    ],
-  ] as const)('%s refuses', async (_title, xml, elementId, detail, notes) => {
-    await expectEventRefusal(xml, elementId, detail, notes);
-  });
-
-  it.each([
-    [
-      'a task host with the handler first in document order',
-      reserveDoc(
-        `${RESERVE}\n    ${HANDLER}\n    ${BOUNDARY}`,
-        association('CompensationBoundary', 'CancelReservation'),
-      ),
-      'CancelReservation',
-      "'isForCompensation=\"true\"' marks 'CancelReservation' as the handler a 'bpmn:association' targets from boundary event 'CompensationBoundary' on 'ReserveRoom'",
-      "note: BPMN's boundary-plus-association pattern is not imported",
-      [
-        'subprocess Compensated_ReserveRoom {',
-        '  service ReserveRoom(class: "com.example.Reserve")',
-        '  on compensation {',
-        '    user CancelReservation',
-        '  }',
-        '}',
-      ],
-    ],
-    [
-      'a sub-process host, nested in the preview',
-      reserveDoc(
-        `<bpmn:subProcess id="ReserveRoom">
-      <bpmn:startEvent id="RStart" />
-      <bpmn:userTask id="Hold" />
-      <bpmn:endEvent id="REnd" />
-      <bpmn:sequenceFlow id="RF1" sourceRef="RStart" targetRef="Hold" />
-      <bpmn:sequenceFlow id="RF2" sourceRef="Hold" targetRef="REnd" />
-    </bpmn:subProcess>
-    ${BOUNDARY}
-    ${HANDLER}`,
-        association('CompensationBoundary', 'CancelReservation'),
-      ),
-      'CompensationBoundary',
-      "boundary event 'CompensationBoundary' compensates 'ReserveRoom' through the handler 'CancelReservation' its 'bpmn:association' targets",
-      'note: a compensation boundary event is not imported',
-      [
-        'subprocess Compensated_ReserveRoom {',
-        '  subprocess ReserveRoom {',
-        '    start RStart',
-        '    user Hold',
-        '    end REnd',
-        '  }',
-        '  on compensation {',
-        '    user CancelReservation',
-        '  }',
-        '}',
-      ],
-    ],
   ] as const)(
-    'the paired compensation pattern on %s refuses with a rewrite preview that re-parses through the compiler',
-    async (_title, xml, elementId, detail, note, preview) => {
-      await expectEventRefusal(xml, elementId, detail, [
-        note,
-        'help: write it by hand instead',
-        ...preview.map((line) => `    ${line}`),
-      ]);
-      await expectParses(`process Preview {\n${preview.join('\n')}\n}\n`);
+    'a host-less undo block is refused: %s',
+    async (_title, xml, elementId, detail, notes) => {
+      await expectEventRefusal(xml, elementId, detail, notes);
     },
   );
 });
@@ -4169,7 +4601,7 @@ ${definitions}
       [
         "note: only 'message', 'timer', 'signal', 'condition', or 'link' triggers can be awaited inline",
         "note: an error or an escalation is caught by an event handler and raised with 'throw' or 'emit'",
-        'note: compensation is undone by a subprocess block',
+        'note: compensation runs the undo blocks of completed steps',
         'note: a cancel is written on the end that gives up an attempt block',
       ],
     ],
@@ -6193,6 +6625,17 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
     <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />`,
     ],
     [
+      'a decision reference on a step it alone makes a scope, since a compensation boundary scopes nothing',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE,
+      { element: 'businessRule' },
+      [SCOPED_DECISION],
+      '',
+      `
+    <bpmn:boundaryEvent id="B" attachedToRef="T"><bpmn:compensateEventDefinition /></bpmn:boundaryEvent>`,
+    ],
+    [
       'a class with an injected field',
       'serviceTask',
       'operaton:class="com.example.Svc"',
@@ -7232,18 +7675,6 @@ describe('xmlToIr: task kinds', () => {
   });
 
   it.each(KINDS)(
-    'isForCompensation="true" on a bpmn:%s refuses rather than importing into normal flow',
-    async (tag, binding) => {
-      await expectEventRefusal(
-        oneNodeDoc(tag, { attrs: `isForCompensation="true" ${binding}` }),
-        'T',
-        IS_FOR_COMPENSATION,
-        EXCLUDED_FROM_FLOW,
-      );
-    },
-  );
-
-  it.each(KINDS)(
     'an escalation boundary event on a bpmn:%s still refuses',
     async (tag, binding, noun) => {
       await expectEventRefusal(
@@ -7802,6 +8233,35 @@ describe('xmlToIr: error and message roots', () => {
       expect(warnings).toEqual([]);
     },
   );
+
+  // Only an error end event reads its root's message; a catch keeps the code.
+  it('a root without a message that only a boundary catch refers to merges with the thrown root carrying one', async () => {
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(
+      operatonDefs`  <bpmn:error id="ErrThrown" errorCode="E1" operaton:errorMessage="boom" />
+  <bpmn:error id="ErrCaught" errorCode="E1" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:subProcess id="Sub">
+      <bpmn:startEvent id="SS" />
+      <bpmn:endEvent id="SE"><bpmn:errorEventDefinition errorRef="ErrThrown" /></bpmn:endEvent>
+      <bpmn:sequenceFlow id="SF" sourceRef="SS" targetRef="SE" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="B" attachedToRef="Sub"><bpmn:errorEventDefinition errorRef="ErrCaught" /></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="EB" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Sub" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Sub" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="EB" />
+  </bpmn:process>`,
+    );
+    expect([ir.errorDecls, warnings]).toEqual([
+      [{ name: 'E1', code: 'E1', message: 'boom' }],
+      [],
+    ]);
+  });
 
   it.each([
     [

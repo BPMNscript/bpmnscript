@@ -796,6 +796,255 @@ describe('irToDsl: boundary events', () => {
   });
 });
 
+describe('irToDsl: per-step compensation', () => {
+  const compensation = { kind: 'compensation' } as const;
+  const handlerBoundary = (host: string, handler: string) => ({
+    ...boundaryEvent(`Boundary_${host}_compensation`, host, compensation),
+    compensationHandler: handler,
+  });
+  // The printed script must parse without errors and validate.
+  const printedClean = async (ir: BpmnProcess): Promise<string> => {
+    const { source: dsl, warnings } = printDsl([ir]);
+    expect(warnings).toEqual([]);
+    const doc = await parse(dsl);
+    expect(doc.parseResult.parserErrors, dsl).toEqual([]);
+    const errors = (await validate(dsl)).diagnostics
+      .filter((d) => d.severity === 1)
+      .map((d) =>
+        typeof d.message === 'string' ? d.message : d.message.value,
+      );
+    expect(errors, dsl).toEqual([]);
+    return dsl;
+  };
+  const sub = (id: string, elements: FlowElement[]) => chainedSub(id, elements);
+
+  it.each([
+    [
+      'a process-level step prints its undo step inside the block',
+      minimalProcess(
+        [
+          start('S'),
+          user('BookCar'),
+          end('E'),
+          handlerBoundary('BookCar', 'CancelCar'),
+          user('CancelCar'),
+        ],
+        flowChain('S', 'BookCar', 'E'),
+      ),
+      `process p {
+  start S
+  user BookCar
+  end E
+  on BookCar: compensation {
+    user CancelCar
+  }
+}
+`,
+    ],
+    [
+      'two hosts each print only their own undo step, in boundary order',
+      minimalProcess(
+        [
+          start('S'),
+          user('BookCar'),
+          user('BookHotel'),
+          end('E'),
+          handlerBoundary('BookCar', 'CancelCar'),
+          handlerBoundary('BookHotel', 'CancelHotel'),
+          user('CancelHotel'),
+          user('CancelCar'),
+        ],
+        flowChain('S', 'BookCar', 'BookHotel', 'E'),
+      ),
+      `process p {
+  start S
+  user BookCar
+  user BookHotel
+  end E
+  on BookCar: compensation {
+    user CancelCar
+  }
+  on BookHotel: compensation {
+    user CancelHotel
+  }
+}
+`,
+    ],
+    [
+      'an undo subprocess keeps its own host-less compensation',
+      minimalProcess(
+        [
+          start('S'),
+          user('BookCar'),
+          end('E'),
+          handlerBoundary('BookCar', 'Undo'),
+          {
+            ...sub('Undo', [start('US'), user('Refund'), end('UE')]),
+            flowElements: [
+              start('US'),
+              user('Refund'),
+              end('UE'),
+              eventHandler('Rollback', 'RS', compensation),
+            ],
+          },
+        ],
+        flowChain('S', 'BookCar', 'E'),
+      ),
+      `process p {
+  start S
+  user BookCar
+  end E
+  on BookCar: compensation {
+    subprocess Undo {
+      start US
+      user Refund
+      end UE
+      on compensation {
+        start RS
+        user Rollback_Work
+        end Rollback_End
+      }
+    }
+  }
+}
+`,
+    ],
+    [
+      'an undo block without a handler prints empty',
+      minimalProcess(
+        [
+          start('S'),
+          user('BookCar'),
+          end('E'),
+          boundaryEvent(
+            'Boundary_BookCar_compensation',
+            'BookCar',
+            compensation,
+          ),
+        ],
+        flowChain('S', 'BookCar', 'E'),
+      ),
+      `process p {
+  start S
+  user BookCar
+  end E
+  on BookCar: compensation {
+  }
+}
+`,
+    ],
+    [
+      'a host inside a subprocess prints its undo step in that subprocess',
+      minimalProcess(
+        [
+          start('S'),
+          {
+            kind: 'subProcess',
+            id: 'Trip',
+            flowElements: [
+              start('TS'),
+              user('BookCar'),
+              end('TE'),
+              handlerBoundary('BookCar', 'CancelCar'),
+              user('CancelCar'),
+            ],
+            sequenceFlows: flowChain('TS', 'BookCar', 'TE'),
+          },
+          end('E'),
+        ],
+        flowChain('S', 'Trip', 'E'),
+      ),
+      `process p {
+  start S
+  subprocess Trip {
+    start TS
+    user BookCar
+    end TE
+    on BookCar: compensation {
+      user CancelCar
+    }
+  }
+  end E
+}
+`,
+    ],
+    [
+      'a repeated host prints its repetition and an undo step with settings',
+      minimalProcess(
+        [
+          start('S'),
+          { ...user('BookCar'), loop: { cardinality: '3' } },
+          end('E'),
+          handlerBoundary('BookCar', 'CancelCar'),
+          { ...user('CancelCar'), loop: { collection: 'cars' } },
+        ],
+        flowChain('S', 'BookCar', 'E'),
+      ),
+      `process p {
+  var cars: any
+  start S
+  user BookCar for 3
+  end E
+  on BookCar: compensation {
+    user CancelCar for each in cars
+  }
+}
+`,
+    ],
+    [
+      'a container without a start prints its undo step in the block',
+      minimalProcess(
+        [
+          user('BookCar'),
+          end('E'),
+          handlerBoundary('BookCar', 'CancelCar'),
+          user('CancelCar'),
+        ],
+        flowChain('BookCar', 'E'),
+      ),
+      `process p {
+  user BookCar
+  end E
+  on BookCar: compensation {
+    user CancelCar
+  }
+}
+`,
+    ],
+  ])('%s', async (_title, ir, expected) => {
+    expect(await printedClean(ir)).toBe(expected);
+  });
+
+  it('a throw or emit with an activity reference prints its target after its name', async () => {
+    const ir = minimalProcess(
+      [
+        start('S'),
+        user('BookCar'),
+        {
+          kind: 'intermediateThrowEvent',
+          id: 'Undo',
+          eventDefinition: { ...compensation, activityRef: 'BookCar' },
+        },
+        {
+          kind: 'endEvent',
+          id: 'Fail',
+          eventDefinition: { ...compensation, activityRef: 'BookCar' },
+        },
+      ],
+      flowChain('S', 'BookCar', 'Undo', 'Fail'),
+    );
+    expect(await printedClean(ir)).toBe(
+      `process p {
+  start S
+  user BookCar
+  emit compensation Undo(BookCar)
+  throw compensation Fail(BookCar)
+}
+`,
+    );
+  });
+});
+
 describe('irToDsl: synthesized terminal omission', () => {
   // Only the exact minted id is synthesized; `StartEvent_1` is authored.
   it("prints a modelling tool's default start and end under their own ids, label and initiator kept", async () => {

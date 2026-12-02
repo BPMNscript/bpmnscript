@@ -230,11 +230,13 @@ function withoutUnreachable<T extends FlowContainer>(
   const hasStart = container.flowElements.some(
     (el) => el.kind === 'startEvent',
   );
+  const undoSteps = compensationHandlerIds(container);
   const entries = container.flowElements
     .filter(
       (el) =>
         el.kind === 'startEvent' ||
         isHandler(el) ||
+        undoSteps.has(el.id) ||
         (!hasStart &&
           !isBoundary(el) &&
           !container.sequenceFlows.some((f) => f.targetRef === el.id)),
@@ -392,6 +394,20 @@ function ownJoinGroup(
   return undefined;
 }
 
+/**
+ * An undo step has no sequence flow: its boundary's association is the only
+ * way in, so it prints inside that boundary's block and nowhere else.
+ */
+function compensationHandlerIds(container: FlowContainer): Set<string> {
+  return new Set(
+    container.flowElements.flatMap((el) =>
+      isBoundary(el) && el.compensationHandler !== undefined
+        ? [el.compensationHandler]
+        : [],
+    ),
+  );
+}
+
 /** Flows plus the hop from each boundary event's host into it. */
 function flowGraph(
   elements: readonly FlowElement[],
@@ -533,13 +549,28 @@ class Emitter {
   /** The back edges that close a do-while on their gateway's test. */
   private readonly doWhileTests: ReadonlySet<SequenceFlow>;
 
+  private readonly container: FlowContainer;
+  /** The container's undo steps, kept out of every walk of `container`. */
+  private readonly undoSteps: ReadonlyMap<string, FlowElement>;
+
   constructor(
-    private readonly container: FlowContainer,
+    whole: FlowContainer,
     private readonly warnings: PrintWarning[],
     private readonly names: PrintNames,
     /** An event sub-process prints its start trigger in the `on` header. */
     private readonly startTriggerSuppressed = false,
   ) {
+    const undoIds = compensationHandlerIds(whole);
+    this.undoSteps = new Map(
+      whole.flowElements
+        .filter((el) => undoIds.has(el.id))
+        .map((el) => [el.id, el]),
+    );
+    const container: FlowContainer = {
+      ...whole,
+      flowElements: whole.flowElements.filter((el) => !undoIds.has(el.id)),
+    };
+    this.container = container;
     this.elidedTail = container.flowElements.find(
       (el) =>
         el.kind === 'endEvent' &&
@@ -1062,8 +1093,22 @@ class Emitter {
   ): void {
     this.emittedNodes.add(boundary.id);
     const body: string[] = [];
-    const next = this.followLinear(boundary.id, undefined, body, depth);
-    if (next !== STOP) this.emitFrom(next, undefined, body, depth);
+    const undoStep =
+      boundary.compensationHandler === undefined
+        ? undefined
+        : this.undoSteps.get(boundary.compensationHandler);
+    if (undoStep !== undefined) {
+      body.push(
+        ...new Emitter(
+          { ...this.container, flowElements: [undoStep], sequenceFlows: [] },
+          this.warnings,
+          this.names,
+        ).emit(),
+      );
+    } else {
+      const next = this.followLinear(boundary.id, undefined, body, depth);
+      if (next !== STOP) this.emitFrom(next, undefined, body, depth);
+    }
     pushBlock(lines, buildBoundaryHeader(boundary, this.names), body);
   }
 
@@ -3812,7 +3857,11 @@ function renderTrigger(
         ],
       };
     case 'compensation':
-      return { head: 'compensation', items: [] };
+      return {
+        head: 'compensation',
+        items:
+          def.activityRef === undefined ? [] : [printName(def.activityRef)],
+      };
     case 'message':
       return { head: 'message', items: payloadItem(def.messageName) };
     case 'signal':
