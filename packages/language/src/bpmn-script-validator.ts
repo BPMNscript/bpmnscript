@@ -5210,28 +5210,19 @@ export class BpmnScriptValidator {
     // Beside `else fail` an empty branch is how a case carries on rather than
     // failing, so it is no slip.
     if (stmt.fail !== undefined) return;
-    this.checkEmptyBlock(
-      stmt.then,
-      'warning',
-      "the 'if' branch has no steps",
-      accept,
-    );
+    this.checkEmptyBranch(stmt.then, "the 'if' branch has no steps", accept);
     for (const elseIf of stmt.elseIfs) {
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         elseIf.body,
-        'warning',
         "the 'else if' branch has no steps",
         accept,
       );
     }
-    if (stmt.elseBlock) {
-      this.checkEmptyBlock(
-        stmt.elseBlock,
-        'warning',
-        "the 'else' branch has no steps",
-        accept,
-      );
-    }
+    this.checkEmptyBranch(
+      stmt.elseBlock,
+      "the 'else' branch has no steps",
+      accept,
+    );
   };
 
   checkWhileStatement = (
@@ -5343,9 +5334,8 @@ export class BpmnScriptValidator {
     this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       if (stmt.fail !== undefined && branch.condition !== undefined) return;
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         branch.body,
-        'warning',
         `branch ${index + 1} of the 'parallel' statement has no steps`,
         accept,
       );
@@ -5425,6 +5415,22 @@ export class BpmnScriptValidator {
         ),
     );
   };
+
+  /** A take listener runs when the branch's route is taken, so a branch holding only one still does something. */
+  private checkEmptyBranch(
+    block: Block | undefined,
+    message: string,
+    accept: ValidationAcceptor,
+  ): void {
+    if (
+      block?.listeners.some(
+        (listener) => listener.event === FLOW_LISTENER_EVENT,
+      )
+    ) {
+      return;
+    }
+    this.checkEmptyBlock(block, 'warning', message, accept);
+  }
 
   private checkEmptyBlock(
     block: Block | undefined,

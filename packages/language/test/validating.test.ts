@@ -2666,14 +2666,35 @@ checks('Validation - a take listener is valid exactly where a flow starts', [
     [],
   ]),
   [
-    'an else branch holding only a take listener is still an empty branch',
-    branchHead(`if (a) { user A } else { ${TAKE} }`),
-    [warn(emptyBranch(`'else' branch`))],
+    'an if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { ${TAKE} } else { user B }`),
+    [],
   ],
   [
-    'a parallel branch holding only a take listener is still an empty branch',
+    'an else if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else if (a == false) { ${TAKE} }`),
+    [],
+  ],
+  [
+    'an else branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else { ${TAKE} }`),
+    [],
+  ],
+  [
+    'a parallel branch holding only a take listener draws no empty-branch warning',
     branchHead(`parallel { { user A } { ${TAKE} } }`),
-    [warn(emptyNumberedBranch(2, 'parallel'))],
+    [],
+  ],
+  [
+    'a truly empty branch beside take-only ones still warns',
+    branchHead(
+      `if (a) { ${TAKE} } else if (a == false) { } else { ${TAKE} }
+       parallel { { ${TAKE} } { } }`,
+    ),
+    [
+      warn(emptyBranch(`'else if' branch`)),
+      warn(emptyNumberedBranch(2, 'parallel')),
+    ],
   ],
   [
     'a take listener at a branch head gets the checks every listener gets',

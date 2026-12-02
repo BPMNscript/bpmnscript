@@ -6208,7 +6208,7 @@ x = 1\`\`\`
 }
 `,
       3,
-      ["the 'else if' branch has no steps"],
+      [],
     ],
     [
       'the default route straight into the join prints as an else holding only its take line',
@@ -6224,7 +6224,7 @@ x = 1\`\`\`
 }
 `,
       1,
-      ["the 'else' branch has no steps"],
+      [],
     ],
     [
       'a then-branch holding only its take line keeps the else after it',
@@ -6240,7 +6240,7 @@ x = 1\`\`\`
 }
 `,
       1,
-      ["the 'if' branch has no steps"],
+      [],
     ],
     [
       'parallel and inclusive branches open with the take lines of the routes into them, after the fork listeners',
@@ -6274,10 +6274,7 @@ x = 1\`\`\`
 }
 `,
       4,
-      [
-        "branch 1 of the 'parallel' statement has no steps",
-        "branch 3 of the 'parallel' statement has no steps",
-      ],
+      [],
     ],
     [
       "a loop body opens with the take line of the route the loop's test takes into it",

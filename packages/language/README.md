@@ -807,6 +807,7 @@ The gateway gets no default flow, so the engine fails with `ENGINE-02004 No outg
 That is an engine exception, not a BPMN error, so no `on error` handler catches it.
 The transaction that reached the gateway rolls back: a start request fails and leaves no instance, a task completion fails and leaves the task open, and behind an `asyncBefore` the job fails and raises an incident once its retries run out.
 An empty branch beside `else fail` is how a case carries on rather than failing, so it draws no warning.
+A branch of an `if` or `parallel` that holds only an `on take` listener draws none either, since the listener runs when that route is taken.
 
 A `parallel` block whose every branch is conditioned takes the same closing `else fail`, see the next section.
 A loop takes none, and a word other than `fail` after `else` is an error.

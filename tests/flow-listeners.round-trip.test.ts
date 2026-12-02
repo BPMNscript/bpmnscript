@@ -256,7 +256,6 @@ const REWRITTEN_EVENT =
   "listener on flow 'F2' is written back with the event 'take'";
 const REWRITTEN_NAMESPACE =
   "the file's 'camunda' namespace was read as the 'operaton' namespace";
-const EMPTY_ELSE = "warning: the 'else' branch has no steps";
 
 describe('a flow take listener is printed where its flow starts and rebuilt as written', () => {
   it.each<
@@ -345,7 +344,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       modelerDoc(IMPLICIT_DEFAULT),
       ['on take(class: "com.acme.Audit")'],
       [],
-      [EMPTY_ELSE],
+      [],
       'same',
       IDS_ORDER,
       [AUDIT],
