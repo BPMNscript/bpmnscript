@@ -113,7 +113,11 @@ function normalizeContainer<T extends FlowContainer>(
   errorCaught: boolean,
 ): T {
   // Before re-keying, so both halves have the same element set.
-  const joined = inlinePassThroughJoins(container, off);
+  const read = withoutIgnoredConditions(container);
+  const reachable = off.has('unconditioned-last-route')
+    ? read
+    : withoutSoleDefaults(withoutShadowedRoutes(read));
+  const joined = inlinePassThroughJoins(reachable, off);
   // Nested forks merge first, while the outer fork is still a gateway.
   const forks = off.has('nested-forks')
     ? joined
@@ -154,7 +158,12 @@ function normalizeContainer<T extends FlowContainer>(
     }
 
     if (fe.kind === 'boundaryEvent') {
-      return { ...fe, id: canonicalId(fe.id) };
+      return {
+        ...fe,
+        id: canonicalId(fe.id),
+        ...reKeyedDefault(fe),
+        ...routeOrder(fe),
+      };
     }
 
     if (!isGateway(fe))
@@ -523,12 +532,99 @@ function mergeNestedForks(
   return { ...ir, flowElements, sequenceFlows };
 }
 
+// A parallel or event-based gateway leaves through every flow, or starts the
+// race, without reading a condition
+// (`ParallelGatewayActivityBehavior`, `EventBasedGatewayActivityBehavior`).
+function withoutIgnoredConditions(ir: FlowContainer): FlowContainer {
+  const ignoring = new Set(
+    ir.flowElements
+      .filter(
+        (fe) =>
+          fe.kind === 'parallelGateway' || fe.kind === 'eventBasedGateway',
+      )
+      .map((fe) => fe.id),
+  );
+  if (!ir.sequenceFlows.some((sf) => ignoring.has(sf.sourceRef))) return ir;
+  return {
+    ...ir,
+    sequenceFlows: ir.sequenceFlows.map((sf) => {
+      if (!ignoring.has(sf.sourceRef)) return sf;
+      const { conditionExpression: _read, ...plain } = sf;
+      return plain;
+    }),
+  };
+}
+
+// An exclusive gateway takes the first non-default flow in document order
+// whose condition holds or that has none, so a flow behind an unconditioned
+// one, and the default, never run. A deployable gateway has at most one
+// unconditioned route and then no default, so the dropped flows only exist
+// where a rebuild wrote them differently. Their targets stay.
+function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
+  const dropped = new Set<string>();
+  const cleared = new Set<string>();
+  for (const fe of ir.flowElements) {
+    if (fe.kind !== 'exclusiveGateway') continue;
+    const routes = ir.sequenceFlows.filter(
+      (sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId,
+    );
+    const first = routes.findIndex(
+      (sf) => sf.conditionExpression === undefined,
+    );
+    if (first < 0) continue;
+    const shadowed = routes.slice(first + 1).map((sf) => sf.id);
+    if (fe.defaultFlowId !== undefined) {
+      shadowed.push(fe.defaultFlowId);
+      cleared.add(fe.id);
+    }
+    for (const id of shadowed) dropped.add(id);
+  }
+  if (dropped.size === 0) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) =>
+      cleared.has(fe.id) ? withoutDefault(fe) : fe,
+    ),
+    sequenceFlows: ir.sequenceFlows.filter((sf) => !dropped.has(sf.id)),
+  };
+}
+
+// A default that is the node's only flow is taken like any plain flow, on
+// every kind of node (`BpmnActivityBehavior.performOutgoingBehavior`).
+function withoutSoleDefaults(ir: FlowContainer): FlowContainer {
+  const sole = (fe: FlowElement): boolean => {
+    if (!('defaultFlowId' in fe) || fe.defaultFlowId === undefined)
+      return false;
+    const out = ir.sequenceFlows.filter((sf) => sf.sourceRef === fe.id);
+    return (
+      out.length === 1 &&
+      out[0].id === fe.defaultFlowId &&
+      out[0].conditionExpression === undefined
+    );
+  };
+  if (!ir.flowElements.some(sole)) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) =>
+      sole(fe) ? withoutDefault(fe) : fe,
+    ),
+  };
+}
+
+function withoutDefault(fe: FlowElement): FlowElement {
+  const { defaultFlowId: _default, ...rest } = fe as FlowElement & {
+    defaultFlowId?: string;
+  };
+  return rest as FlowElement;
+}
+
 // Operaton's exclusive gateway skips its `default` and takes the first other
 // flow in document order that has no condition or one that holds
-// (`ExclusiveGatewayActivityBehavior`). An unconditioned last route behind
-// only conditioned ones is therefore taken exactly when a default would be.
-// An inclusive gateway always takes an unconditioned flow, so there it is no
-// default.
+// (`ExclusiveGatewayActivityBehavior`). The first unconditioned route wins, so
+// what follows it never runs (`withoutShadowedRoutes`), and an unconditioned
+// last route behind only conditioned ones is taken exactly when a default
+// would be. An inclusive gateway always takes an unconditioned flow, so there
+// it is no default.
 function withLastRouteDefaults(ir: FlowContainer): FlowContainer {
   const flowElements = ir.flowElements.map((fe): FlowElement => {
     if (fe.kind !== 'exclusiveGateway' || fe.defaultFlowId !== undefined)
@@ -578,8 +674,9 @@ function buildCanonicalIds(
 }
 
 // After join inlining, a hand-named gateway and its synthesized twin share
-// their adjacency. A neighbouring gateway is named by its kind, since its own
-// id differs between the two sides.
+// their adjacency. A neighbouring gateway is named by its kind and a
+// neighbouring boundary event by its trigger, since their own ids differ
+// between the two sides.
 function gatewaySignature(
   fe: FlowElement,
   ir: FlowContainer,
@@ -588,7 +685,9 @@ function gatewaySignature(
 
   const name = (id: string): string => {
     const el = ir.flowElements.find((e) => e.id === id);
-    return el !== undefined && isGateway(el) ? `gateway:${el.kind}` : id;
+    if (el !== undefined && isGateway(el)) return `gateway:${el.kind}`;
+    // A boundary's id is minted differently on each side.
+    return el === undefined ? id : (boundarySignature(el) ?? id);
   };
   const incoming = ir.sequenceFlows
     .filter((sf) => sf.targetRef === fe.id)

@@ -431,12 +431,8 @@ describe('normalizeIr switches', () => {
     ],
     [
       'a hand-named and a synthesized split',
-      fork({ kind: 'exclusiveGateway', id: 'Decide' }, ['f1', 'f2', 'f3']),
-      fork({ kind: 'exclusiveGateway', id: 'Gateway_p_0_split' }, [
-        'f1',
-        'f2',
-        'f3',
-      ]),
+      split({ kind: 'exclusiveGateway', id: 'Decide' }),
+      split({ kind: 'exclusiveGateway', id: 'Gateway_p_0_split' }),
       ['synthesized-ids'],
     ],
     [
@@ -800,12 +796,8 @@ describe('normalizeIr switches', () => {
     ],
     [
       'a label on a choice that stays against none',
-      fork({ kind: 'exclusiveGateway', id: 'G', name: 'Paid?' }, [
-        'f1',
-        'f2',
-        'f3',
-      ]),
-      fork({ kind: 'exclusiveGateway', id: 'G' }, ['f1', 'f2', 'f3']),
+      split({ kind: 'exclusiveGateway', id: 'G', name: 'Paid?' }),
+      split({ kind: 'exclusiveGateway', id: 'G' }),
     ],
     [
       'a merge with a listener in front of a task against the task alone',
@@ -856,4 +848,284 @@ describe('normalizeIr switches', () => {
       expect(normalizeIr(build('${x}'))).not.toEqual(normalizeIr(build()));
     },
   );
+});
+
+describe('normalizeIr keys that survive a rebuild', () => {
+  const ERROR_SIGNATURE =
+    'Boundary_[host:Pack]_[trigger:error]_[code:A]_[interrupting]';
+  const GATEWAY = `Gateway_exclusiveGateway_[in:${ERROR_SIGNATURE}]_[out:Ship,Skip]`;
+  const routed = (
+    boundaryId: string,
+    gatewayId: string,
+    extra: Record<string, unknown>,
+    flows: SequenceFlow[],
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('Pack', 'Ship', 'Skip'),
+        ...(flows.some((sf) => sf.sourceRef === gatewayId)
+          ? [{ kind: 'exclusiveGateway', id: gatewayId } as FlowElement]
+          : []),
+        { ...boundary(boundaryId, 'Pack', ERROR_A), ...extra } as FlowElement,
+      ],
+      flows,
+    );
+  const guarded = (b: string, g: string): SequenceFlow[] => [
+    flow('Flow_1', b, g),
+    { ...flow('Flow_2', g, 'Ship'), conditionExpression: '${a}' },
+    { ...flow('Flow_3', g, 'Skip'), conditionExpression: '${b}' },
+  ];
+
+  // Revert: `name` in `gatewaySignature` returning the raw id for a boundary
+  // keys the gateway `[in:B1]` on one side and `[in:Boundary_Pack_error]` on
+  // the other. Revert: the boundary branch of the element map without
+  // `reKeyedDefault` and `routeOrder` leaves `Flow_2` as the default.
+  it.each([
+    {
+      title: 'a gateway fed by a boundary, whatever the boundary was named',
+      authored: routed(
+        'Boundary_Pack_error',
+        'Decide',
+        {},
+        guarded('Boundary_Pack_error', 'Decide'),
+      ),
+      rebuilt: routed(
+        'B1',
+        'Gateway_p_0_split',
+        {},
+        guarded('B1', 'Gateway_p_0_split'),
+      ),
+      elements: [ERROR_SIGNATURE, GATEWAY, 'Pack', 'Ship', 'Skip'],
+      flows: [
+        `Flow_${ERROR_SIGNATURE}_${GATEWAY}`,
+        `Flow_${GATEWAY}_Ship`,
+        `Flow_${GATEWAY}_Skip`,
+      ],
+      boundary: {},
+    },
+    {
+      title: 'a boundary default, whatever its flow was named',
+      authored: routed(
+        'Boundary_Pack_error',
+        'Decide',
+        { defaultFlowId: 'Flow_2' },
+        [
+          {
+            ...flow('Flow_1', 'Boundary_Pack_error', 'Ship'),
+            conditionExpression: '${a}',
+          },
+          flow('Flow_2', 'Boundary_Pack_error', 'Skip'),
+        ],
+      ),
+      rebuilt: routed('B1', 'Decide', { defaultFlowId: 'Flow_generated' }, [
+        { ...flow('Flow_1', 'B1', 'Ship'), conditionExpression: '${a}' },
+        flow('Flow_generated', 'B1', 'Skip'),
+      ]),
+      elements: [ERROR_SIGNATURE, 'Pack', 'Ship', 'Skip'],
+      flows: [`Flow_${ERROR_SIGNATURE}_Ship`, `Flow_${ERROR_SIGNATURE}_Skip`],
+      boundary: { defaultFlowId: `Flow_${ERROR_SIGNATURE}_Skip` },
+    },
+    {
+      title: 'the routes of a boundary without a default, in document order',
+      authored: routed('Boundary_Pack_error', 'Decide', {}, [
+        {
+          ...flow('Flow_1', 'Boundary_Pack_error', 'Ship'),
+          conditionExpression: '${a}',
+        },
+        {
+          ...flow('Flow_2', 'Boundary_Pack_error', 'Skip'),
+          conditionExpression: '${b}',
+        },
+      ]),
+      rebuilt: routed('B1', 'Decide', {}, [
+        { ...flow('Flow_1', 'B1', 'Ship'), conditionExpression: '${a}' },
+        { ...flow('Flow_2', 'B1', 'Skip'), conditionExpression: '${b}' },
+      ]),
+      elements: [ERROR_SIGNATURE, 'Pack', 'Ship', 'Skip'],
+      flows: [`Flow_${ERROR_SIGNATURE}_Ship`, `Flow_${ERROR_SIGNATURE}_Skip`],
+      boundary: { routeOrder: ['Ship ${a}', 'Skip ${b}'] },
+    },
+  ])(
+    '$title compares equal',
+    ({ authored, rebuilt, elements, flows, boundary: extra }) => {
+      const normalized = normalizeIr(authored);
+      expect(normalizeIr(rebuilt)).toEqual(normalized);
+      expect(normalized.flowElements.map((fe) => fe.id)).toEqual(elements);
+      expect(normalized.sequenceFlows.map((sf) => sf.id)).toEqual(flows);
+      expect(
+        normalized.flowElements.find((fe) => fe.id === ERROR_SIGNATURE),
+      ).toEqual({ ...boundary(ERROR_SIGNATURE, 'Pack', ERROR_A), ...extra });
+    },
+  );
+});
+
+describe('normalizeIr routes the engine never takes', () => {
+  const KEY = /Gateway_\w+_\[in:[^\]]*\]_\[out:[^\]]*\]/g;
+  const shown = (text: string): string => text.replace(KEY, 'G');
+  /** Flows as `from->to condition` and every default as `owner: flow`. */
+  const view = (ir: BpmnProcess) => ({
+    flows: ir.sequenceFlows.map((sf) =>
+      shown(
+        `${sf.sourceRef}->${sf.targetRef}${
+          sf.conditionExpression === undefined
+            ? ''
+            : ` ${String(sf.conditionExpression)}`
+        }`,
+      ),
+    ),
+    defaults: ir.flowElements.flatMap((fe) =>
+      'defaultFlowId' in fe && fe.defaultFlowId !== undefined
+        ? [shown(`${fe.id}: ${fe.defaultFlowId}`)]
+        : [],
+    ),
+  });
+  const cond = (f: SequenceFlow, c: string): SequenceFlow => ({
+    ...f,
+    conditionExpression: c,
+  });
+  /** A gateway `G` entered from `A`, leaving to B, C and D. */
+  const choice = (
+    kind: 'exclusiveGateway' | 'inclusiveGateway' | 'parallelGateway',
+    routes: SequenceFlow[],
+    gateway: Record<string, unknown> = {},
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('A', 'B', 'C', 'D'),
+        { kind, id: 'G', ...gateway } as FlowElement,
+      ],
+      [flow('f0', 'A', 'G'), ...routes],
+    );
+  const to = (id: string, target: string): SequenceFlow =>
+    flow(id, 'G', target);
+
+  const shadowed = [
+    {
+      title: 'a conditioned route behind an unconditioned middle one',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+        cond(to('f3', 'D'), '${c2}'),
+      ]),
+      expected: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C'],
+        defaults: ['G: Flow_G_C'],
+      },
+      switchedOff: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C', 'G->D ${c2}'],
+        defaults: [],
+      },
+    },
+    {
+      title: 'a default beside an unconditioned route',
+      ir: choice(
+        'exclusiveGateway',
+        [cond(to('f1', 'B'), '${c1}'), to('f2', 'C'), to('f3', 'D')],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C'],
+        defaults: ['G: Flow_G_C'],
+      },
+      switchedOff: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C', 'G->D'],
+        defaults: ['G: Flow_G_D'],
+      },
+    },
+    {
+      title: 'every route behind an unconditioned first one',
+      ir: choice('exclusiveGateway', [
+        to('f1', 'B'),
+        cond(to('f2', 'C'), '${c1}'),
+        cond(to('f3', 'D'), '${c2}'),
+      ]),
+      expected: { flows: ['A->B'], defaults: [] },
+      switchedOff: {
+        flows: ['A->G', 'G->B', 'G->C ${c1}', 'G->D ${c2}'],
+        defaults: [],
+      },
+    },
+    {
+      title: 'a sole default flow on a task',
+      ir: process(
+        [{ kind: 'userTask', id: 'A', defaultFlowId: 'f1' }, ...tasks('B')],
+        [flow('f1', 'A', 'B')],
+      ),
+      expected: { flows: ['A->B'], defaults: [] },
+      switchedOff: { flows: ['A->B'], defaults: ['A: Flow_A_B'] },
+    },
+    {
+      title: 'a sole default flow on a gateway that stays',
+      ir: choice('exclusiveGateway', [to('f1', 'B')], {
+        asyncBefore: true,
+        defaultFlowId: 'f1',
+      }),
+      expected: { flows: ['A->G', 'G->B'], defaults: [] },
+      switchedOff: { flows: ['A->G', 'G->B'], defaults: ['G: Flow_G_B'] },
+    },
+  ];
+
+  // Revert: dropping the `unconditioned-last-route` guard around
+  // `withoutShadowedRoutes` or `withoutSoleDefaults` brings the routes and
+  // the default back with the switch on, and their removal with it off fails
+  // the second assertion.
+  it.each(shadowed)(
+    '$title compares as the engine runs it, and shows again with unconditioned-last-route off',
+    ({ ir, expected, switchedOff }) => {
+      expect(view(normalizeIr(ir))).toEqual(expected);
+      expect(
+        view(normalizeIr(ir, new Set(['unconditioned-last-route']))),
+      ).toEqual(switchedOff);
+    },
+  );
+
+  it.each([
+    {
+      title:
+        'an inclusive gateway takes an unconditioned route and evaluates the rest',
+      ir: choice('inclusiveGateway', [
+        to('f1', 'B'),
+        cond(to('f2', 'C'), '${c1}'),
+      ]),
+      expected: { flows: ['A->B', 'A->C ${c1}'], defaults: [] },
+    },
+    {
+      title:
+        'an exclusive gateway whose unconditioned route is last keeps it as the default',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+      ]),
+      expected: {
+        flows: ['A->G', 'G->B ${c1}', 'G->C'],
+        defaults: ['G: Flow_G_C'],
+      },
+    },
+    {
+      title: 'a condition on a parallel branch is never read',
+      ir: choice('parallelGateway', [
+        cond(to('f1', 'B'), '${c1}'),
+        to('f2', 'C'),
+      ]),
+      expected: { flows: ['A->B', 'A->C'], defaults: [] },
+    },
+    {
+      title: 'a condition on an event-based branch is never read',
+      ir: process(
+        [
+          { kind: 'userTask', id: 'A' },
+          { kind: 'eventBasedGateway', id: 'G' },
+          ...['W1', 'W2'].map((id): FlowElement => ({
+            kind: 'intermediateCatchEvent',
+            id,
+            eventDefinition: { kind: 'message', messageName: id },
+          })),
+        ],
+        [flow('f0', 'A', 'G'), cond(to('f1', 'W1'), '${c1}'), to('f2', 'W2')],
+      ),
+      expected: { flows: ['A->G', 'G->W1', 'G->W2'], defaults: [] },
+    },
+  ])('$title', ({ ir, expected }) => {
+    expect(view(normalizeIr(ir))).toEqual(expected);
+  });
 });
