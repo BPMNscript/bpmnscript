@@ -11,7 +11,7 @@
   ],
   "repository": {
     "javascript-block": {
-      "begin": "(`{3})(javascript|js|ecmascript)\\s*$",
+      "begin": "(`{3})((?i:javascript|js|ecmascript))(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }
@@ -24,7 +24,7 @@
       "patterns": [{ "include": "source.js" }]
     },
     "python-block": {
-      "begin": "(`{3})(python|py)\\s*$",
+      "begin": "(`{3})((?i:python|py))(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }
@@ -37,7 +37,7 @@
       "patterns": [{ "include": "source.python" }]
     },
     "ruby-block": {
-      "begin": "(`{3})(ruby|rb)\\s*$",
+      "begin": "(`{3})((?i:ruby|rb))(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }
@@ -50,7 +50,7 @@
       "patterns": [{ "include": "source.ruby" }]
     },
     "groovy-block": {
-      "begin": "(`{3})(groovy)\\s*$",
+      "begin": "(`{3})((?i:groovy))(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }
@@ -63,7 +63,7 @@
       "patterns": [{ "include": "source.groovy" }]
     },
     "plain-block": {
-      "begin": "(`{3})([A-Za-z][\\w+-]*)\\s*$",
+      "begin": "(`{3})([A-Za-z][\\w+-]*)(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }
