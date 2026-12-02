@@ -18,6 +18,7 @@ Each source under `spring-boot/processes/` covers one construct or combination, 
 | `service-expression`    | The `expression` service binding, a JUEL expression Operaton evaluates     |
 | `external-task`         | The `topic` binding, against a worker polling `print-label`                |
 | `script-task`           | A `script` task's fenced body, in Groovy                                   |
+| `price-quote`           | A `script` task loaded from `classpath://scripts/quote.groovy`             |
 | `purchasing`            | A `call` activity into `invoice-approval`, with in and out mappings        |
 | `order-handling`        | Sub-process containment, plus interrupting and non-interrupting boundaries |
 | `order-recovery`        | The error and escalation layer, both handler kinds                         |

@@ -1,0 +1,25 @@
+process price-quote(
+  documentation: "Prices an order with a script the engine loads from the classpath on first run, so the quote rule lives in a plain Groovy file.",
+  historyTimeToLive: "P180D"
+) {
+  var units: number
+  var unitPrice: number
+  var quote: number
+
+  start QuoteRequested(label: "Quote requested") {
+    form {
+      units: number "Units"
+      unitPrice: number "Unit price"
+    }
+  }
+
+  script ComputeQuote(label: "Compute the quote", resultVariable: "quote") ```groovy``` from "classpath://scripts/quote.groovy"
+
+  user ReviewQuote(label: "Review the quote", assignee: "demo") {
+    form {
+      quote: number "Quote"
+    }
+  }
+
+  end QuoteReviewed
+}
