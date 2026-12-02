@@ -418,15 +418,21 @@ const race = (catchId: string): BpmnProcess =>
     'Catch_p_0_b1',
     message('Cancelled'),
   );
+// T continues after its job, so the gateway behind it stays a gateway: a step
+// would otherwise route for an exclusive gateway with one route and a default.
+const asyncAfterT = (ir: BpmnProcess): BpmnProcess =>
+  withFields(ir, 'T', { asyncAfter: true });
 const choice = (gateway = 'G', condition = '${a}'): BpmnProcess =>
-  model(
-    {
-      T: 'userTask',
-      [gateway]: 'exclusiveGateway',
-      A: 'userTask',
-      B: 'userTask',
-    },
-    [`T -> ${gateway}`, `${gateway} -> A ? ${condition}`, `${gateway} -> B`],
+  asyncAfterT(
+    model(
+      {
+        T: 'userTask',
+        [gateway]: 'exclusiveGateway',
+        A: 'userTask',
+        B: 'userTask',
+      },
+      [`T -> ${gateway}`, `${gateway} -> A ? ${condition}`, `${gateway} -> B`],
+    ),
   );
 // Each node keeps the order of its own flows, which the engine follows.
 const reversed = (ir: BpmnProcess): BpmnProcess => {
@@ -778,10 +784,7 @@ const reportTable: [
         {
           container: 'p',
           element: CHOICE,
-          fields: [
-            { path: 'documentation', a: 'x', b: 'y' },
-            { path: 'name', a: 'Paid?' },
-          ],
+          fields: [{ path: 'name', a: 'Paid?' }],
         },
       ],
     },
@@ -838,8 +841,8 @@ const reportTable: [
   ]),
   [
     'an unconditioned last route of an exclusive split against the same route as its default',
-    split(['G -> A ? ${a}', 'G -> B']),
-    withFields(split(['G -> A ? ${a}', 'G -> B']), 'G', {
+    asyncAfterT(split(['G -> A ? ${a}', 'G -> B'])),
+    withFields(asyncAfterT(split(['G -> A ? ${a}', 'G -> B'])), 'G', {
       defaultFlowId: 'Flow_2',
     }),
     bridged('same', ['unconditioned-last-route'], [`p/${CHOICE}`]),
@@ -1189,14 +1192,37 @@ const reportTable: [
       ],
     ),
   ],
-  ...['exclusiveGateway', 'inclusiveGateway'].map(
-    (kind): [string, BpmnProcess, BpmnProcess, ModelReport] => [
-      `two models that differ only in the condition on the single outgoing flow of an ${kind} are reported as differing`,
-      singleRoute(kind, ' ? ${x}'),
-      singleRoute(kind, ''),
-      keptGateway(kind),
-    ],
-  ),
+  [
+    'two models that differ only in the condition on the single outgoing flow of an exclusiveGateway are reported as differing',
+    singleRoute('exclusiveGateway', ' ? ${x}'),
+    singleRoute('exclusiveGateway', ''),
+    keptGateway('exclusiveGateway'),
+  ],
+  // The step takes the one conditioned flow of an inclusive gateway itself, so
+  // the gateway folds into it and only the condition differs.
+  [
+    'two models that differ only in the condition on the single outgoing flow of an inclusiveGateway are reported as differing',
+    singleRoute('inclusiveGateway', ' ? ${x}'),
+    singleRoute('inclusiveGateway', ''),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: 'Flow_A_B',
+          fields: [
+            {
+              path: 'conditionExpression',
+              a:
+                '$' +
+                JSON.stringify({ accessors: [], kind: 'varRef', name: 'x' }),
+            },
+          ],
+        },
+      ],
+    },
+  ],
 ];
 
 // Documented, so it is not read as T's own split.
@@ -1264,10 +1290,10 @@ const builtTable: [
     'same',
   ],
   [
-    'documentation on an otherwise transparent merge is changed',
+    'documentation on an otherwise transparent merge is tolerated as gateway text',
     nestedSplits(['G1', 'G2'], 'M'),
     documented(nestedSplits(['G1', 'G2'], 'M'), 'M'),
-    'changed',
+    'same',
   ],
   // Each row breaks one condition for an end to stand for a branch that
   // stops, so dropping that one guard turns its row red.
@@ -2225,5 +2251,71 @@ describe('spellings Operaton reads identically', () => {
     expect(levels).toEqual(
       kept ? Array(3).fill('changed') : Array(3).fill('canonical'),
     );
+  });
+});
+
+describe('a compiled guard compares with the original it prints from', () => {
+  it.each([
+    {
+      title: 'a loop exit whose default is a conditioned guard',
+      names: ['synthesized-ids', 'pass-through-gateways', 'element-order'],
+      source: `process p {
+  var retry: any
+  do {
+    step A
+  } while (retry)
+  if (!retry) {
+  } else fail
+}`,
+      original: model(
+        {
+          StartEvent_p: 'startEvent',
+          A: 'task',
+          G: 'exclusiveGateway',
+          EndEvent_p: 'endEvent',
+        },
+        [
+          'StartEvent_p -> A',
+          'A -> G',
+          'G -> A ? ${retry}',
+          'G -> EndEvent_p ? ${!retry}',
+        ],
+      ),
+    },
+    {
+      title: 'a step whose only route is conditioned',
+      names: [
+        'synthesized-ids',
+        'pass-through-gateways',
+        'element-order',
+        'uncontrolled-flow',
+      ],
+      source: `process p {
+  var ok: any
+  step A
+  if (ok) {
+  } else fail
+  step B
+}`,
+      original: model(
+        {
+          StartEvent_p: 'startEvent',
+          A: 'task',
+          B: 'task',
+          EndEvent_p: 'endEvent',
+        },
+        ['StartEvent_p -> A', 'A -> B ? ${ok}', 'B -> EndEvent_p'],
+      ),
+    },
+  ])('$title', async ({ source, original, names }) => {
+    const report = compareModels(await compile(source), {
+      ...original,
+      historyTimeToLive: HISTORY_TIME_TO_LIVE,
+    });
+    expect({
+      level: report.level,
+      names: report.normalizations.flatMap((n) => n.names),
+      differences: report.differences,
+    }).toEqual({ level: 'same', names, differences: [] });
   });
 });

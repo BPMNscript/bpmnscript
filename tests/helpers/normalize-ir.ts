@@ -114,20 +114,27 @@ function normalizeContainer<T extends FlowContainer>(
 ): T {
   // Before re-keying, so both halves have the same element set.
   const read = withoutIgnoredConditions(container);
-  const reachable = off.has('unconditioned-last-route')
+  const described = off.has('gateway-names')
     ? read
-    : withoutSoleDefaults(withoutShadowedRoutes(read));
+    : withoutGatewayDocumentation(read);
+  const reachable = off.has('unconditioned-last-route')
+    ? described
+    : withoutSoleDefaults(withoutShadowedRoutes(described));
   const joined = inlinePassThroughJoins(reachable, off);
   // Nested forks merge first, while the outer fork is still a gateway.
   const forks = off.has('nested-forks')
     ? joined
     : mergeNestedForks(joined, off);
-  const split = off.has('uncontrolled-flow')
+  // Last-route defaults come before the steps that read a gateway's default.
+  const defaulted = off.has('unconditioned-last-route')
     ? forks
-    : inlineImplicitSplits(forks, off, errorCaught);
-  const inlined = off.has('unconditioned-last-route')
-    ? split
-    : withLastRouteDefaults(split);
+    : withLastRouteDefaults(forks);
+  const cascaded = off.has('pass-through-gateways')
+    ? defaulted
+    : mergeExclusiveCascades(defaulted, off);
+  const inlined = off.has('uncontrolled-flow')
+    ? cascaded
+    : inlineImplicitSplits(cascaded, off, errorCaught);
 
   const keyed = (
     signatureOf: (fe: FlowElement) => string | undefined,
@@ -325,7 +332,11 @@ function inlinePassThroughJoins(
 // other is taken, and refuses to continue when none is
 // (`BpmnActivityBehavior.performOutgoingBehavior`). That is what an inclusive
 // fork, or a parallel fork with unconditioned flows, does when it sits behind
-// the node's only flow. The fork stays where the node routes differently:
+// the node's only flow. So does an exclusive gateway with one conditioned
+// route and a default, which takes the route when it holds and the default
+// otherwise, and an inclusive gateway with one conditioned flow and no
+// default, which takes it or stops. The fork stays where the node routes
+// differently:
 // - `asyncAfter` makes each flow the node takes its own job: one job per
 //   branch, where the node in front of a fork makes one.
 // - a `class` or `delegateExpression` may be an `ActivityBehavior` that picks
@@ -340,7 +351,8 @@ function inlinePassThroughJoins(
 //   those hosts call `leave()` inside their error propagation, so a condition
 //   that throws reaches the catcher, which a gateway would not do.
 // Where no condition holds and there is no default, both refuse, though the
-// engine message then names the fork instead of the node.
+// engine message then names the fork instead of the node, and the history
+// records the fork as one more activity instance.
 function inlineImplicitSplits(
   ir: FlowContainer,
   off: ReadonlySet<NormalizationName>,
@@ -350,13 +362,12 @@ function inlineImplicitSplits(
   const hostOf = new Map<string, string>();
   const defaultOf = new Map<string, string>();
   for (const fork of ir.flowElements) {
-    if (fork.kind !== 'parallelGateway' && fork.kind !== 'inclusiveGateway')
-      continue;
+    if (!isGateway(fork) || fork.kind === 'eventBasedGateway') continue;
     if (!isInlinable(fork, off)) continue;
     const incoming = ir.sequenceFlows.filter((sf) => sf.targetRef === fork.id);
     const outgoing = ir.sequenceFlows.filter((sf) => sf.sourceRef === fork.id);
     if (incoming.length !== 1 || !isPlainFlow(incoming[0])) continue;
-    if (outgoing.length < 2) continue;
+    if (!isForkOrSingleRoute(fork, outgoing)) continue;
     if (
       fork.kind === 'parallelGateway' &&
       outgoing.some((sf) => sf.conditionExpression !== undefined)
@@ -375,7 +386,7 @@ function inlineImplicitSplits(
       continue;
     if ('loop' in host && host.loop !== undefined) {
       if (host.loop.asyncAfter === true) continue;
-      if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
+      if (fork.kind !== 'parallelGateway' && fork.defaultFlowId !== undefined)
         continue;
     }
     if (
@@ -385,7 +396,7 @@ function inlineImplicitSplits(
     )
       continue;
     hostOf.set(fork.id, host.id);
-    if (fork.kind === 'inclusiveGateway' && fork.defaultFlowId !== undefined)
+    if (fork.kind !== 'parallelGateway' && fork.defaultFlowId !== undefined)
       defaultOf.set(host.id, fork.defaultFlowId);
   }
   if (hostOf.size === 0) return ir;
@@ -404,6 +415,116 @@ function inlineImplicitSplits(
       sourceRef: hostOf.get(sf.sourceRef) ?? sf.sourceRef,
     }));
   return { ...ir, flowElements, sequenceFlows };
+}
+
+// A fork leaves through two or more flows. A single-route split is an
+// exclusive gateway with one conditioned route and a default, or an inclusive
+// one with a conditioned flow and no default.
+function isForkOrSingleRoute(
+  gateway: Gateway,
+  outgoing: SequenceFlow[],
+): boolean {
+  switch (gateway.kind) {
+    case 'parallelGateway':
+      return outgoing.length >= 2;
+    case 'inclusiveGateway':
+      return (
+        outgoing.length >= 2 ||
+        (outgoing.length === 1 &&
+          gateway.defaultFlowId === undefined &&
+          outgoing[0].conditionExpression !== undefined)
+      );
+    case 'exclusiveGateway':
+      return (
+        outgoing.length === 2 &&
+        gateway.defaultFlowId !== undefined &&
+        outgoing.some(
+          (sf) =>
+            sf.id !== gateway.defaultFlowId &&
+            sf.conditionExpression !== undefined,
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+// An exclusive gateway `G1` whose default is a plain flow into a second
+// exclusive gateway `G2` with that one flow in, or into an inclusive one with a
+// single conditioned flow and no default, selects like one exclusive gateway
+// with `G1`'s routes, then `G2`'s, then `G2`'s default
+// (`ExclusiveGatewayActivityBehavior.doLeave`, `InclusiveGatewayActivityBehavior`):
+// the same conditions run in the same order on the same execution, and with no
+// route holding both refuse. The history records `G2` as one more activity
+// instance, and the engine message names `G2`. A `G2` with several flows in
+// may hold several tokens and stays.
+function mergeExclusiveCascades(
+  ir: FlowContainer,
+  off: ReadonlySet<NormalizationName>,
+): FlowContainer {
+  let current = ir;
+  for (;;) {
+    const next = mergeOneCascade(current, off);
+    if (next === undefined) return current;
+    current = next;
+  }
+}
+
+function mergeOneCascade(
+  ir: FlowContainer,
+  off: ReadonlySet<NormalizationName>,
+): FlowContainer | undefined {
+  const byId = new Map(ir.flowElements.map((fe) => [fe.id, fe]));
+  for (const first of ir.flowElements) {
+    if (first.kind !== 'exclusiveGateway' || first.defaultFlowId === undefined)
+      continue;
+    if (!isInlinable(first, off)) continue;
+    const link = ir.sequenceFlows.find((sf) => sf.id === first.defaultFlowId);
+    if (link === undefined || !isPlainFlow(link)) continue;
+    const second = byId.get(link.targetRef);
+    if (second === undefined || second.id === first.id) continue;
+    if (!isInlinable(second as Gateway, off)) continue;
+    if (
+      ir.sequenceFlows.filter((sf) => sf.targetRef === second.id).length !== 1
+    )
+      continue;
+    const secondOut = ir.sequenceFlows.filter(
+      (sf) => sf.sourceRef === second.id,
+    );
+    if (second.kind === 'inclusiveGateway') {
+      if (
+        secondOut.length !== 1 ||
+        secondOut[0].conditionExpression === undefined ||
+        second.defaultFlowId !== undefined
+      )
+        continue;
+    } else if (second.kind !== 'exclusiveGateway') continue;
+
+    const rest = ir.sequenceFlows.filter(
+      (sf) => sf.id !== link.id && sf.sourceRef !== second.id,
+    );
+    const lastOfFirst = rest.map((sf) => sf.sourceRef).lastIndexOf(first.id);
+    const moved = secondOut.map((sf) => ({ ...sf, sourceRef: first.id }));
+    const merged = {
+      ...withoutDefault(first),
+      ...(second.kind === 'exclusiveGateway' &&
+        second.defaultFlowId !== undefined && {
+          defaultFlowId: second.defaultFlowId,
+        }),
+    } as FlowElement;
+    return {
+      ...ir,
+      flowElements: ir.flowElements
+        .filter((fe) => fe.id !== second.id)
+        .map((fe) => (fe.id === first.id ? merged : fe)),
+      sequenceFlows: [
+        ...rest.slice(0, lastOfFirst + 1),
+        ...moved,
+        ...rest.slice(lastOfFirst + 1),
+      ],
+    };
+  }
+  return undefined;
 }
 
 // Whether any container of the process has an error boundary or an error
@@ -611,6 +732,23 @@ function withoutSoleDefaults(ir: FlowContainer): FlowContainer {
   };
 }
 
+// The engine stores a gateway's documentation as a property and never reads it
+// during a run. The script has no slot for it, so it is a difference only
+// while `gateway-names` is off.
+function withoutGatewayDocumentation(ir: FlowContainer): FlowContainer {
+  const documented = (fe: FlowElement): boolean =>
+    isGateway(fe) && fe.documentation !== undefined;
+  if (!ir.flowElements.some(documented)) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.map((fe) => {
+      if (!documented(fe)) return fe;
+      const { documentation: _text, ...rest } = fe as Gateway;
+      return rest as FlowElement;
+    }),
+  };
+}
+
 function withoutDefault(fe: FlowElement): FlowElement {
   const { defaultFlowId: _default, ...rest } = fe as FlowElement & {
     defaultFlowId?: string;
@@ -639,10 +777,12 @@ function withLastRouteDefaults(ir: FlowContainer): FlowContainer {
   return { ...ir, flowElements };
 }
 
-// One carrying a job setting, a listener or documentation stays, or that would
-// vanish from both sides of the comparison. The script carries the label of
-// every gateway that stays, and none of one removed here, so a named one may be
-// removed only while `gateway-names` is on, its label going with it.
+// One carrying a job setting or a listener stays, or that would vanish from
+// both sides of the comparison. Documentation is gone from every gateway while
+// `gateway-names` is on (`withoutGatewayDocumentation`), so it bars inlining
+// only while that is off. The script carries the label of every gateway that
+// stays, and none of one removed here, so a named one may be removed only
+// while `gateway-names` is on, its label going with it.
 function isInlinable(
   gateway: Gateway,
   off: ReadonlySet<NormalizationName>,
