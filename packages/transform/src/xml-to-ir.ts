@@ -1182,6 +1182,7 @@ function refuseSharedMessageStarts(processes: BpmnDocument): void {
         continue;
       }
       const name = el.eventDefinition.messageName;
+      if (name === undefined) continue;
       const prior = names.get(name);
       if (prior !== undefined) {
         throw new UnsupportedEventFeatureError(
@@ -5249,6 +5250,7 @@ function readStartTrigger(
   const definition = readCatchEventDefinition(defEl, id, warnings, 'start');
   if (
     definition.kind === 'message' &&
+    definition.messageName !== undefined &&
     EXPRESSION_ANYWHERE.test(definition.messageName)
   ) {
     throw new UnsupportedEventFeatureError(

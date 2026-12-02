@@ -1406,7 +1406,7 @@ function emitEventDefinition(stmt: EmitStatement): EmitEventDefinition {
   const code = raisedCodeOf(stmt.items);
   switch (trigger) {
     case 'message':
-      return { kind: 'message', messageName: code ?? '' };
+      return { kind: 'message', ...defined({ messageName: code }) };
     case 'signal':
       return { kind: 'signal', signalName: code ?? '' };
     case 'compensation':
@@ -1446,7 +1446,7 @@ function throwEventDefinition(stmt: ThrowStatement): EndEventDefinition {
     case 'signal':
       return { kind: 'signal', signalName: code ?? '' };
     case 'message':
-      return { kind: 'message', messageName: code ?? '' };
+      return { kind: 'message', ...defined({ messageName: code }) };
     case 'error':
     case undefined:
       return { kind: 'error', errorCode: code };

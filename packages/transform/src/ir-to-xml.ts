@@ -650,7 +650,9 @@ function definitionAttrs(
     }
     case 'message':
       return {
-        messageRef: roots.messageByName.get(def.messageName),
+        ...(def.messageName === undefined
+          ? {}
+          : { messageRef: roots.messageByName.get(def.messageName) }),
         ...(owner.binding === undefined
           ? {}
           : serviceTaskBindingAttrs(owner.binding)),

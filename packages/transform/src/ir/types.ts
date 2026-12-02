@@ -162,7 +162,9 @@ export function eventIdentities(container: FlowContainer): EventIdentities {
         }
         break;
       case 'message':
-        identities.messageNames.add(def.messageName);
+        if (def.messageName !== undefined) {
+          identities.messageNames.add(def.messageName);
+        }
         break;
       case 'signal':
         identities.signalNames.add(def.signalName);
@@ -264,8 +266,12 @@ export type EventDefinition =
     }
   | {
       kind: 'message';
-      /** Also the dedupe key: one name, one root element. */
-      messageName: string;
+      /**
+       * Keys one root element per name. Absent only on an intermediate throw
+       * or end event, because the engine never reads a thrown message's
+       * reference. A catch, start or boundary always carries one.
+       */
+      messageName?: string;
     }
   | {
       kind: 'signal';

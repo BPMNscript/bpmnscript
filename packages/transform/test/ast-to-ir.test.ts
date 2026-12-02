@@ -662,6 +662,26 @@ describe('astToIr: connector bindings', () => {
   });
 });
 
+describe('astToIr: thrown message without a name', () => {
+  it('a throw or emit without a name lowers without messageName, and a written name is kept', async () => {
+    await expectLowering(
+      [
+        ['throw message Done(class: "a.B")', { kind: 'message' }],
+        ['emit message Notify(expression: "${x}")', { kind: 'message' }],
+        ['throw message', { kind: 'message' }],
+        ['emit message Notify("Ping")', messageDef('Ping')],
+      ],
+      inProcess,
+      (process) =>
+        process.flowElements.flatMap((fe) =>
+          fe.kind === 'endEvent' || fe.kind === 'intermediateThrowEvent'
+            ? [fe.eventDefinition]
+            : [],
+        )[0],
+    );
+  });
+});
+
 describe('astToIr: compensation', () => {
   const shape = (container: FlowContainer) => ({
     elements: container.flowElements.map((fe) =>
