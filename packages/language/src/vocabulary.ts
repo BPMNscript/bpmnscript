@@ -605,6 +605,28 @@ export const EXPRESSION_OPEN = /^\s*[$#]\{/;
 /** JUEL evaluates a composite such as `a-${b}`, so an opening anywhere counts. */
 export const EXPRESSION_ANYWHERE = /[$#]\{/;
 
+/** A `}` inside a JUEL string literal is string text. */
+export const TEMPLATE_BODIES =
+  /[$#]\{((?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^'"}])*)\}/g;
+
+/** A JUEL string literal inside a body may spell '${' as text. */
+export const nestsTemplate = (text: string): boolean =>
+  [...text.matchAll(TEMPLATE_BODIES)].some(([, body]) =>
+    EXPRESSION_ANYWHERE.test(
+      body!.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, ''),
+    ),
+  );
+
+/**
+ * Text a `version` setting may hold: a positive whole number, or a template
+ * the engine evaluates and reads a version from, so "0${v}" counts. The
+ * validator checks a written version with it and the importer drops a
+ * version it cannot print.
+ */
+export const isVersionText = (text: string): boolean =>
+  /^[1-9]\d*$/.test(text) ||
+  (EXPRESSION_ANYWHERE.test(text) && !nestsTemplate(text));
+
 /**
  * The script lexes a quoted value as an expression only when it opens with
  * the template (the `RAW_TEMPLATE` terminal), so anything else prints as text.

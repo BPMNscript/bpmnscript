@@ -40,7 +40,7 @@ Which keys does this surface offer, what does each compile to, which extras ride
 ## Decision Outcome
 
 A step's settings carry exactly one of six binding keys: `class`, `expression`, `delegate`, `topic`, `type`, and `connector` ([ADR-0035](0035-connector-bindings.md)).
-The validator's zero-binding and more-than-one-binding messages name all six, so every key is discoverable from the error text alone.
+The validator's zero-binding and more-than-one-binding messages list all six, so every key is discoverable from the error text alone.
 There is no `external`, `mail`, or `shell` keyword, and each word parses as an ordinary identifier free for a variable or a step name.
 `THROW_BINDING_KEYS` carries the four code and topic keys but neither `type` nor `connector`: a thrown message opens no member block here, so the fields a mail or shell task's required-field check demands and a connector's request and response lines could never be written on one.
 

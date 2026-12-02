@@ -24,6 +24,7 @@ import {
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
   isPlainName,
+  isVersionText,
   ON_TRIGGERS,
   scriptFormatOf,
   SHELL_FLAG_FIELDS,
@@ -4661,7 +4662,8 @@ function readStartFormReference(
  * Operaton ignores a form reference on a start other than the initial one, so
  * it is read as written, whatever the engine would refuse on the initial
  * start. `null` is a shape the script cannot write (a version tag or unknown
- * binding, a version binding without a version).
+ * binding, a version binding without a version, a version the validator
+ * refuses).
  */
 function readIgnoredFormRef(
   el: ModdleElement,
@@ -4681,6 +4683,7 @@ function readIgnoredFormRef(
   }
   const word = readNamespacedText(el, 'formRefBinding');
   const version = readNamespacedText(el, 'formRefVersion');
+  if (version !== undefined && !isVersionText(version)) return null;
   switch (word) {
     case undefined:
       if (version === undefined) return { key };
@@ -6252,9 +6255,32 @@ function warnShadowedByConnector(
   for (const attr of attrs) {
     if (readNamespacedAttr(el, attr) === undefined) continue;
     warnings.push(
-      buildShadowedImplementationWarning(id, attr, "'operaton:connector'"),
+      attr === 'decisionRef' && decisionAloneScopesStep(el)
+        ? {
+            elementId: id,
+            category: 'extensionAttribute',
+            message:
+              `setting 'decisionRef' on '${id}' was not imported\n` +
+              "note: 'operaton:connector' runs in its place\n" +
+              "note: the engine still runs the step as its own scope ('BpmnParse.parseDmnBusinessRuleTask'), " +
+              'and the rebuilt step runs without one',
+            ...ENGINE_READS,
+          }
+        : buildShadowedImplementationWarning(id, attr, "'operaton:connector'"),
     );
   }
+}
+
+/**
+ * `parseActivityInputOutput` makes a step with its own mapping a scope too,
+ * except a repeated one, whose repetition takes the scope instead. A boundary
+ * event makes the step a scope as well, and such a step is still flagged.
+ */
+function decisionAloneScopesStep(el: ModdleElement): boolean {
+  return (
+    extensionsOf(el, 'operaton:InputOutput').length === 0 ||
+    getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE
+  );
 }
 
 /**
@@ -6409,14 +6435,18 @@ function withExternalExtras(
           (defEl.id === undefined ? '' : ` '${defEl.id}'`),
       ),
     ];
+    const reader =
+      binding.kind === 'connector' &&
+      readNamespacedAttr(el, 'type') === 'external'
+        ? 'note: the connector runs in place of the external task that reads it'
+        : "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
+          `'operaton:type="external"' reaches`;
     for (const what of present) {
       warnings.push({
         elementId: id,
         category: 'extensionAttribute',
         message:
-          `${what} on '${id}' was not imported\n` +
-          "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
-          `'operaton:type="external"' reaches\n` +
+          `${what} on '${id}' was not imported\n${reader}\n` +
           'note: the step runs as written without it',
       });
     }

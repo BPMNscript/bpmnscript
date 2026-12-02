@@ -5384,6 +5384,18 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       [DEPLOY_REFUSED],
     ],
     [
+      'a decision pinned to a version tag it never names beside a connector',
+      oneNodeDoc('businessRuleTask', {
+        attrs:
+          'operaton:decisionRef="d" operaton:decisionRefBinding="versionTag"',
+        children: extensionElements(connector('http-connector')),
+      }),
+      'Business rule task',
+      'T',
+      "'decisionRefBinding=\"versionTag\"' is set without a 'decisionRefVersionTag'",
+      [DEPLOY_REFUSED],
+    ],
+    [
       'a send task with no binding, named as a send task',
       oneNodeDoc('sendTask'),
       'Send task',
@@ -5729,9 +5741,27 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
 
   const BARE = connector('http-connector');
   const BARE_BINDING = { kind: 'connector', connectorId: 'http-connector' };
+  const OWN_IO = ioOf(request('a', '1'));
+  const OWN_INPUT = ioParam('a', textValue('1'));
+  const SCOPED_DECISION = warning(
+    'T',
+    "setting 'decisionRef' on 'T' was not imported\n" +
+      "note: 'operaton:connector' runs in its place\n" +
+      "note: the engine still runs the step as its own scope ('BpmnParse.parseDmnBusinessRuleTask'), and the rebuilt step runs without one",
+    'extensionAttribute',
+    true,
+  );
 
   it.each<
-    [string, string, string, string, Record<string, unknown>, ImportWarning[]]
+    [
+      string,
+      string,
+      string,
+      string,
+      Record<string, unknown>,
+      ImportWarning[],
+      string?,
+    ]
   >([
     [
       'a class',
@@ -5776,24 +5806,60 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
           warning(
             'T',
             `${what} on 'T' was not imported\n` +
-              "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
-              `'operaton:type="external"' reaches\n` +
+              'note: the connector runs in place of the external task that reads it\n' +
               'note: the step runs as written without it',
           ),
         ),
       ],
     ],
     [
-      'a decision reference with a tenant and a result mapping',
+      'a task priority without an external type',
+      'serviceTask',
+      'operaton:taskPriority="5"',
+      BARE,
+      {},
+      [
+        warning(
+          'T',
+          "setting 'taskPriority' on 'T' was not imported\n" +
+            "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
+            `'operaton:type="external"' reaches\n` +
+            'note: the step runs as written without it',
+        ),
+      ],
+    ],
+    [
+      'a decision reference with a tenant and a result mapping on a step it alone makes a scope',
       'businessRuleTask',
       'operaton:decisionRef="d" operaton:decisionRefTenantId="acme" operaton:mapDecisionResult="singleEntry"',
       BARE,
       { element: 'businessRule' },
       [
-        shadow('decisionRef'),
+        SCOPED_DECISION,
         shadow('decisionRefTenantId'),
         shadow('mapDecisionResult'),
       ],
+    ],
+    [
+      'a decision reference on a step its own mapping makes a scope too',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE + OWN_IO,
+      { element: 'businessRule', inputParameters: [OWN_INPUT] },
+      [shadow('decisionRef')],
+    ],
+    [
+      'a decision reference on a repeated step it alone makes a scope, since its own mapping scopes only the repetition',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE + OWN_IO,
+      {
+        element: 'businessRule',
+        inputParameters: [OWN_INPUT],
+        loop: { cardinality: '3', sequential: true },
+      },
+      [SCOPED_DECISION],
+      '<bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>',
     ],
     [
       'a class with an injected field',
@@ -5829,11 +5895,19 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
     ],
   ])(
     '%s beside a connector is dropped with a warning naming the connector',
-    async (_title, tag, attrs, children, extra, expectedWarnings) => {
+    async (
+      _title,
+      tag,
+      attrs,
+      children,
+      extra,
+      expectedWarnings,
+      loop = '',
+    ) => {
       const xml = operatonDefs`  <bpmn:error id="Err" errorCode="E1" />
   <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
-    <bpmn:${tag} id="T" ${attrs}>${extensionElements(children)}</bpmn:${tag}>
+    <bpmn:${tag} id="T" ${attrs}>${extensionElements(children)}${loop}</bpmn:${tag}>
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
     <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
@@ -8739,6 +8813,20 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
     <bpmn:startEvent id="MS" operaton:formRef="b" operaton:formRefBinding="versionTag"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />
+  </bpmn:process>`,
+      warning(
+        'MS',
+        `form reference on start 'MS' was not imported\n${NOT_SHOWN}`,
+      ),
+    ],
+    [
+      'a form key and a form reference whose version is no positive whole number on a message start beside a plain start are dropped, since the script cannot write that version',
+      operatonDefs`${MESSAGE_ROOT}  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b" operaton:formRefBinding="latest" operaton:formRefVersion="abc"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
     <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />

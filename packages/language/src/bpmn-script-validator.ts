@@ -172,6 +172,9 @@ import {
   EXECUTION_LISTENER_EVENTS,
   FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
+  isVersionText,
+  nestsTemplate,
+  TEMPLATE_BODIES,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -339,9 +342,6 @@ const TEXT_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...RETRY_CYCLE_ATTR_KEYS,
   ...USER_TASK_DUE_DATE_KEYS,
 ]);
-
-/** `version` names no variable, so a bare name is refused; a raw template computes one. */
-const VERSION_TEXT = /^[1-9]\d*$/;
 
 /** `ParseUtil.parseHistoryTimeToLive`: `P<n>D`, else `Integer.parseInt`. */
 const HISTORY_TIME_TO_LIVE_TEXT = /^(P\d+D|\d+)$/;
@@ -5754,14 +5754,14 @@ const isQuotedTemplate = (value: Expr): boolean =>
   EXPRESSION_ANYWHERE.test(value.value) &&
   !nestsTemplate(value.value);
 
+/** `version` refers to no variable, so a bare name is refused; a raw template computes one. */
 function isVersionValue(value: Expr): boolean {
   const text = integerLiteralText(value);
   return (
     isRawExpr(value) ||
-    isQuotedTemplate(value) ||
     (text === undefined
-      ? isQuotedMatching(value, VERSION_TEXT)
-      : VERSION_TEXT.test(text))
+      ? isLiteralString(value) && isVersionText(value.value)
+      : isVersionText(text))
   );
 }
 
@@ -6049,18 +6049,6 @@ function checkRenderedName(
     accept('error', hyphenNameMessage(name, key), target);
   }
 }
-
-/** A `}` inside a JUEL string literal is string text. */
-const TEMPLATE_BODIES =
-  /[$#]\{((?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^'"}])*)\}/g;
-
-/** A JUEL string literal inside a body may spell '${' as text. */
-const nestsTemplate = (text: string): boolean =>
-  [...text.matchAll(TEMPLATE_BODIES)].some(([, body]) =>
-    EXPRESSION_ANYWHERE.test(
-      body!.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, ''),
-    ),
-  );
 
 const STRING_OR_PROPERTY_READ =
   /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\.\s*([A-Za-z_$][\w$]*)/g;

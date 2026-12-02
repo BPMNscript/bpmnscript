@@ -415,6 +415,28 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         ['warning', 'this start form is never shown'],
       ],
     ],
+    ...(
+      [
+        ['a word', 'operaton:formRefBinding="version"', 'abc'],
+        ['an empty string', 'operaton:formRefBinding="latest"', ''],
+        ['a padded number', 'operaton:formRefBinding="deployment"', ' 3'],
+        ['zero', '', '0'],
+      ] as const
+    ).map(
+      ([what, binding, version]) =>
+        [
+          `a form reference with ${what} for its version on a message start beside a plain start, which Operaton ignores, is dropped`,
+          bpmnDoc(
+            '    <bpmn:startEvent id="S" />\n' +
+              `    <bpmn:startEvent id="MS" operaton:formKey="app:a" operaton:formRef="b" ${binding} operaton:formRefVersion="${version}"><bpmn:messageEventDefinition messageRef="M" /></bpmn:startEvent>\n` +
+              '    <bpmn:endEvent id="E" />\n' +
+              '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />\n' +
+              '    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />',
+            MESSAGE_ROOT,
+          ),
+          [],
+        ] as const,
+    ),
     [
       'a class beside a connector, which the Connect plugin runs in its place',
       oneStep(

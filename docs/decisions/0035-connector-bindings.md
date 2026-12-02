@@ -15,7 +15,7 @@ Input parameters become the connector's request, and output parameters are evalu
 A step with a connector and no other binding therefore deploys only while the plug-in is registered.
 Without the plug-in, `validateServiceTaskLike` refuses the step and tells the author to register it.
 Operaton Run registers the plug-in, and a Spring Boot application registers it once `operaton-engine-plugin-connect` is on the classpath.
-A connector implementation such as the HTTP client is needed to run the step and not to deploy it, and the connector is looked up by id on first execution.
+A connector implementation such as the HTTP client is needed only to run the step, because the connector is looked up by id on first execution.
 The same listener reads a connector on the message definition of a thrown message, and it ignores a connector on every other element.
 
 The corpus used to evaluate import holds 754 connectors in 375 rows that Operaton deploys as written, 696 of them on service tasks and 46 on send tasks.
@@ -24,12 +24,12 @@ Which key does a step write, where do the request and response values go, what h
 
 ## Decision Drivers
 
-- ADR-0017 gives a step exactly one binding key in its parens, and a binding that the IR keeps beside another breaks that invariant.
-- ADR-0006 keeps the keyword surface small.
-- ADR-0011 puts scalar settings in the parens and structured members in the braces.
-- ADR-0012 refuses what the engine refuses to deploy and warns on every drop of a setting the engine reads.
-- ADR-0013 reports a deployment refusal in the editor before the engine raises it.
-- ADR-0018 refuses a second level of nesting inside a step's braces.
+- A step carries exactly one binding key in its parens, and a binding the IR keeps beside another breaks that invariant (ADR-0017).
+- The keyword surface stays small (ADR-0006).
+- Scalar settings go in the parens and structured members in the braces (ADR-0011).
+- The importer refuses what the engine refuses to deploy and warns on every drop of a setting the engine reads (ADR-0012).
+- The editor reports a deployment refusal before the engine raises it (ADR-0013).
+- A step's braces hold no second level of nesting (ADR-0018).
 - The Connect plug-in is the binding the engine runs, and the attribute binding beside it never runs.
 - Which connectors exist depends on the engine's classpath, so the editor cannot know a valid id.
 
@@ -75,6 +75,9 @@ The validator and importer accept any other id and leave unknown ids to the engi
 
 An implementation attribute beside a connector is dropped on import with one warning per attribute, in the shape every shadowed binding gets: `setting 'class' on '<id>' was not imported`, with the note that it has no effect alongside `operaton:connector`.
 The plug-in replaces the behaviour the attribute built on every engine that reads the connector at all, so the warning carries no flag for a setting the engine reads.
+A decision reference is the one exception, because `parseDmnBusinessRuleTask` makes the step its own scope and the plug-in keeps that scope.
+Its warning carries the flag unless the step's own mapping makes the step a scope as well, which holds on a step that is not repeated.
+Settings of an external task beside a connector, such as `operaton:taskPriority`, are dropped with a note that the connector runs in place of the external task that reads them.
 The refusals `parseServiceTaskLike` raises before the listener runs still apply to the shadowed binding: a result variable beside a class or delegate, an invalid `type`, and the field refusals of a mail or shell task.
 The run-time refusals of an unrunnable code binding are skipped, since the shadowed binding never runs.
 A connector on a host the plug-in never reads, a user task or an end event element, stays an unread extension element and a drop without a flag.
@@ -99,6 +102,7 @@ The fuzz generator keeps its binding list without `connector`, which keeps the g
 ### Confirmation
 
 The `connector` golden pair under `tests/golden` compiles to the shape `ConnectorParseListener` reads and imports back with its request and response lines.
+`tests/connector.round-trip.test.ts` pins that pair in both directions and round-trips hand-written connector documents, including the camunda prefix and bindings written beside the connector.
 `tests/engine-faithful.round-trip.test.ts` round-trips connector steps with a script, a map, a template id and a binding written beside the connector.
 The binding tables in `packages/language/test/validating.test.ts` pin the host, binding and id diagnostics, and the import tables in `packages/transform/test/xml-to-ir.test.ts` pin the refusals and the shadowed-binding warnings.
 `tests/e2e/connectors.test.ts` runs a real HTTP connector against the engine's own REST API, once as written and once after the round trip, and checks that a class written beside the connector never loads.
