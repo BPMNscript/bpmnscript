@@ -9,6 +9,7 @@ decision-makers: Marlon Kranz
 ## Context and Problem Statement
 
 A script in BPMN can carry its source in the file it is loaded from instead of in its body: `scriptFormat` plus `operaton:resource` on a script task, and the same two attributes on an `operaton:script` inside an execution or task listener, an input or output parameter (also inside a list or a map), and a connector's request or response value.
+The evaluation corpus is a set of public BPMN models collected from GitHub and run through the round trip on Operaton 2.1.0.
 Models in the corpus load their scripts this way.
 `ScriptUtil.getScript` runs the file at a non-empty `resource` and ignores any body beside it.
 `ResourceUtil.loadResourceContent` reads the file the first time the script runs and never at deployment, so a deployment with a missing or misspelled file succeeds and the instance fails later.

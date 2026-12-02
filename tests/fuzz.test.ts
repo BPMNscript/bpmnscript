@@ -227,7 +227,7 @@ const UNCAUGHT_CANCEL_WARNING =
  * quote style alone. The importer reports that name change.
  */
 const QUOTE_ONLY_NAME_CHANGE =
-  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: the rebuilt document names this flow by its condition \('(.*)'\)$/s;
+  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: .*, and the rebuilt document names it by its condition \('(.*)'\)$/s;
 
 function isQuoteOnlyNameChange(w: { category: string; message: string }) {
   const m = QUOTE_ONLY_NAME_CHANGE.exec(w.message);

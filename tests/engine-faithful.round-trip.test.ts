@@ -1030,8 +1030,7 @@ describe('a flow named after its #{...} condition keeps its name through the rou
       run.warnings.filter((w) => w.category === 'label').map((w) => w.message),
     ).toEqual([
       `name '${label}' on the flow 'F_G_Big' was not imported\n` +
-        'note: the script has no label for a flow\n' +
-        `note: the rebuilt document names this flow by its condition ('${
+        `note: the script has no label for a flow, and the rebuilt document names it by its condition ('${
           body.startsWith('#') ? 'v == true' : 'order["div"]'
         }')`,
     ]);

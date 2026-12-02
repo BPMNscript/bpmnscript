@@ -177,8 +177,7 @@ const danglingErrorRef = (ownerId: string, ref: string): ImportWarning => ({
   category: 'rewritten',
   message:
     `unresolved errorRef '${ref}'\n` +
-    'note: Operaton uses it as the error code\n' +
-    `note: the rebuild adds a bpmn:error with code '${ref}'`,
+    `note: Operaton uses it as the error code, and the rebuild adds a bpmn:error with code '${ref}'`,
 });
 
 const CAMUNDA_ALIAS_WARNING: ImportWarning = {
@@ -504,7 +503,7 @@ describe('xmlToIr: script task support', () => {
       { format: 'juel' },
       'rewritten',
       "script on 'ST' has no 'scriptFormat' and imports as 'juel'\n" +
-        "note: 'BpmnParse.parseScriptTaskElement' substitutes 'ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE', which is 'juel'",
+        "note: Operaton substitutes its default script language, which is 'juel'",
     ],
     [
       'a scriptFormat outside the alias table is carried as written',
@@ -584,7 +583,7 @@ describe('xmlToIr: script task support', () => {
       'scriptFormat=""',
       '<bpmn:script>x = 1;</bpmn:script>',
       "the script on 'ST' has an empty 'scriptFormat'",
-      "note: 'ScriptUtil.getScript' refuses to deploy it",
+      'note: Operaton refuses to deploy it',
     ],
     [
       'a path Operaton can never load refuses',
@@ -605,7 +604,7 @@ describe('xmlToIr: script task support', () => {
       'scriptFormat="javascript"',
       '',
       "the script on 'ST' has neither a script body nor a resource",
-      "note: 'ScriptUtil.getScript' refuses to deploy it with neither",
+      'note: Operaton refuses to deploy it with neither',
     ],
   ])('%s', async (_title, attrs, children, detail, note) => {
     await expectExtensionRefusal(scriptTask(attrs, children), 'ST', detail, [
@@ -681,11 +680,11 @@ describe('xmlToIr: the document level', () => {
     ),
     unmapped(
       'P1',
-      "pool 'Approval' (P1) was not imported\nnote: it names the imported process 'approval'\nnote: 'BpmnParse.parseCollaboration' records it for the diagram alone\nnote: the rebuilt document has no pool",
+      "pool 'Approval' (P1) was not imported\nnote: Operaton reads a pool for the diagram alone, and the rebuilt document draws process 'approval' without a pool",
     ),
     unmapped(
       'P2',
-      "pool 'Sketch' (P2) was not imported\nnote: it names process 'sketch', which was not imported\nnote: 'BpmnParse.parseCollaboration' records it for the diagram alone\nnote: the rebuilt document has no pool",
+      "pool 'Sketch' (P2) was not imported\nnote: Operaton reads a pool for the diagram alone, and it refers to process 'sketch', which was not imported",
     ),
   ];
 
@@ -700,7 +699,7 @@ ${EXECUTABLE}`,
         warnings: [
           unmapped(
             'P1',
-            "pool 'Approval' (P1) was not imported\nnote: it names the imported process 'p'\nnote: 'BpmnParse.parseCollaboration' records it for the diagram alone\nnote: the rebuilt document has no pool",
+            "pool 'Approval' (P1) was not imported\nnote: Operaton reads a pool for the diagram alone, and the rebuilt document draws process 'p' without a pool",
           ),
           unmapped(
             'MF',
@@ -1160,15 +1159,10 @@ ${middle}
     `  <bpmn:collaboration id="C">\n${children}\n  </bpmn:collaboration>`;
   const participant = (id: string, ref: string, name?: string): string =>
     `    <bpmn:participant id="${id}"${name === undefined ? '' : ` name="${name}"`} processRef="${ref}" />`;
-  const pool = (
-    id: string,
-    name: string,
-    names: string,
-    last = 'note: the rebuilt pool is named after the process',
-  ): ImportWarning =>
+  const pool = (id: string, name: string, rebuilt: string): ImportWarning =>
     warning(
       id,
-      `pool '${name}' (${id}) was not imported\nnote: it names ${names}\nnote: 'BpmnParse.parseCollaboration' records it for the diagram alone\n${last}`,
+      `pool '${name}' (${id}) was not imported\nnote: Operaton reads a pool for the diagram alone, and ${rebuilt}`,
       'unmappedConstruct',
     );
 
@@ -1207,8 +1201,16 @@ ${process('order', ' name="Order"')}
 ${process('billing')}`,
       ['order', 'billing'],
       [
-        pool('P1', 'Customer', "the imported process 'order'"),
-        pool('P2', 'Accounting', "the imported process 'billing'"),
+        pool(
+          'P1',
+          'Customer',
+          "the rebuilt pool around process 'order' is named after the process",
+        ),
+        pool(
+          'P2',
+          'Accounting',
+          "the rebuilt pool around process 'billing' is named after the process",
+        ),
       ],
     ],
     [
@@ -1238,8 +1240,7 @@ ${process('billing')}`,
         pool(
           'P2',
           'Sketch',
-          "process 'sketch', which was not imported",
-          'note: the rebuilt document has no pool for it',
+          "it refers to process 'sketch', which was not imported",
         ),
       ],
     ],
@@ -1325,7 +1326,7 @@ ${process('a', '', messageStart('a'))}
 ${process('b', '', messageStart('b'))}`,
       'b_S',
       "processes 'a' and 'b' both start on message 'Go'",
-      "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
+      'note: Operaton fails the deployment on a second message start of one name',
     ],
     [
       'two message starts of one name in one process',
@@ -1342,7 +1343,7 @@ ${process(
 )}`,
       'a_S2',
       "starts 'a_S' and 'a_S2' of process 'a' both start on message 'Go'",
-      "note: 'BpmnParse.addEventSubscriptionDeclaration' fails the deployment on a second message subscription of one name in one scope",
+      'note: Operaton fails the deployment on a second message subscription of one name in one scope',
     ],
     [
       'one link name caught in two processes',
@@ -1350,7 +1351,7 @@ ${process(
 ${process('b', '', linked('b'))}`,
       'b_C',
       "link catches 'a_C' and 'b_C' both catch link 'L'",
-      "note: 'BpmnParse.parseIntermediateLinkEventCatchBehavior' fails the deployment on a second catch of one link name in a file",
+      'note: Operaton fails the deployment on a second catch of one link name in a file',
     ],
   ])(
     'refuses %s, as Operaton does',
@@ -1891,7 +1892,7 @@ describe('xmlToIr: imports a repetition', () => {
         on(
           'behaviourChanged',
           "'bpmn:completionCondition' on 'T' is the bare text 'nrOfCompletedInstances > 1' and is rewritten as an expression\n" +
-            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and 'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes\n" +
+            "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails when the first run completes\n" +
             "note: the script writes it inside '${...}', which evaluates it",
         ),
         on(
@@ -1991,7 +1992,7 @@ describe('xmlToIr: imports a repetition', () => {
         `<bpmn:loopCardinality>${body}</bpmn:loopCardinality>`,
       ),
       `its 'bpmn:loopCardinality' body ${shown} has text around a template`,
-      "the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.resolveLoopCardinality' fails to read it as a whole number whenever the step starts",
+      'the engine evaluates it to a string and fails to read it as a whole number whenever the step starts',
     ]),
     [
       'an element variable with no collection',
@@ -2211,7 +2212,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       flowDoc(`xsi:type="bpmn:tFormalExpression" ${XSI}`, 'amount &gt; 1000'),
       'amount > 1000',
       "condition on 'F2' is the bare text 'amount > 1000' and is rewritten as an expression\n" +
-        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and 'UelExpressionCondition.evaluate' fails with \"condition expression returns non-Boolean\" whenever it runs\n" +
+        "note: it has no '${...}' or '#{...}' opener, so the engine reads it as a literal string, and Operaton fails with \"condition expression returns non-Boolean\" whenever it runs\n" +
         "note: the script writes it inside '${...}', which evaluates it",
     ],
     [
@@ -2250,8 +2251,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
           category: 'label',
           message:
             "name 'yes' on the flow 'F2' was not imported\n" +
-            'note: the script has no label for a flow\n' +
-            "note: the rebuilt document names this flow by its condition ('amount > 1000')",
+            "note: the script has no label for a flow, and the rebuilt document names it by its condition ('amount > 1000')",
         },
       ],
     ],
@@ -2265,8 +2265,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
           category: 'label',
           message:
             "name 'no' on the flow 'F3' was not imported\n" +
-            'note: the script has no label for a flow\n' +
-            'note: the rebuilt document leaves this flow unnamed',
+            'note: the script has no label for a flow, and the rebuilt document leaves it unnamed',
         },
       ],
     ],
@@ -2467,7 +2466,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
 
   const DEPLOY_REFUSES = 'note: Operaton refuses to deploy it';
   const NO_ENGINE =
-    'note: no known script engine has that name, so the condition fails whenever it is evaluated';
+    'note: no script engine has that name, so Operaton fails the script whenever it runs';
   const FAILS_EMPTY = 'note: Operaton fails the run whenever it evaluates it';
 
   it.each<[string, ScriptSlot, string, string, string, string]>([
@@ -2492,7 +2491,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       'flow',
       'language="${day&lt;3}"',
       '',
-      "its language '${day<3}' is no script language name",
+      "the language '${day<3}' of its script is no script language name",
       NO_ENGINE,
     ],
     [
@@ -2500,7 +2499,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       'boundary',
       'language="my lang"',
       'x',
-      "its language 'my lang' is no script language name",
+      "the language 'my lang' of its script is no script language name",
       NO_ENGINE,
     ],
     [
@@ -2526,6 +2525,14 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       'x == "```"',
       'its script contains three consecutive backticks',
       'note: no script fence in BPMNscript can enclose them',
+    ],
+    [
+      'a body ending in a backtick once trimmed',
+      'flow',
+      'language="javascript"',
+      ' x == `a` \n',
+      'its script ends with a backtick',
+      'note: a script fence in BPMNscript cannot end its body with a backtick',
     ],
     [
       'a path under a scheme Operaton cannot read',
@@ -2570,8 +2577,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
           category: 'label',
           message:
             "name 'yes' on the flow 'F2' was not imported\n" +
-            'note: the script has no label for a flow\n' +
-            "note: the rebuilt document names this flow by its condition ('amount > 100')",
+            "note: the script has no label for a flow, and the rebuilt document names it by its condition ('amount > 100')",
         },
       ],
     ],
@@ -2689,6 +2695,49 @@ describe('xmlToIr: a script language in every slot', () => {
         warnings,
       } = await xmlToIr(doc(language));
       expect([formatOf(ir), warnings]).toEqual([language, expected]);
+    },
+  );
+
+  /** The headline subject each slot gives its script. */
+  const SLOT_SUBJECT: Record<keyof typeof SLOT_DOCS, string> = {
+    condition:
+      "condition on 'F2' cannot be imported: the language '%' of its script",
+    'script task':
+      "the Operaton extension content on 'ST' cannot be imported: the language '%' of the script on 'ST'",
+    listener:
+      "the Operaton extension content on 'T' cannot be imported: the language '%' of the 'operaton:script' in an 'operaton:executionListener'",
+    parameter:
+      "the Operaton extension content on 'T' cannot be imported: the language '%' of the 'operaton:script' in 'operaton:inputParameter' 'p'",
+  };
+
+  it.each(
+    Object.entries(SLOT_DOCS).flatMap(([slot, [owner, doc]]) =>
+      [
+        ['a space', 'my lang'],
+        ['a leading digit', '1groovy'],
+        ['a leading underscore', '_groovy'],
+      ].map(
+        ([shape, language]) =>
+          [
+            `${slot} in a language with ${shape}`,
+            slot,
+            owner,
+            doc,
+            language,
+          ] as const,
+      ),
+    ),
+  )(
+    'every script slot refuses a language no fence tag can spell: %s',
+    async (_title, slot, owner, doc, language) => {
+      const error = await xmlToIr(doc(language)).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(UnsupportedConstructError);
+      const e = error as UnsupportedConstructError & { elementId: string };
+      expect([e.elementId, e.message]).toEqual([
+        owner,
+        `${SLOT_SUBJECT[slot as keyof typeof SLOT_DOCS].replace('%', language)} is no script language name\n` +
+          'note: no script engine has that name, so Operaton fails the script whenever it runs',
+      ]);
     },
   );
 });
@@ -2872,8 +2921,7 @@ ${children}
           category: 'extensionAttribute',
           message:
             "setting 'operaton:failedJobRetryTimeCycle' on 'Work' was not imported\n" +
-            "note: Operaton reads a retry cycle as an 'operaton:failedJobRetryTimeCycle' element and never as an attribute ('DefaultFailedJobParseListener.setFailedJobRetryTimeCycleValue' through 'BpmnParseUtil.findOperatonExtensionElement')\n" +
-            'note: the rebuilt document runs the same',
+            "note: Operaton reads a retry cycle as an 'operaton:failedJobRetryTimeCycle' element and never as an attribute, so the rebuilt document runs the same",
         },
       ],
     },
@@ -3944,8 +3992,7 @@ describe('xmlToIr: event layer import', () => {
 describe('xmlToIr: message/signal/timer/conditional import', () => {
   describe('refusals', () => {
     const UNRESOLVED_REF = [
-      'note: BPMNscript matches the reference to a root id as written',
-      "note: Operaton resolves a prefixed reference through the xmlns table ('BpmnParse.resolveName') and refuses an unresolved one",
+      "note: BPMNscript matches it to a root id as written, and Operaton refuses a reference it cannot resolve through the document's namespace declarations",
     ];
 
     it.each([
@@ -4958,8 +5005,7 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'BookCar' sits in another block",
       [
-        'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it',
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+        "note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it, so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
       ],
     ],
     [
@@ -4995,8 +5041,7 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'CancelCar' is the undo step of the repeated step 'BookCar'",
       [
-        'note: Operaton parses it inside the repetition',
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
+        "note: Operaton parses it inside the repetition, so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
       ],
     ],
     [
@@ -5010,8 +5055,7 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'CancelCar' is a repeated undo step",
       [
-        'note: Operaton parses a repeated undo step inside its own repetition',
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
+        "note: Operaton parses a repeated undo step inside its own repetition, so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
       ],
     ],
     [
@@ -5026,8 +5070,7 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'BookCar' is a repeated step written after it",
       [
-        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar'",
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar', so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
       ],
     ],
     [
@@ -5043,8 +5086,7 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'BookCar' is a repeated step written after it",
       [
-        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar'",
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar', so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
       ],
     ],
     [
@@ -5346,9 +5388,7 @@ ${definitions}
       "an await cannot carry a 'bpmn:ErrorEventDefinition'",
       [
         "note: only 'message', 'timer', 'signal', 'condition', or 'link' triggers can be awaited inline",
-        "note: an error or an escalation is caught by an event handler and raised with 'throw' or 'emit'",
-        'note: compensation runs the undo blocks of completed steps',
-        'note: a cancel is written on the end that gives up an attempt block',
+        "help: catch an error or an escalation with an event handler and raise it with 'throw' or 'emit', undo steps with an undo block, and write a cancel on the end that gives up an attempt block",
       ],
     ],
     [
@@ -6754,8 +6794,7 @@ describe('xmlToIr: a mail or shell task imports with its fields on the three tag
           category: 'carriedAsWritten',
           message:
             "shell field 'wait' on 'T' is 'TRUE', which the engine reads as false\n" +
-            'note: it was imported as written, and the printed script draws a warning at the field\n' +
-            "note: 'ShellActivityBehavior.readFields' compares it with 'true' case-sensitively",
+            "note: Operaton compares it with 'true' case-sensitively, and the printed script draws a warning at the field",
         },
       ],
     },
@@ -7242,8 +7281,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
   const SCOPED_DECISION = warning(
     'T',
     "setting 'decisionRef' on 'T' was not imported\n" +
-      "note: 'operaton:connector' runs in its place\n" +
-      "note: the engine still runs the step as its own scope ('BpmnParse.parseDmnBusinessRuleTask'), and the rebuilt step runs without one",
+      "note: 'operaton:connector' runs in its place, though Operaton still runs the step as its own scope and the rebuilt step runs without one",
     'extensionAttribute',
     true,
   );
@@ -7303,8 +7341,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
           warning(
             'T',
             `${what} on 'T' was not imported\n` +
-              'note: the connector runs in place of the external task that reads it\n' +
-              'note: the step runs as written without it',
+              'note: the connector runs in place of the external task that reads it, so the step runs as written without it',
           ),
         ),
       ],
@@ -7319,9 +7356,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
         warning(
           'T',
           "setting 'taskPriority' on 'T' was not imported\n" +
-            "note: Operaton reads it in 'parseExternalServiceTask' alone, which only " +
-            `'operaton:type="external"' reaches\n` +
-            'note: the step runs as written without it',
+            `note: Operaton reads it only on a step with 'operaton:type="external"', so the step runs as written without it`,
         ),
       ],
     ],
@@ -7560,8 +7595,7 @@ describe('xmlToIr: a user task names a deployed form by reference', () => {
       'operaton:formKey="embedded:app:forms/review.html" operaton:formRef="review-form" operaton:formRefBinding="latest"',
       "it names an 'operaton:formKey' beside the 'operaton:formRef'",
       [
-        'note: a task renders one form',
-        'note: Operaton refuses to deploy a user task that names both a form key and a form reference',
+        'note: a task renders one form, so Operaton refuses to deploy a user task with both a form key and a form reference',
       ],
     ],
     [
@@ -7569,8 +7603,7 @@ describe('xmlToIr: a user task names a deployed form by reference', () => {
       'operaton:formRef="review-form"',
       "its 'operaton:formRef' carries no 'operaton:formRefBinding'",
       [
-        'note: the engine cannot resolve which deployed form to render',
-        'note: Operaton refuses to deploy a user task whose form reference has no binding',
+        'note: Operaton refuses to deploy a user task whose form reference has no binding, since it cannot resolve which deployed form to render',
       ],
     ],
     [
@@ -8065,15 +8098,15 @@ ${errorMapping('errorRef="Err_Declined" expression="${true}"')}`)}</bpmn:service
       warnings: [
         warning(
           'Svc',
-          "setting 'taskPriority' on 'Svc' was not imported\nnote: Operaton reads it in 'parseExternalServiceTask' alone, which only 'operaton:type=\"external\"' reaches\nnote: the step runs as written without it",
+          "setting 'taskPriority' on 'Svc' was not imported\nnote: Operaton reads it only on a step with 'operaton:type=\"external\"', so the step runs as written without it",
         ),
         warning(
           'Svc',
-          "'operaton:properties' block on 'Svc' was not imported\nnote: Operaton reads it in 'parseExternalServiceTask' alone, which only 'operaton:type=\"external\"' reaches\nnote: the step runs as written without it",
+          "'operaton:properties' block on 'Svc' was not imported\nnote: Operaton reads it only on a step with 'operaton:type=\"external\"', so the step runs as written without it",
         ),
         warning(
           'Svc',
-          "'operaton:errorEventDefinition' on 'Svc' was not imported\nnote: Operaton reads it in 'parseExternalServiceTask' alone, which only 'operaton:type=\"external\"' reaches\nnote: the step runs as written without it",
+          "'operaton:errorEventDefinition' on 'Svc' was not imported\nnote: Operaton reads it only on a step with 'operaton:type=\"external\"', so the step runs as written without it",
         ),
       ],
     },
@@ -8198,6 +8231,18 @@ ${body}
       detail:
         "the 'operaton:script' in an 'operaton:executionListener' contains three consecutive backticks",
       notes: ['note: no script fence in BPMNscript can enclose them'],
+    },
+    {
+      case: 'a listener script whose body ends in a backtick',
+      on: 'Svc',
+      children: `        <operaton:executionListener event="start">
+          <operaton:script scriptFormat="javascript">x = \`a\`</operaton:script>
+        </operaton:executionListener>`,
+      detail:
+        "the 'operaton:script' in an 'operaton:executionListener' ends with a backtick",
+      notes: [
+        'note: a script fence in BPMNscript cannot end its body with a backtick',
+      ],
     },
     {
       case: 'an operaton:entry inside an operaton:list',
@@ -9076,12 +9121,9 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
   const CALL_FORMS =
     "note: a supported call activity names a 'calledElement', an optional 'latest', 'deployment' or 'version' binding, a 'businessKey', a 'variableMappingClass' or 'variableMappingDelegateExpression', and in and out mappings using 'source' with 'target', 'sourceExpression' with 'target', or 'variables=\"all\"'";
   const CLASS_HOLDS_EXPRESSION =
-    "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by that literal name every time it runs and fails, since no class name contains '{'";
-  const delegateText = (resolver: string) =>
-    `note: the engine evaluates it to text every time it runs, and '${resolver}' refuses text as a delegate`;
-  const TASK_DELEGATE = delegateText(
-    'ServiceTaskDelegateExpressionActivityBehavior.performExecution',
-  );
+    "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'";
+  const DELEGATE_TEXT =
+    'note: the engine evaluates it to text every time it runs and refuses text as a delegate';
 
   type RefusalRow = [
     title: string,
@@ -9096,21 +9138,21 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       task('serviceTask', 'operaton:delegateExpression="myBean"'),
       UnsupportedServiceTaskFormError,
       "service task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"myBean\"', which is not one expression\n" +
-        TASK_DELEGATE,
+        DELEGATE_TEXT,
     ],
     [
       'a delegate expression on a send task with text before its template',
       task('sendTask', 'operaton:delegateExpression="a${b}"'),
       UnsupportedServiceTaskFormError,
       "send task 'T' uses an unsupported execution form: 'operaton:delegateExpression=\"a${b}\"', which is not one expression\n" +
-        TASK_DELEGATE,
+        DELEGATE_TEXT,
     ],
     [
       'a delegate expression on a thrown message that is plain text',
       thrownMessage('operaton:delegateExpression="bean"'),
       UnsupportedEventFeatureError,
       "element 'T' cannot be imported: its message definition binds 'operaton:delegateExpression=\"bean\"', which is not one expression\n" +
-        TASK_DELEGATE,
+        DELEGATE_TEXT,
     ],
     [
       'a class on a service task that starts with a template',
@@ -9141,7 +9183,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:executionListener' has 'delegateExpression=\"bean\"', which is not one expression",
-        delegateText('DelegateExpressionExecutionListener.notify'),
+        DELEGATE_TEXT,
       ),
     ],
     [
@@ -9150,7 +9192,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:taskListener' has 'class=\"\"', an empty class name",
-        "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by name every time it runs and fails on an empty one",
+        'note: Operaton loads the class by name every time it runs and fails on an empty one',
       ),
     ],
     [
@@ -9159,7 +9201,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:taskListener' has 'delegateExpression=\"\"', which is not one expression",
-        delegateText('DelegateExpressionTaskListener.notify'),
+        DELEGATE_TEXT,
       ),
     ],
     [
@@ -9168,7 +9210,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:taskListener' has 'delegateExpression=\"bean\"', which is not one expression",
-        delegateText('DelegateExpressionTaskListener.notify'),
+        DELEGATE_TEXT,
       ),
     ],
     [
@@ -9189,7 +9231,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       ),
       UnsupportedCallActivityError,
       "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"bean\"', which is not one expression\n" +
-        `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
+        `${DELEGATE_TEXT}\n${CALL_FORMS}`,
     ],
     ...[
       ['an empty variable mapping class', 'operaton:variableMappingClass=""'],
@@ -9202,7 +9244,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       task('callActivity', `calledElement="x" ${attrs}`),
       UnsupportedCallActivityError,
       "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"\"', an empty class name\n" +
-        "note: 'ClassDelegateUtil.instantiateDelegate' loads the class by name every time it runs and fails on an empty one\n" +
+        'note: Operaton loads the class by name every time it runs and fails on an empty one\n' +
         CALL_FORMS,
     ]),
     [
@@ -9213,7 +9255,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
       ),
       UnsupportedCallActivityError,
       "call activity 'T' cannot be imported: 'operaton:variableMappingDelegateExpression=\"\"', which is not one expression\n" +
-        `${delegateText('CallableElementActivityBehavior.getDelegateVariableMapping')}\n${CALL_FORMS}`,
+        `${DELEGATE_TEXT}\n${CALL_FORMS}`,
     ],
     [
       "a 'min' constraint on a string field",
@@ -9262,7 +9304,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         "form field 'plan' has the default 'zzz', which the engine cannot use",
-        "note: it names none of the field's values, and 'EnumFormType.validateValue' refuses it on every render of the form",
+        "note: it is none of the field's values, and Operaton refuses it on every render of the form",
       ),
     ],
     [
@@ -9273,7 +9315,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         "form field 'amount' has the default '1.5', which the engine cannot use",
-        "note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer",
+        'note: Operaton parses it as an integer on every render of the form, and it is not one',
       ),
     ],
     [
@@ -9284,7 +9326,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         "form field 'due' has the default '2026-01-01', which the engine cannot use",
-        "note: 'DateFormType' parses it on every render of the form under the engine's own 'dd/MM/yyyy' ('ProcessEngineConfigurationImpl.initFormTypes'), since the field names no pattern, and an ISO date does not fit it",
+        "note: Operaton parses it under its own 'dd/MM/yyyy' on every render of the form, since the field has no pattern, and an ISO date does not fit it",
       ),
     ],
     [
@@ -9293,7 +9335,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         '\'operaton:dueDate="soon"\' is not a period, an ISO date-time, or an expression',
-        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+        'note: Operaton fails to read it every time the task is created',
       ),
     ],
     ...['dueDate', 'followUpDate'].map((attr): RefusalRow => [
@@ -9302,7 +9344,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         `'operaton:${attr}=""' is not a period, an ISO date-time, or an expression`,
-        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+        'note: Operaton fails to read it every time the task is created',
       ),
     ]),
     [
@@ -9311,7 +9353,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       UnsupportedExtensionFormError,
       extension(
         '\'operaton:followUpDate=" P3D"\' is not a period, an ISO date-time, or an expression',
-        "note: 'DueDateBusinessCalendar.resolveDuedate' fails to read it every time the task is created",
+        'note: Operaton fails to read it every time the task is created',
       ),
     ],
   ])('%s is refused', async (_title, xml, errorClass, message) => {
@@ -9332,8 +9374,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       ),
       [
         "the engine cannot use default 'maybe' on form field 'flag' of 'T' as written\n" +
-          "note: 'BooleanFormType.convertValue' reads it through 'Boolean.valueOf' on every render of the form\n" +
-          'note: it was imported as written, and the printed script draws a warning at the field',
+          "note: Operaton reads any text other than 'true' as false on every render of the form, so the printed script draws a warning at the field",
       ],
     ],
     [
@@ -9343,8 +9384,7 @@ ${validation('              <operaton:constraint name="maxlength" config="3.5" /
       ),
       [
         "the engine cannot use default 'zzz' on form field 'plan' of 'T' as written\n" +
-          "note: it names none of the field's values, and 'EnumFormType.validateValue' refuses it on every render of the form\n" +
-          'note: it was imported as written, and the printed script draws a warning at the field',
+          "note: it is none of the field's values, and Operaton refuses it on every render of the form, so the printed script draws a warning at the field",
       ],
     ],
     [
@@ -9419,11 +9459,9 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />`;
 
   const TEXT_NOTE =
-    'note: the engine evaluates it to a string, and \'UelExpressionCondition.evaluate\' fails with "condition expression returns non-Boolean" whenever it runs';
+    'note: the engine evaluates it to a string, and Operaton fails with "condition expression returns non-Boolean" whenever it runs';
   const COMPLETION_NOTE =
-    "note: the engine evaluates it to a string, and 'MultiInstanceActivityBehavior.completionConditionSatisfied' throws 'expressionNotBooleanException' when the first run completes";
-  const MAPPING_NOTE =
-    "note: the engine evaluates it to a string, and 'ExternalTaskEntity.errorEventDefinitionMatches' never sees the true it needs, so the mapping never matches";
+    'note: the engine evaluates it to a string, and Operaton fails when the first run completes';
 
   interface Slot {
     xml: (body: string) => string;
@@ -9498,17 +9536,16 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
   </bpmn:process>`,
       errorClass: UnsupportedErrorMappingError,
       head: (detail) => `error mapping on 'T' cannot be imported: ${detail}`,
-      effect: MAPPING_NOTE,
+      effect:
+        'note: the script writes a quoted body back as the same expression only when it opens with a template that holds no other',
       keepsOpeningComposite: true,
       bareIsLiteral: true,
       warnedAt: ['T', "error mapping on 'T'"],
     },
   };
 
-  const NOT_AT_START =
-    'note: the script writes a quoted body as an expression only when it opens with a template that holds no other template, so this one would come back as a different expression';
   const WRAP_FAILS =
-    "note: the script can only write it inside '${...}', which is not one template, and 'createExpression' refuses to parse that";
+    "note: the script writes a body without an opener inside '${...}', and around this one that is not one template";
 
   const BODIES: [
     string,
@@ -9618,12 +9655,8 @@ describe('xmlToIr: a condition that evaluates to text or cannot be wrapped', () 
     const bare = `its body '${body}' cannot be wrapped as an expression`;
     expect(err.message.split('\n')).toEqual(
       shape === 'bare'
-        ? [slot.head(bare), bareNote, WRAP_FAILS]
-        : [
-            slot.head(text),
-            slot.effect,
-            ...(slot.keepsOpeningComposite ? [NOT_AT_START] : []),
-          ],
+        ? [slot.head(bare), WRAP_FAILS]
+        : [slot.head(text), slot.effect],
     );
   });
 
@@ -10086,8 +10119,7 @@ ${endOnly}
           category: 'rewritten',
           message:
             "unresolved errorRef 'Declined'\n" +
-            'note: Operaton uses it as the error code\n' +
-            "note: the rebuild adds a bpmn:error with code 'Declined'",
+            "note: Operaton uses it as the error code, and the rebuild adds a bpmn:error with code 'Declined'",
         },
       ]);
     },
@@ -10485,8 +10517,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedFormReferenceError,
       'S',
       "form reference on 'S' cannot be imported: it names an 'operaton:formKey' beside the 'operaton:formRef'\n" +
-        'note: a start renders one form\n' +
-        'note: Operaton refuses to deploy a start event that names both a form key and a form reference',
+        'note: a start renders one form, so Operaton refuses to deploy a start event with both a form key and a form reference',
     ],
     [
       "a form key beside a form reference on a timer start beside a message start, the process's initial start",
@@ -10500,8 +10531,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedFormReferenceError,
       'TS',
       "form reference on 'TS' cannot be imported: it names an 'operaton:formKey' beside the 'operaton:formRef'\n" +
-        'note: a start renders one form\n' +
-        'note: Operaton refuses to deploy a start event that names both a form key and a form reference',
+        'note: a start renders one form, so Operaton refuses to deploy a start event with both a form key and a form reference',
     ],
     [
       "a form reference without a binding on a lone message start, the process's initial start",
@@ -10509,8 +10539,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedFormReferenceError,
       'S',
       "form reference on 'S' cannot be imported: its 'operaton:formRef' carries no 'operaton:formRefBinding'\n" +
-        'note: the engine cannot resolve which deployed form to render\n' +
-        'note: Operaton refuses to deploy a start event whose form reference has no binding',
+        'note: Operaton refuses to deploy a start event whose form reference has no binding, since it cannot resolve which deployed form to render',
     ],
     [
       'a form reference bound to a version without one, which Operaton deploys but never renders',
@@ -10518,7 +10547,7 @@ describe('xmlToIr: start form references and event mappings the rebuild cannot c
       UnsupportedFormReferenceError,
       'S',
       "form reference on 'S' cannot be imported: 'formRefBinding=\"version\"' is set without a 'formRefVersion'\n" +
-        'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with "No Operaton Form Definition was found" (\'AbstractGetDeployedFormCmd\')',
+        'note: Operaton deploys it, but looks the form up by an absent version, so rendering it fails with "No Operaton Form Definition was found"',
     ],
     [
       'a job priority on the process that is no number',
@@ -10809,7 +10838,7 @@ describe('xmlToIr: a script loaded from a file', () => {
         warning(
           'ST',
           "script on 'ST' has no 'scriptFormat' and imports as 'juel'\n" +
-            "note: 'BpmnParse.parseScriptTaskElement' substitutes 'ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE', which is 'juel'",
+            "note: Operaton substitutes its default script language, which is 'juel'",
           'rewritten',
         ),
       ],

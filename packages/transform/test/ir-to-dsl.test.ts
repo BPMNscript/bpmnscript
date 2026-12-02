@@ -2728,6 +2728,9 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     );
   const loopProcess = (loop: LoopCharacteristics): BpmnProcess =>
     around({ ...task('Record'), asyncBefore: true, loop });
+  /** Every printed line that carries a condition. */
+  const conditionLines = (dsl: string): string[] =>
+    dsl.split('\n').filter((l) => /\b(if|until)\b/.test(l));
 
   it.each([
     [
@@ -2759,7 +2762,7 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     '%s',
     async (_title, ir, line) => {
       const dsl = await printed(ir);
-      expect(dsl.split('\n')).toContain(line);
+      expect(conditionLines(dsl)).toEqual([line]);
     },
   );
 
@@ -2775,7 +2778,7 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     'a composite flow condition with %s prints as written and rebuilds unchanged',
     async (_title, condition, line) => {
       const dsl = irToDsl(flowProcess(condition));
-      expect(dsl.split('\n')).toContain(line);
+      expect(conditionLines(dsl)).toEqual([line]);
       const rebuilt = await reDesugar(dsl);
       expect(
         rebuilt.sequenceFlows.flatMap((f) => f.conditionExpression ?? []),

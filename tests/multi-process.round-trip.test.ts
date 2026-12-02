@@ -57,9 +57,7 @@ const ROWS: Row[] = [
       unmapped(
         'Participant_Billing',
         "pool 'Accounting' (Participant_Billing) was not imported\n" +
-          "note: it names the imported process 'billing'\n" +
-          "note: 'BpmnParse.parseCollaboration' records it for the diagram alone\n" +
-          'note: the rebuilt pool is named after the process',
+          "note: Operaton reads a pool for the diagram alone, and the rebuilt pool around process 'billing' is named after the process",
       ),
       unmapped(
         'Flow_Confirmed',

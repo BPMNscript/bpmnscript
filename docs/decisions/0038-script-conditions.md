@@ -14,6 +14,7 @@ A sequence flow and a conditional event definition both go through that method, 
 A repetition's completion condition takes another path: `parseMultiInstanceLoopCharacteristics` reads its text alone, so a `language` there has no effect.
 `ScriptUtil.getScript` refuses an empty language at deployment, runs a non-empty `operaton:resource` in place of the body, and evaluates a body that opens with `${` or `#{` to obtain the script source.
 The engine trims the text before it builds the script, looks the script engine up by the lowercased language when the condition is first evaluated, and fails the run when the script returns anything but a boolean.
+The evaluation corpus is a set of public BPMN models collected from GitHub and run through the round trip on Operaton 2.1.0.
 Models in the corpus route their flows with groovy and JavaScript conditions.
 
 How should a condition that runs a script be written, how does the IR hold it, and what does the importer do with the shapes around it?
@@ -71,9 +72,9 @@ Export writes `language` and the code on the `bpmn:conditionExpression` or `bpmn
 A scripted flow takes its trimmed code, or the path of a loaded script, as its `name`, as a UEL flow takes its body, and the importer compares a flow's `name` with the same label.
 
 The importer refuses an empty `language`, which `ScriptUtil.getScript` refuses to deploy.
-It refuses a language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, since no known script engine has such a name.
+A language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, is refused in every script slot, since no known script engine has such a name.
 It refuses an empty script without a path, since `ScriptCondition.evaluate` fails on the null it returns.
-A body holding three backticks is refused in every script slot, since a fence ends at the first three backticks and so cannot enclose it.
+A body holding three backticks or ending in a backtick is refused in every script slot, since a fence ends at the first three backticks and so cannot enclose it.
 A path with a scheme the engine cannot load is refused as in every script slot.
 A language outside the known tags is carried with the `carriedAsWritten` warning in every script slot, and the printed fence draws the unsupported-tag warning.
 A body that opens with `${` is carried verbatim inside the fence, since the engine evaluates it to the script source in both documents alike.

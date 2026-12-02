@@ -9,6 +9,7 @@ decision-makers: Marlon Kranz
 ## Context and Problem Statement
 
 `BpmnParse.parseProcessDefinitions` deploys every `bpmn:process` marked `isExecutable="true"` as a definition of its own, so one `bpmn:definitions` can hold several executable processes.
+The evaluation corpus is a set of public BPMN models collected from GitHub and run through the round trip on Operaton 2.1.0.
 Of the 144 corpus models that mark more than one process executable, 134 are Camunda Modeler collaborations with one pool per process.
 98 of them draw message flows between the pools, 29 start a sibling process through a call activity, and 34 share one message root between two processes.
 The grammar (`Model: processes+=Process*`) parses several `process` blocks.

@@ -25,7 +25,8 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 - The engine's parser is the one reader whose verdict decides whether a document runs, so it is the one reference for where a tier sits, and a warning that names what the engine does with a dropped setting is the only form under which a reader can tell a cosmetic drop from one that changes a run.
 - Whatever channel reports non-fatal drops must be impossible to ignore by accident, since a warning nobody reads is a silent drop.
 - Consumers, the CLI and the VS Code extension, need one classification check for "is this an unsupported-construct refusal?" that does not enumerate every subclass by hand.
-- One fact about the engine lives in one place, in the message or the comment beside the check, naming the method that reads it.
+- One fact about the engine lives in one place, in the message or the comment beside the check.
+  A message states the engine behaviour in plain words and without engine method names, and the comment beside the check refers to the method that reads it.
 
 ## Considered Options
 
@@ -47,11 +48,11 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 Chosen option: two tiers, drawn where `BpmnParse` draws them, because it is the only option consistent with the no-silent-semantic-loss claim that accepts what the engine deploys, within the scope bounds below (no event without an id that the engine deploys but cannot run, and no construct this surface cannot spell), and says what the engine does with what it drops.
 
 The rule has four clauses.
-A shape `BpmnParse` fails the deployment on refuses, and the message names the method, since there is nothing that runs to write back.
+A shape `BpmnParse` fails the deployment on refuses, and the message says that the engine refuses it, since there is nothing that runs to write back.
 A shape the engine deploys and then fails on whenever it is evaluated refuses when the printed script would draw an error, and is carried with a warning when it would draw a warning.
 A shape the engine deploys and this surface can spell is carried, with a warning where the spelling changes.
-A shape the engine deploys and this surface cannot spell either drops with a warning that names the method that reads it and says the document written back runs without it, or is refused with its reason.
-`packages/transform/README.md` lists the refused ones, among them a `bpmn:complexGateway`, a compensation handler without a boundary event, two input parameters sharing a name, a script body no fence can enclose, a script path with a scheme the engine cannot load, a code binding the engine loads by its literal name or evaluates to text, a condition that evaluates to text, a script condition with an empty language or an empty script and no path, and a thrown message's result variable beside an `expression` binding, where the engine stores a value the throw has no slot for.
+A shape the engine deploys and this surface cannot spell either drops with a warning that says the engine reads it and the document written back runs without it, or is refused with its reason.
+`packages/transform/README.md` lists the refused ones, among them a `bpmn:complexGateway`, a compensation handler without a boundary event, two input parameters sharing a name, a script body no fence can enclose, a script language no fence tag can spell, a script path with a scheme the engine cannot load, a code binding the engine loads by its literal name or evaluates to text, a condition that evaluates to text, a script condition with an empty language or an empty script and no path, and a thrown message's result variable beside an `expression` binding, where the engine stores a value the throw has no slot for.
 
 A refusal throws a subclass of `UnsupportedConstructError` before any IR is produced, so there is never a partial IR, and a consumer classifies the whole family with a single `instanceof` check while each subclass still carries construct-specific metadata for a tailored message.
 A warning is returned in a `warnings: ImportWarning[]` array alongside the IR, each holding the `elementId`, a `category`, a `message` and, when the drop is of content the engine reads, an `engineReads` flag that is present and true whatever the category.
@@ -63,7 +64,8 @@ A due date outside a period, an ISO date-time or an expression refuses in the sa
 A condition on a sequence flow, a conditional event or a repetition's completion condition refuses when the engine evaluates it to a string: text around a template, or a body with no opener that `${` and `}` cannot wrap as one template.
 A body with no opener that can be wrapped is written inside `${...}` as the single template the engine then evaluates, with a `behaviourChanged` warning, since the rebuild evaluates what the source only read as text.
 A condition with a `language` runs as a script and imports as one ([ADR-0038](0038-script-conditions.md)).
-It refuses on an empty language, which the engine refuses to deploy, and on a language outside the shape of a fence tag, such as `${day<3}`, or an empty script without a path, which the engine fails on whenever it evaluates the condition.
+It refuses on an empty language, which the engine refuses to deploy, and on an empty script without a path, which the engine fails on whenever it evaluates the condition.
+A language outside the shape of a fence tag, such as `${day<3}`, refuses in every script slot, since the engine deploys it and fails whenever the script runs.
 A path with a scheme the engine cannot load refuses as in every script slot.
 An external task's error mapping refuses on text around a template as well.
 An error mapping body with no opener is carried as the literal string it is and printed quoted, and the validator warns that it never matches, since the engine compares the mapping's result with true alone.

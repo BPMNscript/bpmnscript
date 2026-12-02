@@ -5192,8 +5192,7 @@ export class BpmnScriptValidator {
       'error',
       diagnosticText(
         `'${param.name}' in backticks is not a variable`,
-        `note: ${param.direction === RESPONSE_DIRECTION ? 'a' : 'an'} '${param.direction}' parameter names the variable it sets`,
-        'note: backticks spell a key, or the name of a step, a process or a code',
+        `note: backticks spell a key, or the name of a step, a process or a code, and ${param.direction === RESPONSE_DIRECTION ? 'a' : 'an'} '${param.direction}' parameter names the variable it sets`,
       ),
       { node: param, property: 'name' },
     );
@@ -5943,9 +5942,7 @@ export function catchTriggerMessage(word: string): string {
   return diagnosticText(
     `unknown event kind '${word}' on an intermediate catch`,
     `note: an intermediate catch supports ${formatWordList(CATCH_TRIGGERS)}`,
-    "note: an error or an escalation is raised with 'throw' or 'emit'",
-    'note: compensation is caught by an undo block',
-    "note: a cancel is written on the end that gives up an 'attempt' block",
+    "help: raise an error or an escalation with 'throw' or 'emit', catch compensation with an undo block, and write a cancel on the end that gives up an 'attempt' block",
   );
 }
 

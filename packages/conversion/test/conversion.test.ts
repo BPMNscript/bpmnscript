@@ -320,7 +320,9 @@ describe('decompileBpmnToDsl', () => {
     });
     if (!decompiled.ok) return;
     const rebuilt = await compileDslToBpmn(decompiled.output, '0.0.1');
-    expect(rebuilt.ok && rebuilt.output).toContain(field);
+    expect(
+      rebuilt.ok ? rebuilt.output.match(/<operaton:formField [^>]*\/>/g) : [],
+    ).toEqual([field]);
   });
 
   // The file picker offers every file, and the message goes into a

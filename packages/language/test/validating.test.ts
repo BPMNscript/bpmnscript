@@ -926,8 +926,7 @@ checks('Validation - quoted parameter names', [
     ['input', 'output'].map(
       (direction, i) =>
         `'${['a b', 'true'][i]}' in backticks is not a variable\n` +
-        `note: an '${direction}' parameter names the variable it sets\n` +
-        'note: backticks spell a key, or the name of a step, a process or a code',
+        `note: backticks spell a key, or the name of a step, a process or a code, and an '${direction}' parameter names the variable it sets`,
     ),
   ],
 ]);
@@ -4938,8 +4937,7 @@ checks('Validation - connector bindings', [
         'service S(connector: "x") { response `r` = "x" }',
         [
           "'r' in backticks is not a variable\n" +
-            "note: a 'response' parameter names the variable it sets\n" +
-            'note: backticks spell a key, or the name of a step, a process or a code',
+            "note: backticks spell a key, or the name of a step, a process or a code, and a 'response' parameter names the variable it sets",
         ],
       ],
       [

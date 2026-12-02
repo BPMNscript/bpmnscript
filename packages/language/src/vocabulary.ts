@@ -951,6 +951,15 @@ export function scriptFormatOf(tag: string): string | undefined {
 }
 
 /**
+ * Whether a language can be written as a fence tag: the fence lexes a tag that
+ * starts with a letter, and the split below ends it at the first whitespace.
+ * No JSR-223 engine registers a name outside this shape either.
+ */
+export function isFenceTag(language: string): boolean {
+  return /^[A-Za-z][^\s`]*$/.test(language);
+}
+
+/**
  * The tag runs to the first whitespace, so a scriptFormat such as
  * `http://www.java.com/java` reads whole. One line terminator after the tag is
  * dropped and `\r\n` becomes `\n`, so a CRLF checkout writes the same

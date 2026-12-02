@@ -18,7 +18,8 @@ Operaton Run registers the plug-in, and a Spring Boot application registers it o
 A connector implementation such as the HTTP client is needed only to run the step, because the connector is looked up by id on first execution.
 The same listener reads a connector on the message definition of a thrown message, and it ignores a connector on every other element.
 
-The corpus used to evaluate import holds 754 connectors in 375 rows that Operaton deploys as written, 696 of them on service tasks and 46 on send tasks.
+The evaluation corpus is a set of public BPMN models collected from GitHub and run through the round trip on Operaton 2.1.0.
+The corpus holds 754 connectors in 375 rows that Operaton deploys as written, 696 of them on service tasks and 46 on send tasks.
 The importer refused all of them, and the language had no spelling for one.
 Which key does a step write, where do the request and response values go, what happens to a binding written beside a connector, and which documents does the import still refuse?
 

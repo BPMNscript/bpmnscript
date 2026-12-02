@@ -63,6 +63,12 @@ const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
     xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
     targetNamespace="http://example.com/bpmn"`;
 
+const connectorIds = (xml: string): string[] =>
+  Array.from(
+    xml.matchAll(/<operaton:connectorId>([^<]*)<\/operaton:connectorId>/g),
+    (m) => m[1]!,
+  );
+
 const MAPPED_KEY = 'connector-mapped';
 
 // Three steps with a connector each. The service task reads its own input
@@ -227,7 +233,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
     'an HTTP connector maps the response the same way after the round trip',
     async () => {
       const rebuilt = await rebuild(MAPPED_CALLS);
-      expect(rebuilt).toContain('operaton:connectorId');
+      expect(connectorIds(rebuilt)).toEqual(connectorIds(MAPPED_CALLS));
 
       const expected: [string, unknown][] = [
         ['base', ENGINE_REST],
@@ -254,10 +260,15 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
     'a class beside a connector never runs, in the original and the rebuild',
     async () => {
       const { warnings } = await xmlToIr(SHADOWED_CLASS);
-      expect(warnings.map((w) => [w.elementId, w.engineReads])).toEqual([
-        ['ReadVersion', undefined],
+      expect(warnings).toEqual([
+        {
+          elementId: 'ReadVersion',
+          category: 'extensionAttribute',
+          message:
+            "setting 'class' on 'ReadVersion' was not imported\n" +
+            "note: it has no effect alongside 'operaton:connector'",
+        },
       ]);
-      expect(warnings[0]!.message).toContain("'operaton:connector'");
       const rebuilt = await rebuild(SHADOWED_CLASS);
       expect(rebuilt).not.toContain('DoesNotExist');
 
