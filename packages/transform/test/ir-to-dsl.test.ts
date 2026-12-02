@@ -2866,12 +2866,7 @@ const REPORT = {
   },
   degradedSplit: {
     category: 'degradedSplit',
-    says: [
-      'leaves as a jump',
-      'or as a marker',
-      'a jump carrying its condition',
-      'at most one branch is left running',
-    ],
+    says: ['leaves as a jump', 'runs at most one branch'],
   },
   emptySplit: {
     category: 'degradedSplit',
@@ -2889,16 +2884,16 @@ const REPORT = {
       'takes the first to resolve',
       'the run is the same without it',
     ],
-    never: ['stops the original process'],
+    never: ['stops with an error'],
   },
   droppedFlowCondition: {
     category: 'droppedCondition',
-    says: ['stops the original process with an error', 'always continues'],
+    says: ['stops with an error', 'the rebuilt process continues'],
   },
   divertedRun: {
     category: 'droppedCondition',
     says: ['takes the fallback'],
-    never: ['stops the original process'],
+    never: ['stops with an error'],
   },
   unweighedBranch: {
     category: 'droppedCondition',
@@ -2917,7 +2912,7 @@ const REPORT = {
   },
   deadFallback: {
     category: 'defaultFlow',
-    says: ['nothing is ever left over', 'draws an error'],
+    says: ['always runs', 'draws an error'],
   },
   droppedSetting: {
     category: 'droppedSetting',

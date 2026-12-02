@@ -258,7 +258,7 @@ describe('Parsing - control flow and containers', () => {
         'IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]))',
         'WhileStatement(condition=VarRef(ref=->rejected), body=Block(statements=[UserTask(name="R")]))',
         'DoWhileStatement(body=Block(statements=[UserTask(name="R")]), condition=VarRef(ref=->again))',
-        'ParallelStatement(branches=[ParallelBranch(condition=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=10000)), body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[ServiceTask(name="B")])), ParallelBranch(otherwise=true, body=Block(statements=[UserTask(name="C")]))])',
+        'ParallelStatement(branches=[ParallelBranch(condition=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="10000")), body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[ServiceTask(name="B")])), ParallelBranch(otherwise=true, body=Block(statements=[UserTask(name="C")]))])',
         'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")])), ParallelBranch(body=Block(statements=[UserTask(name="C")]))])',
         'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]), elseBlock=Block(statements=[UserTask(name="B")]))])), ParallelBranch(body=Block(statements=[UserTask(name="C")]))])',
         'IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))], fail="fail")',
@@ -297,7 +297,7 @@ describe('Parsing - control flow and containers', () => {
         'CallActivity(name="Fulfilment", items=[Setting(key="label", value=LiteralString(value="Fulfil order")), Setting(key="process", value=LiteralString(value="fulfilment-process")), Setting(key="binding", value=VarRef(ref=->deployment)), Setting(key="businessKey", value=RawExpr(raw="${execution.processBusinessKey}"))], mappings=[VariableMapping(direction="in", all=true), VariableMapping(direction="in", target="orderId"), VariableMapping(direction="in", target="total", source=Additive(left=VarRef(ref=->amount), op="+", right=VarRef(ref=->tax))), VariableMapping(direction="in", local=true, target="vip", source=VarRef(ref=->vipFlag)), VariableMapping(direction="out", target="shipmentId"), VariableMapping(direction="out", target="shipped", source=VarRef(ref=->confirmed))])',
         'CallActivity(name="X", items=[Setting(key="process", value=LiteralString(value="p"))])',
         'CallActivity(name="X")',
-        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], mappings=[VariableMapping(direction="in", target="a")], params=[IoParameter(direction="input", name="b", value=LiteralInt(value=1))])',
+        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], mappings=[VariableMapping(direction="in", target="a")], params=[IoParameter(direction="input", name="b", value=LiteralInt(value="1"))])',
       ],
     ],
   ])('%s', async (_title, source, expected) => {
@@ -317,10 +317,10 @@ describe('Parsing - gateway settings', () => {
   await (retryCycle: "R3/PT10M") { message("M") { user A } timer("PT1H") { user B } }
 }`,
       [
-        'IfStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncBefore", value=LiteralBool(value="true")), Setting(key="joinJobPriority", value=LiteralInt(value=20))], then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))])',
+        'IfStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncBefore", value=LiteralBool(value="true")), Setting(key="joinJobPriority", value=LiteralInt(value="20"))], then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))])',
         'WhileStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncAfter", value=LiteralBool(value="true"))], body=Block(statements=[UserTask(name="A")]))',
         'DoWhileStatement(body=Block(statements=[UserTask(name="A")]), condition=VarRef(ref=->a), items=[Setting(key="exclusive", value=LiteralBool(value="false"))])',
-        'ParallelStatement(items=[Setting(key="jobPriority", value=LiteralInt(value=5))], branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
+        'ParallelStatement(items=[Setting(key="jobPriority", value=LiteralInt(value="5"))], branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
         'RaceStatement(items=[Setting(key="retryCycle", value=LiteralString(value="R3/PT10M"))], branches=[RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block(statements=[UserTask(name="A")])), RaceBranch(trigger="timer", items=[ParenValue(value=LiteralString(value="PT1H"))], body=Block(statements=[UserTask(name="B")]))])',
       ],
     ],
@@ -351,7 +351,7 @@ describe('Parsing - the event layer', () => {
         'OnHandler(trigger="error", body=Block)',
         'OnHandler(trigger="escalation", body=Block)',
         'OnHandler(trigger="timer", items=[Setting(key="every", value=LiteralString(value="R/PT10M")), Flag(flag="alongside")], body=Block)',
-        'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100)))], body=Block)',
+        'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100")))], body=Block)',
       ],
     ],
     [
@@ -372,7 +372,7 @@ describe('Parsing - the event layer', () => {
         'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=VarRef(ref=->limit))), Flag(flag="alongside")], body=Block)',
         'OnHandler(trigger="error", items=[ParenValue(value=VarRef(ref=->X))], body=Block)',
         'UserTask(name="Pack"), OnHandler(host=->Pack, trigger="error", items=[ParenValue(value=VarRef(ref=->OUT_OF_STOCK)), Setting(key="code", value=VarRef(ref=->c)), Setting(key="message", value=VarRef(ref=->m))], body=Block(statements=[ServiceTask(name="R", items=[Setting(key="class", value=LiteralString(value="x.Y"))])]))',
-        'UserTask(name="Review"), OnHandler(host=->Review, trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100))), Flag(flag="alongside")], body=Block)',
+        'UserTask(name="Review"), OnHandler(host=->Review, trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100"))), Flag(flag="alongside")], body=Block)',
         'UserTask(name="Review"), OnHandler(host=->Review, trigger="message", items=[ParenValue(value=LiteralString(value="Cancelled")), Flag(flag="alongside")], body=Block)',
       ],
     ],
@@ -453,7 +453,7 @@ describe('Parsing - the event layer', () => {
 }`,
       [
         'IntermediateCatchEvent(trigger="timer", items=[Setting(key="at", value=LiteralString(value="2026-08-01T09:00:00"))])',
-        'IntermediateCatchEvent(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100)))])',
+        'IntermediateCatchEvent(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100")))])',
         'IntermediateCatchEvent(trigger="message", name="Named", items=[ParenValue(value=LiteralString(value="M"))]), UserTask(name="U")',
         'RaceStatement(branches=[RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block(statements=[ServiceTask(name="S")])), RaceBranch(trigger="timer", items=[ParenValue(value=LiteralString(value="P3D"))], body=Block(statements=[UserTask(name="U")]))]), UserTask(name="W")',
         'RaceStatement(branches=[RaceBranch(trigger="signal", items=[ParenValue(value=LiteralString(value="S"))], forms=[FormBlock], body=Block(statements=[ServiceTask(name="P")])), RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block), RaceBranch(trigger="condition", items=[ParenValue(value=VarRef(ref=->x))], body=Block(statements=[EndEvent(name="E")]))])',
@@ -543,7 +543,7 @@ describe('Parsing - expressions', () => {
     [
       '`amount > 1000` parses to a Relational node whose operands are nodes, not strings',
       'amount > 1000',
-      'Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=1000))',
+      'Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="1000"))',
     ],
     [
       '`order.total` parses to a VarRef with one dot-accessor',
@@ -553,7 +553,7 @@ describe('Parsing - expressions', () => {
     [
       '`items[0]` parses to a VarRef with an index-accessor',
       'items[0]',
-      'VarRef(ref=->items, accessors=[Accessor(index=LiteralInt(value=0))])',
+      'VarRef(ref=->items, accessors=[Accessor(index=LiteralInt(value="0"))])',
     ],
     [
       'a method call falls back to the raw template, read without its quotes',
@@ -597,7 +597,7 @@ describe('Parsing - expressions', () => {
     ).map((word): Row => [
       `\`${word}\` is an ordinary identifier in expression position`,
       `${word} > 2`,
-      `Relational(left=VarRef(ref=->${word}), op=">", right=LiteralInt(value=2))`,
+      `Relational(left=VarRef(ref=->${word}), op=">", right=LiteralInt(value="2"))`,
     ]),
     [
       'the raw-template fallback carries a reserved word as an identifier',
@@ -669,11 +669,11 @@ describe('Parsing - element settings and member blocks', () => {
         'ServiceTask(name="A", items=[Setting(key="class", value=VarRef(ref=->com, accessors=[Accessor(prop="example"), Accessor(prop="invoice"), Accessor(prop="AutoApproveDelegate")]))])',
         'UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="a")), Setting(key="assignee", value=LiteralString(value="b"))])',
         'UserTask(name="T")',
-        'StartEvent(name="Begin", forms=[FormBlock(fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value=0))])]), UserTask(name="Approve", items=[Setting(key="assignee", value=LiteralString(value="demo"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])])',
-        'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", label="Plan", defaultValue=LiteralString(value="basic"), items=[Setting(key="required", value=LiteralBool(value="true")), Setting(key="minlength", value=LiteralInt(value=2))], values=[EnumValue(id="basic", label="Basic"), EnumValue(id="plus")], params=[IoParameter(direction="property", name="description", value=LiteralString(value="Sets the fee"))])])])',
+        'StartEvent(name="Begin", forms=[FormBlock(fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value="0"))])]), UserTask(name="Approve", items=[Setting(key="assignee", value=LiteralString(value="demo"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])])',
+        'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", label="Plan", defaultValue=LiteralString(value="basic"), items=[Setting(key="required", value=LiteralBool(value="true")), Setting(key="minlength", value=LiteralInt(value="2"))], values=[EnumValue(id="basic", label="Basic"), EnumValue(id="plus")], params=[IoParameter(direction="property", name="description", value=LiteralString(value="Sets the fee"))])])])',
         'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", values=[EnumValue(id="family"), EnumValue(id="property", label="Property")], params=[IoParameter(direction="property", name="x", value=LiteralString(value="y"))])])])',
         'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="blob", type="whatever", label="Blob")])])',
-        'UserTask(name="T", items=[Setting(key="wibble", value=LiteralInt(value=1))])',
+        'UserTask(name="T", items=[Setting(key="wibble", value=LiteralInt(value="1"))])',
       ],
     ],
     [
@@ -695,9 +695,9 @@ describe('Parsing - element settings and member blocks', () => {
         'ThrowStatement(trigger="error", items=[ParenValue(value=LiteralString(value="X")), Setting(key="asyncBefore", value=LiteralBool(value="true"))]), EmitStatement(trigger="signal", name="Sig", items=[Setting(key="asyncAfter", value=LiteralBool(value="true"))]), IntermediateCatchEvent(trigger="message", items=[ParenValue(value=LiteralString(value="M")), Setting(key="exclusive", value=LiteralBool(value="false"))])',
         'EmitStatement(trigger="signal", name="Sig"), SubProcess(name="S", body=Block(statements=[UserTask(name="A")]))',
         'IntermediateCatchEvent(trigger="message"), SubProcess(name="S", body=Block(statements=[UserTask(name="A")]))',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[LiteralInt(value=1), LiteralInt(value=2)]))])',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value=1))]))])',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value=1))]), MapLiteral(entries=[MapEntry(key="k", value=ListLiteral(items=[LiteralInt(value=2), LiteralInt(value=3)]))])]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[LiteralInt(value="1"), LiteralInt(value="2")]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value="1"))]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value="1"))]), MapLiteral(entries=[MapEntry(key="k", value=ListLiteral(items=[LiteralInt(value="2"), LiteralInt(value="3")]))])]))])',
         'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral), IoParameter(direction="output", name="b", value=MapLiteral)])',
       ],
     ],
@@ -724,7 +724,7 @@ ${FENCE}
   end E { on end(delegate: "\${bean}") }
 }`,
       [
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k-1", value=LiteralInt(value=1))]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k-1", value=LiteralInt(value="1"))]))])',
         'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ScriptLiteral(body="```groovy\\n1 + 1\\n```"))])',
         'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="A"))]), Listener(event="end", items=[Setting(key="expression", value=RawExpr(raw="${b.m()}"))])])',
         'UserTask(name="T", listeners=[Listener(event="timeout", particle="after", time="PT1H", items=[Setting(key="class", value=LiteralString(value="X"))])])',
@@ -742,7 +742,7 @@ ${FENCE}
     on create(class: "com.acme.L")
     }
 }`,
-      '[UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="demo")), Setting(key="exclusive", value=LiteralBool(value="false"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])], params=[IoParameter(direction="input", name="a", value=LiteralInt(value=1))], listeners=[Listener(event="create", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))])])]',
+      '[UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="demo")), Setting(key="exclusive", value=LiteralBool(value="false"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])], params=[IoParameter(direction="input", name="a", value=LiteralInt(value="1"))], listeners=[Listener(event="create", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))])])]',
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);
@@ -772,7 +772,7 @@ describe("Parsing - an external task's extras", () => {
     [
       'an external task takes a priority, property lines and error mappings among its members',
       `process p { error E service V(topic: "t", taskPriority: 42) { property k = "v" error E when externalTask.errorMessage == "declined" property j = "w" } }`,
-      'Process(name="p", decls=[CodeDecl(kind="error", name="E")], body=[ServiceTask(name="V", items=[Setting(key="topic", value=LiteralString(value="t")), Setting(key="taskPriority", value=LiteralInt(value=42))], params=[IoParameter(direction="property", name="k", value=LiteralString(value="v")), IoParameter(direction="property", name="j", value=LiteralString(value="w"))], errorMappings=[ErrorMapping(trigger="error", code=->E, when="when", condition=Equality(left=VarRef(ref=->externalTask, accessors=[Accessor(prop="errorMessage")]), op="==", right=LiteralString(value="declined")))])])',
+      'Process(name="p", decls=[CodeDecl(kind="error", name="E")], body=[ServiceTask(name="V", items=[Setting(key="topic", value=LiteralString(value="t")), Setting(key="taskPriority", value=LiteralInt(value="42"))], params=[IoParameter(direction="property", name="k", value=LiteralString(value="v")), IoParameter(direction="property", name="j", value=LiteralString(value="w"))], errorMappings=[ErrorMapping(trigger="error", code=->E, when="when", condition=Equality(left=VarRef(ref=->externalTask, accessors=[Accessor(prop="errorMessage")]), op="==", right=LiteralString(value="declined")))])])',
     ],
     [
       'a bare condition ends where the next member starts',
@@ -848,10 +848,10 @@ describe('Parsing - repeat clause', () => {
       [
         'UserTask(name="U", element="line", collection=VarRef(ref=->lines))',
         'UserTask(name="U", collection=VarRef(ref=->lines))',
-        'UserTask(name="U", cardinality=LiteralInt(value=3))',
-        'UserTask(name="U", cardinality=LiteralInt(value=2), element="line", collection=VarRef(ref=->lines))',
+        'UserTask(name="U", cardinality=LiteralInt(value="3"))',
+        'UserTask(name="U", cardinality=LiteralInt(value="2"), element="line", collection=VarRef(ref=->lines))',
         'UserTask(name="U", element="line", collection=VarRef(ref=->lines), sequential=true)',
-        'UserTask(name="U", element="line", collection=VarRef(ref=->lines), completion=Relational(left=VarRef(ref=->nrOfCompletedInstances), op=">=", right=LiteralInt(value=2)))',
+        'UserTask(name="U", element="line", collection=VarRef(ref=->lines), completion=Relational(left=VarRef(ref=->nrOfCompletedInstances), op=">=", right=LiteralInt(value="2")))',
         'UserTask(name="U", element="line", collection=RawExpr(raw="${order.lines}"), sequential=true, completion=VarRef(ref=->done), items=[Setting(key="label", value=LiteralString(value="Label")), Setting(key="assignee", value=LiteralString(value="demo"))])',
         'StartEvent(name="S"), UserTask(name="U", element="line", collection=VarRef(ref=->lines)), EndEvent(name="E")',
       ],
@@ -893,7 +893,7 @@ describe('Parsing - repeat clause', () => {
         program('for 2 each line in lines sequentially until (done)'),
       );
       expect(task.$type).toBe(type);
-      expect((task.cardinality as LiteralInt).value).toBe(2);
+      expect((task.cardinality as LiteralInt).value).toBe('2');
       expect(task.element).toBe('line');
       expect((task.collection as VarRef).ref.$refText).toBe('lines');
       expect(task.sequential).toBe(true);
@@ -1693,7 +1693,7 @@ describe('Parsing - a condition is an expression or a fenced script', () => {
     [
       'an expression payload stays a plain value',
       'process p { await condition W(1 > 0) }',
-      '[IntermediateCatchEvent(trigger="condition", name="W", items=[ParenValue(value=Relational(left=LiteralInt(value=1), op=">", right=LiteralInt(value=0)))])]',
+      '[IntermediateCatchEvent(trigger="condition", name="W", items=[ParenValue(value=Relational(left=LiteralInt(value="1"), op=">", right=LiteralInt(value="0")))])]',
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);

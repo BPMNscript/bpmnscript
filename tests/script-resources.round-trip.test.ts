@@ -282,11 +282,12 @@ describe('a model with loaded scripts round-trips equivalent with nothing droppe
     expect(rebuilt.warnings).toEqual(importWarnings);
 
     const comparison = compareDocuments(imported.processes, rebuilt.processes);
+    // Every original here leaves the process unnamed.
     expect([
       comparison.level,
       comparison.differences,
-      comparison.normalizations,
-    ]).toEqual(['same', [], []]);
+      comparison.normalizations.map((n) => n.names),
+    ]).toEqual(['same', [], [['derived-name']]]);
     expect(irToDsl(rebuilt.processes).source).toBe(printed);
   });
 });

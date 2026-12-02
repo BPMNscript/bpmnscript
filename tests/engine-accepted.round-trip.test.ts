@@ -40,6 +40,12 @@ const conditioned = (from: string, to: string, body: string): string =>
 
 const STEP_FORK = 'Gateway_parallelGateway_[in:T]_[out:A,B]';
 
+// The export names the unnamed process and each unnamed step after its id.
+const derived = (...steps: string[]) => ({
+  names: ['derived-name' as const],
+  elements: ['p', ...steps.map((id) => `p/${id}`)],
+});
+
 const ROWS: [
   title: string,
   body: string,
@@ -70,6 +76,7 @@ const ROWS: [
       level: 'canonical',
       normalizations: [
         { names: ['expression-parse-trees'], elements: ['p/T'] },
+        derived('T'),
       ],
     },
   ],
@@ -150,6 +157,7 @@ const ROWS: [
           ],
         },
         { names: ['element-order'], elements: ['p'] },
+        derived('A', 'B'),
       ],
     },
   ],
@@ -199,8 +207,10 @@ const ROWS: [
             'p/Flow_T_B',
             `p/Flow_T_${STEP_FORK}`,
             `p/${STEP_FORK}`,
+            'p/T',
           ],
         },
+        derived('A', 'B', 'T'),
       ],
     },
   ],
@@ -216,21 +226,26 @@ it.each(ROWS)('%s', async (_title, body, printed, comparison) => {
   const { ir2: rebuilt } = await roundTrip(dsl);
   expect(compareModels(ir, rebuilt)).toEqual({
     level: 'same',
-    normalizations: [],
+    normalizations: [derived('T')],
     ...comparison,
     differences: [],
   });
 });
 
 /** `A`/`B` and `C`/`D` each meet at a join of their own before `J3`. */
-const nestedJoins = (kind: string): string =>
+const nestedJoins = (kind: string, order = 'A B C D'): string =>
   [
     '<bpmn:startEvent id="S" />',
     `<bpmn:${kind} id="F" />`,
     ...['A', 'B', 'C', 'D', 'T'].map((id) => `<bpmn:userTask id="${id}" />`),
     ...['J1', 'J2', 'J3'].map((id) => `<bpmn:${kind} id="${id}" />`),
     '<bpmn:endEvent id="E" />',
-    flows('S>F F>A F>B F>C F>D A>J1 B>J1 C>J2 D>J2 J1>J3 J2>J3 J3>T T>E'),
+    flows(
+      `S>F ${order
+        .split(' ')
+        .map((id) => `F>${id}`)
+        .join(' ')} A>J1 B>J1 C>J2 D>J2 J1>J3 J2>J3 J3>T T>E`,
+    ),
   ].join('\n');
 
 // A gateway's key in a difference, by the routes in and out of it.
@@ -539,6 +554,35 @@ it.each<
   );
 });
 
+// Operaton starts a fork's branches in document order, and the nested blocks
+// keep that order only when each partial join takes adjacent branches.
+it.each([
+  [
+    'joins over adjacent branches keep the order the branches start in',
+    'A B C D',
+    "gateway 'F' was printed as nested 'parallel' blocks\n" +
+      'note: each join that takes only some branches gets a fork of its own, and every branch still starts at once',
+    [],
+  ],
+  [
+    'joins over interleaved branches change the order the branches start in',
+    'A C B D',
+    "gateway 'F' was printed as nested 'parallel' blocks that start its branches in another order\n" +
+      'note: Operaton starts branches in document order, and a join that takes only some of them needs them in a block of their own',
+    ['S'],
+  ],
+])('%s', async (_title, order, message, differences) => {
+  const {
+    processes: [ir],
+  } = await xmlToIr(bpmnDoc(nestedJoins('parallelGateway', order)));
+  const printed = irToDsl([ir]);
+  expect(printed.warnings.map((w) => w.message)).toEqual([message]);
+  const { ir2: rebuilt } = await roundTrip(printed.source);
+  expect(compareModels(ir, rebuilt).differences.map((d) => d.element)).toEqual(
+    differences,
+  );
+});
+
 // Prints the rebuild holds differently but Operaton runs the same, which
 // compare equal only through the normalization each row names.
 it.each<[title: string, body: string, normalizations: string[][]]>([
@@ -558,12 +602,18 @@ it.each<[title: string, body: string, normalizations: string[][]]>([
       ['pass-through-gateways'],
       ['element-order'],
       ['unconditioned-last-route'],
+      ['derived-name'],
     ],
   ],
   [
     'joins nested under one fork come back with a fork ahead of each join through nested-forks',
     nestedJoins('parallelGateway'),
-    [['synthesized-ids'], ['element-order'], ['nested-forks']],
+    [
+      ['synthesized-ids'],
+      ['element-order'],
+      ['nested-forks'],
+      ['derived-name'],
+    ],
   ],
 ])('%s', async (_title, body, normalizations) => {
   const {
@@ -586,14 +636,12 @@ it('nested inclusive joins name the join printed as parallel and the step a jump
   expect(irToDsl([ir]).warnings.map((w) => w.message)).toEqual([
     [
       "inclusive gateway 'J1' was printed as the join of a 'parallel' block",
-      "note: no branch of the block carries a condition, so the script reads the block back as parallel gateways, and a parallel join waits for a route from every branch, where 'J1' goes on once no other route can still reach it, so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever",
+      "note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where 'J1' goes on",
     ].join('\n'),
     ...['J2', 'J3'].map((join) =>
       [
         `a jump was printed past gateway '${join}' and its join was lost`,
-        "note: the route into it has no form in the script, so it leaves as a jump to 'T', " +
-          `and a route taking the jump goes on to 'T' at once instead of waiting at '${join}' for the others, ` +
-          "so 'T' and what follows run once for each such route instead of once after the join",
+        "note: each route jumps to 'T' without waiting, so 'T' and what follows run once per route instead of once",
       ].join('\n'),
     ),
   ]);

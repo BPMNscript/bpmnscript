@@ -276,7 +276,11 @@ describe('a call activity keeps its settings, mappings and position through ever
         expect(run.xml).not.toContain(attribute);
       }
       expect(run.warnings).toEqual([]);
-      expect(callIn(run.ir2)).toEqual(callIn(run.ir1));
+      // The export names an unlabelled call after its id, and the import keeps it.
+      expect(callIn(run.ir2)).toEqual({
+        name: 'Invoke Sub',
+        ...callIn(run.ir1),
+      });
       expect(run.dsl).toContain(printed);
       expect(normalizeIr(run.ir3)).toEqual(normalizeIr(run.ir1));
       const { diagnostics: printedDiagnostics } = await validate(run.dsl);

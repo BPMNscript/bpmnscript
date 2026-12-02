@@ -104,8 +104,7 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 
 const dropped = (condition: string, step: string): string =>
   `Warning: condition '\${${condition}}' on the route out of '${step}' was dropped\n` +
-  `  note: it is the only route out of '${step}', and BPMNscript writes conditions only on the branches of a split, ` +
-  'so where Operaton stops the original process with an error when the condition is false, the rebuilt process always continues';
+  `  note: it is the only route out of '${step}', so where Operaton stops with an error when it is false, the rebuilt process continues`;
 
 // A second incoming route into a branch of a parallel block, from outside it:
 // the decompiler prints it as a jump, which the validator refuses.
@@ -167,7 +166,7 @@ describe('bpmns parse', () => {
       { text: UNSTRUCTURED_FORK_BPMN },
       [
         "Warning: gateway 'Fork' was printed as jumps and its split was lost\n" +
-          '  note: the branches leaving it have no form in the script, so a branch leaves as a jump carrying its condition, or as a marker where it opens on something the script cannot name, a jump ends the path it sits on, so at most one branch is left running, and whether the split opened one branch, every branch whose condition held, or the first to resolve is written nowhere\n' +
+          '  note: each branch leaves as a jump that ends its path, so the rebuilt process runs at most one branch\n' +
           '  help: start hand-repair at the marker line above the jumps',
         "Warning: a route into 'Fork' was left out of the script\n" +
           '  note: the route has no form in the script, so this part of the script is unstructured\n' +

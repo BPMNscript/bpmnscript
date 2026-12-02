@@ -206,7 +206,7 @@ const association = (target: string) =>
   `\n    <bpmn:association id="Assoc1" sourceRef="CompensationBoundary" targetRef="${target}" />`;
 
 const SUPPORTED_ELEMENTS_NOTE =
-  'note: BPMNscript imports start and end events, throws, emits, boundary events, event handlers, plain tasks, user tasks, service tasks, send tasks, receive tasks, business rule tasks, script tasks, exclusive gateways, parallel gateways, inclusive gateways, event-based gateways, embedded subprocesses, attempt blocks, call activities and sequence flows';
+  'note: BPMNscript imports events, tasks, exclusive, parallel, inclusive and event-based gateways, embedded subprocesses, attempt blocks, call activities and sequence flows';
 
 describe('every construct the import refuses names itself in its own message', () => {
   it.each([

@@ -173,10 +173,7 @@ export class UnsupportedFormFieldConstraintError extends UnsupportedConstructErr
 }
 
 export const SUPPORTED_KINDS_MESSAGE =
-  'note: BPMNscript imports start and end events, throws, emits, boundary ' +
-  'events, event handlers, plain tasks, user tasks, service tasks, send ' +
-  'tasks, receive tasks, business rule tasks, script tasks, exclusive ' +
-  'gateways, parallel gateways, inclusive gateways, event-based gateways, ' +
+  'note: BPMNscript imports events, tasks, exclusive, parallel, inclusive and event-based gateways, ' +
   'embedded subprocesses, attempt blocks, call activities and sequence flows';
 
 export class UnsupportedElementError extends UnsupportedConstructError {
@@ -225,11 +222,7 @@ export class UnsupportedCallActivityError extends UnsupportedConstructError {
       `call activity '${elementId}' cannot be imported: ${detail}`,
       [
         ...notes,
-        "help: a supported call activity names a 'calledElement', an optional " +
-          "'latest', 'deployment' or 'version' binding, a 'businessKey', a " +
-          "'variableMappingClass' or 'variableMappingDelegateExpression', and " +
-          "in and out mappings using 'source' with 'target', " +
-          `'sourceExpression' with 'target', or 'variables="all"'`,
+        "help: name a 'calledElement', and map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'",
       ],
       { elementId, detail },
     );

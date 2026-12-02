@@ -98,7 +98,7 @@ import {
   THROW_EVENT_PREFIX,
 } from './synthesize-ids.js';
 import { oneLine } from './errors.js';
-import { HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
+import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
 import {
   bareExpression,
@@ -270,8 +270,7 @@ function unreachableWarning(elementId: string): PrintWarning {
     category: 'unreachable',
     message:
       `'${elementId}' was left out of the script, since no route reaches it\n` +
-      'note: no start event, boundary event or event handler leads to it, so the engine never runs it, ' +
-      'the script has no form for it, and a start-before-activity on its id finds nothing in the rebuilt process',
+      'note: the engine never runs it either, but a start-before-activity on its id finds nothing in the rebuilt process',
   };
 }
 
@@ -288,6 +287,9 @@ function withNestedForks<T extends FlowContainer>(
 ): T {
   const elements = [...container.flowElements];
   const origin = new Map<string, string>();
+  // Per original fork, whether a nesting moved a branch: the inner fork
+  // takes the place of the group's first flow.
+  const reordered = new Map<string, boolean>();
   let flows = container.sequenceFlows;
   const taken = new Set([...elements, ...flows].map((x) => x.id));
   for (let nested = true; nested;) {
@@ -300,9 +302,9 @@ function withNestedForks<T extends FlowContainer>(
       const inner = claimId(`${fork.id}_fork`, taken);
       const entry = makeSequenceFlowId(fork.id, inner, taken);
       const original = origin.get(fork.id) ?? fork.id;
-      if (!origin.has(fork.id) && ![...origin.values()].includes(original)) {
-        warnings.push(nestedForkWarning(original));
-      }
+      const at = group.map((f) => outs.indexOf(f));
+      const adjacent = Math.max(...at) - Math.min(...at) === group.length - 1;
+      reordered.set(original, (reordered.get(original) ?? false) || !adjacent);
       origin.set(inner, original);
       elements.splice(elements.indexOf(fork) + 1, 0, {
         kind: 'parallelGateway',
@@ -319,6 +321,9 @@ function withNestedForks<T extends FlowContainer>(
       break;
     }
   }
+  for (const [forkId, moved] of reordered) {
+    warnings.push(nestedForkWarning(forkId, moved));
+  }
   return {
     ...container,
     flowElements: elements.map((el) =>
@@ -328,15 +333,15 @@ function withNestedForks<T extends FlowContainer>(
   };
 }
 
-function nestedForkWarning(forkId: string): PrintWarning {
+function nestedForkWarning(forkId: string, reordered: boolean): PrintWarning {
   return {
     elementId: forkId,
     category: 'nestedFork',
-    message:
-      `gateway '${forkId}' was printed as nested 'parallel' blocks\n` +
-      "note: the script has no form for a join that takes only some of a block's branches, " +
-      'so the rebuilt process adds a fork ahead of the routes each such join takes, and since every route ' +
-      'still starts at once and each join waits for the same routes, the process runs the same',
+    message: reordered
+      ? `gateway '${forkId}' was printed as nested 'parallel' blocks that start its branches in another order\n` +
+        'note: Operaton starts branches in document order, and a join that takes only some of them needs them in a block of their own'
+      : `gateway '${forkId}' was printed as nested 'parallel' blocks\n` +
+        'note: each join that takes only some branches gets a fork of its own, and every branch still starts at once',
   };
 }
 
@@ -2982,12 +2987,7 @@ function degradedSplitWarning(
     category: 'degradedSplit',
     message:
       `${noun} '${splitId}' was printed as jumps and its split was lost\n` +
-      'note: the branches leaving it have no form in the script, so a ' +
-      'branch leaves as a jump carrying its condition, or as a marker where ' +
-      'it opens on something the script cannot name, a jump ends the path ' +
-      'it sits on, so at most one branch is left running, and whether the ' +
-      'split opened one branch, every branch whose condition held, or the ' +
-      'first to resolve is written nowhere\n' +
+      'note: each branch leaves as a jump that ends its path, so the rebuilt process runs at most one branch\n' +
       'help: start hand-repair at the marker line above the jumps',
   };
 }
@@ -3001,9 +3001,7 @@ function addedJoinWarning(splitId: string, stops: string[]): PrintWarning {
         stops.map((id) => `'${id}'`),
         'and',
       )} without an end event, and the rebuilt process joins them\n` +
-      'note: the engine ends each of these routes where it stops, and the script has no form for that, ' +
-      "so the branches of a 'parallel' block meet at a new join after it, where each waits for the others " +
-      'before the run goes on as one route, which ends at an added end event when nothing follows the block',
+      'note: the engine ends each route where it stops, while the rebuilt process waits for all of them and goes on as one route',
   };
 }
 
@@ -3013,9 +3011,7 @@ function changedJoinWarning(joinId: string): PrintWarning {
     category: 'changedJoin',
     message:
       `inclusive gateway '${joinId}' was printed as the join of a 'parallel' block\n` +
-      'note: no branch of the block carries a condition, so the script reads the block back as parallel gateways, ' +
-      `and a parallel join waits for a route from every branch, where '${joinId}' goes on once no other route can still reach it, ` +
-      'so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting at the join forever',
+      `note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where '${joinId}' goes on`,
   };
 }
 
@@ -3025,9 +3021,7 @@ function skippedJoinWarning(joinId: string, target: string): PrintWarning {
     category: 'skippedJoin',
     message:
       `a jump was printed past gateway '${joinId}' and its join was lost\n` +
-      `note: the route into it has no form in the script, so it leaves as a jump to '${target}', ` +
-      `and a route taking the jump goes on to '${target}' at once instead of waiting at '${joinId}' for the others, ` +
-      `so '${target}' and what follows run once for each such route instead of once after the join`,
+      `note: each route jumps to '${target}' without waiting, so '${target}' and what follows run once per route instead of once`,
   };
 }
 
@@ -3036,8 +3030,7 @@ function emptySplitWarning(kind: Gateway['kind'], id: string): PrintWarning {
     // Operaton ends the execution: the whole run at top level, one branch in a
     // fork.
     parallelGateway: [
-      "note: the engine ends the run here too, so outside a fork's branch the process runs the same without it, " +
-        'while inside a branch only that branch ends and the fork never completes',
+      "note: the engine ends the run here too, but inside a fork's branch it ends only that branch, and the fork never completes",
     ],
     // Operaton throws `stuckExecutionException`.
     inclusiveGateway: [
@@ -3115,10 +3108,8 @@ function droppedFlowConditionWarning(
       `condition '${oneLine(condition)}' on ${place} was dropped\n` +
       (only
         ? `note: it is the only route out of '${sourceId}'`
-        : `note: it is printed as the plain route on from '${sourceId}'`) +
-      ', and BPMNscript writes conditions only on the branches of a split, ' +
-      'so where Operaton stops the original process with an error when the condition is false, ' +
-      'the rebuilt process always continues',
+        : `note: it is the plain route on from '${sourceId}'`) +
+      ', so where Operaton stops with an error when it is false, the rebuilt process continues',
   };
 }
 
@@ -3132,10 +3123,7 @@ function divertedRunWarning(
     category: 'droppedCondition',
     message:
       `condition '${oneLine(condition)}' on ${place} was dropped\n` +
-      `note: the route is printed as the plain way on from '${splitId}', ` +
-      'and BPMNscript writes conditions only on the branches of a split, ' +
-      `so where Operaton takes the fallback of '${splitId}' when the condition is false, ` +
-      'the rebuilt process always takes this route, and nothing fails, only the route the run takes differs',
+      `note: where Operaton takes the fallback of '${splitId}' when it is false, the rebuilt process always takes this route`,
   };
 }
 
@@ -3148,9 +3136,7 @@ function unweighedBranchWarning(
     category: 'droppedCondition',
     message:
       `condition${quotedCondition(flows)} on a branch of parallel gateway '${forkId}' was dropped\n` +
-      'note: a parallel gateway takes every route whatever the conditions ' +
-      'say, so the condition is weighed nowhere and the run is the same without it, ' +
-      'and written out, it would read back as the split that does weigh its branches',
+      'note: a parallel gateway takes every route whatever the conditions say, so the run is the same without it',
   };
 }
 
@@ -3189,10 +3175,7 @@ function deadFallbackWarning(forkId: string): PrintWarning {
     category: 'defaultFlow',
     message:
       `fallback of gateway '${forkId}' can never run\n` +
-      'note: a branch beside it runs whatever the conditions do, so ' +
-      'nothing is ever left over for the fallback to take, and the script ' +
-      "writes it out as an 'else' all the same, which draws an error when " +
-      'the source is read back\n' +
+      "note: a branch beside it always runs, and the printed 'else' draws an error when the script is read back\n" +
       'help: put a condition on the branches beside it, or drop the fallback',
   };
 }
@@ -4390,9 +4373,13 @@ function renderScriptTask(
   return lines;
 }
 
-function namedSettings(el: Named): string[] {
+// A label equal to the derived name compiles to the same name, so the
+// script leaves it out.
+function namedSettings(el: (FlowElement | BpmnProcess) & Named): string[] {
   return [
-    ...(el.name === undefined ? [] : [setting('label', quoteLiteral(el.name))]),
+    ...(el.name === undefined || el.name === derivedName(el)
+      ? []
+      : [setting('label', quoteLiteral(el.name))]),
     ...documentationSetting(DOCUMENTATION_KEY, el.documentation),
   ];
 }

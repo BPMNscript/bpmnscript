@@ -660,7 +660,7 @@ export const dueDateShapeMessage = (key: string) =>
 
 export const RETRY_CYCLE_SHAPE_MESSAGE = diagnosticText(
   "setting 'retryCycle' is not a duration, a repeat, or a list of durations",
-  'note: the engine drops a single interval it cannot read, so the job keeps its default retries, and stores a bad member of a list unchecked, so that retry falls back to the default strategy with no wait',
+  'note: the engine ignores a single interval it cannot read, and retries without a wait on a bad member of a list',
   `help: write an ISO 8601 duration such as "PT5M", an 'R<n>/<duration>' repeat such as "R3/PT5M", or a comma list such as "PT1M,PT5M"`,
 );
 
@@ -1576,7 +1576,7 @@ export const DEAD_LOOP_MESSAGE = diagnosticText(
 
 const UNREACHABLE_MESSAGE = diagnosticText(
   'this step can never run',
-  "note: an earlier 'end', 'throw', 'goto', 'emit link', or an 'if', 'parallel', or 'await' whose every branch ends always ends or redirects the flow before it, so the step would have no incoming flow, which is invalid BPMN",
+  'note: a statement before it always ends or redirects the flow, so the step would have no incoming flow, which is invalid BPMN',
 );
 
 export function emptyLoopBodyMessage(keyword: string): string {

@@ -203,7 +203,7 @@ describe('xmlToIr: canonical handwritten file', () => {
       [{ ...CAMUNDA_ALIAS_WARNING, elementId: HANDWRITTEN_IMPORT_IR.id }],
     ],
   ])(
-    'the %s spelling imports to the canonical IR, without diagram shapes, wiring or a derivable process name',
+    'the %s spelling imports to the canonical IR, without diagram shapes or wiring',
     async (_prefix, xml, expected) => {
       const {
         processes: [ir],
@@ -240,6 +240,7 @@ describe('xmlToIr: canonical handwritten file', () => {
     expect(byId(ir, 'Review')).toEqual({
       kind: 'userTask',
       id: 'Review',
+      name: 'Review',
       assignee: 'alice',
       taskListeners: [
         { event: 'create', binding: classBinding('com.example.C') },
@@ -2212,7 +2213,15 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     expect(warnings).toEqual(
       message === undefined
         ? []
-        : [{ elementId: 'F2', category: 'behaviourChanged', message }],
+        : [
+            {
+              elementId: 'F2',
+              category: 'behaviourChanged',
+              message,
+              // A rewrapped body runs; an empty one failed and now does not.
+              ...(imported === undefined ? { engineReads: true } : {}),
+            },
+          ],
     );
   });
 
@@ -3202,7 +3211,8 @@ ${KINDS.filter(([tag]) => tag.endsWith('Gateway'))
       warnings,
     } = await xmlToIr(oneNodeDoc('userTask', { children }));
     expect(documented(ir)).toEqual([]);
-    expect(warnings).toEqual([warning('T', detail, 'documentation')]);
+    // A user task's documentation is the description of each task.
+    expect(warnings).toEqual([warning('T', detail, 'documentation', true)]);
   });
 });
 
@@ -5996,7 +6006,7 @@ describe("xmlToIr: a timer job's lock is read where BpmnParse.parseTimer reads i
   const bothJobs = (engineReads: boolean): ImportWarning =>
     warning(
       'B',
-      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async continuation job of the event, and 'operaton:exclusive=\"false\"' on its timer definition the timer job, while BPMNscript keeps one value for both and took the timer definition's",
+      "'operaton:exclusive=\"true\"' on the event 'B' was dropped\nnote: it governs the async job, and BPMNscript keeps one value for both jobs, the timer job's false",
       'extensionAttribute',
       engineReads,
     );
@@ -6944,7 +6954,7 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'T',
       '\'operaton:mapDecisionResult="firstEntry"\'',
       [
-        'note: it is not a way of filling the result variable BPMNscript can represent',
+        'note: Operaton refuses to deploy it ("No decision result mapper found for name \'firstEntry\'")',
       ],
     ],
     [
@@ -8453,7 +8463,7 @@ describe('xmlToIr: task kinds', () => {
         category: 'rewritten',
         message:
           "intermediate throw event 'M' carries no event definition and imports as a plain step\n" +
-          "note: Operaton runs it as a step that only leaves, as it runs a task, so token flow, listeners, async and job configuration are unchanged, while history and Cockpit report its activity type as 'task' rather than 'intermediateNoneThrowEvent'",
+          "note: Operaton runs both alike, but history reports the activity type 'task' instead of 'intermediateNoneThrowEvent'",
       },
     ]);
 
@@ -8696,10 +8706,10 @@ ${element}
     category: 'behaviourChanged',
     message:
       `repeated step 'Triage' names default flow '${named}' and can never complete\n` +
-      'note: the engine hangs the routes out of a repeated step on the repetition around it, so a single run has no route to take as its default and fails on completion, whatever the conditions, ' +
+      'note: the engine fails each run on completion, since the routes belong to the repetition, ' +
       (routes
-        ? `and the rebuilt process takes '${named}' as the fallback of a split after the step, which completes`
-        : 'and the imported step names no fallback and completes'),
+        ? `while the rebuilt process takes '${named}' as the fallback of a split after the step`
+        : 'while the imported step names no fallback and completes'),
   });
 
   it.each<[string, string, object, object[]]>([
@@ -9033,7 +9043,7 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
   ) =>
     `constraint '${name}' on form field '${field}' of 'T' cannot be imported: ${detail}\nnote: ${note}`;
   const CALL_FORMS =
-    "help: a supported call activity names a 'calledElement', an optional 'latest', 'deployment' or 'version' binding, a 'businessKey', a 'variableMappingClass' or 'variableMappingDelegateExpression', and in and out mappings using 'source' with 'target', 'sourceExpression' with 'target', or 'variables=\"all\"'";
+    "help: name a 'calledElement', and map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'";
   const CLASS_HOLDS_EXPRESSION =
     "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'";
   const DELEGATE_TEXT =

@@ -23,6 +23,8 @@ export class BpmnScriptValueConverter extends DefaultValueConverter {
     if (rule.name === 'RAW_TEMPLATE')
       return ValueConverter.convertString(input);
     if (rule.name === 'QUOTED_NAME') return unquoteName(input);
+    // Langium converts any rule named INT with `parseInt`.
+    if (rule.name === 'INT') return input;
     return super.runConverter(rule, input, cstNode);
   }
 }

@@ -76,7 +76,7 @@ Three rules keep a pair comparable across the round trip.
   The IR carries no `var` line.
 - Every `throw`, `emit` and link catch is named, so its printed id re-parses unchanged.
   An unnamed one re-derives a coordinate id that moves when the restructured DSL reorders statements.
-- No process or activity label equals the name humanized from its id, because the importer drops a label it can derive there and the fixture would come back with it missing.
+- No process or activity label equals the name humanized from its id, because the printer leaves such a label out and the printed source would lose it.
 
 ## `invoice-approval-handwritten.bpmn`
 

@@ -77,7 +77,7 @@ export {
 export { parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
 
-export { HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
+export { derivedName, HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
 export {
   dataConstructDropMessage,
   loopDroppedMessage,

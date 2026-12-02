@@ -451,7 +451,9 @@ terminal ID: /[_a-zA-Z]\w*(-\w+)*/;
 // DECIMAL must be declared before INT so the lexer prefers the longer match for
 // `1.5`; INT then handles whole numbers.
 terminal DECIMAL returns number: /[0-9]+\.[0-9]+/;
-terminal INT returns number: /[0-9]+/;
+// Text, not a number: JUEL reads an integer as a Long, which a `number`
+// cannot hold exactly above 2^53.
+terminal INT returns string: /[0-9]+/;
 
 // One token, so code-like text such as `if (a) { }` inside the fence is never
 // lexed as DSL; `[\s\S]*?` matches across newlines up to the first closing

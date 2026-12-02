@@ -239,7 +239,7 @@ function buildProcess(
   const roots = { ...documentRoots, activityRefs: new Map() };
   const processElement = moddle.create('bpmn:Process', {
     id: process.id,
-    name: process.name ?? humanize(process.id),
+    name: process.name ?? derivedName(process),
     ...documentationChild(moddle, process.documentation),
     isExecutable: process.isExecutable,
     // Suppressing the default belongs on import: round-trip comparison spreads the
@@ -1102,12 +1102,32 @@ function flowNodeDocumentation(
 }
 
 /**
- * Humanized from the id where the IR has no name, except for synthesized ids
- * (which humanize to noise) and surfaces without a label slot (`emit`,
- * `await`, `on`).
+ * The `name` the export writes on a process or an activity whose IR has none.
+ * Events, gateways and handlers get none: their ids are often synthesized
+ * and humanize to noise. The printer leaves out a label equal to it, so
+ * Operaton stores this name for an original that had none.
  */
+export function derivedName(
+  node: FlowElement | BpmnProcess,
+): string | undefined {
+  if (!('kind' in node)) return humanize(node.id);
+  if (isGateway(node)) return undefined;
+  switch (node.kind) {
+    case 'intermediateThrowEvent':
+    case 'intermediateCatchEvent':
+    case 'boundaryEvent':
+    case 'startEvent':
+    case 'endEvent':
+      return undefined;
+    case 'subProcess':
+      return node.triggeredByEvent === true ? undefined : humanize(node.id);
+    default:
+      return humanize(node.id);
+  }
+}
+
+/** Surfaces without a label slot (`emit`, `await`, `on`) write none. */
 function flowNodeName(node: FlowElement): string | undefined {
-  if (isGateway(node)) return node.name;
   switch (node.kind) {
     case 'intermediateThrowEvent':
     case 'intermediateCatchEvent':
@@ -1118,15 +1138,8 @@ function flowNodeName(node: FlowElement): string | undefined {
         : undefined;
     case 'boundaryEvent':
       return undefined;
-    case 'startEvent':
-    case 'endEvent':
-      return node.name;
-    case 'subProcess':
-      return node.triggeredByEvent === true
-        ? node.name
-        : (node.name ?? humanize(node.id));
     default:
-      return node.name ?? humanize(node.id);
+      return node.name ?? derivedName(node);
   }
 }
 
