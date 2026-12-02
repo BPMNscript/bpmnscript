@@ -19,6 +19,7 @@ import type {
   BusinessRuleTask,
   CallActivity,
   RaceStatement,
+  VariableMapping,
 } from '@bpmn-script/language';
 import {
   attributeBlockRuleOf,
@@ -1228,10 +1229,7 @@ describe('Parsing - a slot has one spelling', () => {
       'an element setting is written in the parens, not in the block',
       `process p { user U { assignee = "demo" } }`,
       `process p { user U(assignee: "demo") }`,
-      [
-        "expected 'form', a name, or 'on' after '{'",
-        "unexpected '}' outside any process",
-      ],
+      ["unexpected 'assignee' after '{'", "unexpected '}' outside any process"],
     ],
     [
       'a call setting is written in the parens, not in the block',
@@ -1342,7 +1340,7 @@ describe('Parsing - a slot has one spelling', () => {
 describe('Parsing - the member block of an event', () => {
   // Operaton refuses to deploy an end event with an output parameter, and
   // `throw` writes an end event.
-  test('each event kind takes exactly the parameter directions Operaton accepts', async () => {
+  test('each event kind takes the parameter directions Operaton accepts, and only a throw or emit takes mappings', async () => {
     const [process] = (
       await parseModel(`process p {
   start S
@@ -1356,19 +1354,90 @@ describe('Parsing - the member block of an event', () => {
     const [start, emit, wait, race, thrown, end] = process!.body;
     expect(
       [start, emit, wait, (race as RaceStatement).branches[0], thrown, end].map(
-        (node) => [
-          node!.$type,
-          parameterDirectionsFor(attributeBlockRuleOf(node!)!),
-        ],
+        (node) => {
+          const rule = attributeBlockRuleOf(node!)!;
+          return [node!.$type, parameterDirectionsFor(rule), rule.mappings];
+        },
       ),
     ).toEqual([
-      ['StartEvent', []],
-      ['EmitStatement', ['input', 'output']],
-      ['IntermediateCatchEvent', ['input', 'output']],
-      ['RaceBranch', ['input', 'output']],
-      ['ThrowStatement', ['input']],
-      ['EndEvent', ['input']],
+      ['StartEvent', [], false],
+      ['EmitStatement', ['input', 'output', 'field'], true],
+      ['IntermediateCatchEvent', ['input', 'output'], false],
+      ['RaceBranch', ['input', 'output'], false],
+      ['ThrowStatement', ['input', 'field'], true],
+      ['EndEvent', ['input'], false],
     ]);
+  });
+
+  // The validator places a mapping by the owner and its trigger; the parser
+  // takes one in every member block.
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      mappings: readonly (readonly [
+        direction: string,
+        local: boolean,
+        all: boolean,
+        target: string | undefined,
+        source: string | undefined,
+      ])[],
+      params: readonly string[],
+      listeners: number,
+    ]
+  >([
+    [
+      'an emitted signal holds mappings beside a parameter and a listener',
+      'emit signal("S") { in b = a  in local *  input x = 1  on start(class: "a.L") }',
+      [
+        ['in', false, false, 'b', 'a'],
+        ['in', true, true, undefined, undefined],
+      ],
+      ['x'],
+      1,
+    ],
+    [
+      'a thrown signal holds mappings beside its payload settings',
+      'throw signal("S", async: true, businessKey: "k") { in b = order.total  out c  in * }',
+      [
+        ['in', false, false, 'b', 'order.total'],
+        ['out', false, false, 'c', undefined],
+        ['in', false, true, undefined, undefined],
+      ],
+      [],
+      0,
+    ],
+    [
+      'an emitted message holds a mapping beside a field',
+      'emit message("M", class: "a.B") { out r = s  field f = "x" }',
+      [['out', false, false, 'r', 's']],
+      ['f'],
+      0,
+    ],
+    [
+      'a user task holds a mapping beside a parameter',
+      'user T { in a  output y = 1 }',
+      [['in', false, false, 'a', undefined]],
+      ['y'],
+      0,
+    ],
+  ])('%s', async (_title, statement, mappings, params, listeners) => {
+    const owner = await statementAt<{
+      mappings: VariableMapping[];
+      params: { name: string }[];
+      listeners: unknown[];
+    }>(`process p { ${statement} }`);
+    expect(
+      owner.mappings.map((mapping) => [
+        mapping.direction,
+        mapping.local,
+        mapping.all,
+        mapping.target,
+        mapping.source?.$cstNode?.text,
+      ]),
+    ).toEqual(mappings);
+    expect(owner.params.map((param) => param.name)).toEqual(params);
+    expect(owner.listeners).toHaveLength(listeners);
   });
 });
 

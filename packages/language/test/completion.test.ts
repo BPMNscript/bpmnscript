@@ -16,6 +16,7 @@ import {
   ENGINE_KEYS,
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_TYPES,
+  THROW_BINDING_KEYS,
   TRIGGER_PAYLOAD,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
@@ -1356,9 +1357,14 @@ describe('an element offers exactly the settings it takes', () => {
         settings,
         'asyncBefore: true, ',
       );
-      // An emitted signal carries no implementation binding.
+      // The throw host sends a message, which takes the implementation
+      // bindings; the emit host is a signal, which carries none.
       expect(await labelsAt(text, line, character)).toEqual([
-        ...(kind === 'emit' ? [] : rule.own),
+        ...(kind === 'emit'
+          ? []
+          : kind === 'throw'
+            ? THROW_BINDING_KEYS
+            : rule.own),
         ...ENGINE_KEYS,
         ...rule.flags,
       ]);

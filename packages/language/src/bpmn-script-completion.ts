@@ -41,6 +41,7 @@ import {
   Listener,
   LiteralBool,
   OnHandler,
+  VariableMapping,
   VarRef,
   type Block,
   type ParenItem,
@@ -118,6 +119,10 @@ import {
   SCRIPT_FORMAT_ALIASES,
   SCRIPT_RESOURCE_WORD,
   START_TRIGGERS,
+  MAPPING_DIRECTIONS,
+  SIGNAL_MAPPING_DIRECTIONS,
+  SIGNAL_THROW_TRIGGER,
+  THROW_BINDING_KEYS,
   THROW_BINDING_TRIGGER,
   THROW_TRIGGERS,
   TIMER_PARTICLE_BY_KIND,
@@ -512,9 +517,10 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   if (!rule) return undefined;
   // The implementation bindings belong to a thrown or emitted message alone.
   const own =
-    (isThrowStatement(node) || isEmitStatement(node)) &&
-    node.trigger !== THROW_BINDING_TRIGGER
-      ? []
+    isThrowStatement(node) || isEmitStatement(node)
+      ? node.trigger === THROW_BINDING_TRIGGER
+        ? THROW_BINDING_KEYS
+        : []
       : rule.own;
   return [
     ...catchBindingForms(node),
@@ -525,6 +531,16 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
       ...valueDocumentationKeysOf(node),
     ]),
   ];
+}
+
+function mappingDirectionsOf(owner: AstNode): readonly string[] {
+  if (!attributeBlockRuleOf(owner)?.mappings) return [];
+  if (isThrowStatement(owner) || isEmitStatement(owner)) {
+    return owner.trigger === SIGNAL_THROW_TRIGGER
+      ? SIGNAL_MAPPING_DIRECTIONS
+      : [];
+  }
+  return MAPPING_DIRECTIONS;
 }
 
 /** Offered only beside the value each documents. */
@@ -1214,6 +1230,15 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (keyword.value === 'form') {
       const owner = owningElement(context);
       if (owner && attributeBlockRuleOf(owner)?.forms) {
+        void super.completionForKeyword(context, keyword, acceptor);
+      }
+      return;
+    }
+    // Every member block admits a mapping; the rule, and on a throw the
+    // trigger, say which take one.
+    if (ruleNameOf(keyword) === VariableMapping.$type) {
+      const owner = owningElement(context);
+      if (owner && mappingDirectionsOf(owner).includes(keyword.value)) {
         void super.completionForKeyword(context, keyword, acceptor);
       }
       return;

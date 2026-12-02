@@ -138,9 +138,19 @@ export const engineSpellings = (key: string): string[] => [
   runSettingKey(key),
 ];
 
-export const BOOLEAN_SETTING_KEYS: ReadonlySet<string> = new Set(
-  BOOLEAN_ENGINE_KEYS.flatMap(engineSpellings),
-);
+/**
+ * The payload settings of a thrown signal. Operaton reads `async` off a thrown
+ * `signalEventDefinition` and the business key with the call activity's own
+ * reader, so `businessKey` takes what it takes on a call.
+ */
+export const SIGNAL_THROW_KEYS = ['async', 'businessKey'] as const;
+
+const SIGNAL_ASYNC_KEY: (typeof SIGNAL_THROW_KEYS)[number] = 'async';
+
+export const BOOLEAN_SETTING_KEYS: ReadonlySet<string> = new Set([
+  ...BOOLEAN_ENGINE_KEYS.flatMap(engineSpellings),
+  SIGNAL_ASYNC_KEY,
+]);
 
 /**
  * Written on `multiInstanceLoopCharacteristics` and read onto each run. No
@@ -176,8 +186,8 @@ export const SERVICE_TASK_BINDING_KEYS: readonly string[] = [
 ];
 
 /**
- * A thrown message has no member block, neither for the fields a built-in
- * `type` requires nor for a connector's request and response lines.
+ * Neither a built-in `type`, with the fields it requires, nor a connector, with
+ * its request and response lines, is written for a thrown message.
  */
 export const THROW_BINDING_KEYS: readonly string[] =
   SERVICE_TASK_BINDING_KEYS.filter(
@@ -185,6 +195,18 @@ export const THROW_BINDING_KEYS: readonly string[] =
   );
 
 export const THROW_BINDING_TRIGGER = 'message';
+
+/** The trigger whose throw takes {@link SIGNAL_THROW_KEYS} and mappings. */
+export const SIGNAL_THROW_TRIGGER = 'signal';
+
+/** The keywords opening a `VariableMapping` line. */
+export const MAPPING_DIRECTIONS: readonly string[] = ['in', 'out'];
+
+/**
+ * Operaton reads a thrown signal's payload with the call activity's reader for
+ * `operaton:in` and reads nothing back.
+ */
+export const SIGNAL_MAPPING_DIRECTIONS: readonly string[] = ['in'];
 
 export const TYPE_BINDING_VALUES = ['mail', 'shell'] as const;
 
@@ -1029,6 +1051,8 @@ export interface AttributeBlockRule {
   readonly parameters: boolean | typeof INPUT_DIRECTION;
   /** A listener's block follows its own binding, not this. */
   readonly fields: boolean;
+  /** `in` and `out` lines, the variables handed to the receiving side. */
+  readonly mappings: boolean;
   readonly taskListeners: boolean;
   /**
    * `taskPriority`, `property` and `error ... when` lines, each checked against
@@ -1051,6 +1075,7 @@ function withDefaults(spec: BlockRuleSpec): Omit<AttributeBlockRule, 'keys'> {
     repeats: false,
     parameters: false,
     fields: false,
+    mappings: false,
     taskListeners: false,
     externalExtras: false,
     connector: false,
@@ -1173,26 +1198,33 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     ],
     repeats: true,
     parameters: true,
+    mappings: true,
   }),
   // A boundary event and an event sub-process both refuse a mapping in Operaton.
   OnHandler: withKeys({
     description: 'an event handler',
     flags: ['alongside'],
   }),
-  // The binding keys make the engine really send a thrown message; `message`
-  // trigger only. A throw writes an end event, hence `input` alone.
+  // The binding keys make the engine really send a thrown message, and fields
+  // reach that message's class or delegate binding. The signal keys and the
+  // mappings are a thrown signal's payload. Each holds for one trigger alone,
+  // which the validator checks, since the table cannot see the trigger. A
+  // throw writes an end event, hence `input` alone.
   ThrowStatement: withKeys({
     description: 'a throw statement',
-    own: THROW_BINDING_KEYS,
+    own: [...THROW_BINDING_KEYS, ...SIGNAL_THROW_KEYS],
     parameters: INPUT_DIRECTION,
+    fields: true,
+    mappings: true,
   }),
-  // Operaton never runs a link throw's mapping, and BPMNscript writes a link
-  // catch without one; the validator refuses both, since the table cannot see
-  // the trigger.
+  // As a throw. Operaton also never runs a link throw's mapping, and
+  // BPMNscript writes a link catch without one; the validator refuses both.
   EmitStatement: withKeys({
     description: 'an emit statement',
-    own: THROW_BINDING_KEYS,
+    own: [...THROW_BINDING_KEYS, ...SIGNAL_THROW_KEYS],
     parameters: true,
+    fields: true,
+    mappings: true,
   }),
   IntermediateCatchEvent: withKeys({
     description: 'an awaited event',
