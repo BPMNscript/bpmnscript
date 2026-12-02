@@ -49,6 +49,7 @@ import {
   splitFencedScript,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
+  BUSINESS_KEY_FIELD_KEY,
   CATCH_TRIGGERS,
   DATE_PATTERN_KEY,
   DECISION_RESULT_MAPPINGS,
@@ -143,6 +144,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormReference,
   IoMapped,
   IoParameter,
   IoValue,
@@ -155,7 +157,6 @@ import type {
   ServiceTaskBinding,
   StartEvent as IrStartEvent,
   TaskListener,
-  UserTask as IrUserTask,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -253,6 +254,9 @@ export function astToIr(model: Model): BpmnProcess {
       candidateStarterUsers: attrValue(settings, 'candidateStarterUsers'),
       candidateStarterGroups: attrValue(settings, 'candidateStarterGroups'),
       isStartableInTasklist: boolAttrValue(settings, STARTABLE_KEY),
+      jobPriority: numericOrElAttrValue(settings, 'jobPriority'),
+      taskPriority: numericOrElAttrValue(settings, TASK_PRIORITY_KEY),
+      executionListeners: readExecutionListeners(process.listeners),
     }),
     flowElements: builder.flowElements,
     sequenceFlows: builder.sequenceFlows,
@@ -496,6 +500,7 @@ function lowerStartEvent(builder: Builder, stmt: AstStartEvent): Frontier {
     kind: 'startEvent',
     id: stmt.name,
     ...namedAttrs(stmt),
+    ...readFormReference(settingsOf(stmt.items)),
     ...defined({
       formFields: lowerFormFields(stmt),
       eventDefinition: startEventDefinition(stmt),
@@ -541,6 +546,7 @@ function lowerEndEvent(builder: Builder, stmt: AstEndEvent): Frontier {
     id: stmt.name,
     ...namedAttrs(stmt),
     ...defined({ eventDefinition: endEventDefinition(stmt.trigger) }),
+    ...readInputParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
   return { entry: stmt.name, exit: null };
@@ -552,10 +558,9 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
     kind: 'userTask',
     id: stmt.name,
     ...namedAttrs(stmt),
+    ...readFormReference(settings),
     ...defined({
       assignee: attrValue(settings, 'assignee'),
-      formKey: attrValue(settings, 'formKey'),
-      formRef: readFormRef(settings),
       formFields: lowerFormFields(stmt),
       candidateGroups: attrValue(settings, 'candidateGroups'),
       candidateUsers: attrValue(settings, 'candidateUsers'),
@@ -572,15 +577,31 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
 }
 
 /**
- * Dropped without a binding, which Operaton refuses to deploy; the validator
- * reports it.
+ * Written as authored. Where Operaton parses the form, the validator refuses
+ * a reference without a binding or with both a binding and a version; on
+ * another start the engine ignores the reference whatever its shape.
  */
-function readFormRef(attrs: KeyValueAttr[]): IrUserTask['formRef'] {
+function readFormReference(attrs: KeyValueAttr[]): FormReference {
   const key = attrValue(attrs, 'formRef');
-  const binding = versionBinding(attrs);
-  return key === undefined || binding === undefined
-    ? undefined
-    : { key, binding };
+  const mode = bindingMode(attrs);
+  const versionAttr = attrs.find((a) => a.key === 'version');
+  const version =
+    versionAttr === undefined ? undefined : numericOrElValue(versionAttr.value);
+  const binding: VersionBinding | undefined =
+    mode ?? (version === undefined ? undefined : { kind: 'version', version });
+  return defined({
+    formKey: attrValue(attrs, 'formKey'),
+    formRef:
+      key === undefined
+        ? undefined
+        : {
+            key,
+            ...defined({
+              binding,
+              version: mode === undefined ? undefined : version,
+            }),
+          },
+  });
 }
 
 function lowerFormFields(
@@ -614,6 +635,9 @@ function lowerFormField(f: AstFormField): FormField {
     ...(values.length > 0 ? { values } : {}),
     ...(constraints.length > 0 ? { constraints } : {}),
     ...defined({ properties: readExtensionProperties(f.params) }),
+    ...(boolAttrValue(settings, BUSINESS_KEY_FIELD_KEY) === true
+      ? { businessKey: true as const }
+      : {}),
   };
 }
 
@@ -1069,6 +1093,7 @@ function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
       kind: 'intermediateCatchEvent',
       id: catchId,
       eventDefinition: catchEventDefinition(branch),
+      ...readIoParameters(branch.params),
       ...readEngineAttributes(branch),
     });
     addFlow(builder, raceId, catchId);
@@ -1254,6 +1279,7 @@ function lowerThrow(
     id,
     eventDefinition,
     ...thrownMessageBinding(eventDefinition, settingsOf(stmt.items)),
+    ...readInputParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
   return { entry: id, exit: null };
@@ -1272,7 +1298,8 @@ function thrownMessageBinding(
 
 /**
  * A link ends the chain: `BpmnParse.parseSequenceFlow` refuses a flow out of a
- * link throw.
+ * link throw. Operaton creates no activity for a link throw, so its mapping
+ * never runs and is not written.
  */
 function lowerEmit(builder: Builder, stmt: EmitStatement, x: string): Frontier {
   const id = stmt.name ?? makeThrowEventId(x);
@@ -1282,6 +1309,7 @@ function lowerEmit(builder: Builder, stmt: EmitStatement, x: string): Frontier {
     id,
     eventDefinition,
     ...thrownMessageBinding(eventDefinition, settingsOf(stmt.items)),
+    ...(eventDefinition.kind === 'link' ? {} : readIoParameters(stmt.params)),
     ...readEngineAttributes(stmt),
   });
   return eventDefinition.kind === 'link'
@@ -1321,6 +1349,7 @@ function lowerIntermediateCatch(
     kind: 'intermediateCatchEvent',
     id,
     eventDefinition: catchEventDefinition(stmt),
+    ...readIoParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
   return { entry: id, exit: id };
@@ -1446,6 +1475,13 @@ function versionBinding(attrs: KeyValueAttr[]): VersionBinding | undefined {
   if (versionAttr !== undefined) {
     return { kind: 'version', version: numericOrElValue(versionAttr.value) };
   }
+  return bindingMode(attrs);
+}
+
+/** The `binding: latest` or `binding: deployment` word, if written. */
+function bindingMode(
+  attrs: KeyValueAttr[],
+): { kind: (typeof CALL_BINDING_VALUES)[number] } | undefined {
   const bindingAttr = attrs.find((a) => a.key === 'binding');
   if (
     bindingAttr !== undefined &&
@@ -1795,6 +1831,14 @@ function readIoParameters(params: AstIoParameter[]): IoMapped {
     lowerIoParameters(params, INPUT_DIRECTION),
     lowerIoParameters(params, OUTPUT_DIRECTION),
   );
+}
+
+/** An end event takes no output: Operaton refuses to deploy one, and the validator reports it. */
+function readInputParameters(
+  params: AstIoParameter[],
+): Pick<IoMapped, 'inputParameters'> {
+  const { inputParameters } = readIoParameters(params);
+  return inputParameters === undefined ? {} : { inputParameters };
 }
 
 function lowerIoParameters(

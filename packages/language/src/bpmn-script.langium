@@ -20,13 +20,21 @@ grammar BpmnScript
 entry Model:
     (processes+=Process)*;
 
-// Declarations go into `decls` and statements into `body`, so the desugarer
-// and the validator address them apart.
+// Declarations go into `decls`, the process's own listeners into `listeners`
+// and statements into `body`, so the desugarer and the validator address them
+// apart. The body is the process's member block, so its listeners take the
+// `on` form a step's block uses, ahead of the first statement.
 Process:
     'process' name=Name SettingsParens? '{'
-        (decls+=ProcessDecl)*
+        (decls+=ProcessDecl | listeners+=ProcessListener)*
         body+=Statement*
     '}';
+
+// Only the two keyword events, which no handler trigger can be: with any word
+// here, `on error { }` opening the body would parse as a listener with an empty
+// block rather than as a handler with an empty body.
+ProcessListener infers Listener:
+    'on' event=('start' | 'end') ListenerTail;
 
 ProcessDecl:
     VarDecl | CodeDecl;
@@ -211,7 +219,9 @@ ScriptLiteral:
 // callback nests neither a form nor another callback, and cannot be read as
 // the next member: nothing else a member block holds starts with `{`.
 Listener:
-    'on' event=ListenerEvent
+    'on' event=ListenerEvent ListenerTail;
+
+fragment ListenerTail:
     (particle=ID time=(STRING | RAW_TEMPLATE))?
     SettingsParens?
     script=FENCED_SCRIPT?

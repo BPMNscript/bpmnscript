@@ -31,6 +31,7 @@ A few stand alone as inputs for one direction only.
 | `forms.{bpmnscript,bpmn}`              | Every extension a form field takes: constraints, a date pattern, enum values, properties |
 | `external-task.{bpmnscript,bpmn}`      | The extras a topic-bound task carries: priority, properties, error mappings              |
 | `gateway-settings.{bpmnscript,bpmn}`   | The job settings on the five gateway statements, for the split and for the join          |
+| `process-settings.{bpmnscript,bpmn}`   | Process priorities and listeners, a start form key, business key fields, event mappings  |
 | `mail-and-shell.{bpmnscript,bpmn}`     | The mail and shell behaviours, with their fields, on the three tags that take `type`     |
 | `review-loop.{bpmnscript,bpmn}`        | The approve-review loop, a split inside a loop body with a condition on every route      |
 | `unstructured-goto.bpmn`               | The `goto` degradation path on import                                                    |
@@ -282,6 +283,17 @@ A gym-membership narrative carrying every extension a form field takes, spread o
 Every constraint sits on the type its validator accepts, the bounds on a `number` or a `string` field alone and the flags and `validator` on any type, because the engine deploys a mismatch and fails every submission rather than refusing the deployment.
 
 Contract: the `(element id, FormField[])` table in `tests/forms.round-trip.test.ts`, asserting `Applied` and `ConfirmPayment` keep every value, constraint, pattern and property at each hop and through import; and the frozen `plan` and `fullName` elements, pinning the child order (properties, validation, values) and that `required` writes with no `config`.
+
+## `process-settings.{bpmnscript,bpmn}`
+
+An order-intake process carrying the settings that sit on the process, on a start, on a form and on an event, one of each in a single artifact.
+The header names a numeric `jobPriority` and an expression `taskPriority`, and two process listeners register on `start` and `end`, the first a class binding with an injected field and the second an inline script.
+The start names a `formKey` beside a form whose `customerNumber` field is the business key, and the user task's form marks `orderNumber` the same way.
+An `emit signal` maps one input and one output, a plain `await message` maps an output, the first branch of the `await` race maps an input, and the closing end maps an input.
+The second branch of the race stays plain, so a race with and without a mapping is pinned in one place.
+
+Contract: the `jobPriority` and `taskPriority` attributes on the process; the two `operaton:executionListener` children of the process's `extensionElements`, in authored order, with the field and the script verbatim; `formKey` on the start; `businessKey` on each `operaton:formData`, naming the field the flag sits on; and the `operaton:inputOutput` element on the throw, the catch and the race branch's catch event, and on the end.
+`tests/process-settings.round-trip.test.ts` also round-trips each setting from hand-written XML and a start form reference by version, which the artifact leaves out because a start takes either a key or a reference.
 
 ## `external-task.{bpmnscript,bpmn}`
 

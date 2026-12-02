@@ -6,6 +6,7 @@
  */
 
 import {
+  BUSINESS_KEY_FIELD_KEY,
   CALL_MAPPER_KEY_BY_KIND,
   DATE_PATTERN_KEY,
   DOCUMENTATION_KEY,
@@ -30,6 +31,7 @@ import {
   LOOP_VARIABLES,
   OUTPUT_DIRECTION,
   PROCESS_ENGINE_HEADER_KEYS,
+  PROCESS_PRIORITY_KEYS,
   STARTABLE_KEY,
   PROPERTY_DIRECTION,
   runSettingKey,
@@ -37,6 +39,7 @@ import {
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
   TYPE_BINDING_KEY,
+  USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
@@ -55,6 +58,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormReference,
   Gateway,
   IoMapped,
   IoValue,
@@ -156,8 +160,20 @@ export function irToDsl(model: BpmnProcess): {
     ...variableDecls(process),
   ];
 
+  // Above the declarations, an `on start` line never sits right over the
+  // `start` statement.
+  const listeners = (process.executionListeners ?? [])
+    .flatMap((listener) => renderListener(listener.event, listener.binding))
+    .map((line) => INDENT + line);
+
   const header = buildProcessHeader(process, names);
-  const lines = [header, ...declarations, ...body.map((l) => INDENT + l), '}'];
+  const lines = [
+    header,
+    ...listeners,
+    ...declarations,
+    ...body.map((l) => INDENT + l),
+    '}',
+  ];
   return { source: lines.join('\n') + '\n', warnings };
 }
 
@@ -3157,6 +3173,12 @@ function buildProcessHeader(process: BpmnProcess, names: PrintNames): string {
       setting(STARTABLE_KEY, String(process.isStartableInTasklist)),
     );
   }
+  for (const key of PROCESS_PRIORITY_KEYS) {
+    const value = process[key];
+    if (value !== undefined) {
+      settings.push(setting(key, renderNumericValue(value)));
+    }
+  }
   return `process ${printName(process.id)}${parens(settings)} {`;
 }
 
@@ -3450,7 +3472,11 @@ function isPlainUnnamed(
 function carriesPrintableContent(
   el: Extract<FlowElement, { kind: 'startEvent' | 'endEvent' }>,
 ): boolean {
-  return jobSettingItems(el).length > 0 || startOrEndMembers(el).length > 0;
+  return (
+    jobSettingItems(el).length > 0 ||
+    startOrEndMembers(el).length > 0 ||
+    (el.kind === 'startEvent' && formReferenceSettings(el).length > 0)
+  );
 }
 
 function startOrEndMembers(
@@ -3855,6 +3881,7 @@ function renderStartEvent(
     [
       ...trigger.items,
       ...namedSettings(el),
+      ...formReferenceSettings(el),
       ...(el.initiator === undefined
         ? []
         : [setting('initiator', quote(el.initiator))]),
@@ -3869,7 +3896,10 @@ function renderUserTask(
   names: PrintNames,
 ): Lines {
   const settings = namedSettings(el);
-  for (const key of USER_TASK_VERBATIM_KEYS) {
+  for (const key of USER_TASK_SETTING_KEYS) {
+    // One slot prints the whole reference, `binding` and `version` included.
+    if (key === 'formKey') settings.push(...formReferenceSettings(el));
+    if (!isVerbatimUserTaskKey(key)) continue;
     const value = el[key];
     if (value === undefined) continue;
     settings.push(
@@ -3879,12 +3909,6 @@ function renderUserTask(
       ),
     );
   }
-  if (el.formRef !== undefined) {
-    settings.push(
-      setting('formRef', quote(el.formRef.key)),
-      versionBindingSetting(el.formRef.binding),
-    );
-  }
   settings.push(...engineSettings(el));
   const form =
     el.formFields === undefined ? [] : [renderFormBlock(el.formFields)];
@@ -3892,6 +3916,36 @@ function renderUserTask(
     ...form,
     ...structuredMembers(el),
   ]);
+}
+
+const USER_TASK_VERBATIM_KEY_SET: ReadonlySet<string> = new Set(
+  USER_TASK_VERBATIM_KEYS,
+);
+
+function isVerbatimUserTaskKey(
+  key: string,
+): key is (typeof USER_TASK_VERBATIM_KEYS)[number] {
+  return USER_TASK_VERBATIM_KEY_SET.has(key);
+}
+
+/** On a user task these take `formKey`'s slot in the vocabulary's print order. */
+function formReferenceSettings(el: FormReference): string[] {
+  return [
+    ...(el.formKey === undefined
+      ? []
+      : [setting('formKey', quote(el.formKey))]),
+    ...(el.formRef === undefined
+      ? []
+      : [
+          setting('formRef', quote(el.formRef.key)),
+          ...(el.formRef.binding === undefined
+            ? []
+            : [versionBindingSetting(el.formRef.binding)]),
+          ...(el.formRef.version === undefined
+            ? []
+            : [setting('version', renderNumericValue(el.formRef.version))]),
+        ]),
+  ];
 }
 
 /** Braces even with no fields: `form` alone does not parse. */
@@ -3936,10 +3990,14 @@ function renderFormDefault(value: string, type: FormFieldType): string {
 const FORM_DEFAULT_LITERAL = /^(0|[1-9]\d*)(\.\d*[1-9])?$|^(true|false)$/;
 
 function fieldSettings(field: FormField): string[] {
-  const settings: string[] =
-    field.datePattern === undefined
+  const settings: string[] = [
+    ...(field.businessKey === true
+      ? [setting(BUSINESS_KEY_FIELD_KEY, 'true')]
+      : []),
+    ...(field.datePattern === undefined
       ? []
-      : [setting(DATE_PATTERN_KEY, quote(field.datePattern))];
+      : [setting(DATE_PATTERN_KEY, quote(field.datePattern))]),
+  ];
   for (const constraint of field.constraints ?? []) {
     settings.push(renderFormConstraint(constraint));
   }

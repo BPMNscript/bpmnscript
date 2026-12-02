@@ -62,7 +62,7 @@ import {
   fieldValueMessage,
   flagFalseMessage,
   flagNotTrueMessage,
-  FORM_KEY_AND_REF_MESSAGE,
+  formKeyAndRefMessage,
   formatPlainWordList,
   FORM_NEVER_OFFERED_MESSAGE,
   FORM_REF_BINDING_MESSAGE,
@@ -85,6 +85,8 @@ import {
   LINK_CATCH_FLOW_MESSAGE,
   LINK_IN_RACE_MESSAGE,
   linkThrowNeverRunsMessage,
+  LINK_AWAIT_PARAMETERS_MESSAGE,
+  LINK_EMIT_PARAMETERS_MESSAGE,
   LISTENER_FIELD_BINDINGS,
   LISTENER_TIMER_PAYLOAD_MESSAGE,
   literalElBindingMessage,
@@ -105,6 +107,8 @@ import {
   noPropertyHostMessage,
   numberDefaultMessage,
   onTriggerMessage,
+  processListenerEventMessage,
+  outputParameterRefusedMessage,
   ELSE_FAIL_BESIDE_ELSE_MESSAGE,
   ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE,
   ELSE_FAIL_WITHOUT_CONDITION_MESSAGE,
@@ -130,6 +134,7 @@ import {
   RUN_JOB_PRIORITY_MESSAGE,
   runWithoutClauseMessage,
   scriptListenerFieldMessage,
+  SECOND_BUSINESS_KEY_FIELD_MESSAGE,
   SECOND_DEFAULT_START_MESSAGE,
   SECOND_PAREN_VALUE_MESSAGE,
   selfAttachedHostMessage,
@@ -207,6 +212,9 @@ const unboundSend = (statement: string) =>
   );
 
 type Case = [title: string, source: string, expected: string[]];
+
+/** End events in BPMN: Operaton refuses to deploy an output parameter on one. */
+const INPUT_ONLY_PARAMETER_HOSTS = new Set(['end', 'throw']);
 
 function checks(concern: string, cases: Case[]): void {
   describe(concern, () => {
@@ -4062,9 +4070,11 @@ describe('Validation - every element with settings and a member block', () => {
         ...(kind === 'call' || FORM_HOSTS.has(kind)
           ? []
           : [noFormBlock(description)]),
-        ...(PARAMETER_HOSTS.has(kind)
-          ? []
-          : [noParameters(description), noParameters(description)]),
+        ...(!PARAMETER_HOSTS.has(kind)
+          ? [noParameters(description), noParameters(description)]
+          : INPUT_ONLY_PARAMETER_HOSTS.has(kind)
+            ? [outputParameterRefusedMessage(description)]
+            : []),
         ...(external ? [] : [noPropertyHostMessage(description)]),
         ...(external || kind === 'call'
           ? []
@@ -4251,7 +4261,7 @@ checks(
   ]),
 );
 
-checks('Validation - form references on a user task', [
+checks('Validation - form references', [
   [
     'a form reference and a form key each validate their own binding and version rules',
     `process p {
@@ -4265,7 +4275,7 @@ checks('Validation - form references on a user task', [
   user T8(formRef: "review-form", binding: newest)
 }`,
     [
-      FORM_KEY_AND_REF_MESSAGE,
+      formKeyAndRefMessage('a user task'),
       FORM_REF_BINDING_MESSAGE,
       FORM_REF_MISSING_MESSAGE,
       FORM_REF_MISSING_MESSAGE,
@@ -4273,6 +4283,253 @@ checks('Validation - form references on a user task', [
       BINDING_IS_VERSION,
       BINDING_VALUE,
     ],
+  ],
+  ...(
+    [
+      [
+        'a form key on the process start is clean',
+        'formKey: "embedded:app:forms/start.html"',
+        [],
+      ],
+      [
+        'a form reference with a binding on the process start is clean',
+        'formRef: "start-form", binding: deployment',
+        [],
+      ],
+      [
+        'a start naming its form both ways is refused',
+        'formKey: "k", formRef: "start-form", binding: latest',
+        [formKeyAndRefMessage('a start event')],
+      ],
+      [
+        'a start form reference without a binding is refused',
+        'formRef: "start-form"',
+        [FORM_REF_BINDING_MESSAGE],
+      ],
+      [
+        "a binding on a start without 'formRef' is refused",
+        'binding: latest',
+        [FORM_REF_MISSING_MESSAGE],
+      ],
+      [
+        'a start form reference pinned by binding and version is refused',
+        'formRef: "start-form", binding: latest, version: 2',
+        [bindingVersionClash('a start event')],
+      ],
+    ] as Array<[title: string, settings: string, expected: string[]]>
+  ).map(([title, settings, expected]): Case => [
+    title,
+    `process p { start S(${settings}) user T end E }`,
+    expected,
+  ]),
+  ...NESTED_START_CONTAINERS.map(([kind, wrap]): Case => [
+    `a form reference on the start of ${kind} is never shown`,
+    wrap('start In(formRef: "f", binding: latest) user A'),
+    [NESTED_START_FORM_MESSAGE],
+  ]),
+  [
+    'a form key on a start other than the default one is never shown',
+    `process p { start A start B message("M", formKey: "k") user T end E }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE)],
+  ],
+  // Operaton parses a form on the initial start alone, so a reference it never
+  // reads draws only the never-shown diagnostic.
+  ...(
+    [
+      ['both ways', 'formKey: "k", formRef: "f", binding: latest', 2],
+      ['without a binding', 'formRef: "f"', 1],
+      [
+        'pinned by binding and version',
+        'formRef: "f", binding: latest, version: 2',
+        1,
+      ],
+    ] as const
+  ).flatMap(([shape, settings, references]): Case[] => [
+    [
+      `a start form named ${shape} on a start other than the default one draws only the never-shown warning`,
+      `process p { start A start B message("M", ${settings}) user T end E }`,
+      Array.from({ length: references }, () =>
+        warn(FORM_NEVER_OFFERED_MESSAGE),
+      ),
+    ],
+    [
+      `a start form named ${shape} on a nested start draws only the never-shown error`,
+      `process p { subprocess S { start In(${settings}) user A } }`,
+      Array.from({ length: references }, () => NESTED_START_FORM_MESSAGE),
+    ],
+  ]),
+  [
+    'on a start other than the default one, a binding with no formRef and a binding word outside the modes stay errors',
+    `process p { start A start B message("M", binding: latest) start C message("N", formRef: "f", binding: newest) user T end E }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE), FORM_REF_MISSING_MESSAGE, BINDING_VALUE],
+  ],
+  [
+    'after a body not opening with a start, an authored start never shows its form reference',
+    `process p { user T end Done start S message("M", formRef: "f", binding: latest) }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE)],
+  ],
+]);
+
+/** `on take` and task events cannot open a process listener, so `on` is read as a handler. */
+const handlerParsedFromListener = (event: string) => [
+  "expected '{' after ')'",
+  "expected '}' before the end of the file\nnote: a block is still open",
+  "process 'p' has no flow steps\nnote: a process needs at least one step on its main flow, and handlers alone do not start it",
+  notValidOn('class', 'an event handler'),
+  processListenerEventMessage(event),
+];
+
+describe('Validation - process listeners', () => {
+  test.each<Case>([
+    [
+      'a class listener with an injected field is clean',
+      `on start(class: "com.example.Audit") { field target = "orders" }`,
+      [],
+    ],
+    [
+      'an expression listener is clean',
+      `on end(expression: "\${audit.log(execution)}")`,
+      [],
+    ],
+    [
+      'a script listener is clean',
+      `on start ${FENCE}groovy\nexecution.setVariable("x", 1)\n${FENCE}`,
+      [],
+    ],
+    [
+      'a take listener is not a process listener',
+      `on take(class: "com.example.L")`,
+      handlerParsedFromListener('take'),
+    ],
+    [
+      'a task listener event is not a process listener',
+      `on create(class: "com.example.L")`,
+      handlerParsedFromListener('create'),
+    ],
+    [
+      'a listener with no binding is refused',
+      `on start`,
+      [
+        bindingRequired(
+          `the 'on start' listener`,
+          LISTENER_BINDINGS,
+          ', nor a fenced script body',
+        ),
+      ],
+    ],
+    [
+      'a class listener with a script body has two bindings',
+      `on start(class: "com.example.L") ${FENCE}groovy\nx = 1\n${FENCE}`,
+      [scriptListenerBindingConflict(`the 'on start' listener`)],
+    ],
+    [
+      'an expression listener cannot take an injected field',
+      `on end(expression: "\${audit.log(execution)}") { field target = "orders" }`,
+      [
+        fieldBindingMessage(
+          `the 'on end' listener`,
+          ['expression'],
+          LISTENER_FIELD_BINDINGS,
+        ),
+      ],
+    ],
+    [
+      'a timer clause belongs to a timeout listener alone',
+      `on start after "PT1H"(class: "com.example.L")`,
+      [LISTENER_PARTICLE_ONLY],
+    ],
+  ])('%s', async (_title, listener, expected) => {
+    expect(
+      await diagnosticsOf(`process p {\n  ${listener}\n  user T\n}`),
+    ).toEqual(expected);
+  });
+});
+
+describe('Validation - business key fields', () => {
+  test.each<[title: string, fields: string, expected: string[]]>([
+    [
+      'one business key field is clean',
+      'k: string (businessKey: true) a: string',
+      [],
+    ],
+    [
+      'every business key field after the first is refused',
+      'k: string (businessKey: true) a: string (businessKey: true) b: string (businessKey: true)',
+      [SECOND_BUSINESS_KEY_FIELD_MESSAGE, SECOND_BUSINESS_KEY_FIELD_MESSAGE],
+    ],
+    [
+      "'businessKey: false' says nothing and marks no field",
+      'k: string (businessKey: false) a: string (businessKey: true)',
+      [flagFalseMessage('businessKey')],
+    ],
+    [
+      'a quoted business key flag is refused',
+      'k: string (businessKey: "true")',
+      [flagNotTrueMessage('businessKey')],
+    ],
+  ])('%s', async (_title, fields, expected) => {
+    expect(
+      await diagnosticsOf(
+        `process p { start S { form { ${fields} } } user T }`,
+      ),
+    ).toEqual(expected);
+  });
+
+  test('two forms each take their own business key field', async () => {
+    expect(
+      await diagnosticsOf(`process p {
+  start S { form { k: string (businessKey: true) } }
+  user T { form { k2: string (businessKey: true) } }
+}`),
+    ).toEqual([]);
+  });
+});
+
+checks('Validation - event parameters', [
+  [
+    'an end event maps an input',
+    `process p { user T end E { input x = 1 } }`,
+    [],
+  ],
+  [
+    'an end event cannot map an output',
+    `process p { user T end E { output y = 1 } }`,
+    [outputParameterRefusedMessage('an end event')],
+  ],
+  [
+    'a throw cannot map an output',
+    `process p { error X user T throw error(X) { output y = 1 } }`,
+    [outputParameterRefusedMessage('a throw statement')],
+  ],
+  [
+    'an emit maps an input and an output',
+    `process p { user T emit signal("S") { input a = 1 output b = 2 } end E }`,
+    [],
+  ],
+  [
+    'an await maps an output',
+    `process p { user T await message("M") { output b = 1 } end E }`,
+    [],
+  ],
+  [
+    'a branch of an await block maps an input',
+    `process p { user T await { message("M") { input a = 1 } { user A } timer("PT1H") { user B } } end E }`,
+    [],
+  ],
+  [
+    "an 'emit link' parameter has no effect",
+    `process p { user T emit link("L") { input a = 1 output b = 2 } await link("L") user U }`,
+    [warn(LINK_EMIT_PARAMETERS_MESSAGE), warn(LINK_EMIT_PARAMETERS_MESSAGE)],
+  ],
+  [
+    "an 'await link' takes no parameters",
+    `process p { user T emit link("L") await link("L") { output b = 1 } user U }`,
+    [LINK_AWAIT_PARAMETERS_MESSAGE],
+  ],
+  [
+    'an unknown direction on an end event offers the input direction alone',
+    `process p { user T end E { fld x = 1 } }`,
+    [unknownDirectionMessage('fld', ['input'])],
   ],
 ]);
 
@@ -4357,6 +4614,18 @@ describe('Validation - the timer clause, reported in place', () => {
       LISTENER_TIMER_PAYLOAD_MESSAGE,
     ],
     [
+      'a nested start marks its form key',
+      `process p { subprocess S { start In(formKey: "k") user A } }`,
+      'formKey',
+      NESTED_START_FORM_MESSAGE,
+    ],
+    [
+      'a start other than the default marks its form key',
+      `process p { start A start B message("M", formKey: "k") user T end E }`,
+      'formKey',
+      warn(FORM_NEVER_OFFERED_MESSAGE),
+    ],
+    [
       'a catch is marked on its trigger word',
       `process p { await timer }`,
       'timer',
@@ -4380,6 +4649,31 @@ checks('Validation - process header attributes', [
     `process p(asyncBefore: true) { start S }`,
     [notValidOn('asyncBefore', 'a process header')],
   ],
+  ...(
+    [
+      ['an integer job priority is clean', 'jobPriority: 10', []],
+      ['an expression task priority is clean', 'taskPriority: "${p}"', []],
+      [
+        'a quoted word as job priority is refused',
+        'jobPriority: "high"',
+        [priorityShapeMessage('jobPriority')],
+      ],
+      [
+        'a fraction as job priority is refused',
+        'jobPriority: 1.5',
+        [priorityShapeMessage('jobPriority')],
+      ],
+      [
+        'a bare word as task priority reads a variable, as on a step',
+        'taskPriority: prio',
+        [warn(undeclared('prio'))],
+      ],
+    ] as Array<[title: string, settings: string, expected: string[]]>
+  ).map(([title, settings, expected]): Case => [
+    `process header priorities: ${title}`,
+    `process p(${settings}) { start S }`,
+    expected,
+  ]),
   [
     'a repeated header key is one error',
     `process p(versionTag: "1.0.0", versionTag: "2.0.0") { start S }`,

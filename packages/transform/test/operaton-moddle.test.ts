@@ -626,3 +626,91 @@ describe('a timer definition declares the lock BpmnParse.parseTimer reads off it
     expect(xml).toContain('<bpmn:timerEventDefinition><bpmn:timeDuration>PT1H');
   });
 });
+
+describe('process, start and form data settings the engine reads', () => {
+  const SETTINGS_FIXTURE = `${XML_HEADER}
+  <bpmn:process id="P" operaton:jobPriority="10" operaton:taskPriority="\${p}">
+    <bpmn:startEvent id="ByKey" operaton:formKey="embedded:app:forms/start.html">
+      <bpmn:extensionElements>
+        <operaton:formData businessKey="order">
+          <operaton:formField id="order" type="string" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:startEvent id="ByRef" operaton:formRef="startForm" operaton:formRefBinding="version" operaton:formRefVersion="3" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+  const formDataOf = (start: ModdleElement): ModdleElement =>
+    extensionValues(start)[0];
+
+  // Each row is one element's declared attributes: read as typed properties
+  // (nothing left in `$attrs`), and written as exactly these attributes.
+  it.each<
+    [
+      title: string,
+      select: (process: ModdleElement) => ModdleElement,
+      type: string,
+      values: Record<string, string>,
+      written: string[],
+    ]
+  >([
+    [
+      'the process priorities',
+      (process) => process,
+      'bpmn:Process',
+      { jobPriority: '10', taskPriority: '${p}' },
+      ['operaton:jobPriority="10"', 'operaton:taskPriority="${p}"'],
+    ],
+    [
+      'a start form key',
+      (process) => elementsOf(process)[0],
+      'bpmn:StartEvent',
+      { formKey: 'embedded:app:forms/start.html' },
+      ['operaton:formKey="embedded:app:forms/start.html"'],
+    ],
+    [
+      'a start form reference pinned to a version',
+      (process) => elementsOf(process)[1],
+      'bpmn:StartEvent',
+      { formRef: 'startForm', formRefBinding: 'version', formRefVersion: '3' },
+      [
+        'operaton:formRef="startForm"',
+        'operaton:formRefBinding="version"',
+        'operaton:formRefVersion="3"',
+      ],
+    ],
+    [
+      "a form's business key field",
+      (process) => formDataOf(elementsOf(process)[0]),
+      'operaton:FormData',
+      { businessKey: 'order' },
+      ['businessKey="order"'],
+    ],
+  ])(
+    'the descriptor reads and writes %s as typed attributes',
+    async (_title, select, type, values, written) => {
+      const moddle = operatonModdle();
+      const { process, warnings } = await parseProcess(
+        moddle,
+        SETTINGS_FIXTURE,
+      );
+      expect(warnings).toHaveLength(0);
+      const el = select(process);
+      expect({
+        values: Object.fromEntries(
+          Object.keys(values).map((name) => [name, el.get(name)]),
+        ),
+        attrs: el.$attrs,
+      }).toEqual({ values, attrs: {} });
+
+      const { xml } = await moddle.toXML(moddle.create(type, values), {
+        format: false,
+        preamble: false,
+      });
+      expect(
+        xml.match(/[\w:]+="[^"]*"/g)!.filter((a) => !a.startsWith('xmlns')),
+      ).toEqual(written);
+    },
+  );
+});

@@ -69,6 +69,7 @@ import {
   attributeBlockRuleOf,
   BOOLEAN_SETTING_KEYS,
   BOUNDARY_TRIGGERS,
+  BUSINESS_KEY_FIELD_KEY,
   CALL_BINDING_VALUES,
   CATCH_TRIGGERS,
   DECLARED_CODE_TRIGGERS,
@@ -101,6 +102,7 @@ import {
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
   printName,
+  PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
   PROPERTY_DIRECTION,
   RACE_TRIGGERS,
@@ -298,6 +300,12 @@ const CATCH_BINDING_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: \${1:message}`,
 };
 
+/** A form field's business key is a flag, unlike a call's, which is a value. */
+const FORM_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
+  ...SETTING_SNIPPETS,
+  [BUSINESS_KEY_FIELD_KEY]: `${BUSINESS_KEY_FIELD_KEY}: true`,
+};
+
 const DECLARATION_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_CODE_FIELD]: `${EVENT_CODE_FIELD}: "\${1:code}"`,
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: "\${1:message}"`,
@@ -453,7 +461,7 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
     ]);
   }
   if (isFormField(node)) {
-    return settingForms(FORM_FIELD_SETTING_KEYS);
+    return settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
   }
   if (isCodeDecl(node)) {
     return settingForms(
@@ -594,6 +602,16 @@ function innermostOpenBlockAt(context: CompletionContext): Block | undefined {
     })
     .toArray()
     .at(-1);
+}
+
+/**
+ * With only `on` typed the parser has no second token to tell a process
+ * listener from a handler and reads a handler, so the listener events are
+ * offered where a listener may stand: ahead of the process's first statement.
+ */
+function opensProcessBody(handler: OnHandler): boolean {
+  const process = handler.$container;
+  return isProcess(process) && process.body[0] === handler;
 }
 
 /**
@@ -889,6 +907,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (next.property === 'trigger' && nodeType) {
       const triggers = STATEMENT_TRIGGERS[nodeType];
       if (triggers) {
+        if (isOnHandler(context.node) && opensProcessBody(context.node)) {
+          this.acceptListenerEvents(context, acceptor, context.node.$container);
+        }
         const words = isOnHandler(context.node)
           ? handlerTriggerWords(context.node, triggers.words, context)
           : triggers.words;
@@ -1112,7 +1133,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     owner: AstNode,
   ): void {
     const host = isListener(owner) ? owner.$container : owner;
-    const rule = host && attributeBlockRuleOf(host);
+    const rule = isProcess(host)
+      ? PROCESS_BLOCK_RULE
+      : host && attributeBlockRuleOf(host);
     if (!rule) {
       return;
     }

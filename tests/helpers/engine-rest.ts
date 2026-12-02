@@ -101,6 +101,7 @@ export interface EngineJob {
   processDefinitionKey: string;
   jobDefinitionId: string;
   suspended: boolean;
+  priority: number;
 }
 
 // A timer start event parks a job at deployment, with no instance behind it.
@@ -199,6 +200,7 @@ export async function historicInstances(
 export interface HistoricVariable {
   name: string;
   value: unknown;
+  type: string;
 }
 
 // Running and finished alike: the runtime forgets an instance's variables the
@@ -539,4 +541,49 @@ export async function incidentsOf(
     `/engine-rest/incident?processInstanceId=${encodeURIComponent(processInstanceId)}`,
     `incidentsOf(${processInstanceId})`,
   );
+}
+
+export async function latestDefinitionId(
+  fixture: FixtureAdapter,
+  processDefinitionKey: string,
+): Promise<string> {
+  const definition = await engineGet<{ id: string }>(
+    fixture,
+    `/engine-rest/process-definition/key/${encodeURIComponent(processDefinitionKey)}`,
+    `latestDefinitionId(${processDefinitionKey})`,
+  );
+  return definition.id;
+}
+
+// What the engine offers when a start form is opened: the form key, and for a
+// form reference the reference itself.
+export async function startFormOf(
+  fixture: FixtureAdapter,
+  processDefinitionId: string,
+): Promise<Record<string, unknown>> {
+  return engineGet<Record<string, unknown>>(
+    fixture,
+    `/engine-rest/process-definition/${encodeURIComponent(processDefinitionId)}/startForm`,
+    `startFormOf(${processDefinitionId})`,
+  );
+}
+
+// Starts through the form service, so the definition's form data decides how
+// each submitted field is converted. Returns the new instance's id.
+export async function submitStartForm(
+  fixture: FixtureAdapter,
+  processDefinitionId: string,
+  variables: Record<string, string>,
+): Promise<string> {
+  const response = await engineSend(
+    fixture,
+    `/engine-rest/process-definition/${encodeURIComponent(processDefinitionId)}/submit-form`,
+    {
+      variables: Object.fromEntries(
+        Object.entries(variables).map(([key, value]) => [key, { value }]),
+      ),
+    },
+    `submitStartForm(${processDefinitionId})`,
+  );
+  return ((await response.json()) as { id: string }).id;
 }

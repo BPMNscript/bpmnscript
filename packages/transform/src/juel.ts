@@ -12,6 +12,7 @@
 
 import {
   ID_TERMINAL,
+  decimalLiteralText,
   isPlainName,
   singleTemplateBody,
   TEMPLATE_START,
@@ -436,8 +437,9 @@ class ParseError extends Error {}
 function renderNode(node: JuelNode): string {
   switch (node.kind) {
     case 'int':
-    case 'decimal':
       return String(node.value);
+    case 'decimal':
+      return decimalLiteralText(node.value);
     case 'string':
       // Langium's `convertEscapeCharacter` drops the backslash before unknown
       // characters, so only `\\` reads back as a backslash; operaton-juel's

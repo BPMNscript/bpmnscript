@@ -169,6 +169,11 @@ const ELSE_FAIL: Item = [
   'fail',
 ];
 
+const HANDLERS: Item[] = [
+  ['on', CONSTRUCT, 'on ${1|error,escalation|}(${2:CODE}) {\n\t$0\n}'],
+  ['on message', CONSTRUCT, 'on ${1|message,signal|}("${2:NAME}") {\n\t$0\n}'],
+];
+
 const STATEMENTS: Item[] = [
   START,
   ['end', CONSTRUCT, 'end ${1:name}'],
@@ -200,8 +205,7 @@ const STATEMENTS: Item[] = [
     'call another process like a function',
     'call ${1:id}(process: "${2:process-id}") {\n\tin ${3:input}\n\tout ${4:result}\n}',
   ],
-  ['on', CONSTRUCT, 'on ${1|error,escalation|}(${2:CODE}) {\n\t$0\n}'],
-  ['on message', CONSTRUCT, 'on ${1|message,signal|}("${2:NAME}") {\n\t$0\n}'],
+  ...HANDLERS,
   ['throw', CONSTRUCT, 'throw ${1|error,escalation|}(${2:CODE})'],
   ['throw message', CONSTRUCT, 'throw ${1|message,signal|}("${2:NAME}")'],
   ['emit', CONSTRUCT, 'emit ${1|escalation|}(${2:CODE})'],
@@ -228,7 +232,12 @@ const HEADER_DECLS: Item[] = [
   ['escalation', 'declare an escalation code', 'escalation ${1:NAME}'],
 ];
 
-const PROCESS_BODY: Item[] = [...HEADER_DECLS, ...STATEMENTS];
+/** `on` also opens a process listener, which the grammar reaches before any statement. */
+const PROCESS_BODY: Item[] = [
+  ...HEADER_DECLS,
+  ...HANDLERS,
+  ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
+];
 
 const VARS = 'var amount: number\n  var ok: boolean';
 const VARIABLES: Item[] = [
@@ -337,6 +346,7 @@ const FORM_FIELD_PARENS: Item[] = [
   ['maxlength', SETTING, 'maxlength: ${1:80}'],
   ['validator', SETTING, 'validator: "${1:com.example.Validator}"'],
   ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
+  ['businessKey', SETTING, 'businessKey: true'],
 ];
 
 const PROPERTY: Item = [
@@ -383,13 +393,15 @@ const RESULT_VARIABLE: Item = [
 const BINDING: Item = ['binding', SETTING, 'binding: ${1|latest,deployment|}'];
 const TASK_PRIORITY: Item = ['taskPriority', SETTING, 'taskPriority: ${1:50}'];
 const VERSION: Item = ['version', SETTING, 'version: ${1:1}'];
+const FORM_KEY: Item = ['formKey', SETTING, 'formKey: "${1:form-key}"'];
+const FORM_REF: Item = ['formRef', SETTING, 'formRef: "${1:form-id}"'];
 
 const USER_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
   ['assignee', SETTING, 'assignee: "${1:user}"'],
-  ['formKey', SETTING, 'formKey: "${1:form-key}"'],
-  ['formRef', SETTING, 'formRef: "${1:form-id}"'],
+  FORM_KEY,
+  FORM_REF,
   BINDING,
   VERSION,
   ['candidateGroups', SETTING, 'candidateGroups: "${1:group}"'],
@@ -516,11 +528,17 @@ const PROCESS_PARENS: Item[] = [
     'candidateStarterGroups: "${1:adjusters}"',
   ],
   ['isStartableInTasklist', SETTING, 'isStartableInTasklist: ${1|false,true|}'],
+  ['jobPriority', SETTING, 'jobPriority: ${1:50}'],
+  TASK_PRIORITY,
 ];
 
 const START_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
+  FORM_KEY,
+  FORM_REF,
+  BINDING,
+  VERSION,
   ['initiator', SETTING, 'initiator: "${1:starter}"'],
   ...ENGINE_SETTINGS,
 ];
@@ -577,9 +595,19 @@ describe('the completions offered at a caret', () => {
       [['process', CONSTRUCT, 'process ${1:name} {\n\t$0\n}']],
     ],
     [
-      'the `on` trigger position offers the words a handler catches',
+      'the `on` position at the top of a process offers the process listener events and the words a handler catches',
       'process p {\n  on |\n}',
-      ON_TRIGGERS,
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after a process listener still offers both',
+      'process p {\n  on start(class: "com.example.L")\n  on |\n}',
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after the first statement offers the hosts and the words a handler catches',
+      'process p {\n  user U\n  on |\n}',
+      [['U', 'UserTask', 'U', CompletionItemKind.Reference], ...ON_TRIGGERS],
     ],
     [
       'the `throw` trigger position offers the words a throw ends on',
@@ -1181,6 +1209,11 @@ describe('a scaffold parses and validates once accepted', () => {
       'the listener event position',
       TASK_EVENTS,
       (listener) => `process p {\n  user T {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position of a process listener',
+      EXECUTION_EVENTS,
+      (listener) => `process p {\n  on ${listener}\n  user T\n}`,
     ),
     scaffolds(
       'the trigger position of a handler',

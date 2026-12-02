@@ -40,7 +40,9 @@ import type {
   CatchEventDefinition,
   FlowElement,
   FormField,
+  FormReference,
   Gateway,
+  IoMapped,
   LoopCharacteristics,
   ServiceTask,
 } from '../src/ir/types.js';
@@ -1541,4 +1543,302 @@ function elementAt(xml: string, tagStart: number): string {
   const closeTagPos = xml.indexOf(closeTag, openTagEnd);
   if (closeTagPos === -1) throw new Error(`Unterminated <${tagName}>.`);
   return xml.slice(tagStart, closeTagPos + closeTag.length);
+}
+
+const tagBlock = (xml: string, tag: string): string => {
+  const open = xml.indexOf(`<${tag}`);
+  if (open === -1) throw new Error(`No <${tag}> in the output.`);
+  return elementAt(xml, open).replace(/>\s+</g, '><');
+};
+
+const firstOfKind = (process: BpmnProcess, kind: FlowElement['kind']) =>
+  process.flowElements.find((fe) => fe.kind === kind);
+
+describe('irToXml: settings compiled from a script', () => {
+  // Reverting the matching lowering in astToIr or writer in irToXml turns its row red.
+  it.each<
+    readonly [
+      title: string,
+      source: string,
+      read: (process: BpmnProcess) => unknown,
+      expectedIr: unknown,
+      written: (xml: string) => unknown,
+      expectedXml: unknown,
+    ]
+  >([
+    [
+      'process priorities become attributes of the process, verbatim',
+      'process P(jobPriority: 5, taskPriority: "${prio}") { start S end E }',
+      (p) => [p.jobPriority, p.taskPriority],
+      ['5', '${prio}'],
+      (xml) =>
+        /<bpmn:process [^>]*>/
+          .exec(xml)![0]
+          .match(/operaton:\w*Priority="[^"]*"/g),
+      ['operaton:jobPriority="5"', 'operaton:taskPriority="${prio}"'],
+    ],
+    [
+      'process listeners sit in the process extension elements in source order, after the documentation',
+      `process P(documentation: "Audited") {
+  on start(class: "com.example.Started") { field greeting = "hi" }
+  on end(expression: "\${audit.done()}")
+  start S end E
+}`,
+      (p) => p.executionListeners,
+      [
+        {
+          event: 'start',
+          binding: {
+            kind: 'class',
+            className: 'com.example.Started',
+            fields: [{ name: 'greeting', value: 'hi' }],
+          },
+        },
+        { event: 'end', binding: classBindingExpression('${audit.done()}') },
+      ],
+      (xml) =>
+        /<bpmn:process [\s\S]*?<\/bpmn:extensionElements>/
+          .exec(xml)![0]
+          .replace(/>\s+</g, '><'),
+      '<bpmn:process id="P" name="P" isExecutable="true" operaton:historyTimeToLive="P30D"><bpmn:documentation>Audited</bpmn:documentation><bpmn:extensionElements><operaton:executionListener event="start" class="com.example.Started"><operaton:field name="greeting" stringValue="hi" /></operaton:executionListener><operaton:executionListener event="end" expression="${audit.done()}" /></bpmn:extensionElements>',
+    ],
+    [
+      'a start formKey is an attribute of the start event',
+      'process P { start S(formKey: "app:start.html") end E }',
+      (p) => firstOfKind(p, 'startEvent'),
+      { kind: 'startEvent', id: 'S', formKey: 'app:start.html' },
+      (xml) =>
+        tagBlock(xml, 'bpmn:startEvent').match(/operaton:formKey="[^"]*"/)![0],
+      'operaton:formKey="app:start.html"',
+    ],
+    [
+      'a start formRef with a version binding writes the key, the binding and the version',
+      'process P { start S(formRef: "review", binding: version, version: 3) end E }',
+      (p) => (firstOfKind(p, 'startEvent') as { formRef: unknown }).formRef,
+      { key: 'review', binding: { kind: 'version', version: '3' } },
+      (xml) =>
+        tagBlock(xml, 'bpmn:startEvent').match(/operaton:formRef\w*="[^"]*"/g),
+      [
+        'operaton:formRef="review"',
+        'operaton:formRefBinding="version"',
+        'operaton:formRefVersion="3"',
+      ],
+    ],
+    [
+      'a form reference on a start whose form Operaton never parses is written as authored',
+      `process P {
+  start S
+  start A message("MA", formRef: "a")
+  start B message("MB", formRef: "b", binding: latest, version: 2)
+  start C message("MC", formKey: "k", formRef: "c", binding: deployment)
+  end E
+}`,
+      (p) =>
+        p.flowElements
+          .filter((fe) => fe.kind === 'startEvent')
+          .map((fe) => {
+            const { formKey, formRef } = fe as FormReference;
+            return Object.fromEntries(
+              Object.entries({ formKey, formRef }).filter(
+                ([, value]) => value !== undefined,
+              ),
+            );
+          }),
+      [
+        {},
+        { formRef: { key: 'a' } },
+        { formRef: { key: 'b', binding: { kind: 'latest' }, version: '2' } },
+        {
+          formKey: 'k',
+          formRef: { key: 'c', binding: { kind: 'deployment' } },
+        },
+      ],
+      (xml) =>
+        [...xml.matchAll(/<bpmn:startEvent [^>]*>/g)].map((m) =>
+          m[0].match(/operaton:form\w*="[^"]*"/g),
+        ),
+      [
+        null,
+        ['operaton:formRef="a"'],
+        [
+          'operaton:formRef="b"',
+          'operaton:formRefBinding="latest"',
+          'operaton:formRefVersion="2"',
+        ],
+        [
+          'operaton:formKey="k"',
+          'operaton:formRef="c"',
+          'operaton:formRefBinding="deployment"',
+        ],
+      ],
+    ],
+    [
+      'a start with a formKey, a business key field and another field writes both attributes and the form data',
+      `process P {
+  start S(formKey: "app:f") {
+    form {
+      orderNo: string "Order" (businessKey: true)
+      note: string
+    }
+  }
+  end E
+}`,
+      (p) => [
+        (firstOfKind(p, 'startEvent') as { formKey: string }).formKey,
+        (firstOfKind(p, 'startEvent') as { formFields: FormField[] })
+          .formFields,
+      ],
+      [
+        'app:f',
+        [
+          { id: 'orderNo', type: 'string', label: 'Order', businessKey: true },
+          { id: 'note', type: 'string' },
+        ],
+      ],
+      (xml) => [
+        tagBlock(xml, 'bpmn:startEvent').match(/operaton:formKey="[^"]*"/)![0],
+        tagBlock(xml, 'operaton:formData'),
+      ],
+      [
+        'operaton:formKey="app:f"',
+        '<operaton:formData businessKey="orderNo"><operaton:formField id="orderNo" label="Order" type="string" /><operaton:formField id="note" type="string" /></operaton:formData>',
+      ],
+    ],
+    [
+      'an end event input parameter sits in the end event extension elements',
+      'process P { start S end E { input reason = "done" } }',
+      (p) =>
+        (firstOfKind(p, 'endEvent') as { inputParameters: unknown })
+          .inputParameters,
+      [{ name: 'reason', value: { kind: 'text', text: 'done' } }],
+      (xml) => tagBlock(xml, 'bpmn:extensionElements'),
+      '<bpmn:extensionElements><operaton:inputOutput><operaton:inputParameter name="reason">done</operaton:inputParameter></operaton:inputOutput></bpmn:extensionElements>',
+    ],
+    ...(
+      [
+        ['an end event', 'end E', 'endEvent'],
+        ['a throw', 'throw signal Sent("S")', 'endEvent'],
+        ['an emitted link', 'emit link ToL("L")', 'intermediateThrowEvent'],
+      ] as const
+    ).map(
+      ([owner, head, kind]): [
+        string,
+        string,
+        (process: BpmnProcess) => unknown,
+        unknown,
+        (xml: string) => unknown,
+        unknown,
+      ] => [
+        `${owner} writes ${kind === 'endEvent' ? 'its input and no output' : 'no mapping'}, whatever the validator lets through`,
+        `process P { start S ${head} { input a = "1" output b = "2" } }`,
+        (p) => {
+          const event = firstOfKind(p, kind) as IoMapped;
+          return [event.inputParameters, event.outputParameters];
+        },
+        [
+          kind === 'endEvent'
+            ? [{ name: 'a', value: { kind: 'text', text: '1' } }]
+            : undefined,
+          undefined,
+        ],
+        (xml) =>
+          [...xml.matchAll(/<operaton:(\w+Parameter) name="(\w+)"/g)].map(
+            (m) => [m[1], m[2]],
+          ),
+        kind === 'endEvent' ? [['inputParameter', 'a']] : [],
+      ],
+    ),
+    [
+      'an emitted message keeps its binding on the definition and its output mapping on the event',
+      'process P { start S emit message("Ping", class: "com.example.Send") { output sent = "yes" } end E }',
+      (p) => {
+        const event = firstOfKind(p, 'intermediateThrowEvent') as {
+          binding: unknown;
+          outputParameters: unknown;
+        };
+        return [event.binding, event.outputParameters];
+      },
+      [
+        { kind: 'class', className: 'com.example.Send' },
+        [{ name: 'sent', value: { kind: 'text', text: 'yes' } }],
+      ],
+      (xml) => {
+        const event = tagBlock(xml, 'bpmn:intermediateThrowEvent');
+        return [
+          event.match(/<bpmn:messageEventDefinition[^>]*>/)![0],
+          tagBlock(event, 'bpmn:extensionElements'),
+        ];
+      },
+      [
+        '<bpmn:messageEventDefinition messageRef="Message_Ping" operaton:class="com.example.Send" />',
+        '<bpmn:extensionElements><operaton:inputOutput><operaton:outputParameter name="sent">yes</operaton:outputParameter></operaton:inputOutput></bpmn:extensionElements>',
+      ],
+    ],
+    [
+      'an await output parameter sits in the catch event extension elements',
+      'process P { start S await signal("Go") { output got = "${payload}" } end E }',
+      (p) =>
+        (
+          firstOfKind(p, 'intermediateCatchEvent') as {
+            outputParameters: unknown;
+          }
+        ).outputParameters,
+      [{ name: 'got', value: { kind: 'text', text: '${payload}' } }],
+      (xml) =>
+        tagBlock(
+          tagBlock(xml, 'bpmn:intermediateCatchEvent'),
+          'bpmn:extensionElements',
+        ),
+      '<bpmn:extensionElements><operaton:inputOutput><operaton:outputParameter name="got">${payload}</operaton:outputParameter></operaton:inputOutput></bpmn:extensionElements>',
+    ],
+    [
+      'a race branch input parameter sits on the branch catch event',
+      'process P { start S await { signal("L") { input seed = "1" } { user LeftTask } timer("PT1H") { user RightTask } } end E }',
+      (p) =>
+        p.flowElements
+          .filter((fe) => fe.kind === 'intermediateCatchEvent')
+          .map((fe) => (fe as { inputParameters?: unknown }).inputParameters),
+      [[{ name: 'seed', value: { kind: 'text', text: '1' } }], undefined],
+      (xml) =>
+        [
+          ...xml.matchAll(/<operaton:inputParameter name="(\w+)">([^<]*)</g),
+        ].map((m) => [m[1], m[2]]),
+      [['seed', '1']],
+    ],
+  ])('%s', async (_title, source, read, expectedIr, written, expectedXml) => {
+    const process = await parseIr(source);
+    expect(read(process)).toEqual(expectedIr);
+    expect(written(await irToXml(process))).toEqual(expectedXml);
+  });
+
+  it.each([
+    [
+      'a flagged field names itself on the form data',
+      true,
+      ' businessKey="note"',
+    ],
+    ['no flagged field writes no attribute', false, ''],
+  ])('%s', async (_title, flagged, attribute) => {
+    const xml = await irToXml(
+      around({
+        kind: 'userTask',
+        id: 'Task',
+        formFields: [
+          { id: 'other', type: 'string' },
+          {
+            id: 'note',
+            type: 'string',
+            ...(flagged ? { businessKey: true } : {}),
+          },
+        ],
+      }),
+    );
+    expect(tagBlock(xml, 'operaton:formData').split('>')[0]).toBe(
+      `<operaton:formData${attribute}`,
+    );
+  });
+});
+
+function classBindingExpression(expression: string) {
+  return { kind: 'expression', expression };
 }

@@ -22,7 +22,7 @@ const PRINTED = [
   'process invoice(label: "Invoice Receipt", versionTag: "V2.0", historyTimeToLive: "45") {',
   '  var approved: any',
   '  var clarified: any',
-  '  start StartEvent_1(label: "Invoice\\nreceived")',
+  '  start StartEvent_1(label: "Invoice\\nreceived", formKey: "embedded:app:forms/start-form.html")',
   '  decide assignApprover(label: "Assign Approver Group", decision: "invoice-assign-approver", mapDecisionResult: collectEntries, resultVariable: "approverGroups")',
   '  do {',
   '    user approveInvoice(documentation: "Approve the invoice (or not).", formKey: "embedded:app:forms/approve-invoice.html", candidateGroups: "${approverGroups}", dueDate: "${dateTime().plusWeeks(1).toDate()}") {',
@@ -58,7 +58,7 @@ const PRINTED_NO_FALLBACK = [
   'process invoice(label: "Invoice Receipt", versionTag: "V1.0", historyTimeToLive: "30") {',
   '  var approved: any',
   '  var clarified: any',
-  '  start StartEvent_1(label: "Invoice\\nreceived")',
+  '  start StartEvent_1(label: "Invoice\\nreceived", formKey: "embedded:app:forms/start-form.html")',
   '  decide assignApprover(label: "Assign Approver Group", decision: "invoice-assign-approver", mapDecisionResult: collectEntries, resultVariable: "approverGroups")',
   '  user approveInvoice(documentation: "Approve the invoice (or not).", formKey: "embedded:app:forms/approve-invoice.html", candidateGroups: "${approverGroups}", dueDate: "${dateTime().plusWeeks(1).toDate()}") {',
   '    on create ```javascript',
@@ -96,7 +96,7 @@ const categories = (ws: { elementId?: string; category: string }[]) =>
   ws.map((w) => ({ elementId: w.elementId, category: w.category }));
 
 describe('the Operaton invoice example', () => {
-  it('imports with the pool, lane and dropped-extra warnings, prints one clean structured script that prints again unchanged, and re-desugars to the same reachability', async () => {
+  it('imports with the pool, lane and dropped-extra warnings, keeps the start form key, prints one clean structured script that prints again unchanged, and re-desugars to the same reachability', async () => {
     const { ir: imported, warnings: importWarnings } = await xmlToIr(FIXTURE);
     expect(categories(importWarnings)).toEqual([
       { elementId: 'Accountant', category: 'lane' },
@@ -105,7 +105,6 @@ describe('the Operaton invoice example', () => {
       { elementId: 'DataStoreReference_1', category: 'unmappedConstruct' },
       { elementId: 'prepareBankTransfer', category: 'unmappedConstruct' },
       { elementId: 'prepareBankTransfer', category: 'unmappedConstruct' },
-      { elementId: 'StartEvent_1', category: 'extensionAttribute' },
       { elementId: 'ServiceTask_1', category: 'rewritten' },
       { elementId: 'reviewSuccessful', category: 'label' },
       { elementId: 'reviewNotSuccessful', category: 'label' },

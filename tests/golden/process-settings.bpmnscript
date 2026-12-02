@@ -1,0 +1,40 @@
+process order-intake(jobPriority: 20, taskPriority: "${intakePriority}") {
+  on start(class: "com.example.intake.OpenAudit") {
+    field category = "intake"
+  }
+  on end ```groovy
+println "intake closed"
+```
+  start OrderReceived(formKey: "embedded:app:forms/intake.html") {
+    form {
+      customerNumber: string "Customer number" (businessKey: true, required: true)
+      note: string "Note for the clerk"
+    }
+  }
+  user CheckOrder(label: "Check the order", assignee: "demo") {
+    form {
+      orderNumber: string "Order number" (businessKey: true)
+      approved: boolean "Order is in order"
+    }
+  }
+  emit signal OrderChecked("OrderChecked") {
+    input orderRef = "${orderNumber}"
+    output notified = "true"
+  }
+  await message("PaymentReceived") {
+    output paymentId = "${paymentReference}"
+  }
+  await {
+    signal("StockArrived") {
+      input seed = "1"
+    } {
+      service ReleaseOrder(label: "Release the order", class: "com.example.intake.ReleaseDelegate")
+    }
+    timer("P3D") {
+      user ChaseOrder(label: "Chase the order", assignee: "demo")
+    }
+  }
+  end OrderClosed {
+    input outcome = "${approved}"
+  }
+}

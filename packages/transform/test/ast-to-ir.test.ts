@@ -234,7 +234,7 @@ describe('astToIr: source the validator rejects still lowers', () => {
     );
   });
 
-  it('drops a listener, field, form binding or run key with nowhere to go, and an end trigger an end does not take', async () => {
+  it('drops a listener, field or run key with nowhere to go and an end trigger an end does not take, and keeps a form reference as written', async () => {
     const result = await ir(
       'process p { escalation Late' +
         ' user T { on start on nonsense(class: "x") }' +
@@ -261,6 +261,7 @@ describe('astToIr: source the validator rejects still lowers', () => {
       {
         kind: 'userTask',
         id: 'Review',
+        formRef: { key: 'review-form' },
         taskListeners: [
           { event: 'assignment', binding: scriptValue('groovy', 'x = 1\n') },
         ],

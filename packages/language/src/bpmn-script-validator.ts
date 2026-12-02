@@ -143,6 +143,7 @@ import {
   BUILTIN_FIELD_NAMES,
   BUILTIN_REQUIRED_FIELDS,
   type BuiltinTaskType,
+  BUSINESS_KEY_FIELD_KEY,
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
@@ -166,6 +167,7 @@ import {
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
   EXECUTION_LISTENER_EVENTS,
+  FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
@@ -197,7 +199,9 @@ import {
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
   printName,
+  PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
+  PROCESS_NON_PRIORITY_HEADER_KEYS,
   PROPERTY_DIRECTION,
   type RequiredFieldGroup,
   RUN_ENGINE_KEYS,
@@ -273,7 +277,8 @@ export function registerValidationChecks(services: BpmnScriptServices) {
   registry.register(checks, validator);
 }
 
-type VersionPinnedElement = CallActivity | BusinessRuleTask | UserTask;
+type VersionPinnedElement =
+  CallActivity | BusinessRuleTask | UserTask | StartEvent;
 
 /** A race branch is the same header with a body, so both share the payload rules. */
 type CatchHeader = IntermediateCatchEvent | RaceBranch;
@@ -292,7 +297,8 @@ type GatewayStatement =
  * keys and `businessKey` stay out because a bareword there lowers to `${...}`.
  */
 export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
-  ...PROCESS_HEADER_KEYS,
+  ...PROCESS_NON_PRIORITY_HEADER_KEYS,
+  'formKey',
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,
@@ -448,6 +454,24 @@ const noParameterHostMessage = (description: string) =>
     `${description} cannot declare an 'input' or 'output' parameter`,
     PARAMETER_HOSTS_MESSAGE,
   );
+
+export const outputParameterRefusedMessage = (description: string) =>
+  diagnosticText(
+    `${description} cannot take an output parameter`,
+    'note: Operaton refuses to deploy it',
+    'help: map the value on the step before it',
+  );
+
+export const LINK_EMIT_PARAMETERS_MESSAGE = diagnosticText(
+  "an 'emit link' parameter has no effect",
+  'note: Operaton creates no activity for a link throw, so it never runs the mapping, and BPMNscript does not write it',
+);
+
+export const LINK_AWAIT_PARAMETERS_MESSAGE = diagnosticText(
+  "an 'await link' takes no parameters",
+  'note: Operaton would run it, but a link catch carries no mapping in BPMNscript',
+  'help: map the value on the step after it',
+);
 
 export const REPEATED_OUTPUT_MESSAGE = diagnosticText(
   "a repeated step cannot map an 'output' parameter",
@@ -926,10 +950,11 @@ export const unknownDirectionMessage = (
 const TYPE_CLASH_NOTE =
   'note: the engine converts each value on its own and keeps no per-process variable type';
 
-export const FORM_KEY_AND_REF_MESSAGE = diagnosticText(
-  "a user task names its form with both 'formKey' and 'formRef'",
-  'note: the engine refuses to deploy a task carrying the two',
-);
+export const formKeyAndRefMessage = (owner: string) =>
+  diagnosticText(
+    `${owner} names its form with both 'formKey' and 'formRef'`,
+    `note: the engine refuses to deploy ${owner} carrying the two`,
+  );
 
 const BINDING_MODE_PHRASES: readonly string[] = CALL_BINDING_VALUES.map(
   (value) => `'binding: ${value}'`,
@@ -944,6 +969,11 @@ export const FORM_REF_BINDING_MESSAGE = diagnosticText(
 export const FORM_REF_MISSING_MESSAGE = diagnosticText(
   "'binding' and 'version' have no 'formRef' to pin",
   'note: they pin which deployed version of a form the engine resolves',
+);
+
+export const SECOND_BUSINESS_KEY_FIELD_MESSAGE = diagnosticText(
+  'second business key field in one form',
+  'note: Operaton marks a single field of a form as its business key',
 );
 
 export const formFieldSettingsOnlyMessage = (id: string, text: string) =>
@@ -1128,8 +1158,11 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   maxlength: integer,
   validator: nonEmptyText,
   [DATE_PATTERN_KEY]: datePatternShape,
+  [BUSINESS_KEY_FIELD_KEY]: literalTrue,
 } satisfies Record<
-  (typeof FORM_CONSTRAINT_NAMES)[number] | typeof DATE_PATTERN_KEY,
+  | (typeof FORM_CONSTRAINT_NAMES)[number]
+  | typeof DATE_PATTERN_KEY
+  | typeof BUSINESS_KEY_FIELD_KEY,
   ValueShapeRule
 >;
 
@@ -1779,6 +1812,40 @@ function hasNoFlowStep(statements: Statement[]): boolean {
   return statements.every(isOnHandler);
 }
 
+/** `businessKey: false` marks nothing, so only a literal `true` counts. */
+function businessKeyFlagsOf(form: FormBlock): Setting[] {
+  return form.fields.flatMap((field) =>
+    settingsOf(field.items).filter(
+      (setting) =>
+        setting.key === BUSINESS_KEY_FIELD_KEY &&
+        isLiteralBool(setting.value) &&
+        setting.value.value === 'true',
+    ),
+  );
+}
+
+/**
+ * The start whose form Operaton parses (`BpmnParse.selectInitial`): the plain or
+ * timer start, else a process's only start. A body not opening with `start`
+ * gets a minted one, which has no form.
+ */
+function formStartOf(process: Process): StartEvent | undefined {
+  if (!isStartEvent(process.body[0])) return undefined;
+  const starts = process.body.filter(isStartEvent);
+  return starts.length === 1
+    ? starts[0]
+    : starts.find(
+        (start) => start.trigger === undefined || start.trigger === 'timer',
+      );
+}
+
+/** The settings that pick a start's form; `binding` and `version` only qualify `formRef`. */
+function formReferenceSettingsOf(start: StartEvent): Setting[] {
+  return settingsOf(start.items).filter(
+    (setting) => setting.key === 'formKey' || setting.key === 'formRef',
+  );
+}
+
 function isLinkThrow(node: AstNode): node is EmitStatement {
   return isEmitStatement(node) && node.trigger === 'link';
 }
@@ -2029,11 +2096,17 @@ export class BpmnScriptValidator {
       ),
     );
 
-    const defaultStart = hasImplicitStart ? undefined : defaultCandidates[0];
+    const defaultStart = formStartOf(process);
     for (const start of starts) {
       if (start === defaultStart) continue;
       for (const form of start.forms) {
         accept('warning', FORM_NEVER_OFFERED_MESSAGE, { node: form });
+      }
+      for (const setting of formReferenceSettingsOf(start)) {
+        accept('warning', FORM_NEVER_OFFERED_MESSAGE, {
+          node: setting,
+          property: 'key',
+        });
       }
     }
 
@@ -2080,6 +2153,7 @@ export class BpmnScriptValidator {
 
     this.checkDuplicateVarDecls(process, accept);
     this.checkProcessAttributes(process, accept);
+    this.checkListeners(process, PROCESS_BLOCK_RULE, accept);
     this.checkDuplicateStatementNames(process, named, accept);
     this.checkFormVariableAgreement(process, nodes, accept);
     this.checkUnreachableStatements(process, nodes, accept);
@@ -2604,11 +2678,18 @@ export class BpmnScriptValidator {
 
   checkStartEvent = (start: StartEvent, accept: ValidationAcceptor): void => {
     this.checkAttributeBlock(start, accept);
+    this.checkFormReference(start, accept);
 
     const container = start.$container;
     if (isBlock(container)) {
       for (const form of start.forms) {
         accept('error', NESTED_START_FORM_MESSAGE, { node: form });
+      }
+      for (const setting of formReferenceSettingsOf(start)) {
+        accept('error', NESTED_START_FORM_MESSAGE, {
+          node: setting,
+          property: 'key',
+        });
       }
       for (const setting of settingsOf(start.items)) {
         if (setting.key === 'initiator') {
@@ -2739,11 +2820,19 @@ export class BpmnScriptValidator {
     this.checkFormReference(task, accept);
   };
 
-  /** Operaton refuses a task naming a form both ways or with no binding. */
-  private checkFormReference(task: UserTask, accept: ValidationAcceptor): void {
-    const attrs = settingsOf(task.items);
+  /**
+   * Operaton refuses an element naming a form both ways or with no binding, but
+   * on a start only where it parses the form; elsewhere the never-shown
+   * diagnostic covers it and the compiler writes the reference as authored.
+   */
+  private checkFormReference(
+    owner: UserTask | StartEvent,
+    accept: ValidationAcceptor,
+  ): void {
+    const attrs = settingsOf(owner.items);
     const writes = (key: string) => attrs.some((attr) => attr.key === key);
-    const target = { node: task, property: 'name' } as const;
+    const target = { node: owner, property: 'name' } as const;
+    const description = attributeBlockRuleOf(owner)!.description;
 
     if (!writes('formRef')) {
       if (writes('binding') || writes('version')) {
@@ -2751,14 +2840,21 @@ export class BpmnScriptValidator {
       }
       return;
     }
+    if (
+      isStartEvent(owner) &&
+      !(isProcess(owner.$container) && formStartOf(owner.$container) === owner)
+    ) {
+      this.checkBindingWord(owner, accept);
+      return;
+    }
     if (writes('formKey')) {
-      accept('error', FORM_KEY_AND_REF_MESSAGE, target);
+      accept('error', formKeyAndRefMessage(description), target);
     }
     if (!writes('binding') && !writes('version')) {
       accept('error', FORM_REF_BINDING_MESSAGE, target);
       return;
     }
-    this.checkVersionPin(task, 'a user task', accept);
+    this.checkVersionPin(owner, description, accept);
   }
 
   /** The engine runs a send task as a service task. */
@@ -3007,6 +3103,12 @@ export class BpmnScriptValidator {
           );
         }
         this.checkFormField(field, accept);
+      }
+      for (const flag of businessKeyFlagsOf(form).slice(1)) {
+        accept('error', SECOND_BUSINESS_KEY_FIELD_MESSAGE, {
+          node: flag,
+          property: 'key',
+        });
       }
     }
   }
@@ -3531,9 +3633,7 @@ export class BpmnScriptValidator {
           node: param,
           property: 'direction',
         });
-      } else if (IO_DIRECTION_SET.has(param.direction)) {
-        recognized.push(param);
-      } else {
+      } else if (!IO_DIRECTION_SET.has(param.direction)) {
         accept(
           'error',
           unknownDirectionMessage(
@@ -3542,6 +3642,26 @@ export class BpmnScriptValidator {
           ),
           { node: param, property: 'direction' },
         );
+      } else if (isLinkThrow(owner)) {
+        accept('warning', LINK_EMIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
+      } else if (isLinkCatch(owner)) {
+        accept('error', LINK_AWAIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
+      } else if (
+        rule.parameters === INPUT_DIRECTION &&
+        param.direction === OUTPUT_DIRECTION
+      ) {
+        accept('error', outputParameterRefusedMessage(rule.description), {
+          node: param,
+          property: 'direction',
+        });
+      } else {
+        recognized.push(param);
       }
     }
 
@@ -3703,7 +3823,7 @@ export class BpmnScriptValidator {
   }
 
   private checkListeners(
-    owner: AttributeOwner,
+    owner: AttributeOwner | Process,
     rule: AttributeBlockRule,
     accept: ValidationAcceptor,
   ): void {
@@ -4205,8 +4325,26 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     const settings = settingsOf(owner.items);
-    const binding = settings.find((a) => a.key === 'binding');
-    if (binding === undefined) return;
+    if (!this.checkBindingWord(owner, accept)) return;
+    if (settings.some((a) => a.key === 'version')) {
+      accept(
+        'error',
+        diagnosticText(
+          `${subject} combines 'binding' and 'version'`,
+          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
+        ),
+        { node: owner, property: 'name' },
+      );
+    }
+  }
+
+  /** Whether the element writes a `binding`; a word outside the modes is an error. */
+  private checkBindingWord(
+    owner: VersionPinnedElement,
+    accept: ValidationAcceptor,
+  ): boolean {
+    const binding = settingsOf(owner.items).find((a) => a.key === 'binding');
+    if (binding === undefined) return false;
     const value = bindingValueText(binding.value);
     if (value === undefined || !CALL_BINDING_VALUE_SET.has(value)) {
       accept(
@@ -4220,16 +4358,7 @@ export class BpmnScriptValidator {
         { node: binding, property: 'value' },
       );
     }
-    if (settings.some((a) => a.key === 'version')) {
-      accept(
-        'error',
-        diagnosticText(
-          `${subject} combines 'binding' and 'version'`,
-          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
-        ),
-        { node: owner, property: 'name' },
-      );
-    }
+    return true;
   }
 
   /** The engine's if/else-if would drop one of the two silently. */
@@ -4277,10 +4406,18 @@ export class BpmnScriptValidator {
     if (handler.trigger === undefined) return;
 
     if (!ON_TRIGGERS_SET.has(handler.trigger)) {
-      accept('error', onTriggerMessage(handler.trigger), {
-        node: handler,
-        property: 'trigger',
-      });
+      // The grammar admits only `on start` and `on end` as a process listener,
+      // so any other listener event there parses as a handler.
+      const misplacedListener =
+        isProcess(handler.$container) &&
+        MISPLACED_LISTENER_EVENTS.has(handler.trigger);
+      accept(
+        'error',
+        misplacedListener
+          ? processListenerEventMessage(handler.trigger)
+          : onTriggerMessage(handler.trigger),
+        { node: handler, property: 'trigger' },
+      );
       return;
     }
 
@@ -5094,6 +5231,17 @@ export function unknownDeclarationKindMessage(word: string): string {
     `help: write ${formatWordList([...DECLARED_CODE_TRIGGERS])}, or a step keyword if a step was meant`,
   );
 }
+
+export const processListenerEventMessage = (word: string) =>
+  diagnosticText(
+    `a process listener fires on 'start' or 'end', and '${word}' is a listener event of a ${word === FLOW_LISTENER_EVENT ? 'sequence flow' : 'user task'}`,
+    `help: write 'on start(...)' or 'on end(...)' at the top of the process`,
+  );
+
+const MISPLACED_LISTENER_EVENTS: ReadonlySet<string> = new Set([
+  FLOW_LISTENER_EVENT,
+  ...TASK_LISTENER_EVENTS,
+]);
 
 export function onTriggerMessage(word: string): string {
   if (word === 'conditional') {

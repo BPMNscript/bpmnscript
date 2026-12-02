@@ -304,13 +304,35 @@ export const PROCESS_ENGINE_HEADER_KEYS = [
 export const STARTABLE_KEY = 'isStartableInTasklist';
 
 /**
- * In offer and print order. The `jobPriority`, `taskPriority`, listeners and
- * `potentialStarter` Operaton also reads off a process are left out on purpose.
+ * On a service task, decision step or send task bound to a topic, the
+ * worker's fetch order; on a process, the default for its external tasks.
+ * An integer or an expression.
  */
-export const PROCESS_HEADER_KEYS: readonly string[] = [
+export const TASK_PRIORITY_KEY = 'taskPriority';
+
+/**
+ * The defaults Operaton falls back to for a job or an external task that sets
+ * no priority of its own, written as on a step.
+ */
+export const PROCESS_PRIORITY_KEYS = [
+  'jobPriority',
+  TASK_PRIORITY_KEY,
+] as const;
+
+/** The header keys besides the priorities, whose barewords name no variable. */
+export const PROCESS_NON_PRIORITY_HEADER_KEYS: readonly string[] = [
   ...LABEL_KEYS,
   ...PROCESS_ENGINE_HEADER_KEYS,
   STARTABLE_KEY,
+];
+
+/**
+ * In offer and print order. The process's listeners go in its body; the
+ * `potentialStarter` Operaton also reads off a process is left out on purpose.
+ */
+export const PROCESS_HEADER_KEYS: readonly string[] = [
+  ...PROCESS_NON_PRIORITY_HEADER_KEYS,
+  ...PROCESS_PRIORITY_KEYS,
 ];
 
 export const INPUT_DIRECTION = 'input';
@@ -324,14 +346,36 @@ export const IO_DIRECTIONS: readonly string[] = [
 export const USER_TASK_DUE_DATE_KEYS = ['dueDate', 'followUpDate'] as const;
 export const USER_TASK_PRIORITY_KEY = 'priority';
 
-/** Written verbatim as the `operaton:` attribute of the same name, in print order. */
-export const USER_TASK_VERBATIM_KEYS = [
-  'assignee',
+/**
+ * A user task's or a start's form, by key or by deployed form reference, in
+ * print order. `binding` and `version` qualify `formRef` alone.
+ */
+export const FORM_REFERENCE_KEYS = [
   'formKey',
+  'formRef',
+  'binding',
+  'version',
+] as const;
+
+const USER_TASK_ASSIGNEE_KEY = 'assignee';
+const USER_TASK_KEYS_AFTER_FORM = [
   'candidateGroups',
   'candidateUsers',
   ...USER_TASK_DUE_DATE_KEYS,
   USER_TASK_PRIORITY_KEY,
+] as const;
+
+/** Written verbatim as the `operaton:` attribute of the same name, in print order. */
+export const USER_TASK_VERBATIM_KEYS = [
+  USER_TASK_ASSIGNEE_KEY,
+  ...USER_TASK_KEYS_AFTER_FORM,
+] as const;
+
+/** A user task's own settings in print order, the form reference after `assignee`. */
+export const USER_TASK_SETTING_KEYS = [
+  USER_TASK_ASSIGNEE_KEY,
+  ...FORM_REFERENCE_KEYS,
+  ...USER_TASK_KEYS_AFTER_FORM,
 ] as const;
 
 /** Set once on the bound implementation; reads and writes no process variable. */
@@ -342,9 +386,6 @@ export const FIELD_DIRECTION = 'field';
  * reads a form field's, the worker an external task's.
  */
 export const PROPERTY_DIRECTION = 'property';
-
-/** Read on an external service task alone; an integer or an expression. */
-export const TASK_PRIORITY_KEY = 'taskPriority';
 
 /**
  * Resolves to the external task entity only where a mapping's condition runs
@@ -396,6 +437,9 @@ export function eventBindingFieldsFor(trigger: string): readonly string[] {
 }
 
 export const EXECUTION_LISTENER_EVENTS = ['start', 'end'] as const;
+
+/** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
+export const FLOW_LISTENER_EVENT = 'take';
 
 /** User tasks alone, spelled as `BpmnParse.parseTaskListeners` accepts them. */
 export const TASK_LISTENER_EVENTS = [
@@ -596,9 +640,17 @@ export const JUEL_LITERAL_WORDS = ['true', 'false', 'null'] as const;
 /** Written to `datePattern`, read on a `date` field alone; a type parameter, not a constraint. */
 export const DATE_PATTERN_KEY = 'pattern';
 
+/**
+ * Marks the field named by the form's businessKey attribute, at most one per
+ * form. On submit the engine skips that field's type conversion, validation
+ * and default but still stores the value as a variable.
+ */
+export const BUSINESS_KEY_FIELD_KEY = 'businessKey';
+
 export const FORM_FIELD_SETTING_KEYS: readonly string[] = [
   ...FORM_CONSTRAINT_NAMES,
   DATE_PATTERN_KEY,
+  BUSINESS_KEY_FIELD_KEY,
 ];
 
 /** Soft words: an unknown one is a validator diagnostic, not a parse error. */
@@ -847,7 +899,8 @@ export interface AttributeBlockRule {
   readonly flags: readonly string[];
   readonly forms: boolean;
   readonly repeats: boolean;
-  readonly parameters: boolean;
+  /** `input` alone where Operaton refuses to deploy an output parameter. */
+  readonly parameters: boolean | typeof INPUT_DIRECTION;
   /** A listener's block follows its own binding, not this. */
   readonly fields: boolean;
   readonly taskListeners: boolean;
@@ -858,12 +911,12 @@ export interface AttributeBlockRule {
   readonly externalExtras: boolean;
 }
 
+type BlockRuleSpec = Pick<AttributeBlockRule, 'description'> &
+  Partial<Omit<AttributeBlockRule, 'keys'>>;
+
 /** An omitted list is empty and an omitted switch is off. */
-function withKeys(
-  spec: Pick<AttributeBlockRule, 'description'> &
-    Partial<Omit<AttributeBlockRule, 'keys'>>,
-): AttributeBlockRule {
-  const rule = {
+function withDefaults(spec: BlockRuleSpec): Omit<AttributeBlockRule, 'keys'> {
+  return {
     own: [],
     flags: [],
     forms: false,
@@ -874,6 +927,10 @@ function withKeys(
     externalExtras: false,
     ...spec,
   };
+}
+
+function withKeys(spec: BlockRuleSpec): AttributeBlockRule {
+  const rule = withDefaults(spec);
   return {
     ...rule,
     keys: new Set([
@@ -909,22 +966,18 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
 > = {
   StartEvent: withKeys({
     description: 'a start event',
-    own: [...LABEL_KEYS, 'initiator'],
+    // In print order.
+    own: [...LABEL_KEYS, ...FORM_REFERENCE_KEYS, 'initiator'],
     forms: true,
   }),
   EndEvent: withKeys({
     description: 'an end event',
     own: LABEL_KEYS,
+    parameters: INPUT_DIRECTION,
   }),
   UserTask: withKeys({
     description: 'a user task',
-    // In print order.
-    own: [
-      ...LABEL_KEYS,
-      ...USER_TASK_VERBATIM_KEYS.flatMap((key) =>
-        key === 'formKey' ? [key, 'formRef', 'binding', 'version'] : [key],
-      ),
-    ],
+    own: [...LABEL_KEYS, ...USER_TASK_SETTING_KEYS],
     forms: true,
     repeats: true,
     parameters: true,
@@ -995,21 +1048,38 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     description: 'an event handler',
     flags: ['alongside'],
   }),
-  // These make the engine really send a thrown message; `message` trigger only.
+  // The binding keys make the engine really send a thrown message; `message`
+  // trigger only. A throw writes an end event, hence `input` alone.
   ThrowStatement: withKeys({
     description: 'a throw statement',
     own: THROW_BINDING_KEYS,
+    parameters: INPUT_DIRECTION,
   }),
+  // Operaton never runs a link throw's mapping, and BPMNscript writes a link
+  // catch without one; the validator refuses both, since the table cannot see
+  // the trigger.
   EmitStatement: withKeys({
     description: 'an emit statement',
     own: THROW_BINDING_KEYS,
+    parameters: true,
   }),
   IntermediateCatchEvent: withKeys({
     description: 'an awaited event',
+    parameters: true,
   }),
   RaceBranch: withKeys({
     description: 'a branch of an await block',
+    parameters: true,
   }),
+};
+
+/**
+ * The process body is the process's member block. Its keys are the header's
+ * and its listeners take the execution events alone.
+ */
+export const PROCESS_BLOCK_RULE: AttributeBlockRule = {
+  ...withDefaults({ description: 'a process', own: PROCESS_HEADER_KEYS }),
+  keys: new Set(PROCESS_HEADER_KEYS),
 };
 
 export interface GatewayStatementRule {
@@ -1067,7 +1137,11 @@ export function parameterDirectionsFor(
   rule: AttributeBlockRule,
 ): readonly string[] {
   return [
-    ...(rule.parameters ? IO_DIRECTIONS : []),
+    ...(rule.parameters === true
+      ? IO_DIRECTIONS
+      : rule.parameters === INPUT_DIRECTION
+        ? [INPUT_DIRECTION]
+        : []),
     ...(rule.fields ? [FIELD_DIRECTION] : []),
     ...(rule.externalExtras ? [PROPERTY_DIRECTION] : []),
   ];
