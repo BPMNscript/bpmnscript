@@ -809,6 +809,8 @@ The transaction that reached the gateway rolls back: a start request fails and l
 An empty branch beside `else fail` is how a case carries on rather than failing, so it draws no warning.
 A branch of an `if` or `parallel` that holds only an `on take` listener draws none either, since the listener runs when that route is taken.
 
+An `if` with a single branch and `else fail` compiles to an inclusive gateway, since an exclusive gateway whose only flow is conditioned does not deploy, and the run stops the same way.
+
 A `parallel` block whose every branch is conditioned takes the same closing `else fail`, see the next section.
 A loop takes none, and a word other than `fail` after `else` is an error.
 `fail` is special only in this position, so `var fail: boolean` is legal.

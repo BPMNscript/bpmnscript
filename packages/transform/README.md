@@ -187,6 +187,9 @@ A `camunda:` attribute beside its `operaton:` twin, and every `camunda:` child s
 Children the engine fetches by tag alone import under both spellings: list items, map entries, and an external task's `errorEventDefinition`.
 A connector is read under either prefix: a thrown message carrying one is refused, and two on one service, send, or business rule task are refused.
 
+`xmlToIr` turns CRLF and a lone CR into LF before it parses, as an XML parser does (XML 1.0 section 2.11) and Operaton's does, so script code, expression text and documentation reach the engine without a carriage return.
+A `&#13;` character reference is not a line end and stays.
+
 What is dropped without a warning is an attribute `xmlToIr` does not read, and it comes in two shapes.
 One is an attribute in a foreign namespace written directly on a mapped BPMN element, which is where an editor parks its own bookkeeping.
 The same attribute on an Operaton extension element the IR reads is reported, a whole foreign-namespace extension element is reported too, and an attribute written in no namespace at all that BPMN does not declare is reported as well, since no editor writes there.
@@ -228,6 +231,7 @@ The first three of those are refused by `refuseDocumentShapes` on the raw docume
 `UnsupportedServiceTaskFormError` covers a service, send, or business rule task that carries no execution binding the engine would reach, that carries an `operaton:type` outside `external`, `mail`, and `shell`, that carries two `<operaton:connector>` elements, or that carries an `<operaton:connector>` without a `connectorId` or with a blank one, which the Connect plugin refuses to deploy.
 A mail or shell task refuses when it misses a field its behaviour's parse requires, names a field its behaviour class does not declare, or carries a shell field as an expression or a flag outside `true`/`false`.
 A task also refuses on a class name that holds a `${` or `#{` expression, which `ClassDelegateUtil.instantiateDelegate` loads by the literal name, and on a delegate expression that is not exactly one template, which the engine evaluates to text and `ServiceTaskDelegateExpressionActivityBehavior.performExecution` refuses as a delegate.
+A delegate expression the engine runs refuses as `ElementFailsEveryRunError` instead.
 A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since BPMNscript carries a built-in type on a service, send, or business rule task alone ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A service, send, or business rule task without a decision reference refuses when it carries `operaton:resultVariable`, or the older `operaton:resultVariableName`, beside `operaton:class` or `operaton:delegateExpression`, which `BpmnParse.parseServiceTaskLike` refuses to deploy ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, empty included, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
@@ -305,12 +309,13 @@ A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or 
 The retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
-A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
+A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses as `ElementFailsEveryRunError`, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
 A `link` with no `src` refuses as well, since `initialize` copies the variable `src` refers to and finds none.
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
+A task listener with a blank `class` refuses as `ElementFailsEveryRunError`.
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.
-A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses, empty included, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
+A user task's `dueDate` or `followUpDate` that is not a period, an ISO date-time, or a text holding an expression refuses as `ElementFailsEveryRunError`, empty included, since `DueDateBusinessCalendar.resolveDuedate` fails when the task is created.
 An ISO date-time is anything Joda's `ISODateTimeFormat.dateTimeParser` reads, such as `2020-12-3`, `+2020-12-03`, or a time alone after its `T`.
 
 `UnsupportedErrorMappingError` covers an `operaton:errorEventDefinition` on an external task carrying an `errorRef` and no `expression`, which `parseOperatonErrorEventDefinitions` fails the deployment on, and an `errorRef` naming an error root with no code.
@@ -325,10 +330,32 @@ A padded body or one nesting a second template is refused, since the printer wou
 A condition with a `language` imports as a script condition ([ADR-0038](../../docs/decisions/0038-script-conditions.md)), and the error covers the shapes of it the engine cannot run.
 That is an empty `language`, which `ScriptUtil.getScript` refuses to deploy, and an empty script without an `operaton:resource`, which `ScriptCondition.evaluate` fails on whenever it evaluates the condition.
 A language outside the shape of a fence tag, a script path with a scheme the engine cannot load, and a body ending in a backtick refuse as in every other script slot.
-It also covers a condition the engine evaluates to text, which `UelExpressionCondition.evaluate` refuses with "condition expression returns non-Boolean" whenever the flow is reached: a body with text around a template (`${a} == "true"`, `${a}&&${b}`, `LastAction=${x}`), and a body with no opener that cannot be wrapped as one template (`{a < 4}`).
-A conditional event's condition (`UnsupportedEventFeatureError`) and a repetition's `bpmn:completionCondition` (`UnsupportedLoopCharacteristicsError`, which refuses a padded body too, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed) refuse on the same grounds.
+A condition the engine evaluates to text on a flow it reaches refuses as `ElementFailsEveryRunError` instead, see below.
+On a flow the engine never evaluates, a body with text around a template (`${a} == "true"`, `${a}&&${b}`) or with no opener that cannot be wrapped as one template (`{a < 4}`) still refuses here, since the script cannot write it back as the same expression.
+A repetition's `bpmn:completionCondition` with a padded body refuses as `UnsupportedLoopCharacteristicsError`, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed.
 The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it, and a script condition keeps its code trimmed.
 A composite loop count prints quoted and is carried.
+
+`ElementFailsEveryRunError` covers a model Operaton deploys that holds an element failing every time it runs: its message reads "the model deploys, but `<element>` fails every time it runs" and one note names the cause.
+It extends `UnsupportedConstructError`, so the CLI refuses it as any other construct, and it carries the `elementId` and a `shape` key from the exported `ALWAYS_FAILING_SHAPES`, which a harness groups on instead of the message.
+A shape is listed only where the engine source shows the failure on every run of the element, whatever the variables hold, so a failure that depends on data, the classpath, an installed script engine or a form API call is refused under its own class.
+Refusals fire in document order, and a model refused earlier for another construct keeps that refusal.
+
+| Shape key                                                                                                                             | The element                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `flow-condition-without-opener`, `flow-condition-text-around-template`, `flow-condition-empty`                                        | a sequence flow condition, where the engine evaluates the flow                                        |
+| `conditional-event-condition-without-opener`, `conditional-event-condition-text-around-template`, `conditional-event-condition-empty` | a conditional event's condition                                                                       |
+| `completion-condition-without-opener`, `completion-condition-text-around-template`, `completion-condition-empty`                      | a repetition's completion condition                                                                   |
+| `delegate-expression-not-one-template`                                                                                                | a delegate expression the engine runs that is not one template                                        |
+| `task-listener-blank-class`                                                                                                           | a task listener with a blank `class`                                                                  |
+| `task-property-without-dst`, `task-property-link-without-src`                                                                         | a user task's `bpmn:property` that reads a source with nowhere to write it, or a `link` with no `src` |
+| `task-date-unreadable`                                                                                                                | a user task's due or follow-up date that neither engine parser reads                                  |
+| `task-priority-not-a-number`                                                                                                          | a user task's priority that is neither a whole number nor an expression                               |
+| `loop-cardinality-text-around-template`                                                                                               | a repetition count with text around a template that no whole number holds                             |
+| `transaction-without-start`                                                                                                           | a `bpmn:transaction` with no start event                                                              |
+
+A flow condition counts only where the engine evaluates the flow.
+A flow out of a parallel or event-based gateway, a default flow and a flow behind an unconditioned route of an exclusive gateway are never read, and a body without an opener on one of them is wrapped and reported as a `behaviourChanged` warning instead.
 
 ### Import warnings
 
@@ -487,12 +514,11 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 `behaviourChanged` covers content imported in a changed form that the engine deploys or runs differently from the source, where the warning names the difference.
 `isExecutable="false"` on a lone process: the IR holds executable processes and nothing else, so the import and the file written back from it are both executable and an engine will run what the source document held back.
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
-A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
-A `bpmn:conditionExpression`, `bpmn:completionCondition`, or `bpmn:condition` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it.
-The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail whenever they evaluate it.
-That holds where `${` plus the text plus `}` is one template, and a body such as `{a < 4}` cannot be wrapped and is refused ([Refusals](#refusals)).
+A `bpmn:conditionExpression` body with no `${` or `#{` opener at all, or an empty one, on a flow the engine never evaluates is written inside `${...}`, or dropped when empty.
+Such a flow leaves a parallel or event-based gateway, is a default, or follows an unconditioned route of an exclusive gateway.
+The engine reads the bare text as a string, which `UelExpressionCondition.evaluate` refuses whenever the flow is evaluated, so on every other flow, and on every conditional event and repetition completion condition, the body is refused as `ElementFailsEveryRunError` ([Refusals](#refusals)).
 An error mapping `expression` with no opener is not rewrapped: it stays the literal string the engine reads.
-An empty condition body, which fails the same way, is dropped instead, with `engineReads`: the flow imports with no condition and the rebuild routes along it.
+An empty condition body that is dropped is reported with `engineReads`: the flow imports with no condition and the rebuild routes along it.
 
 `carriedAsWritten` covers a construct that arrived half-written and imports unchanged, with a warning that the engine deploys it and then fails or misreads it, and that the printed script draws a warning there.
 A shape that fails whenever it is evaluated and that the printed script draws an error on is refused instead ([Refusals](#refusals)).
@@ -533,6 +559,7 @@ interface PrintWarning {
     | 'addedJoin'
     | 'changedJoin'
     | 'nestedFork'
+    | 'foldedGateway'
     | 'unreachable';
   message: string; // names what was left out or changed and whether the process runs the same
 }
@@ -544,17 +571,28 @@ Every other elided label and documentation is reported by `xmlToIr`, so a caller
 
 `droppedEdge` covers a route the emitter can neither name nor place: a jump into a gateway that still has a choice of its own, into a gateway the walk has already crossed, or into a step the print leaves out.
 The edge is left out, and the `// unstructured region: hand-repair required` marker written where it belonged names the step it led to.
+It also covers the routes after the first unconditioned route of an exclusive gateway, which the engine never takes.
+Those are left out with no marker, unless a step behind them is reached by no other route.
 
 `defaultFlow` covers a fallback the script cannot write as the model has it.
 It is a fallback carrying a condition, which a fork or a step skips while weighing, so the run is the same without it, and which the engine refuses to deploy on a choice, so the script without it runs where the model as drawn does not.
-And it is a fallback on an inclusive split beside an unconditioned branch, which nothing is ever left over for.
-The script writes it as an `else` all the same, which draws an error when the source is read back.
+It is also the fallback of an inclusive gateway that has an unconditioned route beside it, which nothing is ever left over for.
+The print leaves that fallback out, and the process runs the same without it.
+Where a step behind it is reached by no other route the fallback stays, written as an `else`, which draws an error when the source is read back.
 
 `degradedSplit` covers a split whose branches reach no merge the block form can close, so each branch leaves as a jump under a marker line and the split's own kind is written nowhere, and a wait with several branches of which one opens on something other than a wait the block can hold: a step of another kind, a wait already printed, or one that splits.
 It also covers a gateway with no route out, which the script leaves out where the engine ends the run, stops it with an error, waits forever, or refuses to deploy, depending on the gateway's kind.
 
-`droppedCondition` covers a condition on a route the script has no place for: a route out of a wait or out of a split that takes every route, which the engine weighs nowhere, and a route from one step straight to the next, which the engine takes only when the condition holds.
+`droppedCondition` covers a condition on a route the script has no place for: a route out of a wait or out of a split that takes every route, which the engine weighs nowhere, and a route from one step straight to the next whose own take listeners would run whatever the condition says.
 On a route beside an unconditioned fallback the model diverts the run rather than failing it, and the warning says which.
+
+A conditioned route that is the only one out of a step or a loop, or the exit of a loop, is not dropped but written as a guard, `if (c) { } else fail` over an empty branch, since the engine stops the run when the condition is false.
+The compiler turns the guard back into an inclusive split with one conditioned flow and no default, which Operaton deploys.
+A route that follows an `if` chain closes it as `else if (c) { } else fail`.
+A step that ends the token inside a block prints last in its container, a `goto` that would follow such a step is left out, and a condition the validator would refuse as non-Boolean is written as a raw template.
+
+`foldedGateway` covers an event-based gateway with one branch, written as a plain `await`.
+The process runs the same, but an instance waiting there shows the event as its current step where the original shows the gateway.
 
 `refusedStatement` covers a step written under a name the script keeps for the ids it mints itself, a plain synthesized end printed anywhere but at the tail of the block the compiler mints it for, and a jump into a branch of an `await` or `parallel` block from outside that branch.
 Each prints as the model has it and draws an error when the source is read back.
