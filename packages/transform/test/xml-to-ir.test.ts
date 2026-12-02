@@ -16,7 +16,6 @@ import { irToDsl } from '../src/ir-to-dsl.js';
 import {
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
-  UnsupportedCollaborationError,
   UnsupportedConditionExpressionError,
   UnsupportedConstructError,
   UnsupportedDocumentError,
@@ -707,15 +706,6 @@ ${EXECUTABLE}`,
       { imports: 'approval', warnings: twoPoolsWarnings },
     ],
     [
-      'two executable processes refuse, naming both',
-      bpmnDefs`${process(' isExecutable="true"', 'p1')}\n${process(' isExecutable="true"', 'p2', '    <bpmn:startEvent id="S2" />')}`,
-      {
-        refusal: UnsupportedCollaborationError,
-        message:
-          "the file contains two executable processes ('p1', 'p2')\nnote: BPMNscript imports one process\nnote: 'BpmnParse.parseProcessDefinitions' deploys each of them",
-      },
-    ],
-    [
       'two processes neither marked executable refuse: the engine deploys none of them',
       bpmnDefs`${process('', 'p1')}\n${process('', 'p2', '    <bpmn:startEvent id="S2" />')}`,
       {
@@ -1149,6 +1139,191 @@ ${process(' isExecutable="true"', 'p', content)}`,
       ]).toEqual([subject, []]);
     },
   );
+});
+
+describe('xmlToIr: a file with several executable processes', () => {
+  const steps = (
+    p: string,
+    middle = `    <bpmn:userTask id="${p}_A" />`,
+  ): string =>
+    `    <bpmn:startEvent id="${p}_S" />
+${middle}
+    <bpmn:endEvent id="${p}_E" />
+    <bpmn:sequenceFlow id="${p}_F1" sourceRef="${p}_S" targetRef="${p}_A" />
+    <bpmn:sequenceFlow id="${p}_F2" sourceRef="${p}_A" targetRef="${p}_E" />`;
+  const process = (id: string, attrs = '', content = steps(id)): string =>
+    `  <bpmn:process id="${id}" isExecutable="true" ${TIME_TO_LIVE}${attrs}>\n${content}\n  </bpmn:process>`;
+  const collaboration = (children: string): string =>
+    `  <bpmn:collaboration id="C">\n${children}\n  </bpmn:collaboration>`;
+  const participant = (id: string, ref: string, name?: string): string =>
+    `    <bpmn:participant id="${id}"${name === undefined ? '' : ` name="${name}"`} processRef="${ref}" />`;
+  const pool = (
+    id: string,
+    name: string,
+    names: string,
+    last = 'note: the rebuilt pool is named after the process',
+  ): ImportWarning =>
+    warning(
+      id,
+      `pool '${name}' (${id}) was not imported\nnote: it names ${names}\nnote: 'BpmnParse.parseCollaboration' records it for the diagram alone\n${last}`,
+      'unmappedConstruct',
+    );
+
+  it.each<[string, string, string[], ImportWarning[]]>([
+    [
+      'two pools named like their processes, joined by a message flow, import both and warn for the flow alone',
+      bpmnDefs`${collaboration(
+        [
+          participant('P1', 'order', 'Order'),
+          participant('P2', 'billing'),
+          '    <bpmn:messageFlow id="MF" sourceRef="order_A" targetRef="P2" />',
+        ].join('\n'),
+      )}
+${process('order', ' name="Order"')}
+${process('billing')}`,
+      ['order', 'billing'],
+      [
+        warning(
+          'MF',
+          "message flow 'MF' from 'order_A' to 'P2' was not imported\nnote: 'BpmnParse' reads no message flow, so the process runs the same without it",
+          'unmappedConstruct',
+        ),
+      ],
+    ],
+    [
+      'two pools named apart from their processes warn that the rebuilt pool takes the process name',
+      bpmnDefs`${collaboration(
+        [
+          participant('P1', 'order', 'Customer'),
+          participant('P2', 'billing', 'Accounting'),
+        ].join('\n'),
+      )}
+${process('order', ' name="Order"')}
+${process('billing')}`,
+      ['order', 'billing'],
+      [
+        pool('P1', 'Customer', "the imported process 'order'"),
+        pool('P2', 'Accounting', "the imported process 'billing'"),
+      ],
+    ],
+    [
+      'three executable processes without a collaboration import in document order',
+      bpmnDefs`${process('c')}\n${process('a')}\n${process('b')}`,
+      ['c', 'a', 'b'],
+      [],
+    ],
+    [
+      'two executable processes beside a non-executable pool import the two and warn for the third and its pool',
+      bpmnDefs`${collaboration(
+        [
+          participant('P1', 'order', 'Order'),
+          participant('P2', 'sketch', 'Sketch'),
+        ].join('\n'),
+      )}
+${process('order', ' name="Order"')}
+${process('sketch', '', steps('sketch')).replace('isExecutable="true"', 'isExecutable="false"')}
+${process('billing')}`,
+      ['order', 'billing'],
+      [
+        warning(
+          'sketch',
+          "process 'sketch' is not marked executable and was not imported\nnote: 'BpmnParse.parseProcessDefinitions' does not deploy it either",
+          'unmappedConstruct',
+        ),
+        pool(
+          'P2',
+          'Sketch',
+          "process 'sketch', which was not imported",
+          'note: the rebuilt document has no pool for it',
+        ),
+      ],
+    ],
+  ])('%s', async (_title, xml, ids, expectedWarnings) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    expect([processes.map((p) => p.id), warnings]).toEqual([
+      ids,
+      expectedWarnings,
+    ]);
+  });
+
+  it('every process receives the declarations it uses, and the unused ones go to the first', async () => {
+    const xml = operatonDefs`  <bpmn:error id="Err_both" errorCode="BOTH" operaton:errorMessage="Both failed" />
+  <bpmn:error id="Err_second" errorCode="SECOND" />
+  <bpmn:error id="Err_unused" errorCode="UNUSED" />
+  <bpmn:escalation id="Esc_second" escalationCode="ESC_SECOND" />
+  <bpmn:escalation id="Esc_unused" escalationCode="ESC_UNUSED" />
+${process(
+  'first',
+  '',
+  `    <bpmn:startEvent id="first_S" />
+    <bpmn:endEvent id="first_E"><bpmn:errorEventDefinition errorRef="Err_both" /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="first_F1" sourceRef="first_S" targetRef="first_E" />`,
+)}
+${process(
+  'second',
+  '',
+  steps(
+    'second',
+    '    <bpmn:intermediateThrowEvent id="second_A"><bpmn:escalationEventDefinition escalationRef="Esc_second" /></bpmn:intermediateThrowEvent>',
+  ).replace(
+    '<bpmn:endEvent id="second_E" />',
+    `<bpmn:endEvent id="second_E"><bpmn:errorEventDefinition errorRef="Err_both" /></bpmn:endEvent>
+    <bpmn:subProcess id="second_H" triggeredByEvent="true">
+      <bpmn:startEvent id="second_HS"><bpmn:errorEventDefinition errorRef="Err_second" /></bpmn:startEvent>
+      <bpmn:endEvent id="second_HE" />
+      <bpmn:sequenceFlow id="second_HF" sourceRef="second_HS" targetRef="second_HE" />
+    </bpmn:subProcess>`,
+  ),
+)}
+${process('third')}`;
+    const { processes, warnings } = await xmlToIr(xml);
+    const both = { name: 'BOTH', code: 'BOTH', message: 'Both failed' };
+    expect([
+      processes.map((p) => [p.id, p.errorDecls, p.escalationDecls]),
+      warnings,
+    ]).toEqual([
+      [
+        [
+          'first',
+          [both, { name: 'UNUSED', code: 'UNUSED' }],
+          [{ name: 'ESC_UNUSED', code: 'ESC_UNUSED' }],
+        ],
+        [
+          'second',
+          [both, { name: 'SECOND', code: 'SECOND' }],
+          [{ name: 'ESC_SECOND', code: 'ESC_SECOND' }],
+        ],
+        ['third', undefined, undefined],
+      ],
+      [],
+    ]);
+  });
+
+  it('a message or signal root used only by a later process is not reported unreferenced', async () => {
+    const xml = bpmnDefs`  <bpmn:message id="M_ping" name="Ping" />
+  <bpmn:message id="M_never" name="Never" />
+  <bpmn:signal id="Sig_go" name="Go" />
+${process('first')}
+${process(
+  'second',
+  '',
+  steps(
+    'second',
+    '    <bpmn:intermediateCatchEvent id="second_A"><bpmn:messageEventDefinition messageRef="M_ping" /></bpmn:intermediateCatchEvent>',
+  ).replace(
+    '<bpmn:endEvent id="second_E" />',
+    '<bpmn:endEvent id="second_E"><bpmn:signalEventDefinition signalRef="Sig_go" /></bpmn:endEvent>',
+  ),
+)}`;
+    const { warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([
+      warning(
+        'M_never',
+        "message 'Never' declared by root 'M_never' was not imported\nnote: no 'on', 'throw' or 'emit' uses it",
+        'unreferencedRoot',
+      ),
+    ]);
+  });
 });
 
 describe('xmlToIr: start, end, and emit triggers', () => {
@@ -5837,6 +6012,7 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
       Record<string, unknown>,
       ImportWarning[],
       string?,
+      string?,
     ]
   >([
     [
@@ -5938,6 +6114,18 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
       '<bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>',
     ],
     [
+      'a decision reference on a step a boundary event makes a scope too',
+      'businessRuleTask',
+      'operaton:decisionRef="d"',
+      BARE,
+      { element: 'businessRule' },
+      [shadow('decisionRef')],
+      '',
+      `
+    <bpmn:boundaryEvent id="B" attachedToRef="T"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />`,
+    ],
+    [
       'a class with an injected field',
       'serviceTask',
       'operaton:class="com.example.Svc"',
@@ -5979,11 +6167,12 @@ describe('xmlToIr: a connector is the binding of the step the Connect plugin rea
       extra,
       expectedWarnings,
       loop = '',
+      siblings = '',
     ) => {
       const xml = operatonDefs`  <bpmn:error id="Err" errorCode="E1" />
   <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
     <bpmn:startEvent id="S" />
-    <bpmn:${tag} id="T" ${attrs}>${extensionElements(children)}${loop}</bpmn:${tag}>
+    <bpmn:${tag} id="T" ${attrs}>${extensionElements(children)}${loop}</bpmn:${tag}>${siblings}
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
     <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
@@ -9193,8 +9382,8 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
           'calledElement="sub" operaton:calledElementBinding="version" operaton:calledElementVersion="abc"',
       }),
       UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'calledElementVersion=\"abc\"' is not a positive whole number or an expression\n" +
-        'note: the engine reads it as a version number each time the call is reached, and fails the instance on anything else',
+      "call activity 'T' cannot be imported: 'calledElementVersion=\"abc\"' is not a version number the engine can read, or an expression\n" +
+        'note: the engine looks the version up each time the call is reached, and no deployed version matches it',
     ],
     [
       'a decision pinned to zero',
@@ -9203,8 +9392,8 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
           'operaton:decisionRef="d" operaton:decisionRefBinding="version" operaton:decisionRefVersion="0"',
       }),
       UnsupportedServiceTaskFormError,
-      "business rule task 'T' uses an unsupported execution form: 'decisionRefVersion=\"0\"' is not a positive whole number or an expression\n" +
-        'note: the engine reads it as a version number each time the decision is evaluated, and fails the instance on anything else',
+      "business rule task 'T' uses an unsupported execution form: 'decisionRefVersion=\"0\"' is not a version number the engine can read, or an expression\n" +
+        'note: the engine looks the version up each time the decision is evaluated, and no deployed version matches it',
     ],
     [
       'a user task form pinned to a number past the integer range',
@@ -9213,8 +9402,8 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
           'operaton:formRef="f" operaton:formRefBinding="version" operaton:formRefVersion="2147483648"',
       }),
       UnsupportedFormReferenceError,
-      "form reference on 'T' cannot be imported: 'formRefVersion=\"2147483648\"' is not a positive whole number or an expression\n" +
-        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+      "form reference on 'T' cannot be imported: 'formRefVersion=\"2147483648\"' is not a version number the engine can read, or an expression\n" +
+        'note: the engine looks the version up each time it looks the form up, and no deployed version matches it',
     ],
     [
       'a default start form pinned to a padded number',
@@ -9222,8 +9411,8 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
       UnsupportedFormReferenceError,
-      "form reference on 'S' cannot be imported: 'formRefVersion=\" 3\"' is not a positive whole number or an expression\n" +
-        'note: the engine reads it as a version number each time it looks the form up, and fails there on anything else',
+      "form reference on 'S' cannot be imported: 'formRefVersion=\" 3\"' is not a version number the engine can read, or an expression\n" +
+        'note: the engine looks the version up each time it looks the form up, and no deployed version matches it',
     ],
     [
       'a default start form pinned to an expression',

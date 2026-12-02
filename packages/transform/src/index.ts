@@ -89,7 +89,6 @@ export {
   UnsupportedEventDefinitionError,
   UnsupportedEventFeatureError,
   UnsupportedLoopCharacteristicsError,
-  UnsupportedCollaborationError,
   UnsupportedDocumentError,
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
