@@ -1,6 +1,7 @@
 /** The payload, settings and flags share one list, told apart by node type. */
 
 import {
+  CONDITION_TRIGGER_KEYS,
   DECLARED_CODE_TRIGGERS,
   EVENT_BINDING_FIELD_SET,
   EVENT_CODE_FIELD,
@@ -75,8 +76,9 @@ export function caughtBindingsOf(items: ParenItem[]): CaughtBinding[] {
 }
 
 /**
- * Catch bindings on a handler, timer keys on a timer, and the payload's own
- * documentation key on a timer or condition; unknown keys anywhere else.
+ * Catch bindings on a handler, timer keys on a timer, the payload's own
+ * documentation key on a timer or condition, and the narrowing keys on a
+ * condition; unknown keys anywhere else.
  */
 export function isStructuralParenKey(owner: AstNode, key: string): boolean {
   if (isOnHandler(owner) && EVENT_BINDING_FIELD_SET.has(key)) return true;
@@ -84,10 +86,15 @@ export function isStructuralParenKey(owner: AstNode, key: string): boolean {
   if (trigger !== undefined && key === payloadDocumentationKeyOf(trigger)) {
     return true;
   }
+  if (trigger === 'condition' && isConditionTriggerKey(key)) return true;
   return (
     'trigger' in owner &&
     TIMER_PARTICLE_KEYS.some((particle) => particle === key)
   );
+}
+
+export function isConditionTriggerKey(key: string): boolean {
+  return CONDITION_TRIGGER_KEYS.some((own) => own === key);
 }
 
 export function payloadDocumentationKeyOf(trigger: string): string | undefined {

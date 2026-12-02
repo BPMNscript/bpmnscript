@@ -8,6 +8,12 @@ import {
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
   COMPENSATION_REACH_NOTE,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
+  CONDITIONAL_VARIABLE_EVENTS_LIST,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
+  visibleEntry,
   DECISION_RESULT_MAPPINGS,
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
@@ -41,6 +47,7 @@ import {
   THROW_TRIGGERS,
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
+  variableEventEntries,
   withoutStringLiterals,
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
@@ -144,7 +151,6 @@ import {
   createModdle,
   EVENT_DEFINITION_TAG,
   FORM_FIELD_TYPE_TO_OPERATON,
-  HISTORY_TIME_TO_LIVE,
   IMPLEMENTATION_ATTRS,
   OPERATON_NS,
   SERVICE_TASK_LIKE_TAG,
@@ -201,16 +207,6 @@ const ACTIVITY_TAGS: readonly string[] = [
   'bpmn:CallActivity',
 ];
 
-/** A gateway takes the job settings but no listeners. */
-const ENGINE_ATTRIBUTE_OWNERS: readonly string[] = [
-  'bpmn:StartEvent',
-  'bpmn:EndEvent',
-  'bpmn:IntermediateThrowEvent',
-  'bpmn:IntermediateCatchEvent',
-  'bpmn:BoundaryEvent',
-  ...ACTIVITY_TAGS,
-];
-
 const GATEWAY_TAGS: readonly string[] = [
   'bpmn:ExclusiveGateway',
   'bpmn:InclusiveGateway',
@@ -218,12 +214,26 @@ const GATEWAY_TAGS: readonly string[] = [
   'bpmn:EventBasedGateway',
 ];
 
+/**
+ * Every flow node takes the job settings and `start`/`end` execution
+ * listeners; `BpmnParse.parseExecutionListenersOnScope` reads them on gateways
+ * too.
+ */
+const ENGINE_ATTRIBUTE_OWNERS: readonly string[] = [
+  'bpmn:StartEvent',
+  'bpmn:EndEvent',
+  'bpmn:IntermediateThrowEvent',
+  'bpmn:IntermediateCatchEvent',
+  'bpmn:BoundaryEvent',
+  ...ACTIVITY_TAGS,
+  ...GATEWAY_TAGS,
+];
+
 const MULTI_INSTANCE = 'bpmn:MultiInstanceLoopCharacteristics';
 
 /** No engine method reads a priority off the repetition element. */
 const JOB_SETTING_OWNERS: readonly string[] = [
   ...ENGINE_ATTRIBUTE_OWNERS,
-  ...GATEWAY_TAGS,
   MULTI_INSTANCE,
 ];
 
@@ -345,6 +355,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
     ['bpmn:Process'],
   ),
   ['initiator', ['bpmn:StartEvent']],
+  ...ownedRows(CONDITION_TRIGGER_KEYS, ['bpmn:ConditionalEventDefinition']),
   ['errorCodeVariable', ['bpmn:ErrorEventDefinition']],
   ['errorMessageVariable', ['bpmn:ErrorEventDefinition']],
   ['escalationCodeVariable', ['bpmn:EscalationEventDefinition']],
@@ -510,10 +521,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:SequenceFlow/operaton:ExecutionListener',
     'runs it when the flow is taken, whatever its event says',
   ],
-  ...GATEWAY_TAGS.map((tag): [string, string] => [
-    `${tag}/operaton:ExecutionListener`,
-    'runs it',
-  ]),
   [
     'initial:bpmn:StartEvent/operaton:FormProperty',
     'reads it as a field of the start form',
@@ -1830,13 +1837,13 @@ function mapProcess(
   checkCompensationTargets({ id, flowElements });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
-  if (historyTimeToLive === undefined) {
+  if (readNamespacedText(processEl, 'historyTimeToLive') === '') {
     warnings.push({
       elementId: id,
-      category: 'behaviourChanged',
+      category: 'rewritten',
       message:
-        `process '${id}' sets no 'historyTimeToLive' and is written back with '${HISTORY_TIME_TO_LIVE}'\n` +
-        "note: Operaton refuses a process without it under the engine's default 'enforceHistoryTimeToLive', so the rebuilt process deploys where the original did not",
+        `setting 'historyTimeToLive' on process '${id}' is empty and is written back absent\n` +
+        'note: Operaton falls back to its configured default only for an absent one, so the two differ only on an engine that sets a default',
     });
   }
   // `BpmnParse.isStartable` compares ignoring case, and anything else is false.
@@ -3900,30 +3907,66 @@ function readTimerDefinition(
   };
 }
 
-/**
- * Neither is declared by the moddle extension, so both surface in `$attrs`
- * alone.
- */
-const CONDITIONAL_NARROWING_ATTRS: readonly string[] = [
-  'variableName',
-  'variableEvents',
-];
-
 function readConditionalDefinition(
   defEl: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
 ): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
-  for (const localName of CONDITIONAL_NARROWING_ATTRS) {
-    if (defEl.$attrs[`operaton:${localName}`] !== undefined) {
-      throw new UnsupportedEventFeatureError(
-        ownerId,
-        `a conditional definition sets 'operaton:${localName}'`,
-        'note: it narrows when the condition is evaluated again, which BPMNscript cannot represent',
-      );
-    }
-  }
+  const narrowing = readConditionalNarrowing(defEl, ownerId, warnings);
+  return { ...readConditionalBody(defEl, ownerId, warnings), ...narrowing };
+}
 
+/**
+ * Operaton re-evaluates the condition only on a change of the named variable
+ * and of a listed kind. Both texts are carried exactly; only shapes the script
+ * cannot write are refused.
+ */
+function readConditionalNarrowing(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): { variableName?: string; variableEvents?: string } {
+  const variableName = readText(defEl, `operaton:${VARIABLE_NAME_KEY}`);
+  if (variableName === '') {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      `a conditional definition's 'operaton:${VARIABLE_NAME_KEY}' is empty`,
+      'note: Operaton then evaluates the condition again only when a variable with the empty name changes, which the script cannot write',
+    );
+  }
+  const written = readText(defEl, `operaton:${VARIABLE_EVENTS_KEY}`);
+  if (written === '') {
+    warnings.push({
+      elementId: ownerId,
+      category: 'rewritten',
+      message:
+        `setting '${VARIABLE_EVENTS_KEY}' on '${ownerId}' is empty and is written back absent\n` +
+        'note: Operaton reads an empty list as every kind of change, as it reads an absent one',
+    });
+  }
+  const variableEvents = written === '' ? undefined : written;
+  const invalid =
+    variableEvents === undefined
+      ? undefined
+      : variableEventEntries(variableEvents).find(
+          (entry) =>
+            !(CONDITIONAL_VARIABLE_EVENTS as readonly string[]).includes(entry),
+        );
+  if (invalid !== undefined) {
+    throw new UnsupportedEventFeatureError(
+      ownerId,
+      `a conditional definition's 'operaton:${VARIABLE_EVENTS_KEY}' lists ${invalid === '' ? 'an empty entry' : `'${visibleEntry(invalid)}'`}`,
+      `note: Operaton listens only for ${CONDITIONAL_VARIABLE_EVENTS_LIST}, so that entry never matches`,
+    );
+  }
+  return defined({ variableName, variableEvents });
+}
+
+function readConditionalBody(
+  defEl: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): Omit<Extract<EventDefinition, { kind: 'conditional' }>, 'kind'> {
   const conditionEl = getEl(defEl, 'condition');
   if (conditionEl !== undefined) {
     refuseConditionType(conditionEl, ownerId);
@@ -7437,7 +7480,7 @@ function mapGateway(
     id,
     ...named,
     ...defined({ defaultFlowId }),
-    ...readJobSettings(el, id, warnings),
+    ...readEngineAttributes(el, id, warnings),
   };
 }
 
@@ -7461,7 +7504,7 @@ function mapEventBasedGateway(
     kind: 'eventBasedGateway',
     id,
     ...named,
-    ...readJobSettings(el, id, warnings),
+    ...readEngineAttributes(el, id, warnings),
   };
 }
 

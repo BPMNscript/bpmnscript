@@ -16,7 +16,7 @@ import {
   type EventDefinition,
   type FlowContainer,
   type FlowElement,
-  type Named,
+  type Gateway,
   type SequenceFlow,
 } from '@bpmn-script/transform';
 
@@ -27,7 +27,6 @@ export const NORMALIZATIONS = [
   'pass-through-gateways',
   'element-order',
   'expression-parse-trees',
-  'default-history-time-to-live',
   'implicit-end',
   'uncontrolled-flow',
   'unconditioned-last-route',
@@ -54,9 +53,8 @@ export function conditionKey(condition: ConditionValue): string {
 }
 
 /**
- * `off` switches normalizations off. `expression-parse-trees`,
- * `default-history-time-to-live`, `implicit-end` and
- * `dangling-error-reference` are applied by the caller, never here.
+ * `off` switches normalizations off. `expression-parse-trees`, `implicit-end`
+ * and `dangling-error-reference` are applied by the caller, never here.
  * Declarations are a set: unless `element-order` is off they are sorted by
  * code, which is unique after the importer's dedup.
  */
@@ -155,13 +153,9 @@ function normalizeContainer<T extends FlowContainer>(
 
     if (!isGateway(fe))
       return { ...fe, ...reKeyedDefault(fe), ...routeOrder(fe) };
-    const id = canonicalId(fe.id);
-
-    // The structured syntax has no slot for a gateway label.
-    const { name: _name, ...withoutName } = fe;
     return {
-      ...(off.has('gateway-names') ? fe : withoutName),
-      id,
+      ...fe,
+      id: canonicalId(fe.id),
       ...reKeyedDefault(fe),
       ...routeOrder(fe),
     };
@@ -530,15 +524,17 @@ function withLastRouteDefaults(ir: FlowContainer): FlowContainer {
   return { ...ir, flowElements };
 }
 
-// One carrying a job setting or documentation stays, or that would vanish from
-// both sides of the comparison; so does a named one while `gateway-names` is
-// off, or a dropped name would go unreported.
+// One carrying a job setting, a listener or documentation stays, or that would
+// vanish from both sides of the comparison. The script carries the label of
+// every gateway that stays, and none of one removed here, so a named one may be
+// removed only while `gateway-names` is on, its label going with it.
 function isInlinable(
-  gateway: FlowElement & Named,
+  gateway: Gateway,
   off: ReadonlySet<NormalizationName>,
 ): boolean {
   return (
     !ENGINE_KEYS.some((key) => key in gateway) &&
+    gateway.executionListeners === undefined &&
     gateway.documentation === undefined &&
     (gateway.name === undefined || !off.has('gateway-names'))
   );

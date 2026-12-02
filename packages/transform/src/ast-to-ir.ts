@@ -90,6 +90,10 @@ import {
   DOCUMENTATION_KEY,
   VALUE_DOCUMENTATION_KEYS,
   EXPRESSION_ANYWHERE,
+  HISTORY_TIME_TO_LIVE_NONE,
+  LABEL_KEY,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import type {
   Model,
@@ -275,9 +279,8 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     ...namedAttrs(process),
     isExecutable: true,
     ...defined({ versionTag: attrValue(settings, 'versionTag') }),
-    historyTimeToLive:
-      attrValue(settings, 'historyTimeToLive') ?? HISTORY_TIME_TO_LIVE,
     ...defined({
+      historyTimeToLive: historyTimeToLive(settings),
       candidateStarterUsers: attrValue(settings, 'candidateStarterUsers'),
       candidateStarterGroups: attrValue(settings, 'candidateStarterGroups'),
       isStartableInTasklist: boolAttrValue(settings, STARTABLE_KEY),
@@ -290,6 +293,15 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     ...(errorDecls.length > 0 ? { errorDecls } : {}),
     ...(escalationDecls.length > 0 ? { escalationDecls } : {}),
   };
+}
+
+/** Only the bare word `none` sets none; a quoted "none" is text the validator refuses. */
+function historyTimeToLive(settings: Setting[]): string | undefined {
+  const attr = settings.find((a) => a.key === 'historyTimeToLive');
+  if (attr === undefined) return HISTORY_TIME_TO_LIVE;
+  return bareWord(attr.value) === HISTORY_TIME_TO_LIVE_NONE
+    ? undefined
+    : exprText(attr.value);
 }
 
 type CodeDecls = Required<Pick<BpmnProcess, 'errorDecls' | 'escalationDecls'>>;
@@ -929,7 +941,6 @@ function lowerScriptTask(builder: Builder, stmt: AstScriptTask): Frontier {
 function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
   const splitId = makeGatewaySplitId(x);
   const joinId = makeGatewayJoinId(x);
-  const settings = settingsOf(stmt.items);
   const defaultFlowId =
     stmt.fail === undefined
       ? reserveDefaultFlowId(builder, splitId)
@@ -939,12 +950,12 @@ function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
     kind: 'exclusiveGateway',
     id: splitId,
     ...defined({ defaultFlowId }),
-    ...readJobSettings(settings),
+    ...readGatewayAttributes(stmt),
   });
   builder.flowElements.push({
     kind: 'exclusiveGateway',
     id: joinId,
-    ...readJobSettings(settings, joinSettingKey),
+    ...readGatewayAttributes(stmt, joinSettingKey),
   });
 
   lowerForkBranches(
@@ -1023,7 +1034,7 @@ function lowerWhile(
     kind: 'exclusiveGateway',
     id: loopId,
     defaultFlowId,
-    ...readJobSettings(settingsOf(stmt.items)),
+    ...readGatewayAttributes(stmt),
   });
 
   const condition = flowCondition(stmt);
@@ -1054,7 +1065,7 @@ function lowerDoWhile(
     kind: 'exclusiveGateway',
     id: loopId,
     defaultFlowId,
-    ...readJobSettings(settingsOf(stmt.items)),
+    ...readGatewayAttributes(stmt),
   });
 
   if (body.exit !== null) {
@@ -1088,9 +1099,8 @@ function lowerParallel(
   const forkId = makeGatewayForkId(x);
   const joinId = makeGatewayJoinId(x);
   const inclusive = stmt.branches.some((b) => b.condition !== undefined);
-  const settings = settingsOf(stmt.items);
-  const fork = readJobSettings(settings);
-  const join = readJobSettings(settings, joinSettingKey);
+  const fork = readGatewayAttributes(stmt);
+  const join = readGatewayAttributes(stmt, joinSettingKey);
 
   const fallback =
     inclusive &&
@@ -1147,17 +1157,16 @@ function lowerParallel(
 function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
   const raceId = makeGatewayRaceId(x);
   const joinId = makeGatewayJoinId(x);
-  const settings = settingsOf(stmt.items);
 
   builder.flowElements.push({
     kind: 'eventBasedGateway',
     id: raceId,
-    ...readJobSettings(settings),
+    ...readGatewayAttributes(stmt),
   });
   builder.flowElements.push({
     kind: 'exclusiveGateway',
     id: joinId,
-    ...readJobSettings(settings, joinSettingKey),
+    ...readGatewayAttributes(stmt, joinSettingKey),
   });
 
   stmt.branches.forEach((branch, i) => {
@@ -1532,11 +1541,14 @@ function namedTriggerDefinition(
       const expr = isScriptLiteral(head)
         ? head
         : payloadItemOf(stmt.items)?.value;
+      const settings = settingsOf(stmt.items);
       return {
         kind: 'conditional',
         condition: expr !== undefined ? conditionValueOf(expr) : ALWAYS_TRUE,
         ...defined({
           conditionDocumentation: valueDocumentation(stmt.items, 'condition'),
+          variableName: attrValue(settings, VARIABLE_NAME_KEY),
+          variableEvents: attrValue(settings, VARIABLE_EVENTS_KEY),
         }),
       };
     }
@@ -1601,16 +1613,16 @@ function bindingMode(
   attrs: KeyValueAttr[],
 ): { kind: (typeof CALL_BINDING_VALUES)[number] } | undefined {
   const bindingAttr = attrs.find((a) => a.key === 'binding');
-  if (
-    bindingAttr !== undefined &&
-    isVarRef(bindingAttr.value) &&
-    bindingAttr.value.accessors.length === 0
-  ) {
-    const word = bindingAttr.value.ref.$refText;
-    const kind = CALL_BINDING_VALUES.find((value) => value === word);
-    if (kind !== undefined) return { kind };
-  }
-  return undefined;
+  const word = bindingAttr && bareWord(bindingAttr.value);
+  const kind = CALL_BINDING_VALUES.find((value) => value === word);
+  return kind === undefined ? undefined : { kind };
+}
+
+/** A keyword value such as `latest` or `none` parses as a plain variable reference. */
+function bareWord(value: Expr): string | undefined {
+  return isVarRef(value) && value.accessors.length === 0
+    ? value.ref.$refText
+    : undefined;
 }
 
 function numericOrElValue(expr: Expr): string {
@@ -1654,13 +1666,9 @@ function lowerCallMapping(mapping: VariableMapping): CallVariableMapping {
   if (mapping.source === undefined) {
     return { kind: 'variable', source: target, target, ...local };
   }
-  if (isVarRef(mapping.source) && mapping.source.accessors.length === 0) {
-    return {
-      kind: 'variable',
-      source: mapping.source.ref.$refText,
-      target,
-      ...local,
-    };
+  const source = bareWord(mapping.source);
+  if (source !== undefined) {
+    return { kind: 'variable', source, target, ...local };
   }
   return {
     kind: 'expression',
@@ -1755,8 +1763,9 @@ function loopCardinality(expr: Expr): string {
  * `${`, so an accessor such as `order.lines` must become an expression.
  */
 function loopCollection(expr: Expr): string {
-  if (isVarRef(expr) && expr.accessors.length === 0) {
-    return expr.ref.$refText;
+  const word = bareWord(expr);
+  if (word !== undefined) {
+    return word;
   }
   if (isLiteralString(expr)) {
     return expr.value;
@@ -1773,6 +1782,24 @@ function readEngineAttributes(owner: EngineAttributeOwner): EngineAttributes {
   return {
     ...readJobSettings(settingsOf(owner.items)),
     ...defined({ executionListeners: readExecutionListeners(owner.listeners) }),
+  };
+}
+
+/**
+ * A gateway statement's head parens and listeners carry the split (or loop or
+ * event-based gateway) and, respelled by `keyOf`, the join.
+ */
+function readGatewayAttributes(
+  owner: EngineAttributeOwner,
+  keyOf: (key: string) => string = (key) => key,
+): EngineAttributes & Named {
+  const settings = settingsOf(owner.items);
+  return {
+    ...defined({ name: attrValue(settings, keyOf(LABEL_KEY)) }),
+    ...readJobSettings(settings, keyOf),
+    ...defined({
+      executionListeners: readExecutionListeners(owner.listeners, keyOf),
+    }),
   };
 }
 
@@ -1795,16 +1822,14 @@ function readJobSettings(
 
 /**
  * A task event on an element without a task lifecycle is dropped; the validator
- * reports it.
+ * reports it. A join passes its `keyOf`, so its `joinStart` lowers to `start`.
  */
 function readExecutionListeners(
   listeners: AstListener[],
+  keyOf: (event: string) => string = (event) => event,
 ): ExecutionListener[] | undefined {
-  const lowered = listenersFor(listeners, EXECUTION_LISTENER_EVENTS).map(
-    (listener) => ({
-      event: listener.event,
-      binding: listenerBinding(listener),
-    }),
+  const lowered = listenersFor(listeners, EXECUTION_LISTENER_EVENTS, keyOf).map(
+    ({ event, listener }) => ({ event, binding: listenerBinding(listener) }),
   );
   return lowered.length > 0 ? lowered : undefined;
 }
@@ -1813,10 +1838,10 @@ function readTaskListeners(
   listeners: AstListener[],
 ): TaskListener[] | undefined {
   const lowered = listenersFor(listeners, TASK_LISTENER_EVENTS).map(
-    (listener) => ({
-      event: listener.event,
+    ({ event, listener }) => ({
+      event,
       binding: listenerBinding(listener),
-      ...(listener.event === 'timeout'
+      ...(event === 'timeout'
         ? {
             timer: timerDefinition(
               listener.particle,
@@ -1843,13 +1868,18 @@ function timerDefinition(
   };
 }
 
+/** Each listener on one of `events`, paired with that event; `keyOf` gives an event's spelling in the source. */
 function listenersFor<E extends string>(
   listeners: AstListener[],
   events: readonly E[],
-): (AstListener & { event: E })[] {
-  return listeners.filter((listener): listener is AstListener & { event: E } =>
-    (events as readonly string[]).includes(listener.event),
-  );
+  keyOf: (event: E) => string = (event) => event,
+): { event: E; listener: AstListener }[] {
+  return listeners.flatMap((listener) => {
+    const event = events.find(
+      (candidate) => keyOf(candidate) === listener.event,
+    );
+    return event === undefined ? [] : [{ event, listener }];
+  });
 }
 
 function isScriptListener(
@@ -2107,7 +2137,7 @@ function defined<T extends Record<string, unknown>>(
 function namedAttrs(stmt: { items: ParenItem[] }): Named {
   const attrs = settingsOf(stmt.items);
   return defined({
-    name: attrValue(attrs, 'label'),
+    name: attrValue(attrs, LABEL_KEY),
     documentation: attrValue(attrs, DOCUMENTATION_KEY),
   });
 }
@@ -2133,8 +2163,9 @@ function exprText(value: Expr): string {
   if (isLiteralString(value)) {
     return value.value;
   }
-  if (isVarRef(value) && value.accessors.length === 0) {
-    return value.ref.$refText;
+  const word = bareWord(value);
+  if (word !== undefined) {
+    return word;
   }
   // A dotted VarRef renders as `${com.example.X}`; BPMN wants the bare path.
   const rendered = renderExpression(value);

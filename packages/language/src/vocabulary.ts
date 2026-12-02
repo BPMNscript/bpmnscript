@@ -121,13 +121,6 @@ export function joinSettingKey(key: string): string {
   return prefixedSettingKey('join', key);
 }
 
-export const JOIN_KEY_BY_ENGINE_KEY: Readonly<Record<string, string>> =
-  Object.fromEntries(ENGINE_KEYS.map((key) => [key, joinSettingKey(key)]));
-
-export const JOIN_ENGINE_KEYS: readonly string[] = Object.values(
-  JOIN_KEY_BY_ENGINE_KEY,
-);
-
 export function runSettingKey(key: string): string {
   return prefixedSettingKey('run', key);
 }
@@ -144,6 +137,79 @@ export const engineSpellings = (key: string): string[] => [
  * reader, so `businessKey` takes what it takes on a call.
  */
 export const SIGNAL_THROW_KEYS = ['async', 'businessKey'] as const;
+
+/**
+ * The settings a `condition(...)` trigger takes beside its documentation key.
+ * Operaton reads both on every conditional position: boundary, intermediate
+ * catch, race branch, event sub-process start and process start.
+ */
+export const VARIABLE_NAME_KEY = 'variableName';
+export const VARIABLE_EVENTS_KEY = 'variableEvents';
+export const CONDITION_TRIGGER_KEYS = [
+  VARIABLE_NAME_KEY,
+  VARIABLE_EVENTS_KEY,
+] as const;
+
+/** The variable events a conditional event definition can listen for. */
+export const CONDITIONAL_VARIABLE_EVENTS = [
+  'create',
+  'update',
+  'delete',
+] as const;
+
+/** The variable events as a sentence list: `create, update and delete`. */
+export const CONDITIONAL_VARIABLE_EVENTS_LIST = `${CONDITIONAL_VARIABLE_EVENTS.slice(0, -1).join(', ')} and ${CONDITIONAL_VARIABLE_EVENTS.at(-1)}`;
+
+/**
+ * A quoted entry for a message: a character that would show as blank (a
+ * control character or the no-break space) shows as its `\uXXXX` escape. An
+ * entry never starts or ends with a plain space, so those stay as they are.
+ */
+export function visibleEntry(entry: string): string {
+  return [...entry]
+    .map((character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0xa0
+        ? `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`
+        : character;
+    })
+    .join('');
+}
+
+/**
+ * The entries Operaton reads from a `variableEvents` text, in order and with
+ * duplicates. Commas separate, except between a `$` or `{` and the next `}`.
+ * Entries are trimmed of characters up to U+0020 only, which is narrower than
+ * JavaScript's `trim()` (it keeps U+00A0). A final empty remainder adds no
+ * entry, so `""` and `"a,"` give `[]` and `['a']`.
+ */
+export function variableEventEntries(text: string): string[] {
+  const entries: string[] = [];
+  let current = '';
+  let insideExpression = false;
+  for (const character of text) {
+    if (character === '{' || character === '$') {
+      insideExpression = true;
+    } else if (character === '}') {
+      insideExpression = false;
+    } else if (character === ',' && !insideExpression) {
+      entries.push(trimToSpace(current));
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (current !== '') entries.push(trimToSpace(current));
+  return entries;
+}
+
+function trimToSpace(entry: string): string {
+  let start = 0;
+  let end = entry.length;
+  while (start < end && entry.charCodeAt(start) <= 0x20) start++;
+  while (end > start && entry.charCodeAt(end - 1) <= 0x20) end--;
+  return entry.slice(start, end);
+}
 
 const SIGNAL_ASYNC_KEY: (typeof SIGNAL_THROW_KEYS)[number] = 'async';
 
@@ -334,7 +400,19 @@ export const VALUE_DOCUMENTATION_KEYS = {
   each: 'eachDocumentation',
 } as const;
 
-const LABEL_KEYS = ['label', DOCUMENTATION_KEY] as const;
+export const LABEL_KEY = 'label';
+
+const LABEL_KEYS = [LABEL_KEY, DOCUMENTATION_KEY] as const;
+
+/**
+ * The keys of a gateway statement's head parens: the split's (or the loop
+ * gateway's) label and job settings.
+ */
+export const GATEWAY_HEAD_KEYS: readonly string[] = [LABEL_KEY, ...ENGINE_KEYS];
+
+/** The same keys for the join, on the statements that synthesize one. */
+export const GATEWAY_JOIN_KEYS: readonly string[] =
+  GATEWAY_HEAD_KEYS.map(joinSettingKey);
 
 export const PROCESS_ENGINE_HEADER_KEYS = [
   'versionTag',
@@ -342,6 +420,14 @@ export const PROCESS_ENGINE_HEADER_KEYS = [
   'candidateStarterUsers',
   'candidateStarterGroups',
 ] as const;
+
+/**
+ * The unquoted `historyTimeToLive` value of a process that sets none. Operaton
+ * gives such a process the engine's configured default and, while
+ * `enforceHistoryTimeToLive` is on and no default is configured, refuses to
+ * deploy it.
+ */
+export const HISTORY_TIME_TO_LIVE_NONE = 'none';
 
 /** The one header setting that takes a boolean rather than text. */
 export const STARTABLE_KEY = 'isStartableInTasklist';
@@ -492,6 +578,17 @@ export function eventBindingFieldsFor(trigger: string): readonly string[] {
 }
 
 export const EXECUTION_LISTENER_EVENTS = ['start', 'end'] as const;
+
+/**
+ * Operaton reads execution listeners on every activity, gateways included,
+ * and refuses any other event there.
+ */
+export const GATEWAY_LISTENER_EVENTS: readonly string[] =
+  EXECUTION_LISTENER_EVENTS;
+
+/** The join's listeners, on the statements that synthesize one. */
+export const GATEWAY_JOIN_LISTENER_EVENTS: readonly string[] =
+  GATEWAY_LISTENER_EVENTS.map(joinSettingKey);
 
 /** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
 export const FLOW_LISTENER_EVENT = 'take';
@@ -1288,6 +1385,14 @@ export function gatewayStatementRuleOf(
   const rules: Readonly<Record<string, GatewayStatementRule>> =
     GATEWAY_STATEMENT_RULES;
   return rules[node.$type];
+}
+
+export function gatewayListenerEventsFor(
+  rule: GatewayStatementRule,
+): readonly string[] {
+  return rule.join
+    ? [...GATEWAY_LISTENER_EVENTS, ...GATEWAY_JOIN_LISTENER_EVENTS]
+    : GATEWAY_LISTENER_EVENTS;
 }
 
 export function listenerEventsFor(rule: AttributeBlockRule): readonly string[] {

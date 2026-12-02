@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
+import { NO_HISTORY_TIME_TO_LIVE_MESSAGE } from '@bpmn-script/language';
 import { astToIr, irToXml, LayoutError, xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
@@ -242,6 +243,28 @@ describe('each carried setting survives an XML-first round trip with the same mo
     );
     expect(run.secondDsl).toBe(run.dsl);
   });
+});
+
+it('a process without a history time to live round-trips without one', async () => {
+  const run = await rebuild(
+    startToEnd().replace(' operaton:historyTimeToLive="P30D"', ' name="Order"'),
+  );
+  expect(run.warnings).toEqual([]);
+  expect(run.dsl.split('\n')[0]).toBe(
+    'process p(label: "Order", historyTimeToLive: none) {',
+  );
+  expect(
+    (await validate(run.dsl)).diagnostics.map((d) =>
+      typeof d.message === 'string' ? d.message : d.message.value,
+    ),
+  ).toEqual([NO_HISTORY_TIME_TO_LIVE_MESSAGE]);
+  expect(run.comparison).toEqual({
+    level: 'same',
+    normalizations: [],
+    differences: [],
+  });
+  expect(run.rebuiltXml).not.toContain('historyTimeToLive');
+  expect(run.secondDsl).toBe(run.dsl);
 });
 
 it('a start form reference pinned to a version survives both directions', async () => {

@@ -37,8 +37,8 @@ export interface BpmnProcess extends FlowContainer, Named {
   /** Distinct from the engine's deployment version. */
   versionTag?: string;
   /**
-   * Absent only for an imported process that sets none; the exporter then
-   * writes `HISTORY_TIME_TO_LIVE`.
+   * Absent when the process sets none; the compiler writes
+   * `HISTORY_TIME_TO_LIVE` for a script without the setting.
    */
   historyTimeToLive?: string;
   /**
@@ -296,6 +296,10 @@ export type EventDefinition =
       kind: 'conditional';
       condition: ConditionValue;
       conditionDocumentation?: string;
+      /** Re-evaluate only on a change of this variable; compared as written. */
+      variableName?: string;
+      /** Kinds of change (create, update, delete) that re-evaluate; comma-separated as written. */
+      variableEvents?: string;
     }
   | {
       kind: 'link';
@@ -385,9 +389,9 @@ export function splitTimerJobSettings<T extends JobSettings>(
 }
 
 /**
- * Gateways extend `JobSettings` directly and take no listeners: a synthesized
- * gateway has no textual identity to author one against. The process carries
- * its own listeners in {@link BpmnProcess.executionListeners}.
+ * Every flow node's job settings and execution listeners, gateways included.
+ * The process carries its own listeners in
+ * {@link BpmnProcess.executionListeners}.
  */
 export interface EngineAttributes extends JobSettings {
   executionListeners?: ExecutionListener[];
@@ -738,24 +742,24 @@ export interface ReceiveTask
   messageName?: string;
 }
 
-export interface ExclusiveGateway extends JobSettings, Named {
+export interface ExclusiveGateway extends EngineAttributes, Named {
   kind: 'exclusiveGateway';
   id: string;
   defaultFlowId?: string;
 }
 
-export interface ParallelGateway extends JobSettings, Named {
+export interface ParallelGateway extends EngineAttributes, Named {
   kind: 'parallelGateway';
   id: string;
 }
 
-export interface InclusiveGateway extends JobSettings, Named {
+export interface InclusiveGateway extends EngineAttributes, Named {
   kind: 'inclusiveGateway';
   id: string;
   defaultFlowId?: string;
 }
 
-export interface EventBasedGateway extends JobSettings, Named {
+export interface EventBasedGateway extends EngineAttributes, Named {
   kind: 'eventBasedGateway';
   id: string;
 }

@@ -1,5 +1,6 @@
 import {
   AstUtils,
+  CstUtils,
   GrammarAST,
   GrammarUtils,
   isCompositeCstNode,
@@ -25,17 +26,22 @@ import {
 import {
   isBlock,
   isCodeDecl,
+  isDoWhileStatement,
   isEmitStatement,
   isFormField,
+  isIfStatement,
   isListener,
   isOnHandler,
+  isParallelStatement,
   isParenValue,
   isProcess,
+  isRaceStatement,
   isSetting,
   isStatement,
   isSubProcess,
   isThrowStatement,
   isVarRef,
+  isWhileStatement,
   CodeDecl,
   ErrorMapping,
   Listener,
@@ -89,6 +95,8 @@ import {
   EVENT_MESSAGE_FIELD,
   eventBindingFieldsFor,
   EXECUTION_LISTENER_EVENTS,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
   REQUEST_DIRECTION,
@@ -101,7 +109,11 @@ import {
   gatewayStatementRuleOf,
   HANDLER_START_TRIGGERS,
   INPUT_DIRECTION,
-  JOIN_ENGINE_KEYS,
+  GATEWAY_HEAD_KEYS,
+  GATEWAY_JOIN_KEYS,
+  gatewayListenerEventsFor,
+  HISTORY_TIME_TO_LIVE_NONE,
+  LABEL_KEY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
   LISTENER_BINDING_KEYS,
@@ -266,7 +278,10 @@ const engineSnippets = (
  */
 const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   label: 'label: "${1:label}"',
+  [joinSettingKey(LABEL_KEY)]: `${joinSettingKey(LABEL_KEY)}: "\${1:label}"`,
   documentation: 'documentation: "${1:documentation}"',
+  variableName: 'variableName: "${1:variable}"',
+  variableEvents: `variableEvents: "\${1|${CONDITIONAL_VARIABLE_EVENTS.join(',')}|}"`,
   ...Object.fromEntries(
     Object.values(VALUE_DOCUMENTATION_KEYS).map((key) => [
       key,
@@ -350,6 +365,7 @@ const settingForms = (
 const SETTING_VALUE_CHOICES: Readonly<Record<string, readonly string[]>> = {
   [TYPE_BINDING_KEY]: TYPE_BINDING_VALUES.map((value) => `"${value}"`),
   binding: CALL_BINDING_VALUES,
+  historyTimeToLive: [HISTORY_TIME_TO_LIVE_NONE],
   mapDecisionResult: DECISION_RESULT_MAPPINGS,
 };
 
@@ -511,8 +527,8 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   const gateway = gatewayStatementRuleOf(node);
   if (gateway) {
     return settingForms([
-      ...ENGINE_KEYS.filter((key) => !gateway.refuses.includes(key)),
-      ...(gateway.join ? JOIN_ENGINE_KEYS : []),
+      ...GATEWAY_HEAD_KEYS.filter((key) => !gateway.refuses.includes(key)),
+      ...(gateway.join ? GATEWAY_JOIN_KEYS : []),
     ]);
   }
   const rule = attributeBlockRuleOf(node);
@@ -546,6 +562,7 @@ function valueDocumentationKeysOf(node: AstNode): string[] {
   const clause = node as { cardinality?: unknown; element?: string };
   return [
     ...(payloadKey === undefined ? [] : [payloadKey]),
+    ...(trigger === 'condition' ? CONDITION_TRIGGER_KEYS : []),
     ...(clause.cardinality === undefined
       ? []
       : [VALUE_DOCUMENTATION_KEYS.count]),
@@ -652,6 +669,72 @@ function innermostOpenBlockAt(context: CompletionContext): Block | undefined {
     .toArray()
     .at(-1);
 }
+
+/**
+ * The gateway statement whose listener lines the caret stands among: before
+ * the first branch in `parallel` and race braces, in the member block of an
+ * `if`, `while` or `do`. Read off the whole document, since the caret's tokens
+ * alone cannot tell a member block from the body; the innermost statement
+ * wins.
+ */
+function gatewayListenerPositionAt(
+  context: CompletionContext,
+): AstNode | undefined {
+  const offset = context.offset;
+  return AstUtils.streamAst(context.document.parseResult.value)
+    .filter((node) => {
+      if (gatewayStatementRuleOf(node) === undefined) return false;
+      const braces = ownBraces(node);
+      const open = braces.find((brace) => brace.text === '{');
+      if (open === undefined || open.offset >= offset) return false;
+      const end =
+        isParallelStatement(node) || isRaceStatement(node)
+          ? node.branches[0]?.$cstNode?.offset
+          : braces.find((brace) => brace.text === '}')?.offset;
+      return end === undefined || offset <= end;
+    })
+    .toArray()
+    .at(-1);
+}
+
+/**
+ * At `on |` in the first block after an `if`, `while` or `do` head the
+ * recovery ends that block before the handler and hangs the handler after the
+ * statement. The block may still be the member block or the body, unless it
+ * already holds a listener, which no body takes.
+ */
+function gatewayOpeningBefore(
+  handler: OnHandler,
+): { gateway: AstNode; certain: boolean } | undefined {
+  const siblings = (handler.$container as unknown as Record<string, unknown>)[
+    handler.$containerProperty!
+  ];
+  if (!Array.isArray(siblings)) return undefined;
+  const previous: unknown = siblings[siblings.indexOf(handler) - 1];
+  const block = isIfStatement(previous)
+    ? previous.then
+    : isWhileStatement(previous) || isDoWhileStatement(previous)
+      ? previous.body
+      : undefined;
+  return block?.$cstNode !== undefined &&
+    !closesWithBrace(block.$cstNode) &&
+    block.statements.length === 0
+    ? { gateway: previous as AstNode, certain: block.listeners.length > 0 }
+    : undefined;
+}
+
+/** The braces among a node's own tokens, not those of a node inside it. */
+const ownBraces = (node: AstNode): CstNode[] =>
+  node.$cstNode === undefined
+    ? []
+    : CstUtils.streamCst(node.$cstNode)
+        .filter(
+          (cst) =>
+            isLeafCstNode(cst) &&
+            cst.astNode === node &&
+            (cst.text === '{' || cst.text === '}'),
+        )
+        .toArray();
 
 /**
  * With only `on` typed the parser has no second token to tell a process
@@ -927,7 +1010,11 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       }
     }
     if (next.property === 'event' && owner) {
-      this.acceptListenerEvents(context, acceptor, owner);
+      this.acceptListenerEvents(
+        context,
+        acceptor,
+        gatewayListenerPositionAt(context) ?? owner,
+      );
       return;
     }
     if (next.property === 'fail') {
@@ -961,8 +1048,24 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (next.property === 'trigger' && nodeType) {
       const triggers = STATEMENT_TRIGGERS[nodeType];
       if (triggers) {
-        if (isOnHandler(context.node) && opensProcessBody(context.node)) {
-          this.acceptListenerEvents(context, acceptor, context.node.$container);
+        if (isOnHandler(context.node)) {
+          const gateway = gatewayListenerPositionAt(context);
+          // No handler stands among a gateway's listener lines.
+          if (gateway) {
+            this.acceptListenerEvents(context, acceptor, gateway);
+            return;
+          }
+          const opening = gatewayOpeningBefore(context.node);
+          if (opening) {
+            this.acceptListenerEvents(context, acceptor, opening.gateway);
+            if (opening.certain) return;
+          } else if (opensProcessBody(context.node)) {
+            this.acceptListenerEvents(
+              context,
+              acceptor,
+              context.node.$container,
+            );
+          }
         }
         const words = isOnHandler(context.node)
           ? handlerTriggerWords(context.node, triggers.words, context)
@@ -1187,13 +1290,14 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     owner: AstNode,
   ): void {
     const host = isListener(owner) ? owner.$container : owner;
+    const gateway = host && gatewayStatementRuleOf(host);
     const rule = isProcess(host)
       ? PROCESS_BLOCK_RULE
       : host && attributeBlockRuleOf(host);
-    if (!rule) {
-      return;
-    }
-    for (const event of listenerEventsFor(rule)) {
+    const events = gateway
+      ? gatewayListenerEventsFor(gateway)
+      : rule && listenerEventsFor(rule);
+    for (const event of events ?? []) {
       // A listener's timer clause precedes its settings, so the tab stops swap on `timeout`.
       const timer = event === 'timeout' ? ' after "${1:PT1H}"' : '';
       const binding = event === 'timeout' ? '${2:' : '${1:';
@@ -1205,21 +1309,53 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     }
   }
 
+  private acceptGatewayListenerKeyword(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    gateway: AstNode,
+  ): void {
+    this.acceptListenerKeyword(
+      context,
+      acceptor,
+      "run code when this statement's gateway starts or ends",
+      gatewayListenerEventsFor(gatewayStatementRuleOf(gateway)!),
+    );
+  }
+
+  private acceptListenerKeyword(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    detail: string,
+    events: readonly string[],
+  ): void {
+    this.acceptSnippet(context, acceptor, {
+      label: 'on',
+      detail,
+      insertText:
+        'on ${1|' + events.join(',') + '|}(class: "${2:com.example.Listener}")',
+    });
+  }
+
   protected override completionForKeyword(
     context: CompletionContext,
     keyword: GrammarAST.Keyword,
     acceptor: CompletionAcceptor,
   ): void {
-    if (keyword.value === 'on' && ruleNameOf(keyword) === Listener.$type) {
-      this.acceptSnippet(context, acceptor, {
-        label: 'on',
-        detail: 'run code when this step reaches a lifecycle point',
-        insertText:
-          'on ${1|' +
-          EXECUTION_LISTENER_EVENTS.join(',') +
-          '|}(class: "${2:com.example.Listener}")',
-      });
-      return;
+    if (keyword.value === 'on') {
+      const gateway = gatewayListenerPositionAt(context);
+      if (gateway)
+        this.acceptGatewayListenerKeyword(context, acceptor, gateway);
+      if (ruleNameOf(keyword) === Listener.$type) {
+        if (!gateway) {
+          this.acceptListenerKeyword(
+            context,
+            acceptor,
+            'run code when this step reaches a lifecycle point',
+            EXECUTION_LISTENER_EVENTS,
+          );
+        }
+        return;
+      }
     }
     // The grammar admits a form block on every member block; the rule says which take one.
     if (keyword.value === 'form') {

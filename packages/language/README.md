@@ -91,6 +91,7 @@ A `start` and an `end` show a name only when they carry a `label`, and `on`, `th
 A value inside an element is documented by a key named for the word that introduces it:
 
 - `conditionDocumentation` on any condition: `if (amount > 1000, conditionDocumentation: "Large amounts need a second look.")`, and the same after `else if`, `while`, `do ... while`, a `parallel` branch's `if`, an `until (...)`, and `start S condition(...)`.
+  A condition trigger also takes `variableName` and `variableEvents` ([Narrowing a condition](#narrowing-a-condition)).
 - `timerDocumentation` on a timer: `await timer("PT1H", timerDocumentation: "...")`, `on timeout after "PT8H"(class: "a.B", timerDocumentation: "...")`.
 - `countDocumentation` and `eachDocumentation` on a repetition: `user R for 3 each line in lines(countDocumentation: "...", eachDocumentation: "...")`.
 
@@ -123,7 +124,7 @@ Conditions are parsed into a real expression tree over a subset of JUEL, the eng
 Anything outside that subset is written as a quoted raw template, `"${...}"` or `"#{...}"`, passed to the engine as written.
 A raw template uses the escapes of a string literal, so `"${fn(\"a\")}"` is the expression `${fn("a")}` ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A condition whose static type is not boolean is an error, and so is a template with two `${...}` parts, such as `"${a} ${b}"`, used as an operand.
-`on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`.
+`on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`, and take the settings `variableName` and `variableEvents` ([Narrowing a condition](#narrowing-a-condition)).
 A condition can also be a fenced script ([Conditions that run a script](#conditions-that-run-a-script)).
 
 ## Statements
@@ -172,7 +173,7 @@ An element also carries members, which are not statements:
 | [`on create(class: "...")`](#listeners)                           | code run on a step's lifecycle                       | execution or task listener |
 
 Every step, event, and handler takes the [engine settings](#engine-settings) and an execution listener, except an `emit link`, and most take input and output parameters.
-The gateway statements take the engine settings alone, and the process header takes neither.
+The gateway statements take both for the gateways they create, together with a label, and the process header takes neither.
 The ten activities (`user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `subprocess`, `attempt`, and `call`) also take a repetition clause between the name and the parens.
 Inside an element's braces, `on` declares a listener, and at statement position it declares an event handler, which always carries a body of statements ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
@@ -195,18 +196,21 @@ process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTi
 }
 ```
 
-| Setting                                           | Value                                                                               |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `label`, `documentation`                          | a quoted string                                                                     |
-| `versionTag`                                      | a quoted string of at most 64 characters, labeling the deployed process definition  |
-| `historyTimeToLive`                               | days the engine keeps a finished instance's history, quoted as `"P<n>D"` or `"<n>"` |
-| `candidateStarterUsers`, `candidateStarterGroups` | quoted, comma-separated ids allowed to start the process from Tasklist              |
-| `isStartableInTasklist`                           | an unquoted boolean, and `false` hides the process from Tasklist's start list       |
-| `jobPriority`, `taskPriority`                     | the default priority of the process's jobs and external tasks, valued as on a step  |
+| Setting                                           | Value                                                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `label`, `documentation`                          | a quoted string                                                                                |
+| `versionTag`                                      | a quoted string of at most 64 characters, labeling the deployed process definition             |
+| `historyTimeToLive`                               | days the engine keeps a finished instance's history, quoted as `"P<n>D"` or `"<n>"`, or `none` |
+| `candidateStarterUsers`, `candidateStarterGroups` | quoted, comma-separated ids allowed to start the process from Tasklist                         |
+| `isStartableInTasklist`                           | an unquoted boolean, and `false` hides the process from Tasklist's start list                  |
+| `jobPriority`, `taskPriority`                     | the default priority of the process's jobs and external tasks, valued as on a step             |
 
 A `"${...}"` template in either candidate starter key draws a warning, since the engine stores each entry as an id as written.
 
-An absent `historyTimeToLive` compiles to `"P30D"`, because the engine's default configuration refuses to deploy a process without one.
+A process without the setting compiles to `"P30D"`, because Operaton refuses to deploy a process without a time to live while `enforceHistoryTimeToLive` is on, which is its default.
+`historyTimeToLive: none` leaves the attribute out, and an imported process that sets none prints it.
+Such a process takes the engine's configured `historyTimeToLive`, so it deploys only on an engine that configures one or turns enforcement off, and `none` draws a warning saying so.
+With no default configured, its instances get no removal time, so history cleanup by removal time never removes them ([ADR-0039](../../docs/decisions/0039-a-process-without-a-history-time-to-live.md)).
 History cleanup itself runs only once its batch window is configured in the engine.
 `jobPriority` and `taskPriority` apply to every job and external task of the process that sets none of its own, and take an integer, a quoted integer, a bare variable name, or a `"${...}"` expression, as they do on a step.
 The async flags, `exclusive` and `retryCycle` are not header settings.
@@ -227,7 +231,7 @@ process claim-intake {
 ```
 
 Only `start` and `end` exist at this position.
-A gateway and a sequence flow take no listener.
+A gateway takes its listeners on the statement that creates it, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings), and a sequence flow takes none.
 
 ## Tasks
 
@@ -513,7 +517,7 @@ Each element owns further keys on top, and any other key is an error naming the 
 | `on`                                   | the flag `alongside`                                                                                                                                                  |
 | `await`, a branch of `await { }`       | none                                                                                                                                                                  |
 
-A repeated step also takes the `run*` settings described under [Repetition](#repetition), and the gateway statements take settings on their head, see [Job settings on a gateway](#job-settings-on-a-gateway).
+A repeated step also takes the `run*` settings described under [Repetition](#repetition), and the gateway statements take settings on their head, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings).
 The same key twice in one element is an error, and so is a value in a shape the element cannot read, such as a quoted `asyncBefore` or an unquoted `retryCycle`.
 
 The parens hold at most one unkeyed value, the payload of a trigger such as `message("Name")`.
@@ -624,6 +628,7 @@ A process takes execution listeners at the top of its body, see [Process listene
 | --------- | ------------------------------------------------- | ----------------------------------------------------------------- |
 | execution | every step, event, and handler except `emit link` | `start`, `end`                                                    |
 | execution | the process, at the top of its body               | `start`, `end`                                                    |
+| execution | a gateway, on the statement that creates it       | `start`, `end`, and `joinStart`, `joinEnd` for the join           |
 | task      | a `user` task                                     | `create`, `assignment`, `complete`, `update`, `delete`, `timeout` |
 
 A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script, which may be [loaded from a file](#script-tasks).
@@ -771,13 +776,18 @@ A `goto` target or a hosted handler's host across a boundary fails to resolve, a
   note: a boundary event attaches to an activity in its own scope
 ```
 
-### Job settings on a gateway
+### Gateway labels, listeners and settings
 
-`if`, `while`, `do ... while`, `parallel`, and `await { }` each create a gateway that has no name of its own.
-Its [engine settings](#engine-settings) go in parens on the statement head, after the condition for `if` and the loops.
-`if`, `parallel`, and `await { }` also create a join, whose settings share the same parens with a `join` prefix: `joinAsyncBefore`, `joinAsyncAfter`, `joinExclusive`, `joinJobPriority`, `joinRetryCycle`.
+`if`, `while`, `do ... while`, `parallel`, and `await { }` each create a gateway, which has no statement of its own.
+Its `label` and its [engine settings](#engine-settings) go in parens on the statement head, after the condition for `if` and the loops.
+`if`, `parallel`, and `await { }` also create a join, whose label and settings share the same parens with a `join` prefix: `joinLabel`, `joinAsyncBefore`, `joinAsyncAfter`, `joinExclusive`, `joinJobPriority`, `joinRetryCycle`.
 An `if` chain is one gateway however many `else if` branches it has, so an `else if` takes no parens of its own.
 A `join` job key without `joinAsyncBefore` or `joinAsyncAfter` beside it configures nothing and draws a warning, as on any element.
+
+A gateway's execution listeners are `on start` and `on end` lines, and the join's are `on joinStart` and `on joinEnd`.
+`parallel` and `await { }` take them inside their braces before the first branch.
+`if`, `while`, and `do` take them in a block of their own between the head and the body, as a `subprocess` takes its members.
+That block holds listeners alone, since the engine reads nothing else on a gateway, and a listener takes the same bindings, script and fields as on a step.
 
 ```bpmnscript
 process order-fulfillment {
@@ -785,13 +795,17 @@ process order-fulfillment {
 
   start OrderPlaced
 
-  if (amount > 10000) (asyncBefore: true, joinAsyncBefore: true, joinJobPriority: 5) {
+  if (amount > 10000) (label: "Large order?", asyncBefore: true, joinLabel: "Audited", joinAsyncBefore: true, joinJobPriority: 5) {
+    on start(class: "com.example.orders.AuditStart")
+    on joinEnd(expression: "${auditLog.close(execution)}")
+  } {
     user AuditReview(assignee: "auditor")
   } else {
     user SkipAudit(assignee: "clerk")
   }
 
-  parallel (asyncBefore: true, exclusive: true, joinAsyncAfter: true) {
+  parallel (label: "Pack and label", asyncBefore: true, exclusive: true, joinAsyncAfter: true) {
+    on start(class: "com.example.orders.ForkStart")
     {
       user PackItems
     }
@@ -804,9 +818,11 @@ process order-fulfillment {
 }
 ```
 
-A bare value in these parens is an error, and so is a `join` key on a loop, which has one gateway; the message names the plain spelling.
+A bare value in these parens is an error, and so is a `join` key or a `join` listener on a loop, which has one gateway; the message names the plain spelling.
 `await { }` refuses `asyncAfter`, which the engine refuses on that gateway, so it goes on a branch's trigger instead.
-A `join` key on a statement whose branches all end their own path draws a warning, since the join is never reached.
+A `join` key or listener on a statement whose branches all end their own path draws a warning, since the join is never reached.
+A brace right after a `parallel` listener belongs to that listener whenever it can, so an empty bare first branch follows a listener written with `{}`: `on start(class: "x") {}`.
+A gateway the printer cannot place on a statement, such as a pass-through, keeps neither its label nor its listeners in the printed script, and the printer warns about each ([ADR-0040](../../docs/decisions/0040-what-a-synthesized-gateway-carries.md)).
 
 ## Sub-processes, calls, and repetition
 
@@ -995,6 +1011,36 @@ A timer value has to fit its particle:
 A value that doesn't fit is an error on a timer start, which the engine parses at deployment, and a warning everywhere else, since the engine reads it only once the scope is entered.
 An unknown particle is an error.
 A timer job setting written both on an `on timer` head and on its body's `start` is an error.
+
+### Narrowing a condition
+
+A condition trigger takes two settings in its parens, after the condition, that limit which variable changes make the engine evaluate it ([ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
+
+```bpmnscript
+process approval {
+  var amount: number
+  var ready: boolean
+
+  user Approve
+
+  await condition(ready, variableName: "ready")
+
+  on Approve: condition(amount > 100, variableName: "amount", variableEvents: "create, update") {
+    end Escalated
+  }
+}
+```
+
+- `variableName` is a variable's name, and the condition is evaluated only when that variable changes.
+  Without it, any variable's change evaluates the condition.
+- `variableEvents` is a comma-separated string of `create`, `update` and `delete`, and the condition is evaluated only on those kinds of change.
+  Without it, every kind does.
+- Both values are text, quoted or a bare word, and neither is a variable use, so they need no `var`.
+- Both stand on every condition trigger: a handler, an `on Host:` boundary, an `await`, a race branch and `start S condition(...)`.
+- An evaluation without a variable change ignores both, as an `await condition(...)` does on arrival.
+- A process start evaluates its condition only when the evaluation's variables contain `variableName`, and `variableEvents` has no effect there, which is a warning.
+- An empty `variableName` or `variableEvents`, a `"${...}"` template as the name, an entry outside `create`, `update` and `delete`, an empty entry from a stray comma, and either key on another trigger are errors.
+  The entries are split the way the engine splits them, so `"create, update,"` is valid and `"Create"` is not.
 
 ### Attaching a handler to one step
 
@@ -1290,21 +1336,21 @@ Most rules mirror a check Operaton makes when it deploys or runs a process, so t
 
 Each rule is described with the construct it governs:
 
-| Area                                                      | Where                                                           |
-| --------------------------------------------------------- | --------------------------------------------------------------- |
-| names and labels                                          | [Names and labels](#names-and-labels)                           |
-| variables, JUEL words, and condition types                | [Variables](#variables), [Expressions](#expressions)            |
-| empty bodies, unreachable steps                           | [Statements](#statements)                                       |
-| header values                                             | [The process header](#the-process-header)                       |
-| tasks, bindings, and forms                                | [Tasks](#tasks)                                                 |
-| keys, engine settings, and unkeyed values                 | [Engine settings](#engine-settings)                             |
-| parameters, fields, properties, listeners                 | [What an element carries](#what-an-element-carries)             |
-| `else fail`, parallel branches, script conditions, `goto` | [Control flow](#control-flow)                                   |
-| gateway settings                                          | [Job settings on a gateway](#job-settings-on-a-gateway)         |
-| calls and repetition                                      | [Call activities](#call-activities), [Repetition](#repetition)  |
-| names, links, and starts across processes                 | [Several processes in one file](#several-processes-in-one-file) |
-| triggers, handlers, timers, starts, links                 | [Events](#events)                                               |
-| reserved words                                            | [Reserved words](#reserved-words)                               |
+| Area                                                      | Where                                                                            |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| names and labels                                          | [Names and labels](#names-and-labels)                                            |
+| variables, JUEL words, and condition types                | [Variables](#variables), [Expressions](#expressions)                             |
+| empty bodies, unreachable steps                           | [Statements](#statements)                                                        |
+| header values                                             | [The process header](#the-process-header)                                        |
+| tasks, bindings, and forms                                | [Tasks](#tasks)                                                                  |
+| keys, engine settings, and unkeyed values                 | [Engine settings](#engine-settings)                                              |
+| parameters, fields, properties, listeners                 | [What an element carries](#what-an-element-carries)                              |
+| `else fail`, parallel branches, script conditions, `goto` | [Control flow](#control-flow)                                                    |
+| gateway labels, listeners and settings                    | [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings) |
+| calls and repetition                                      | [Call activities](#call-activities), [Repetition](#repetition)                   |
+| names, links, and starts across processes                 | [Several processes in one file](#several-processes-in-one-file)                  |
+| triggers, handlers, timers, starts, links                 | [Events](#events)                                                                |
+| reserved words                                            | [Reserved words](#reserved-words)                                                |
 
 A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error naming the legal choices.
 

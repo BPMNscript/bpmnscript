@@ -35,8 +35,8 @@ const labeledTerminalsBpmn = (
   startId: string,
   endId: string,
 ): string => `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="http://test">
-  <bpmn:process id="generated-id-labels" isExecutable="true">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test">
+  <bpmn:process id="generated-id-labels" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="${startId}" name="Order received" />
     <bpmn:userTask id="Approve" />
     <bpmn:endEvent id="${endId}" name="Order filed" />

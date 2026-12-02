@@ -23,12 +23,14 @@ import {
   EXTERNAL_TASK_EL_NAME,
   FIELD_DIRECTION,
   formatPlainWordList,
+  HISTORY_TIME_TO_LIVE_NONE,
   ID_TEXT,
   isPlainName,
   INPUT_DIRECTION,
   isReservedName,
   printName,
   joinSettingKey,
+  LABEL_KEY,
   LOOP_VARIABLES,
   OUTPUT_DIRECTION,
   PROCESS_ENGINE_HEADER_KEYS,
@@ -46,6 +48,8 @@ import {
   USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import type {
   BpmnDocument,
@@ -172,7 +176,7 @@ function printProcess(model: BpmnProcess): {
   );
   const codes = codeDeclarations(process);
   const names = codes.names;
-  warnGatewayText(process, warnings);
+  warnGatewayDocumentation(process, warnings);
   warnRefusedStatements(process, warnings);
 
   const emitter = new Emitter(process, warnings, names);
@@ -438,30 +442,32 @@ const GATEWAY_HAS_NO_STATEMENT = [
     'same without it',
 ];
 
+/** Reported once the walk shows the gateway has no statement to carry it. */
+function gatewayLabelWarning(gatewayId: string, name: string): PrintWarning {
+  return {
+    elementId: gatewayId,
+    category: 'label',
+    message: [
+      `label '${oneLine(name)}' on gateway '${gatewayId}' was not written to the script`,
+      ...GATEWAY_HAS_NO_STATEMENT,
+    ].join('\n'),
+  };
+}
+
 /**
- * Gateways only: `xmlToIr` reports every other elided label, so a wider rule
- * would report it twice.
+ * Gateways only: `xmlToIr` reports every other element's elided documentation,
+ * so a wider rule would report it twice.
  */
-function warnGatewayText(
+function warnGatewayDocumentation(
   container: FlowContainer,
   warnings: PrintWarning[],
 ): void {
   for (const el of container.flowElements) {
     if ('flowElements' in el) {
-      warnGatewayText(el, warnings);
+      warnGatewayDocumentation(el, warnings);
       continue;
     }
     if (!isGateway(el)) continue;
-    if (el.name !== undefined) {
-      warnings.push({
-        elementId: el.id,
-        category: 'label',
-        message: [
-          `label '${oneLine(el.name)}' on gateway '${el.id}' was not written to the script`,
-          ...GATEWAY_HAS_NO_STATEMENT,
-        ].join('\n'),
-      });
-    }
     if (el.documentation !== undefined) {
       warnings.push({
         elementId: el.id,
@@ -849,12 +855,14 @@ class Emitter {
     // a gateway has no site to report at, and a leftover merge can still open
     // the next statement.
     for (const el of this.container.flowElements) {
-      if (
-        isGateway(el) &&
-        !this.settingsTaken.has(el.id) &&
-        jobSettingItems(el).length > 0
-      ) {
-        this.warnings.push(droppedSettingWarning(el.id));
+      if (!isGateway(el) || this.settingsTaken.has(el.id)) continue;
+      if (el.name !== undefined)
+        this.warnings.push(gatewayLabelWarning(el.id, el.name));
+      if (jobSettingItems(el).length > 0) {
+        this.warnings.push(droppedSettingWarning(el.id, 'engine settings'));
+      }
+      if ((el.executionListeners?.length ?? 0) > 0) {
+        this.warnings.push(droppedSettingWarning(el.id, 'listeners'));
       }
     }
 
@@ -1036,13 +1044,13 @@ class Emitter {
    * A loop hands its leftover routes to a choice chain under its own id, so
    * take once.
    */
-  private takeHeadSettings(id: string): string[] {
+  private takeHeadSettings(id: string): GatewayParts {
     const el = this.byId.get(id);
     if (el === undefined || !isGateway(el) || this.settingsTaken.has(id)) {
-      return [];
+      return NO_GATEWAY_PARTS;
     }
     this.settingsTaken.add(id);
-    return jobSettingItems(el);
+    return gatewayParts(el);
   }
 
   /**
@@ -1050,8 +1058,8 @@ class Emitter {
    * Counts model routes, not unconsumed ones: an enclosing loop consumes a
    * tail merge's back edge before the body is walked.
    */
-  private takeJoinSettings(join: string | undefined): string[] {
-    if (join === undefined) return [];
+  private takeJoinSettings(join: string | undefined): GatewayParts {
+    if (join === undefined) return NO_GATEWAY_PARTS;
     const el = this.byId.get(join);
     if (
       el === undefined ||
@@ -1060,14 +1068,22 @@ class Emitter {
       this.settingsTaken.has(join) ||
       this.routesOut(join).length !== 1
     ) {
-      return [];
+      return NO_GATEWAY_PARTS;
     }
     this.settingsTaken.add(join);
-    return jobSettingItems(el, joinSettingKey);
+    return gatewayParts(el, joinSettingKey);
   }
 
-  private blockSettings(splitId: string, join: string | undefined): string[] {
-    return [...this.takeHeadSettings(splitId), ...this.takeJoinSettings(join)];
+  private blockSettings(
+    splitId: string,
+    join: string | undefined,
+  ): GatewayParts {
+    const head = this.takeHeadSettings(splitId);
+    const tail = this.takeJoinSettings(join);
+    return {
+      settings: [...head.settings, ...tail.settings],
+      listeners: [...head.listeners, ...tail.listeners],
+    };
   }
 
   private unconsumed(flows: readonly SequenceFlow[]): SequenceFlow[] {
@@ -1590,7 +1606,7 @@ class Emitter {
     fallback: SequenceFlow | undefined,
     join: string | undefined,
     splitId: string,
-    settings: string[],
+    parts: GatewayParts,
     lines: string[],
     depth: number,
     fails = false,
@@ -1613,9 +1629,9 @@ class Emitter {
 
     heads.forEach(([condition, f], i) => {
       lines.push(
-        i === 0
-          ? `if (${condition})${headSettings(settings)} {`
-          : `} else if (${condition}) {`,
+        ...(i === 0
+          ? gatewayOpen(`if (${condition})`, parts)
+          : [`} else if (${condition}) {`]),
       );
       lines.push(...this.emitIfBranch(f, join, splitId, depth));
     });
@@ -1676,7 +1692,7 @@ class Emitter {
       fallback,
       undefined,
       splitId,
-      [],
+      NO_GATEWAY_PARTS,
       lines,
       depth,
     );
@@ -1959,7 +1975,7 @@ class Emitter {
         el === undefined ||
         !isGateway(el) ||
         outs.length !== 1 ||
-        jobSettingItems(el).length > 0
+        runsCode(el)
       ) {
         break;
       }
@@ -2171,7 +2187,7 @@ class Emitter {
       loop.id,
       [cond, backEdge],
       cond.targetRef,
-      (settings) => [`while (${renderCondition(cond)})${settings} {`, '}'],
+      (parts) => [gatewayOpen(`while (${renderCondition(cond)})`, parts), '}'],
       stop,
       lines,
       depth,
@@ -2186,7 +2202,7 @@ class Emitter {
     loopId: string,
     spent: readonly SequenceFlow[],
     entry: string,
-    frame: (settings: string) => [open: string, close: string],
+    frame: (parts: GatewayParts) => [open: Lines, close: string],
     stop: string | undefined,
     lines: string[],
     depth: number,
@@ -2195,8 +2211,8 @@ class Emitter {
     for (const f of spent) this.consumedFlows.add(f.id);
     const rest = this.unconsumedOut(loopId);
     for (const f of rest) this.consumedFlows.add(f.id);
-    const [open, close] = frame(headSettings(this.takeHeadSettings(loopId)));
-    lines.push(open);
+    const [open, close] = frame(this.takeHeadSettings(loopId));
+    lines.push(...open);
     this.emitBranch(entry, loopId, lines, depth);
     lines.push(close);
     return this.emitRoutes(loopId, rest, stop, lines, depth);
@@ -2244,9 +2260,9 @@ class Emitter {
       backEdge.sourceRef,
       [backEdge],
       node,
-      (settings) => [
-        'do {',
-        `} while (${renderCondition(backEdge)})${settings}`,
+      ({ settings, listeners }) => [
+        gatewayOpen('do', { settings: [], listeners }),
+        `} while (${renderCondition(backEdge)})${headSettings(settings)}`,
       ],
       stop,
       lines,
@@ -2367,14 +2383,23 @@ class Emitter {
     this.warnDeadFallback(fork, branches);
     this.warnChangedJoin(fork, join, branches);
 
-    lines.push(`parallel${headSettings(this.blockSettings(splitId, join))} {`);
-    branches.forEach((f) => {
-      const branchLines: string[] = [];
-      this.emitBranch(f.targetRef, join, branchLines, depth, f);
-      lines.push(INDENT + this.branchHead(fork, f) + '{');
-      for (const l of branchLines) lines.push(INDENT + l);
-      lines.push(INDENT + '}');
+    const { settings, listeners } = this.blockSettings(splitId, join);
+    const blocks = branches.map((f) => {
+      const body: string[] = [];
+      this.emitBranch(f.targetRef, join, body, depth, f);
+      return { head: this.branchHead(fork, f), body };
     });
+    lines.push(`parallel${headSettings(settings)} {`);
+    const bareEmptyFirst =
+      blocks[0]!.head === '' && blocks[0]!.body.length === 0;
+    for (const l of forkListenerLines(listeners, bareEmptyFirst)) {
+      lines.push(INDENT + l);
+    }
+    for (const { head, body } of blocks) {
+      lines.push(INDENT + head + '{');
+      for (const l of body) lines.push(INDENT + l);
+      lines.push(INDENT + '}');
+    }
     if (this.failsWithoutMatch(splitId)) {
       lines.push(INDENT + `else ${ELSE_FAIL_WORD}`);
     }
@@ -2679,7 +2704,9 @@ class Emitter {
     // An XOR merge: exactly one branch of a race ever runs.
     const join = this.forkJoin(race.id, outs, stop, 'exclusiveGateway');
 
-    lines.push(`await${headSettings(this.blockSettings(race.id, join))} {`);
+    const { settings, listeners } = this.blockSettings(race.id, join);
+    lines.push(`await${headSettings(settings)} {`);
+    for (const l of listeners.flat()) lines.push(INDENT + l);
     waits.forEach((wait, i) => {
       const { el, body } = wait!;
       this.emittedNodes.add(el.id);
@@ -3185,12 +3212,15 @@ function deadFallbackWarning(forkId: string): PrintWarning {
   };
 }
 
-function droppedSettingWarning(gatewayId: string): PrintWarning {
+function droppedSettingWarning(
+  gatewayId: string,
+  what: 'engine settings' | 'listeners',
+): PrintWarning {
   return {
     elementId: gatewayId,
     category: 'droppedSetting',
     message:
-      `engine settings on gateway '${gatewayId}' were not written to the script\n` +
+      `${what} on gateway '${gatewayId}' were not written to the script\n` +
       'note: the script derives every split and every merge from its block ' +
       'structure, and this gateway has no statement to carry them, so the ' +
       'process runs without them',
@@ -3215,11 +3245,15 @@ function buildProcessHeader(process: BpmnProcess, names: PrintNames): string {
   const settings: string[] = namedSettings(process);
   for (const key of PROCESS_ENGINE_HEADER_KEYS) {
     const value = process[key];
-    // The compiler writes this value for a script that sets none, so printing
-    // it would add a line nobody wrote.
-    const isDefault =
-      key === 'historyTimeToLive' && value === HISTORY_TIME_TO_LIVE;
-    if (value !== undefined && !isDefault) {
+    if (key === 'historyTimeToLive') {
+      // The compiler writes the default for a script without the setting and
+      // leaves the attribute out only for an explicit `none`.
+      if (value === undefined) {
+        settings.push(setting(key, HISTORY_TIME_TO_LIVE_NONE));
+      }
+      if (value === undefined || value === HISTORY_TIME_TO_LIVE) continue;
+    }
+    if (value !== undefined) {
       settings.push(setting(key, PROCESS_HEADER_RENDER[key](value)));
     }
   }
@@ -3568,6 +3602,70 @@ function jobSettingItems(
   );
 }
 
+/** What a gateway's statement carries: its head-paren items and listener lines. */
+interface GatewayParts {
+  settings: string[];
+  listeners: Lines[];
+}
+
+const NO_GATEWAY_PARTS: GatewayParts = { settings: [], listeners: [] };
+
+/**
+ * `keyOf` respells the label, the job settings and the listener events for the
+ * join, which shares its statement with the split.
+ */
+function gatewayParts(
+  el: Gateway,
+  keyOf: (key: string) => string = (key) => key,
+): GatewayParts {
+  return {
+    settings: [
+      ...(el.name === undefined
+        ? []
+        : [setting(keyOf(LABEL_KEY), quoteLiteral(el.name))]),
+      ...jobSettingItems(el, keyOf),
+    ],
+    listeners: (el.executionListeners ?? []).map((listener) =>
+      renderListener(keyOf(listener.event), listener.binding),
+    ),
+  };
+}
+
+/**
+ * A gateway with settings or listeners must keep a statement of its own, since
+ * both change the run; a label alone never does.
+ */
+function runsCode(el: Gateway): boolean {
+  return (
+    jobSettingItems(el).length > 0 || (el.executionListeners?.length ?? 0) > 0
+  );
+}
+
+/** Opens an `if`, `while` or `do` body, behind a member block when it has listeners. */
+function gatewayOpen(head: string, parts: GatewayParts): Lines {
+  const lines = withMembers(
+    head + headSettings(parts.settings),
+    parts.listeners,
+  );
+  lines[lines.length - 1] += ' {';
+  return lines;
+}
+
+/**
+ * A brace right after a listener line parses as that listener's parameter
+ * block whenever it can be one, so a bare empty first branch would vanish into
+ * it; a written `{}` on the last listener keeps the branch.
+ */
+function forkListenerLines(
+  listeners: readonly Lines[],
+  bareEmptyFirst: boolean,
+): string[] {
+  const lines = listeners.map((listener) => [...listener]);
+  const last = lines.at(-1);
+  if (bareEmptyFirst && last?.length === 1) last[0] += ' {}';
+  return lines.flat();
+}
+
 /** Own settings, then the loop's under the `run` spellings and its documentation. */
 function engineSettings(el: EngineAttributes & Repeatable): string[] {
   return [
@@ -3575,11 +3673,11 @@ function engineSettings(el: EngineAttributes & Repeatable): string[] {
     ...(repeats(el.loop)
       ? [
           ...jobSettingItems(el.loop, runSettingKey),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.count,
             el.loop.cardinalityDocumentation,
           ),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.each,
             el.loop.elementVariableDocumentation,
           ),
@@ -3588,7 +3686,7 @@ function engineSettings(el: EngineAttributes & Repeatable): string[] {
   ];
 }
 
-function documentationSetting(key: string, text: string | undefined): string[] {
+function quotedSetting(key: string, text: string | undefined): string[] {
   return text === undefined ? [] : [setting(key, quoteLiteral(text))];
 }
 
@@ -3680,7 +3778,7 @@ function renderListener(
       ? ` ${TIMER_PARTICLE_BY_KIND[timer.timerKind]} ${quote(timer.expression)}`
       : '';
   const head = `on ${event}${clause}`;
-  const timerDocumentation = documentationSetting(
+  const timerDocumentation = quotedSetting(
     VALUE_DOCUMENTATION_KEYS.timer,
     timer?.expressionDocumentation,
   );
@@ -3882,10 +3980,13 @@ function renderTrigger(
         head: 'condition',
         items: [
           renderConditionValue(def.condition),
-          ...documentationSetting(
+          ...quotedSetting(
             VALUE_DOCUMENTATION_KEYS.condition,
             def.conditionDocumentation,
           ),
+          // Always quoted: an expression-shaped name reads back byte for byte.
+          ...quotedSetting(VARIABLE_NAME_KEY, def.variableName),
+          ...quotedSetting(VARIABLE_EVENTS_KEY, def.variableEvents),
         ],
       };
     case 'link':
@@ -3926,7 +4027,7 @@ function renderTimerTrigger(def: Extract<EventDefinition, { kind: 'timer' }>): {
     head: 'timer',
     items: [
       def.timerKind === 'duration' ? time : setting(particle, time),
-      ...documentationSetting(
+      ...quotedSetting(
         VALUE_DOCUMENTATION_KEYS.timer,
         def.expressionDocumentation,
       ),
@@ -4417,7 +4518,7 @@ function namedSettings(el: (FlowElement | BpmnProcess) & Named): string[] {
     ...(el.name === undefined || el.name === derivedName(el)
       ? []
       : [setting('label', quoteLiteral(el.name))]),
-    ...documentationSetting(DOCUMENTATION_KEY, el.documentation),
+    ...quotedSetting(DOCUMENTATION_KEY, el.documentation),
   ];
 }
 
@@ -4680,7 +4781,7 @@ function documentedCondition(
 ): string {
   return [
     renderConditionValue(condition),
-    ...documentationSetting(VALUE_DOCUMENTATION_KEYS.condition, documentation),
+    ...quotedSetting(VALUE_DOCUMENTATION_KEYS.condition, documentation),
   ].join(', ');
 }
 

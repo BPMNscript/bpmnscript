@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AstUtils, EmptyFileSystem } from 'langium';
+import { AstUtils, DocumentValidator, EmptyFileSystem } from 'langium';
 import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
+import { withTextMessages } from './helpers/diagnostics.js';
 import { formatParseFailure } from './helpers/parse-failure.js';
 import type {
   Expr,
@@ -20,6 +21,9 @@ import type {
   CallActivity,
   RaceStatement,
   VariableMapping,
+  Statement,
+  Listener,
+  Block,
 } from '@bpmn-script/language';
 import {
   attributeBlockRuleOf,
@@ -88,6 +92,20 @@ async function parseModel(source: string): Promise<Model> {
 async function parseErrors(source: string): Promise<string[]> {
   const { lexerErrors, parserErrors } = (await parse(source)).parseResult;
   return [...lexerErrors, ...parserErrors].map((e) => e.message);
+}
+
+/** The syntax errors as an author sees them, after the document validator has reworded or dropped any. */
+async function syntaxDiagnostics(source: string): Promise<string[]> {
+  const syntaxCodes: unknown[] = [
+    DocumentValidator.LexingError,
+    DocumentValidator.ParsingError,
+  ];
+  const document = await parse(source, { validation: true });
+  return withTextMessages(
+    (document.diagnostics ?? []).filter((diagnostic) =>
+      syntaxCodes.includes(diagnostic.data?.code),
+    ),
+  ).map((diagnostic) => diagnostic.message);
 }
 
 async function expectBody(source: string, body: string | string[]) {
@@ -327,6 +345,127 @@ describe('Parsing - gateway settings', () => {
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);
+  });
+
+  /** Each listener as its event (with a parameter count when it has some), each body as its first statement. */
+  function gatewayMembers(statement: Statement) {
+    const node = statement as Statement & {
+      listeners?: Listener[];
+      then?: Block;
+      elseIfs?: { body: Block }[];
+      elseBlock?: Block;
+      body?: Block;
+      branches?: { body: Block }[];
+    };
+    const bodies = [
+      node.then,
+      ...(node.elseIfs ?? []).map((elseIf) => elseIf.body),
+      node.elseBlock,
+      node.body,
+      ...(node.branches ?? []).map((branch) => branch.body),
+    ].filter((body) => body !== undefined);
+    return {
+      listeners: (node.listeners ?? []).map((listener) =>
+        listener.params.length > 0
+          ? `${listener.event}{${listener.params.length}}`
+          : listener.event,
+      ),
+      bodies: bodies.map((body) => {
+        const first = body.statements[0];
+        return first ? `${first.$type} ${(first as UserTask).name}` : 'empty';
+      }),
+    };
+  }
+
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      listeners: readonly string[],
+      bodies: readonly string[],
+    ]
+  >([
+    [
+      'parallel braces hold split and join listeners before the branches',
+      'parallel { on start(class: "a.S")  on joinEnd(class: "a.J")  { user A } { user B } }',
+      ['start', 'joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if takes a member block between head and then-block',
+      'if (x) { on start(class: "a.S") } { user A } else { user B }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if without a member block keeps its then-block',
+      'if (x) { user A }',
+      [],
+      ['UserTask A'],
+    ],
+    [
+      'an if whose then-block holds only a listener is not a member block',
+      'if (x) { on end(class: "a.E") } else { user B }',
+      [],
+      ['empty', 'UserTask B'],
+    ],
+    [
+      'an if with settings takes its member block after the parens',
+      'if (x) (label: "L") { on joinEnd(class: "a.J") } { user A } else if (y) { user B }',
+      ['joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a while takes a member block between head and body',
+      'while (x) { on end(class: "a.E") } { user A }',
+      ['end'],
+      ['UserTask A'],
+    ],
+    [
+      'a do takes a member block between keyword and body',
+      'do { on start(class: "a.S") } { user A } while (x)',
+      ['start'],
+      ['UserTask A'],
+    ],
+    [
+      'race braces hold listeners before the branches',
+      'await (asyncBefore: true) { on end(class: "a.E")  timer("PT1H") { user A }  message("M") { user B } }',
+      ['end'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty block after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") {} { user A } { user B } }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a block of parameters after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") { input x = 1 } { user A } { user B } }',
+      ['start{1}'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty first branch after a parallel listener follows its written parameter block',
+      'parallel { on start(class: "a.S") {} {} { user B } }',
+      ['start'],
+      ['empty', 'UserTask B'],
+    ],
+  ])('%s', async (_title, statement, listeners, bodies) => {
+    expect(
+      gatewayMembers(
+        await statementAt<Statement>(`process p { ${statement} }`),
+      ),
+    ).toEqual({ listeners, bodies });
+  });
+
+  test('a subprocess member block keeps its listener and its body', async () => {
+    await expectBody(
+      'process p { subprocess S { on message("M") {} } { user B } }',
+      [
+        'SubProcess(name="S", listeners=[Listener(event="message", items=[ParenValue(value=LiteralString(value="M"))])], body=Block(statements=[UserTask(name="B")]))',
+      ],
+    );
   });
 });
 
@@ -931,6 +1070,11 @@ const notATypeWord = (word: string) =>
 const UNCLOSED_BLOCK =
   "expected '}' before the end of the file\nnote: a block is still open";
 
+const LISTENER_BLOCK_MESSAGE =
+  'a listener takes its binding in the parens\n' +
+  'note: the block after a listener holds parameters only\n' +
+  "help: write it as 'on <event>(class: ...)'";
+
 const REPEAT_CLAUSE_GUIDANCE =
   "a repeat clause ('for ...') follows a statement that does not take one\n" +
   'note: a repeat clause attaches to the step that repeats\n' +
@@ -946,6 +1090,14 @@ describe('Parsing - sources the parser rejects', () => {
     [
       'parallel requires at least two branches',
       `process p { parallel { { user A } } }`,
+      [
+        "expected 'if', '{', or 'else' after '}'",
+        "unexpected '}' outside any process",
+      ],
+    ],
+    [
+      'an empty first branch directly after a parallel listener is read as its parameter block',
+      `process p { parallel { on start(class: "a.S") {} { user B } } }`,
       [
         "expected 'if', '{', or 'else' after '}'",
         "unexpected '}' outside any process",
@@ -1255,7 +1407,25 @@ describe('Parsing - a slot has one spelling', () => {
       'a listener binding is written in the parens, not in a block of its own',
       `process p { user U { on create { class = "com.acme.L" } } }`,
       `process p { user U { on create(class: "com.acme.L") } }`,
-      [stepKeywordOnly('class')],
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding in a block is reported once however deep the listener sits',
+      `process p { subprocess S { user U { on create(class: "a") { class = "x" } } } user V }`,
+      `process p { subprocess S { user U { on create(class: "a") } } user V }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding after a timer is written in the parens, not in a block',
+      `process p { user U { on timeout after "PT1H" { class = "x" } } }`,
+      `process p { user U { on timeout after "PT1H" (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding behind a comment is still the listener slip',
+      `process p { user U { on create /* audit */ { class = "x" } } }`,
+      `process p { user U { on create /* audit */ (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
     ],
     [
       'a process label is a setting on the head, not a header declaration',
@@ -1346,9 +1516,37 @@ describe('Parsing - a slot has one spelling', () => {
       ],
     ],
   ])('%s', async (_title, refused, taken, refusal) => {
-    expect(await parseErrors(refused)).toEqual(refusal);
-    expect(await parseErrors(taken)).toEqual([]);
+    expect(await syntaxDiagnostics(refused)).toEqual(refusal);
+    expect(await syntaxDiagnostics(taken)).toEqual([]);
   });
+
+  test.each<readonly [title: string, source: string, refusal: string[]]>([
+    [
+      'a brace opening a member block twice',
+      `process p { user U { { input x = 1 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a parameter',
+      `process p { user U { input x = 1 {} } }`,
+      ["expected '}' after '1'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a form',
+      `process p { subprocess S { form { f: string } { input x = 1 } } { user A } }`,
+      ["expected '}' after '}'", "unexpected '{' outside any process"],
+    ],
+    [
+      'a brace after a listener that took its own parameter block',
+      `process p { user U { on create(class: "a") { input x = 1 } { input y = 2 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+  ])(
+    'a stray brace that follows no listener head is no listener slip: %s',
+    async (_title, source, refusal) => {
+      expect(await syntaxDiagnostics(source)).toEqual(refusal);
+    },
+  );
 });
 
 describe('Parsing - the member block of an event', () => {

@@ -439,6 +439,12 @@ const reversed = (ir: BpmnProcess): BpmnProcess => {
     ),
   };
 };
+// A task through a settings-free merge `M` into the task A.
+const passThrough = (): BpmnProcess =>
+  model({ T: 'userTask', M: 'exclusiveGateway', A: 'userTask' }, [
+    'T -> M',
+    'M -> A',
+  ]);
 const merged = (merge: string): BpmnProcess =>
   model({ A: 'userTask', [merge]: 'exclusiveGateway', B: 'userTask' }, [
     `f1: A -> ${merge}`,
@@ -611,17 +617,96 @@ const reportTable: [
     ),
   ],
   [
-    'a named and an unnamed gateway',
+    'a label on a gateway that stays is compared like any other field',
     withFields(choice(), 'G', { name: 'Paid?' }),
     choice(),
-    bridged('same', ['gateway-names'], [`p/${CHOICE}`]),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        {
+          container: 'p',
+          element: CHOICE,
+          fields: [{ path: 'name', a: 'Paid?' }],
+        },
+      ],
+    },
+  ],
+  [
+    'a label on a pass-through merge goes with the merge',
+    withFields(passThrough(), 'M', { name: 'Merged' }),
+    model({ T: 'userTask', A: 'userTask' }, ['T -> A']),
+    {
+      level: 'same',
+      normalizations: ['gateway-names', 'pass-through-gateways'].map(
+        (name) => ({
+          names: [name as NormalizationName],
+          elements: [
+            `p/Flow_${MERGE}_A`,
+            'p/Flow_T_A',
+            `p/Flow_T_${MERGE}`,
+            `p/${MERGE}`,
+          ],
+        }),
+      ),
+      differences: [],
+    },
+  ],
+  [
+    'a label on an inner fork goes with the fork merged into the outer one',
+    withFields(innerFork(), 'G', { name: 'Both' }),
+    flatFork(),
+    {
+      level: 'same',
+      normalizations: [
+        {
+          names: ['synthesized-ids'],
+          elements: ['p/Flow_2', 'p/Flow_3', 'p/Flow_4'],
+        },
+        ...(['gateway-names', 'nested-forks'] as const).map((name) => ({
+          names: [name],
+          elements: [
+            `p/Flow_${OUTER_FORK}_B`,
+            `p/Flow_${OUTER_FORK}_C`,
+            'p/Flow_S_B',
+            'p/Flow_S_C',
+            `p/Flow_S_${OUTER_FORK}`,
+            `p/${OUTER_FORK}`,
+            'p/S',
+          ],
+        })),
+      ],
+      differences: [],
+    },
+  ],
+  [
+    'a pass-through merge with a listener is never removed',
+    withFields(passThrough(), 'M', {
+      executionListeners: [
+        {
+          event: 'start',
+          binding: { kind: 'class', className: 'com.acme.Audit' },
+        },
+      ],
+    }),
+    model({ T: 'userTask', A: 'userTask' }, ['T -> A']),
+    {
+      level: 'changed',
+      normalizations: [],
+      differences: [
+        ...[MERGE, `Flow_${MERGE}_A`, `Flow_T_${MERGE}`].map((element) => ({
+          container: 'p',
+          element,
+          only: 'a' as const,
+          fields: [],
+        })),
+        { container: 'p', element: 'Flow_T_A', only: 'b', fields: [] },
+      ],
+    },
   ],
   [
     'an extra settings-free merge',
-    model({ T: 'userTask', M: 'exclusiveGateway', A: 'userTask' }, [
-      'T -> M',
-      'M -> A',
-    ]),
+    passThrough(),
     model({ T: 'userTask', A: 'userTask' }, ['T -> A']),
     bridged(
       'same',
@@ -641,28 +726,37 @@ const reportTable: [
     choice('G', '${x == "a"}'),
     bridged('canonical', ['expression-parse-trees'], [`p/Flow_${CHOICE}_A`]),
   ],
-  [
-    'an original without a history time to live against a rebuild with the default',
-    choice(),
-    { ...choice(), historyTimeToLive: HISTORY_TIME_TO_LIVE },
-    bridged('same', ['default-history-time-to-live'], ['p']),
-  ],
-  [
-    'an original without a history time to live against a rebuild with a non-default value is a difference',
-    choice(),
-    { ...choice(), historyTimeToLive: 'P7D' },
-    {
-      level: 'changed',
-      normalizations: [],
-      differences: [
-        {
-          container: 'p',
-          element: 'p',
-          fields: [{ path: 'historyTimeToLive', b: 'P7D' }],
+  ...(
+    [
+      ['no time to live against none', undefined, undefined],
+      ['no time to live against the default', undefined, HISTORY_TIME_TO_LIVE],
+      ['the default against no time to live', HISTORY_TIME_TO_LIVE, undefined],
+      ['no time to live against another value', undefined, 'P7D'],
+    ] as const
+  ).map(([what, a, b]): [string, BpmnProcess, BpmnProcess, ModelReport] => [
+    `a process with ${what} is compared like any other setting`,
+    { ...choice(), historyTimeToLive: a },
+    { ...choice(), historyTimeToLive: b },
+    a === b
+      ? { level: 'same', normalizations: [], differences: [] }
+      : {
+          level: 'changed',
+          normalizations: [],
+          differences: [
+            {
+              container: 'p',
+              element: 'p',
+              fields: [
+                {
+                  path: 'historyTimeToLive',
+                  ...(a === undefined ? {} : { a }),
+                  ...(b === undefined ? {} : { b }),
+                },
+              ],
+            },
+          ],
         },
-      ],
-    },
-  ],
+  ]),
   [
     'a pass-through merge under different gateway ids on each side, flow ids equal, is bridged only by synthesized ids and pass-through gateways together',
     merged('M'),
@@ -684,7 +778,10 @@ const reportTable: [
         {
           container: 'p',
           element: CHOICE,
-          fields: [{ path: 'documentation', a: 'x', b: 'y' }],
+          fields: [
+            { path: 'documentation', a: 'x', b: 'y' },
+            { path: 'name', a: 'Paid?' },
+          ],
         },
       ],
     },

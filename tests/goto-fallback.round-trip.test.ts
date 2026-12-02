@@ -81,7 +81,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process JoinHeadedLoop {',
+        'process JoinHeadedLoop(historyTimeToLive: none) {',
         '  var c: any',
         '  start Start_1',
         '  user T1',
@@ -111,7 +111,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process BackEdgeConditionLoop {',
+        'process BackEdgeConditionLoop(historyTimeToLive: none) {',
         '  var done: any',
         '  var more: any',
         '  start Start_1',
@@ -155,7 +155,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process ReviewLoop {',
+        'process ReviewLoop(historyTimeToLive: none) {',
         '  var approved: any',
         '  var clarified: any',
         '  start Start_1',
@@ -199,7 +199,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process SurplusEdgeOnTask {',
+        'process SurplusEdgeOnTask(historyTimeToLive: none) {',
         '  start Start_1',
         '  user T1',
         '  parallel {',
@@ -236,7 +236,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process ElidedTerminal {',
+        'process ElidedTerminal(historyTimeToLive: none) {',
         '  start Start_1',
         '  user T1',
         `  ${UNSTRUCTURED_MARKER} (split T1 degraded to jumps; was parallel)`,
@@ -275,7 +275,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process CatchLoop {',
+        'process CatchLoop(historyTimeToLive: none) {',
         '  start Start_1',
         '  await timer("PT5M")',
         '  user T1',
@@ -314,7 +314,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process NestedIf {',
+        'process NestedIf(historyTimeToLive: none) {',
         '  var a: any',
         '  var b: any',
         '  start Start_1',
@@ -360,7 +360,7 @@ describe('an edge with no statement form degrades without inventing a target, an
         ],
       ),
       [
-        'process SiblingIfs {',
+        'process SiblingIfs(historyTimeToLive: none) {',
         '  var a: any',
         '  var b: any',
         '  start Start_1',
@@ -587,9 +587,13 @@ describe('composite shapes through compile, import and print', () => {
             ],
           ),
         ),
-      ['process DanglingLoopHead {', '  start S', '  end X', '}', ''].join(
-        '\n',
-      ),
+      [
+        'process DanglingLoopHead(historyTimeToLive: none) {',
+        '  start S',
+        '  end X',
+        '}',
+        '',
+      ].join('\n'),
       [
         ['unreachable', 'Gateway_L_loop'],
         ['unreachable', 'Done'],

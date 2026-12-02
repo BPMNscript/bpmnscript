@@ -73,7 +73,7 @@ describe('normalizeIr', () => {
         boundary('B3', 'Ship', ERROR_A),
         boundary('B2', 'Pack', ERROR_B),
         boundary('B1', 'Pack', ERROR_A),
-        { kind: 'exclusiveGateway', id: 'Gateway_p_0_split' },
+        { kind: 'exclusiveGateway', id: 'Gateway_p_0_split', name: 'Packed?' },
         ...tasks,
       ],
       [
@@ -113,6 +113,7 @@ describe('normalizeIr', () => {
       {
         kind: 'exclusiveGateway',
         id: 'Gateway_exclusiveGateway_[in:Pack]_[out:]',
+        name: 'Packed?',
       },
       { kind: 'userTask', id: 'Pack', name: 'Pack the order' },
       { kind: 'userTask', id: 'Ship' },
@@ -381,14 +382,37 @@ describe('normalizeIr switches', () => {
 
   it.each<[string, BpmnProcess, BpmnProcess, NormalizationName[]]>([
     [
-      'a named and an unnamed gateway',
-      fork({ kind: 'parallelGateway', id: 'G', name: 'Split' }, [
-        'f1',
-        'f2',
-        'f3',
-      ]),
-      fork({ kind: 'parallelGateway', id: 'G' }, ['f1', 'f2', 'f3']),
-      ['gateway-names'],
+      'a named settings-free merge in front of a task',
+      process(
+        [
+          ...tasks('A', 'B'),
+          { kind: 'exclusiveGateway', id: 'M', name: 'Merged' },
+        ],
+        [flow('f1', 'A', 'M'), flow('f2', 'M', 'B')],
+      ),
+      process(tasks('A', 'B'), [flow('f1', 'A', 'B')]),
+      ['gateway-names', 'pass-through-gateways'],
+    ],
+    [
+      'a named settings-free fork behind a fork against one flat fork',
+      process(
+        [
+          ...tasks('A', 'B', 'C'),
+          { kind: 'parallelGateway', id: 'F' },
+          { kind: 'parallelGateway', id: 'G', name: 'Both' },
+        ],
+        [
+          flow('f0', 'F', 'A'),
+          flow('f1', 'F', 'G'),
+          flow('f2', 'G', 'B'),
+          flow('f3', 'G', 'C'),
+        ],
+      ),
+      process(
+        [...tasks('A', 'B', 'C'), { kind: 'parallelGateway', id: 'F' }],
+        [flow('f0', 'F', 'A'), flow('f2', 'F', 'B'), flow('f3', 'F', 'C')],
+      ),
+      ['gateway-names', 'nested-forks'],
     ],
     [
       'an extra settings-free merge in front of a task',
@@ -752,7 +776,6 @@ describe('normalizeIr switches', () => {
       'pass-through-gateways',
       'element-order',
       'expression-parse-trees',
-      'default-history-time-to-live',
       'implicit-end',
       'uncontrolled-flow',
       'unconditioned-last-route',
@@ -762,14 +785,60 @@ describe('normalizeIr switches', () => {
     ]);
   });
 
-  it('a non-default history time to live stays unequal to none under every switch', () => {
-    const a = { ...ordered, historyTimeToLive: 'P7D' };
+  const listening = (id: string): FlowElement => ({
+    kind: 'exclusiveGateway',
+    id,
+    executionListeners: [
+      { event: 'start', binding: { kind: 'class', className: 'Audit' } },
+    ],
+  });
+  it.each<[string, BpmnProcess, BpmnProcess]>([
+    [
+      'a history time to live against none',
+      { ...ordered, historyTimeToLive: 'P30D' },
+      ordered,
+    ],
+    [
+      'a label on a choice that stays against none',
+      fork({ kind: 'exclusiveGateway', id: 'G', name: 'Paid?' }, [
+        'f1',
+        'f2',
+        'f3',
+      ]),
+      fork({ kind: 'exclusiveGateway', id: 'G' }, ['f1', 'f2', 'f3']),
+    ],
+    [
+      'a merge with a listener in front of a task against the task alone',
+      process(
+        [...tasks('A', 'B'), listening('M')],
+        [flow('f1', 'A', 'M'), flow('f2', 'M', 'B')],
+      ),
+      process(tasks('A', 'B'), [flow('f1', 'A', 'B')]),
+    ],
+    [
+      'a fork with a listener behind a fork against one flat fork',
+      process(
+        [
+          ...tasks('A', 'B', 'C'),
+          { kind: 'parallelGateway', id: 'F' },
+          { ...listening('G'), kind: 'parallelGateway' } as FlowElement,
+        ],
+        [
+          flow('f0', 'F', 'A'),
+          flow('f1', 'F', 'G'),
+          flow('f2', 'G', 'B'),
+          flow('f3', 'G', 'C'),
+        ],
+      ),
+      process(
+        [...tasks('A', 'B', 'C'), { kind: 'parallelGateway', id: 'F' }],
+        [flow('f0', 'F', 'A'), flow('f2', 'F', 'B'), flow('f3', 'F', 'C')],
+      ),
+    ],
+  ])('%s stays unequal under every switch', (_, a, b) => {
     for (const n of [...NORMALIZATIONS, undefined]) {
       const off = new Set(n === undefined ? [] : [n]);
-      expect([n, normalizeIr(a, off)]).not.toEqual([
-        n,
-        normalizeIr(ordered, off),
-      ]);
+      expect([n, normalizeIr(a, off)]).not.toEqual([n, normalizeIr(b, off)]);
     }
   });
 

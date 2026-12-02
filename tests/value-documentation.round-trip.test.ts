@@ -249,7 +249,8 @@ it.each([
     'a setting other than conditionDocumentation beside a condition',
     ['if (amount > 1, label: "x") {', '  step A', '}'],
     [
-      "only 'conditionDocumentation' can follow a condition inside its parentheses",
+      "only 'conditionDocumentation' can follow a condition inside its parentheses\n" +
+        "help: a gateway's label goes in the parens after the condition",
     ],
   ],
   [

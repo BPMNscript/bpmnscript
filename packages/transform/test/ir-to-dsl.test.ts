@@ -7,7 +7,11 @@ import { isGateway } from '../src/ir/types.js';
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { ir, parse, validate } from './helpers/parse.js';
 import { AstUtils } from 'langium';
-import { isScriptLiteral } from '@bpmn-script/language';
+import {
+  isScriptLiteral,
+  NO_HISTORY_TIME_TO_LIVE_MESSAGE,
+} from '@bpmn-script/language';
+import { HISTORY_TIME_TO_LIVE } from '../src/ir-to-xml.js';
 import { byId, only, onlyProcess } from './helpers/ir-query.js';
 import {
   around,
@@ -64,6 +68,7 @@ import type {
   UserTask,
   EndEvent,
   EventDefinition,
+  ExclusiveGateway,
   ServiceTaskBinding,
   VersionBinding,
 } from '../src/ir/types.js';
@@ -698,7 +703,7 @@ describe('irToDsl: call activity', () => {
       ]),
     );
     expect(dsl).toBe(
-      'process proc {\n' +
+      'process proc(historyTimeToLive: none) {\n' +
         '  var x: any\n' +
         '  start S\n' +
         '  call CallSub(label: "Call sub", process: "sub-process", ' +
@@ -1677,23 +1682,45 @@ describe('irToDsl: routes leaving a loop beside the two it is built from', () =>
       'pre-test',
       PRE_TEST_IR,
       'Loop',
-      'while (more) {',
-      'while (more) (asyncBefore: true) {',
+      [
+        [
+          'while (more) {',
+          'while (more) (label: "Again?", asyncBefore: true) {\n' +
+            '    on start(class: "com.acme.Loop")\n' +
+            '  } {',
+        ],
+      ],
     ],
     [
       'post-test',
       POST_TEST_IR,
       'Decide',
-      '} while (rework)',
-      '} while (rework) (asyncBefore: true)',
+      [
+        ['do {', 'do {\n    on start(class: "com.acme.Loop")\n  } {'],
+        [
+          '} while (rework)',
+          '} while (rework) (label: "Again?", asyncBefore: true)',
+        ],
+      ],
     ],
   ] as const)(
-    'writes the loop settings on the %s loop once, and none on the choice its surplus route becomes',
-    async (_title, plain, loopId, plainHead, head) => {
-      const ir = withJobSettings(plain, { [loopId]: { asyncBefore: true } });
+    'writes the loop label, settings and listeners on the %s loop once, and none on the choice its surplus route becomes',
+    async (_title, plain, loopId, edits) => {
+      const ir = withJobSettings(plain, {
+        [loopId]: {
+          name: 'Again?',
+          asyncBefore: true,
+          executionListeners: [listenerOn('start', 'com.acme.Loop')],
+        },
+      });
       const { source, warnings } = printDsl([ir]);
 
-      expect(source).toBe(irToDsl(plain).replace(plainHead, head));
+      expect(source).toBe(
+        edits.reduce(
+          (text, [plainHead, head]) => text.replace(plainHead, head),
+          irToDsl(plain),
+        ),
+      );
       expect(warnings).toEqual([]);
       await printed(ir);
     },
@@ -2229,7 +2256,7 @@ describe('irToDsl: engine attributes', () => {
   it('renders the parens on every statement kind that takes them, in a fixed setting order', async () => {
     expect(await printed(ENGINE_IR)).toBe(
       [
-        'process p(versionTag: "3.1") {',
+        'process p(versionTag: "3.1", historyTimeToLive: none) {',
         '  error BOOM',
         '  error PF',
         '  escalation ESC',
@@ -3056,6 +3083,11 @@ const REPORT = {
     category: 'droppedSetting',
     says: ['engine settings', 'block structure', 'runs without them'],
   },
+  droppedListener: {
+    category: 'droppedSetting',
+    says: ['listeners on gateway', 'block structure', 'runs without them'],
+    never: ['engine settings'],
+  },
 } as const satisfies Record<
   string,
   {
@@ -3152,12 +3184,12 @@ describe('warnings: text the script has nowhere to write', () => {
     expect(plain.warnings).toEqual([]);
     expectReports(
       carried.warnings,
-      ['label', 'Choice'],
       ['documentation', 'Choice'],
       ['documentation', 'Fork'],
       ['documentation', 'Some'],
       ['documentation', 'Race'],
       ['documentation', 'Nested'],
+      ['label', 'Choice'],
     );
   });
 });
@@ -4647,9 +4679,21 @@ describe('irToDsl: race', () => {
   });
 });
 
+const listenerOn = (
+  event: ExecutionListener['event'],
+  className: string,
+): ExecutionListener => ({
+  event,
+  binding: { kind: 'class', className },
+});
+
+/** Sets job settings, a label and listeners on the gateways keyed by id. */
 function withJobSettings(
   ir: BpmnProcess,
-  settings: Record<string, JobSettings>,
+  settings: Record<
+    string,
+    JobSettings & Pick<ExclusiveGateway, 'name' | 'executionListeners'>
+  >,
 ): BpmnProcess {
   return {
     ...ir,
@@ -4694,18 +4738,58 @@ describe('irToDsl: gateway settings', () => {
     ],
   );
 
+  // The split prints as an `if`; the join's every route in prints as a jump
+  // past it, so the compiler synthesizes none.
+  const UNTAKEN_JOIN_IR: BpmnProcess = minimalProcess(
+    [
+      start('S'),
+      { ...gateway('X'), name: 'Split' },
+      user('A'),
+      user('C'),
+      gateway('M'),
+      gateway('J'),
+      user('B'),
+      end('E'),
+    ],
+    [
+      edge('S', 'X'),
+      edge('X', 'A', { condition: '${a}' }),
+      edge('X', 'C', { condition: '${c}' }),
+      edge('X', 'M'),
+      ...chain('A', 'J'),
+      ...chain('C', 'J'),
+      ...chain('M', 'J', 'B', 'E'),
+    ],
+  );
+
+  const reported = (id: string) =>
+    [
+      ['label', id],
+      ['droppedSetting', id],
+      ['droppedListener', id],
+    ] as const;
+
   it.each([
     [
       'a one-way split the flow walks through',
       LONE_PASS_THROUGH_IR,
       'G',
-      [['droppedSetting', 'G']],
+      reported('G'),
+      [],
     ],
     [
       'a merge a branch runs through',
       PASS_THROUGH_IR,
       'Gateway_p_9_join',
-      [['droppedSetting', 'Gateway_p_9_join']],
+      reported('Gateway_p_9_join'),
+      ['parallel {'],
+    ],
+    [
+      'a join every route jumps past, while its split keeps its label',
+      UNTAKEN_JOIN_IR,
+      'J',
+      reported('J'),
+      ['if (a) (label: "Split") {'],
     ],
     [
       'a fork degraded to jumps',
@@ -4714,17 +4798,50 @@ describe('irToDsl: gateway settings', () => {
       [
         ['degradedSplit', 'Gateway_p_1_fork'],
         ['droppedEdge', 'Gateway_p_1_fork'],
-        ['droppedSetting', 'Gateway_p_1_fork'],
+        ...reported('Gateway_p_1_fork'),
       ],
+      ['if (true) {'],
     ],
   ] as const)(
-    'reports the settings of %s once and writes none of them',
-    async (_title, ir, id, reports) => {
+    'reports the label, settings and listeners of %s once and writes none of them',
+    async (_title, ir, id, reports, blockHeads) => {
       const { source, warnings } = printDsl([
-        withJobSettings(ir, { [id]: { asyncBefore: true, jobPriority: '7' } }),
+        withJobSettings(ir, {
+          [id]: {
+            name: 'Checked',
+            asyncBefore: true,
+            jobPriority: '7',
+            executionListeners: [listenerOn('end', 'com.acme.Audit')],
+          },
+        }),
       ]);
 
       expect(source).toBe(await printed(ir));
+      expectReports(warnings, ...reports);
+      expect(
+        source
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => /^(if|while|do|parallel|await)\b/.test(line)),
+      ).toEqual(blockHeads);
+    },
+  );
+
+  it.each([
+    ['a label alone', { name: 'Checked' }, [['label', 'G']] as const],
+    [
+      'listeners alone',
+      { executionListeners: [listenerOn('start', 'com.acme.Audit')] },
+      [['droppedListener', 'G']] as const,
+    ],
+  ])(
+    'reports only what a gateway without a statement carries: %s',
+    async (_title, extra, reports) => {
+      const { source, warnings } = printDsl([
+        withJobSettings(LONE_PASS_THROUGH_IR, { G: extra }),
+      ]);
+
+      expect(source).toBe(await printed(LONE_PASS_THROUGH_IR));
       expectReports(warnings, ...reports);
     },
   );
@@ -5549,5 +5666,272 @@ describe('irToDsl: script conditions', () => {
           'note: an exclusive gateway takes one route, and the engine refuses to deploy one whose fallback is weighed, so the original process does not deploy, while the rebuilt one deploys and runs',
       },
     ]);
+  });
+});
+
+const diagnosticTexts = async (source: string): Promise<string[]> =>
+  (await validate(source)).diagnostics.map((d) =>
+    typeof d.message === 'string' ? d.message : d.message.value,
+  );
+
+describe('irToDsl: the history time to live', () => {
+  it('prints none for a process without one and leaves out the default, each process on its own', async () => {
+    const rows = [
+      ['a process without one states none', undefined],
+      ['the default the compiler writes is left out', HISTORY_TIME_TO_LIVE],
+      ['any other value prints quoted', 'P7D'],
+    ] as const;
+    const [first, ...others] = rows.map(([, ttl], i): BpmnProcess => {
+      const { historyTimeToLive: _default, ...rest } = processIr(
+        `p${i}`,
+        [start(`S${i}`), user(`A${i}`), end(`E${i}`)],
+        chain(`S${i}`, `A${i}`, `E${i}`),
+      );
+      return ttl === undefined ? rest : { ...rest, historyTimeToLive: ttl };
+    });
+
+    const { source, warnings } = printDsl([first!, ...others]);
+
+    expect(source.split('\n').filter((l) => l.startsWith('process'))).toEqual([
+      'process p0(historyTimeToLive: none) {',
+      'process p1 {',
+      'process p2(historyTimeToLive: "P7D") {',
+    ]);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([
+      NO_HISTORY_TIME_TO_LIVE_MESSAGE,
+    ]);
+    const doc = await parse(source);
+    expect(
+      astToIr(doc.parseResult.value).map((p) => p.historyTimeToLive),
+    ).toEqual(rows.map(([, ttl]) => ttl));
+  });
+});
+
+describe('irToDsl: a conditional trigger prints its narrowing settings', () => {
+  const NO_EFFECT_ON_START =
+    "setting 'variableEvents' has no effect on a process start";
+  const body = (inner: string): string =>
+    `process p {\n  var amount: any\n${inner}\n}`;
+
+  it.each<
+    [
+      title: string,
+      source: string,
+      printedLines: string[],
+      validationWarnings: string[],
+    ]
+  >([
+    [
+      'a boundary prints both settings after the condition, ahead of alongside',
+      body(
+        '  start S\n  user T\n  on T: condition(amount > 100, variableName: amount, variableEvents: "create, update", alongside) { user B }',
+      ),
+      [
+        '  on T: condition(amount > 100, variableName: "amount", variableEvents: "create, update", alongside) {',
+      ],
+      [],
+    ],
+    [
+      'a boundary keeps its job setting after the settings',
+      body(
+        '  start S\n  user T\n  on T: condition(amount > 100, variableEvents: "delete", asyncBefore: true) { user B }',
+      ),
+      [
+        '  on T: condition(amount > 100, variableEvents: "delete", asyncBefore: true) {',
+      ],
+      [],
+    ],
+    [
+      'an event sub-process start prints them in the handler head',
+      body(
+        '  start S\n  on condition(amount > 100, variableName: "amount", variableEvents: "update", alongside) { user B }',
+      ),
+      [
+        '  on condition(amount > 100, variableName: "amount", variableEvents: "update", alongside) {',
+      ],
+      [],
+    ],
+    [
+      'an await prints them in its parens',
+      body(
+        '  start S\n  await condition(amount > 100, variableName: "amount", variableEvents: "delete,")',
+      ),
+      [
+        '  await condition(amount > 100, variableName: "amount", variableEvents: "delete,")',
+      ],
+      [],
+    ],
+    [
+      'a race branch prints them in its parens',
+      body(
+        '  start S\n  await { condition(amount > 100, variableEvents: "create") { user A } timer("PT1H") { user B } }',
+      ),
+      ['    condition(amount > 100, variableEvents: "create") {'],
+      [],
+    ],
+    [
+      'a process start prints them and draws the no-effect warning for the events',
+      body(
+        '  start S condition(amount > 100, variableName: "amount", variableEvents: "update")\n  user A',
+      ),
+      [
+        '  start S condition(amount > 100, variableName: "amount", variableEvents: "update")',
+      ],
+      [NO_EFFECT_ON_START],
+    ],
+    [
+      'an expression-shaped name prints escaped and reads back byte for byte',
+      body(
+        '  start S\n  await condition(amount > 100, variableName: "\\${x}")',
+      ),
+      ['  await condition(amount > 100, variableName: "\\${x}")'],
+      [],
+    ],
+    [
+      'the documentation stays ahead of the settings',
+      body(
+        '  start S\n  await condition(amount > 100, conditionDocumentation: "d", variableName: "amount")',
+      ),
+      [
+        '  await condition(amount > 100, conditionDocumentation: "d", variableName: "amount")',
+      ],
+      [],
+    ],
+  ])('%s', async (_title, source, printedLines, validationWarnings) => {
+    const process = await ir(source);
+    const { source: dsl, warnings } = printDsl([process]);
+
+    expect(
+      dsl.split('\n').filter((line) => /\bcondition\(/.test(line)),
+    ).toEqual(printedLines);
+    expect(warnings).toEqual([]);
+    expect(
+      (await validate(dsl)).diagnostics.map(
+        (d) =>
+          (typeof d.message === 'string' ? d.message : d.message.value).split(
+            '\n',
+          )[0],
+      ),
+    ).toEqual(validationWarnings);
+    expect(conditionalDefs(await ir(dsl))).toEqual(conditionalDefs(process));
+  });
+
+  function conditionalDefs(container: FlowContainer): EventDefinition[] {
+    return container.flowElements.flatMap((el) => [
+      ...('eventDefinition' in el && el.eventDefinition?.kind === 'conditional'
+        ? [el.eventDefinition]
+        : []),
+      ...(el.kind === 'subProcess' ? conditionalDefs(el) : []),
+    ]);
+  }
+});
+
+describe('irToDsl: a gateway prints its label and listeners on the statement that creates it', () => {
+  it.each([
+    [
+      'an if carries the split in the head parens and the join beside it',
+      `process p {
+  var amount: any
+  if (amount > 100) (label: "Large amount?", asyncBefore: true, joinLabel: "Merged", joinAsyncBefore: true) {
+    on start(class: "com.acme.Audit")
+    on joinEnd(expression: "\${audit.done()}")
+  } {
+    user Approve
+  } else {
+    user AutoApprove
+  }
+  user Archive
+}
+`,
+      [],
+    ],
+    [
+      'a while carries its one gateway',
+      `process p {
+  var more: any
+  while (more) (label: "More?", asyncAfter: true, retryCycle: "R3/PT1M") {
+    on start(class: "com.acme.Count")
+    on end(delegate: "\${counter}")
+  } {
+    user Work
+  }
+}
+`,
+      [],
+    ],
+    [
+      'a do-while carries its listeners after do and its label after the test',
+      `process p {
+  var again: any
+  do {
+    on end(class: "com.acme.Check") {
+      field limit = "3"
+    }
+  } {
+    user Work
+  } while (again) (label: "Again?", asyncBefore: true)
+}
+`,
+      [],
+    ],
+    [
+      'a parallel carries its listeners before the first branch',
+      `process p {
+  parallel (label: "Both", asyncBefore: true, exclusive: false, joinLabel: "Joined", joinAsyncAfter: true) {
+    on start(class: "com.acme.Fork")
+    on joinStart(class: "com.acme.Join")
+    {
+      user A
+    }
+    {
+      user B
+    }
+  }
+  user C
+}
+`,
+      [],
+    ],
+    [
+      'a parallel whose first branch is bare and empty gives the last listener its own braces',
+      `process p {
+  parallel (label: "Maybe") {
+    on start(class: "com.acme.Fork") {}
+    {
+    }
+    {
+      user B
+    }
+  }
+  user C
+}
+`,
+      ["branch 1 of the 'parallel' statement has no steps"],
+    ],
+    [
+      'an await carries its listeners before the first trigger',
+      `process p {
+  await (label: "First reply", joinLabel: "Replied", joinAsyncBefore: true) {
+    on start(class: "com.acme.Wait")
+    on joinEnd(class: "com.acme.Done")
+    timer("PT1H") {
+      user Remind
+    }
+    message("Reply") {
+      user Handle
+    }
+  }
+  user Close
+}
+`,
+      [],
+    ],
+  ] as const)('%s', async (_title, authored, diagnostics) => {
+    const { source, warnings } = printDsl([await reDesugar(authored)]);
+
+    expect(source).toBe(authored);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual(diagnostics);
   });
 });

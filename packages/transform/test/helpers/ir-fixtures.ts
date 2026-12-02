@@ -196,7 +196,13 @@ export const processIr = (
   id: string,
   flowElements: FlowElement[],
   sequenceFlows: SequenceFlow[] = [],
-): BpmnProcess => ({ id, isExecutable: true, flowElements, sequenceFlows });
+): BpmnProcess => ({
+  id,
+  isExecutable: true,
+  historyTimeToLive: HISTORY_TIME_TO_LIVE,
+  flowElements,
+  sequenceFlows,
+});
 
 export const minimalProcess = (
   flowElements: FlowElement[],

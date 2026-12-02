@@ -156,6 +156,8 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     // A misplaced `var` or `for`, or a plain word after the first step, ends the
     // statement list early; at `EOF` the stock message would say "found ``".
     if (expected.name === '}') {
+      // A stray `{` after a listener's head is reworded by the document
+      // validator, which can see in the tree whether a listener ends there.
       const found = actual.tokenType.name;
       if (found === 'var') return VAR_PLACEMENT_MESSAGE;
       if (found === 'for') return REPEAT_CLAUSE_PLACEMENT_MESSAGE;

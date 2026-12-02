@@ -15,7 +15,7 @@ That elision is what makes the round trip idempotent, and the grammar states the
 
 So the question is not which keyword spells "inclusive gateway".
 It is whether block structure can express the intent well enough that the compiler still picks the element, and which of the flows out of such a fork are worth writing.
-A gateway's `name` survives XML to IR to XML, then dies at the print hop, where no gateway has a statement form to carry it (`normalizeContainer`, `tests/helpers/normalize-ir.ts`).
+A gateway's label and listeners ride the statement that creates it ([ADR-0040](0040-what-a-synthesized-gateway-carries.md)), so a new form has to create its gateways from a statement as well.
 
 A split can also stop the run on purpose.
 `ExclusiveGatewayActivityBehavior.doLeave` and `InclusiveGatewayActivityBehavior.execute` throw `ENGINE-02004 No outgoing sequence flow for the element with id '...' could be selected for continuing the process` when no flow is taken and none is the default, and a step whose routes are all conditioned throws `ENGINE-02006` (`BpmnActivityBehavior.handleNoTransitions`).
@@ -48,9 +48,7 @@ A variant of the Operaton invoice example whose approval split names no default 
 - For the race's join, self-contained branches that rejoin by `goto`, which would match a hosted `on` handler, but would force a `goto` for the common timeout case.
 - For a join that exactly one flow reaches, keep it written, which is what lets the printer structure a terminating branch and a guard clause.
   Eliding it and retargeting the flow to the join's successor would satisfy bpmnlint and lose both.
-- For the gateway label, no slot, with the print-side drop reported through a warnings channel out of `irToDsl`, which keeps every gateway elided and puts the label on the same channel as the print hop's other reports, at the cost of a signature change.
-- For the gateway label, a slot on `if`, `while`, `parallel`, and the two new forms, which is the only way a label survives a full BPMN to DSL to BPMN round trip, but a labeled gateway is an authored gateway.
-- For the gateway label, no slot and a silent drop, which costs nothing, and is the one thing ADR-0012's contract exists to prevent.
+- For the gateway label, see [ADR-0040](0040-what-a-synthesized-gateway-carries.md).
 - For a split that fails when no condition holds, a closing `else fail` on an `if` chain and on a `parallel` block, with `fail` a soft word legal only after `else`.
 - The same form with `fail` a reserved word, which the TextMate grammar would colour for free, but it would take `var fail` and `user fail` out of the language.
 - `else throw`, which reads as an error, but `throw` already raises a BPMN error that a handler can catch, and this failure cannot be caught.
@@ -60,7 +58,7 @@ A variant of the Operaton invoice example whose approval split names no default 
 ## Decision Outcome
 
 Both gateways stay fully synthesized and fully elided.
-Nothing in the surface names a gateway, and ADR-0010's positional ids keep working unchanged.
+ADR-0010's positional ids keep working unchanged.
 Every form below parsed with zero ambiguity warnings in a live Langium parser with Chevrotain self-analysis on.
 
 A branch of a `parallel` block may be headed by `if (condition)`, by `else`, or by nothing at all, and the compiler picks the element from what the branches carry rather than from the keyword.
@@ -92,12 +90,10 @@ Operaton gives every catch event behind an event-based gateway the start behavio
 An inclusive pair reuses `Gateway_<X>_fork` and `Gateway_<X>_join` unchanged, since exactly one `parallel` statement sits at any structural coordinate.
 The race adds one template, `Gateway_<X>_race`, whose segment word joins the reserved-name pattern.
 
-Neither `if`, `while`, `parallel`, nor either new form gains a label slot, and the reason is structural.
-One construct lowers to two gateways, so a single slot carries at most half of what an imported document may hold.
-Instead `irToDsl` returns a result carrying source and warnings rather than a bare `string`, as ADR-0012 did to `xmlToIr`, since a channel a caller can skip is a silent drop.
+A gateway the printer cannot place on a statement loses its label, so `irToDsl` returns a result carrying source and warnings rather than a bare `string`, as ADR-0012 did to `xmlToIr`, since a channel a caller can skip is a silent drop.
 
 This extends the structured surface rather than breaching it.
-Every gateway is still derived from block structure, none is written, and none is named, so the grammar header's claim holds word for word.
+Every gateway is still derived from block structure and none is written, so the grammar header's claim holds word for word.
 
 Both kinds import rather than being refused (`mapContainerChildren`, `packages/transform/src/xml-to-ir.ts`).
 An inclusive gateway reads `name`, `default` and its job settings (ADR-0021), and carries under the one refusal every gateway kind shares: an `operaton:inputOutput` on a gateway is refused, quoting `BpmnParse.checkActivityInputOutputSupported`, which fails the deployment.
@@ -116,7 +112,6 @@ Neither that shape nor the one Operaton refuses is authorable, so the extra widt
 - Good, because an imported split whose routes are all conditioned and that names no default rebuilds unchanged when it prints structured, the invoice variant included.
 - Bad, because a conditioned `parallel` reads as one construct but compiles to either of two BPMN elements, so a BPMN-literate reader must read every branch.
 - Bad, because `irToDsl` changes its return shape, touching every call site, and the drop that motivated it costs the reader a gateway's name rather than anything the process does.
-- Bad, because the label comes back on a BPMN-to-BPMN pass but never on a BPMN-to-DSL one, so a decompiled and recompiled document loses every gateway label.
 - Bad, because a conditional branch of a race can win without waiting (`EventBasedGatewayActivityBehavior.execute`), which no part of the surface shows.
 - Bad, because an inclusive fork closed on an exclusive merge, the common hand-drawn shape, degrades to `goto`s a reader repairs by hand.
 - Bad, because an imported split whose routes do not meet again prints its continuing route as an empty `else if` branch rather than as a fall-through.

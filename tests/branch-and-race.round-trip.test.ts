@@ -236,7 +236,7 @@ it('prints a fork fallback that can never fire as an else the validator refuses,
   // Leaving the `else` out would compile to a different model.
   expect(source).toBe(
     [
-      'process dead-fallback {',
+      'process dead-fallback(historyTimeToLive: none) {',
       '  var orderValue: any',
       '  start Start_1',
       '  parallel {',

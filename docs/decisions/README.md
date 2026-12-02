@@ -46,3 +46,5 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0036](0036-several-processes-in-one-file.md)                          | Several processes in one file                                                          | accepted |
 | [0037](0037-scripts-loaded-from-a-file.md)                             | Scripts loaded from a file                                                             | accepted |
 | [0038](0038-script-conditions.md)                                      | Conditions that run a script                                                           | accepted |
+| [0039](0039-a-process-without-a-history-time-to-live.md)               | A process without a history time to live                                               | accepted |
+| [0040](0040-what-a-synthesized-gateway-carries.md)                     | What a synthesized gateway carries                                                     | accepted |

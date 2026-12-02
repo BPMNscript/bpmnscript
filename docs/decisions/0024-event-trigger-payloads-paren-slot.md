@@ -35,9 +35,13 @@ Two narrower questions ride along with it: how a timer's payload text becomes on
 - Reserving `condition` as a keyword to dispatch the parens, which would be a lexer-global reservation, unusable as an ordinary variable name anywhere in a file, for exactly the reason the trigger and binding words already stay soft identifiers.
 - Timer particles, a bare string for a duration and the keys `at` and `every` for a date and a cycle, as validated identifiers mapping one-to-one to BPMN's three timer forms, which read as the English they mean and cannot resolve to the wrong form unnoticed.
 - A single particle with the timer form inferred from the value's shape, where an ISO date looks like a date and a duration string looks like a duration, which shifts a scheduling decision onto pattern-matching the value's text: a mistyped ISO string, or an expression the engine evaluates at runtime rather than a literal the compiler can inspect, becomes a different timer kind than the one the author meant, with no diagnostic pointing at the mismatch.
-- Deferring the conditional narrowing attributes and refusing them on import rather than dropping them.
-- Surfacing them as a fourth payload shape, narrower than the other three and carrying nothing but an engine-side optimization hint the audience has no reason to know about.
-- Dropping them on import without a word, which would leave the imported process re-checking its condition on every variable change instead of the one the original author scoped it to.
+- The conditional narrowing attributes as two settings in the condition trigger's parens, `variableName` and `variableEvents`, which keep the engine's names like every other engine setting and need no grammar.
+- A list literal for `variableEvents`, which needs a grammar change in the paren items, and whose bare words read as references.
+- A member line in the handler's block, which holds what the element is built from, while these two settings change when the engine checks the trigger.
+- DSL-only names such as `on:` and `when:`, which add a second vocabulary to learn and map.
+- A fourth payload shape for the narrowing, which spends new grammar on two values.
+- Deferring the attributes and refusing them on import, which turns every document that carries them into one the language cannot read.
+- Dropping them on import without a word, which leaves the imported process re-checking its condition on every variable change instead of the one the original author scoped it to.
 - Message and signal roots derived from usage, keyed by name, with no declaration form, since the name is both the root's only data and its key.
 - An explicit root declaration mirroring the error message declaration, which generalizes a mechanism that exists only because the error message text has no other source to two triggers for which usage already supplies every property in full.
 - A thrown signal's payload in the call step's forms, `in` mappings in the braces and `businessKey` and `async` in the parens, since Operaton reads the payload with the reader it uses for a call activity.
@@ -45,7 +49,7 @@ Two narrower questions ride along with it: how a timer's payload text becomes on
 
 ## Decision Outcome
 
-Chosen: one paren slot disambiguated structurally, timer particles mapping one-to-one with no inference, conditional narrowing deferred and refused rather than dropped, message and signal roots derived from usage, and a thrown signal's payload in the call step's forms.
+Chosen: one paren slot disambiguated structurally, timer particles mapping one-to-one with no inference, the conditional narrowing attributes as two settings in the condition trigger's parens, message and signal roots derived from usage, and a thrown signal's payload in the call step's forms.
 Each keeps the same principle: spend a new payload shape or a new reserved word only where the alternative loses something the surface cannot get back, whether round-trip fidelity, execution-accurate scheduling, or truthful runtime semantics, and nowhere else.
 
 The parentheses after a trigger word are the settings parens every statement carries, and the code or name, the catch bindings, a condition and the engine settings all sit in them.
@@ -59,8 +63,26 @@ The two keys are plain identifiers, checked in position by the validator like ev
 A task listener's `timeout` writes the same choice as a word before the string, `after`, `at` or `every`, as in `on timeout after "PT8H"`.
 
 BPMN's conditional event definition can additionally narrow when a condition is re-evaluated, to a named variable or a specific kind of variable change, rather than re-checking on every change.
-This narrowing is an optional, engine-side evaluation optimization: a handler behaves correctly without it, re-checking on any variable change instead of a specific one, so the surface does not expose it.
-Because the attributes change when the engine re-checks a condition, they are runtime semantics rather than cosmetic metadata, so importing a document that carries them refuses rather than dropping them, and the refusal names the attribute so a future surface has somewhere to land it.
+The narrowing changes when a handler fires, so the surface writes it as two settings in the parens of the condition trigger, after the condition and its documentation: `on Approve: condition(amount > 100, variableName: "amount", variableEvents: "create, update") { ... }`.
+The settings stand on every condition trigger, a handler, an `on Host:` boundary, an `await`, a race branch and `start S condition(...)`, and compile to `operaton:variableName` and `operaton:variableEvents` on the conditional event definition.
+Operaton evaluates the condition on a variable change only when the variable's name equals `variableName` exactly, untrimmed, and the kind of change (`create`, `update` or `delete`) is in the `variableEvents` set.
+An absent name or an absent or empty set matches everything.
+An evaluation without a variable change, such as an intermediate catch on arrival or an event-based gateway on entry, ignores both.
+A process start evaluates its condition only when the evaluation's variables contain `variableName`, and `variableEvents` plays no part there.
+
+Both values are text, a quoted string or a bare word, and neither is a variable use, so they need no `var` and draw no undeclared-variable warning.
+`variableEvents` is one comma-separated string carried as written, in the form `candidateUsers` takes.
+The engine splits it at commas except between a `$` or `{` and the next `}`, trims each entry of characters up to U+0020, and adds no entry for a trailing comma.
+A leading or doubled comma adds an empty entry.
+An entry outside `create`, `update` and `delete`, compared case-sensitively, deploys but never matches.
+A list of only such entries leaves no variable change that re-evaluates the condition.
+The validator reports such an entry as an error, and so an empty entry, `variableEvents: ""`, `variableName: ""` and a `"${...}"` template as the name.
+The validator warns that `variableEvents` has no effect on a process start, and refuses either key on a trigger other than a condition.
+A trailing comma and duplicate entries are accepted, since the engine reads them the same way.
+
+The import carries both attributes exactly, under the `operaton:` and the `camunda:` spelling.
+It refuses an empty name and an invalid or empty entry, since the script cannot write either, and imports `variableEvents=""` as absent with a `rewritten` warning, since the engine reads the two the same.
+The singular `camunda:variableEvent` is an attribute Operaton never reads, so it keeps its not-imported warning.
 
 A message or signal root carries exactly one piece of information the engine cares about: its name, which is also the identity the engine keys its subscriptions and correlations on.
 Because the name is both the only data and the natural key, the root is fully derivable from wherever the name is used, whether a handler, a throw, or an emit, with no separate declaration form and no new field on the process's structure, and every use of the same name anywhere in the document resolves to the same root.
@@ -84,6 +106,5 @@ The engine reads nothing back from the catching side, so an `out` mapping on a t
   Signal joins error and escalation under the same rule instead of growing its own vocabulary, so the reader who has learned the rule once for error and escalation does not have to relearn it for signal.
 - Good, because the condition payload stays a real, checkable expression rather than an opaque string, so a condition handler gets the same variable checking, symbol participation, and highlighting an `if` statement already gets.
 - Good, because a thrown signal's payload is written as a `call` writes its mappings and business key, so the language gains no second mapping syntax.
-- Bad, because a document carrying the conditional narrowing attributes cannot be imported at all, even though the underlying evaluation difference is invisible to a reader who does not already know Camunda's narrowing mechanism exists.
-  The refusal is correct but reads as stricter than the visible difference suggests.
+- Good, because an imported conditional handler fires on exactly the variable changes its original did.
 - Bad, because timer's three particles are one more small vocabulary to learn than a single particle would have been, paid once in exchange for a scheduling decision that cannot resolve to the wrong timer kind unnoticed.

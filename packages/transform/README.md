@@ -39,7 +39,7 @@ interface BpmnProcess {
   documentation?: string; // bpmn:documentation, carried verbatim from a single plaintext child
   isExecutable: true; // always true (executable process)
   versionTag?: string; // operaton:versionTag, an author-supplied version label
-  historyTimeToLive?: string; // operaton:historyTimeToLive, absent only on import; the exporter then writes P30D
+  historyTimeToLive?: string; // operaton:historyTimeToLive, absent when the process sets none; the compiler writes P30D for a script without the setting
   candidateStarterUsers?: string; // operaton:candidateStarterUsers, comma-separated user ids stored as written
   candidateStarterGroups?: string; // operaton:candidateStarterGroups, comma-separated group ids
   isStartableInTasklist?: boolean; // operaton:isStartableInTasklist, absent means the engine default (true)
@@ -83,7 +83,7 @@ Every event and activity kind above also carries the flat engine settings Operat
 Only non-default values are stored, so `asyncBefore` and `asyncAfter` are `true` or absent and `exclusive` is `false` or absent.
 On a node that carries a timer, `exclusive` is written on the `bpmn:timerEventDefinition` as well as on the event tag, since `BpmnParse.parseTimer` locks the timer job from the definition and the tag's copy reaches only the async continuation job.
 The importer takes the definition's value, falls back to the tag's, and warns once when the two are written apart ([ADR-0021](../../docs/decisions/0021-operaton-engine-attributes-as-named-ir-fields.md)).
-Every gateway kind carries the five settings too, written on the statement head that synthesizes it, but no listeners: the four gateway types extend `JobSettings` rather than the wider `EngineAttributes`, since a listener needs a textual identity a synthesized gateway lacks.
+Every gateway kind carries the five settings and `executionListeners` too, written on the statement that synthesizes it, together with its `name`, the split's under plain keys and the join's under `join`-prefixed ones ([ADR-0040](../../docs/decisions/0040-what-a-synthesized-gateway-carries.md)).
 A `StartEvent` and a `UserTask` share the form reference, `formKey` or `formRef` with its binding, so a start carries it on every start of the process scope and the import refuses an invalid pair only on the default start, whose form the engine parses.
 They also carry `formFields`, the `operaton:formData` block: a `FormField` has a type (`string`, `number`, `boolean`, `date`, or `enum`), a label, a default, the `datePattern` a date is parsed with, an enum's `values`, its `constraints` in the order the engine validates them, each a name from the closed `FormConstraintName` union and a `config`, and its `properties`, the `operaton:property` entries.
 A field with `businessKey: true` is the one the form's `businessKey` attribute names, and a form holds at most one ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
@@ -94,6 +94,10 @@ An `IoParameter` is a name and one `IoValue`, tagged `text`, `script`, `list`, o
 The same seven carry an optional `loop`, a `LoopCharacteristics` holding the `cardinality`, the `collection` and the `elementVariable` each run binds from it, a `completionCondition`, and `sequential`, which is `true` or absent because the engine runs the instances at once by default.
 The count, the element variable and the completion condition each carry an optional `...Documentation` beside them, as a timer definition does for its `expression` and a conditional one for its `condition`: the `bpmn:documentation` inside that value's own element, with a documented element variable written as a named `bpmn:inputDataItem`.
 `LoopCharacteristics` also extends `JobSettings` minus `jobPriority`: the four settings a repeated statement writes onto the `multiInstanceLoopCharacteristics` element itself, read by the engine onto each run rather than around the whole repetition ([ADR-0022](../../docs/decisions/0022-repetition-the-for-clause-and-its-per-run-job-settings.md)).
+A conditional definition also carries `variableName` and `variableEvents`, each the text of the `operaton:` attribute as written and absent when the document leaves it out.
+The import reads both spellings, `operaton:` and `camunda:`, and refuses an empty `variableName` and a `variableEvents` entry outside `create`, `update` and `delete` or empty, judged on the entries the engine's split yields.
+A `variableEvents=""` imports absent with a `rewritten` warning, since the engine reads an empty list as every kind of change.
+The singular `camunda:variableEvent` is an attribute Operaton never reads and keeps its not-imported warning.
 A flow's `conditionExpression` and a conditional definition's `condition` are a `ConditionValue`: the UEL body with its wrapper, or, for a condition with a `language`, the `ScriptValue` a listener or a parameter carries, its code trimmed as the engine trims it and its `format` as the source spells it ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 `conditionSource` returns the text either form holds.
 A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle, and `timeout` is the one that carries a timer.
@@ -282,7 +286,7 @@ An empty `bpmn:completionCondition` refuses too, since the engine reads the empt
 A `bpmn:loopCardinality` template with a space or a line break before or after it refuses as well: the engine does not trim that body, so it evaluates to text with the padding, which `MultiInstanceActivityBehavior.resolveLoopCardinality` cannot read as a number.
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
-On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's, a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
+On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's (such as `take` on a gateway, which `parseExecutionListenersOnScope` refuses to deploy as well), a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
 It is a form field `id` or an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
 It is a script language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `my lang` or `${day<3}`, which no known script engine has, so the engine deploys it and fails whenever the script runs.
@@ -345,8 +349,8 @@ A caller can pick out the drops that change what runs without parsing the messag
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
 Where the owner is one the engine does read the setting on, the warning says what the engine does with it and that the document written back runs without it.
-The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, `operaton:inputOutput` on an end, throw or catch event, `async` and the `operaton:in` payload on a thrown signal, and the injected fields of a thrown message bound by class or delegate.
-The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`) and `formHandlerClass` on the process's own start (`parseStartFormHandlers`).
+The importer carries a process's and a gateway's execution listeners, a process's `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, `operaton:inputOutput` on an end, throw or catch event, `async` and the `operaton:in` payload on a thrown signal, and the injected fields of a thrown message bound by class or delegate.
+The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) and `formHandlerClass` on the process's own start (`parseStartFormHandlers`).
 A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.
 A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form.
 Each of these carries `engineReads`.
@@ -458,6 +462,8 @@ A spelling the engine reads as one of its own is imported under the spelling thi
 A `calledElementBinding` or `decisionRefBinding` word outside the four `parseBinding` matches imports as `latest`, since `BaseCallableElement.isLatestBinding` reads no binding as latest.
 An `errorRef` naming no `bpmn:error` root imports as the error code spelled by its text, on a catch, a throw, and an external task's mapping alike: `parseBoundaryErrorEventDefinition`, `parseErrorStartEventDefinition`, `parseEndEvents`, and `parseOperatonErrorEventDefinitions` each take a dangling reference's text as the code, and the rebuilt document declares an error root carrying it.
 The warning reads `unresolved errorRef 'Declined'`, with the notes that Operaton uses it as the error code and that the rebuild adds a `bpmn:error` with that code.
+An empty `operaton:historyTimeToLive=""` imports absent, since Operaton falls back to its configured default only for an absent attribute, so the two differ only on an engine that sets a default.
+An absent one imports absent without a warning and prints as `historyTimeToLive: none` ([ADR-0039](../../docs/decisions/0039-a-process-without-a-history-time-to-live.md)).
 A script task with no `scriptFormat` is imported as `juel`, the `ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE` that `BpmnParse.parseScriptTaskElement` substitutes.
 An injected field's `operaton:string` child is written back as a `stringValue` attribute, whose text the engine injects the same way.
 An injected field's `operaton:expression` child whose text holds no `${`, no `#{` and no backslash is written back as a `stringValue` attribute too, since JUEL evaluates such text to itself and the delegate reads the same value.
@@ -466,7 +472,6 @@ A repeated enum value id on a form field is kept the way `FormTypes.parseFormPro
 `behaviourChanged` covers content imported in a changed form that the engine deploys or runs differently from the source, where the warning names the difference.
 `isExecutable="false"` on a lone process: the IR holds executable processes and nothing else, so the import and the file written back from it are both executable and an engine will run what the source document held back.
 An absent `isExecutable` on a lone process is reported the same way, since `BpmnParse.parseProcessDefinitions` defaults it to `!deployment.isNew()` and so skips the process in every deployment of a new resource.
-An absent `operaton:historyTimeToLive` is written back as `P30D`, so the rebuilt process deploys where the source, which `HistoryTimeToLiveParser.parseAndValidate` refuses under the engine's default `enforceHistoryTimeToLive`, did not.
 A `bpmn:transaction` with no start event imports with one added, so the block runs where `SubProcessActivityBehavior.execute` fails the source on entering it.
 A `bpmn:conditionExpression`, `bpmn:completionCondition`, or `bpmn:condition` body with no `${` or `#{` opener at all is written inside `${...}`, which evaluates it.
 The engine reads the bare text as a string: `UelExpressionCondition.evaluate` and `MultiInstanceActivityBehavior.completionConditionSatisfied` fail whenever they evaluate it.
@@ -518,7 +523,8 @@ interface PrintWarning {
 }
 ```
 
-`label` covers a `name` on a gateway, and `documentation` a `bpmn:documentation` on one: the script derives every split and every merge from its block structure, so there is no statement to carry either, and the process runs the same without it.
+`label` covers a `name` on a gateway left without a statement by the end of the walk, such as a pass-through, an implicit merge or split, or an inner fork merged into the outer one, and `documentation` a `bpmn:documentation` on any gateway, since the gateway statements have no slot for it.
+The process runs the same without either.
 Every other elided label and documentation is reported by `xmlToIr`, so a caller printing both channels sees each drop once.
 
 `droppedEdge` covers a route the emitter can neither name nor place: a jump into a gateway that still has a choice of its own, into a gateway the walk has already crossed, or into a step the print leaves out.
@@ -538,7 +544,7 @@ On a route beside an unconditioned fallback the model diverts the run rather tha
 `refusedStatement` covers a step written under a name the script keeps for the ids it mints itself, a plain synthesized end printed anywhere but at the tail of the block the compiler mints it for, and a jump into a branch of an `await` or `parallel` block from outside that branch.
 Each prints as the model has it and draws an error when the source is read back.
 
-`droppedSetting` covers job settings on a gateway that no statement head took over by the end of the walk, an elided pass-through or a gateway a jump was forwarded through among them.
+`droppedSetting` covers job settings and execution listeners on a gateway left without a statement by the end of the walk, an elided pass-through or a gateway a jump was forwarded through among them.
 The process runs without them.
 
 `skippedJoin` covers a jump printed past a join: a route that takes it goes on at once instead of waiting for the others, so the steps after the join run once per such route.

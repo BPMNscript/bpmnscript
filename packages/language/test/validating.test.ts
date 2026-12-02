@@ -75,6 +75,7 @@ import {
   HANDLER_DUPLICATE_RULE,
   headerLiteralMessage,
   HISTORY_TIME_TO_LIVE_MESSAGE,
+  HISTORY_TIME_TO_LIVE_NONE,
   booleanShapeMessage,
   hostedHandlerStartMessage,
   hyphenNameMessage,
@@ -2404,7 +2405,12 @@ checks('Validation - gateway settings', [
   [
     'a join key on an if whose every branch ends has no join to set',
     `process p { var a: boolean if (a) (joinAsyncBefore: true) { end A } else { end B } }`,
-    [warn(prunedJoinMessage('if statement', 'joinAsyncBefore'))],
+    [
+      warn(
+        "setting 'joinAsyncBefore' has no effect\n" +
+          'note: every branch of this if statement ends its path, so there is no join for it to set',
+      ),
+    ],
   ],
   [
     'a join key on a parallel whose every branch ends has no join to set, and draws no pairing warning on top',
@@ -2417,6 +2423,174 @@ checks('Validation - gateway settings', [
     [],
   ],
 ]);
+
+const LOOP_NOTE = 'note: a loop has one gateway';
+
+checks(
+  'Validation - a gateway takes a label for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a label beside its job settings`,
+        head('label: "Split", asyncBefore: true, retryCycle: "R3/PT1M"'),
+        [],
+      ],
+      [
+        `${kind} takes a bare label, which asks for no async flag and refers to no variable`,
+        head('label: Split'),
+        [],
+      ],
+    ]),
+    ...JOIN_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a join label beside the join's job settings`,
+        head('label: "Split", joinLabel: "Merged", joinAsyncBefore: true'),
+        [],
+      ],
+      [
+        `${kind} takes a bare join label, which refers to no variable`,
+        head('joinLabel: Merged'),
+        [],
+      ],
+    ]),
+    ...LOOP_HOSTS.map(([kind, description, head]): Case => [
+      `a join label on ${kind} is the loop-join error, which offers the label`,
+      head('joinLabel: "J"'),
+      [
+        `setting 'joinLabel' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'label'`,
+      ],
+    ]),
+    [
+      'a join label on an if whose every branch ends has no join to name',
+      `process p { var a: boolean if (a) (label: "S", joinLabel: "J") { end A } else { end B } }`,
+      [warn(prunedJoinMessage('if statement', 'joinLabel'))],
+    ],
+    [
+      "a label in the condition's own parens is pointed to the gateway's parens",
+      `process p { var a: boolean if (a, label: "L") { user A } while (a, label: "L") { user B } }`,
+      Array<string>(2).fill(
+        "only 'conditionDocumentation' can follow a condition inside its parentheses\n" +
+          "help: a gateway's label goes in the parens after the condition",
+      ),
+    ],
+  ],
+);
+
+/** Each statement with the given listener lines where it holds them. */
+const GATEWAY_LISTENER_HOSTS: ReadonlyArray<
+  [kind: string, description: string, host: (lines: string) => string]
+> = [
+  [
+    'if',
+    'an if statement',
+    (l) =>
+      `process p { var a: boolean if (a) { ${l} } { user A } else { user C } }`,
+  ],
+  [
+    'while',
+    'a while loop',
+    (l) => `process p { var a: boolean while (a) { ${l} } { user A } }`,
+  ],
+  [
+    'do-while',
+    'a do-while loop',
+    (l) => `process p { var a: boolean do { ${l} } { user A } while (a) }`,
+  ],
+  [
+    'parallel',
+    'a parallel statement',
+    (l) => `process p { parallel { ${l} { user A } { user B } } }`,
+  ],
+  [
+    'await',
+    'an await block',
+    (l) =>
+      `process p { await { ${l} message("M") { user A } signal("S") { user B } } }`,
+  ],
+];
+const isLoop = (kind: string) => kind.includes('while');
+const listenerHostOf = (kind: string) =>
+  GATEWAY_LISTENER_HOSTS.find(([k]) => k === kind)![2];
+
+checks(
+  'Validation - a gateway takes start and end listeners for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
+      `${kind} takes start and end listeners, with fields and a script body`,
+      host(
+        `on start(class: "a.S") { field f = "v" } on end ${FENCE}js\nwork()\n${FENCE} on start(expression: "\${true}")`,
+      ),
+      [],
+    ]),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => !isLoop(kind)).map(
+      ([kind, , host]): Case => [
+        `${kind} takes joinStart and joinEnd listeners for its join`,
+        host('on joinStart(class: "a.J") on joinEnd(delegate: "${j}")'),
+        [],
+      ],
+    ),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => isLoop(kind)).map(
+      ([kind, description, host]): Case => [
+        `a join listener on ${kind} is the loop-join error, which offers the plain event`,
+        host('on joinStart(class: "a.J") on joinEnd(class: "a.J")'),
+        ['start', 'end'].map(
+          (event) =>
+            `listener event 'join${event[0]!.toUpperCase()}${event.slice(1)}' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'on ${event}'`,
+        ),
+      ],
+    ),
+    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
+      `${kind} refuses a flow's take listener and lists its own events`,
+      host('on take(class: "a.T")'),
+      [
+        "unknown listener event 'take'\n" +
+          `help: write ${isLoop(kind) ? "'start' or 'end'" : "'start', 'end', 'joinStart', or 'joinEnd'"}`,
+      ],
+    ]),
+    [
+      "a task listener on a gateway is the user-task error, noting the gateway's events",
+      listenerHostOf('parallel')('on create(class: "a.C")'),
+      [
+        "'on create' is a task listener, which only a user task has\n" +
+          "note: a parallel statement takes 'start', 'end', 'joinStart', or 'joinEnd'",
+      ],
+    ],
+    [
+      'a gateway listener gets the binding check every listener gets',
+      listenerHostOf('while')('on start'),
+      [
+        "the 'on start' listener has no 'class', 'expression', or 'delegate' setting, nor a fenced script body",
+      ],
+    ],
+    [
+      'a join listener on an if whose every branch ends has no join to observe',
+      `process p { var a: boolean if (a) { on start(class: "a.S") on joinEnd(class: "a.J") } { end A } else { end B } }`,
+      [
+        warn(
+          "listener 'on joinEnd' has no effect\n" +
+            'note: every branch of this if statement ends its path, so there is no join for it to run on',
+        ),
+      ],
+    ],
+    ...(
+      [
+        ['a parameter', 'if', 'input x = "v"', []],
+        [
+          'an error mapping',
+          'while',
+          'error E when "${x}"',
+          ["'E' is not declared\nhelp: add 'error E' to the process"],
+        ],
+        ['a variable mapping', 'do-while', 'in y = "v"', []],
+        ['a form', 'if', 'form { f: string }', []],
+      ] as const
+    ).map(([member, kind, line, others]): Case => [
+      `${member} in the member block of ${kind} is refused, the block holding listeners only`,
+      listenerHostOf(kind)(`on start(class: "a.S") ${line}`),
+      [...others, "a gateway's member block holds listeners only"],
+    ]),
+  ],
+);
 
 checks('Validation - job-setting pairing', [
   [
@@ -5570,6 +5744,37 @@ checks('Validation - process header value shapes', [
     [HISTORY_TIME_TO_LIVE_MESSAGE],
   ],
   [
+    'a quoted "none" is text the engine cannot parse, and the refusal offers the bare word',
+    header('historyTimeToLive: "none"'),
+    [
+      "setting 'historyTimeToLive' is not a quoted number of days\n" +
+        'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else\n' +
+        'help: write "P<n>D", "<n>", or none',
+    ],
+  ],
+  ...[
+    ['alone', header(`historyTimeToLive: ${HISTORY_TIME_TO_LIVE_NONE}`)],
+    [
+      'beside a variable of that name, which it does not refer to',
+      `process p(historyTimeToLive: none) { var none: string start S end E }`,
+    ],
+  ].map(([title, source]): Case => [
+    `a process may set no history time to live, ${title}, and is warned that the engine must supply one or not enforce one`,
+    source!,
+    [
+      warn(
+        'this process deploys only on an engine that sets a default time to live or does not enforce one\n' +
+          "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default\n" +
+          `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default or does not enforce one`,
+      ),
+    ],
+  ]),
+  [
+    'none with an accessor is no keyword value',
+    header('historyTimeToLive: none.days'),
+    [HISTORY_TIME_TO_LIVE_MESSAGE],
+  ],
+  [
     'a versionTag template is stored as its own text, so it is refused',
     header('versionTag: "${v}"'),
     [VERSION_TAG_LITERAL_MESSAGE],
@@ -6090,3 +6295,248 @@ describe('Validation - error mapping conditions', () => {
     },
   );
 });
+
+const NARROWING_NOTE = 'note: only a condition trigger takes it';
+
+/** Every position that takes a condition trigger, with the settings written beside the condition. */
+const conditionHosts: Array<[host: string, program: (s: string) => string]> = [
+  [
+    'an event handler',
+    (s) =>
+      `process p { var amount: number on condition(amount > 100, ${s}) { user A } }`,
+  ],
+  [
+    'an awaited condition',
+    (s) =>
+      `process p { var amount: number await condition(amount > 100, ${s}) user A }`,
+  ],
+  [
+    'a race branch',
+    (s) =>
+      `process p { var amount: number await { condition(amount > 100, ${s}) { user A } timer("PT1H") { user B } } }`,
+  ],
+  [
+    'a process start',
+    (s) =>
+      `process p { var amount: number start Go condition(amount > 100, ${s}) user A }`,
+  ],
+];
+
+const BOTH_SETTINGS =
+  'variableName: "amount", variableEvents: "create, update"';
+const NO_EFFECT_ON_START = warn(
+  "setting 'variableEvents' has no effect on a process start\n" +
+    "note: the start condition is evaluated without a variable change, so only 'variableName' applies",
+);
+
+const refusedNarrowing = (description: string): string[] =>
+  ['variableName', 'variableEvents'].map(
+    (key) =>
+      `setting '${key}' is not valid on ${description}\n${NARROWING_NOTE}`,
+  );
+
+checks(
+  'Validation - a condition trigger takes variableName and variableEvents on every position and no other trigger does',
+  [
+    ...conditionHosts.map(([host, program]): Case => [
+      `${host} with a condition trigger takes both settings`,
+      program(BOTH_SETTINGS),
+      host === 'a process start'
+        ? [NO_EFFECT_ON_START]
+        : host === 'an event handler'
+          ? [noFlowSteps('p')]
+          : [],
+    ]),
+    [
+      'a timer handler refuses both with the note',
+      `process p { on timer("PT1H", ${BOTH_SETTINGS}) { user A } }`,
+      [noFlowSteps('p'), ...refusedNarrowing('an event handler')],
+    ],
+    [
+      'an awaited timer refuses both with the note',
+      `process p { await timer("PT1H", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('an awaited event'),
+    ],
+    [
+      'a message race branch refuses both with the note',
+      `process p { await { message("M", ${BOTH_SETTINGS}) { user A } timer("PT1H") { user B } } }`,
+      refusedNarrowing('a branch of an await block'),
+    ],
+    [
+      'a message start refuses both with the note',
+      `process p { start Go message("M", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('a start event'),
+    ],
+    [
+      'a repeated key is the duplicate-setting error',
+      `process p { var amount: number await condition(amount > 100, variableName: "a", variableName: "b") user A }`,
+      ["duplicate setting 'variableName'"],
+    ],
+    [
+      'a name used only as a setting value declares nothing and warns of nothing',
+      `process p { await condition(true, variableName: amount) user A }`,
+      [],
+    ],
+    [
+      'the condition item of an if stays refused',
+      `process p { var x: boolean if (x, variableName: "x") { user A } }`,
+      [
+        "only 'conditionDocumentation' can follow a condition inside its parentheses",
+      ],
+    ],
+  ],
+);
+
+const EVENT_LIST_REFUSAL =
+  "variable event '%s' is not one of create, update and delete";
+const eventRefusal = (entry: string) => EVENT_LIST_REFUSAL.replace('%s', entry);
+const EMPTY_ENTRY =
+  'the variable event list has an empty entry from a stray comma';
+const EMPTY_EVENTS = [
+  "setting 'variableEvents' is empty",
+  'help: leave it out to evaluate on every kind of change',
+].join('\n');
+
+checks(
+  'Validation - a variable event list holds only create, update and delete',
+  [
+    ...(
+      [
+        ['two kinds with a space after the comma', '"create, update"'],
+        ['a trailing comma, which adds no entry', '"create,"'],
+        ['a repeated kind, which the engine merges', '"create, create"'],
+        ['a bare word', 'update'],
+        ['all three kinds', '"create,update,delete"'],
+      ] as const
+    ).map(([title, value]): Case => [
+      `${title} is clean`,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [],
+    ]),
+    ...(
+      [
+        [
+          'the empty string is the same as leaving it out',
+          '""',
+          [EMPTY_EVENTS],
+        ],
+        [
+          'a capitalised kind is not a kind',
+          '"Create"',
+          [eventRefusal('Create')],
+        ],
+        [
+          'an unknown kind is refused by name',
+          '"created"',
+          [eventRefusal('created')],
+        ],
+        ['a leading comma adds an empty entry', '",create"', [EMPTY_ENTRY]],
+        ['a blank list is one empty entry', '" "', [EMPTY_ENTRY]],
+        [
+          'a template entry is never a kind',
+          '"${kind}"',
+          [eventRefusal('${kind}')],
+        ],
+        [
+          'a no-break space is not trimmed by the engine',
+          '"create\u00A0"',
+          [eventRefusal('create\\u00A0')],
+        ],
+        [
+          'a lone no-break space is shown by its code, not as a blank',
+          '"\u00A0"',
+          [eventRefusal('\\u00A0')],
+        ],
+        [
+          'a control character inside an entry is shown by its code',
+          '"a\tb"',
+          [eventRefusal('a\\u0009b')],
+        ],
+        [
+          'every bad entry is reported, in order',
+          '"create, Update, , remove"',
+          [eventRefusal('Update'), EMPTY_ENTRY, eventRefusal('remove')],
+        ],
+        [
+          'a value that is no text at all',
+          '5',
+          [
+            "setting 'variableEvents' is not a quoted string or a bare word\nhelp: put the value in quotes",
+          ],
+        ],
+      ] as const
+    ).map(([title, value, expected]): Case => [
+      title,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [...expected],
+    ]),
+  ],
+);
+
+checks('Validation - a variable name is text the engine compares as written', [
+  ...(
+    [
+      ['a quoted name', '"amount"'],
+      ['a bare word', 'amount'],
+      ['an escaped template, which reads back as that text', '"\\${x}"'],
+      ['a template further in', '"a${x}"'],
+    ] as const
+  ).map(([title, value]): Case => [
+    `${title} is clean`,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'the empty string would match no variable',
+        '""',
+        [
+          "setting 'variableName' is empty\nhelp: leave it out to evaluate on every variable's change",
+        ],
+      ],
+      [
+        'a raw template is never evaluated',
+        '"${x}"',
+        [
+          'setting \'variableName\' holds a "${...}" template, which the engine never evaluates\n' +
+            'note: the engine compares the name as written, so the template text itself is the name\n' +
+            'help: write "\\${...}" for that text',
+        ],
+      ],
+      [
+        'a hash template is named by its own prefix',
+        '"#{x}"',
+        [
+          'setting \'variableName\' holds a "#{...}" template, which the engine never evaluates\n' +
+            'note: the engine compares the name as written, so the template text itself is the name\n' +
+            'help: write "\\#{...}" for that text',
+        ],
+      ],
+      [
+        'a number is no name',
+        '5',
+        [
+          "setting 'variableName' is not a quoted string or a bare word\nhelp: put the value in quotes",
+        ],
+      ],
+    ] as const
+  ).map(([title, value, expected]): Case => [
+    title,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [...expected],
+  ]),
+]);
+
+checks('Validation - variableEvents on a process start has no effect', [
+  [
+    'a start condition with both settings warns once, on variableEvents',
+    `process p { start Go condition(true, variableName: "go", variableEvents: "update") user A }`,
+    [NO_EFFECT_ON_START],
+  ],
+  [
+    'a start condition with variableName alone is clean',
+    `process p { start Go condition(true, variableName: "go") user A }`,
+    [],
+  ],
+]);

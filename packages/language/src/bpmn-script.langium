@@ -227,7 +227,9 @@ ScriptLiteral:
 // registers a lifecycle callback, `on <event>(class: "...")`, a `timeout` one
 // also carrying a timer clause. Its block holds parameters alone, so a
 // callback nests neither a form nor another callback, and cannot be read as
-// the next member: nothing else a member block holds starts with `{`.
+// the next member: nothing else a member block holds starts with `{`. A bare
+// `parallel` branch does, and the parser then takes the block for the
+// listener's whenever it can be one.
 Listener:
     'on' event=ListenerEvent ListenerTail;
 
@@ -255,10 +257,13 @@ fragment ConditionItems:
 
 // One exclusive gateway per chain, so the parens after the condition hold the
 // split's settings and, `join`-prefixed, the join's, and an `else if` head
-// takes none. `else fail` writes no default flow, so the engine stops the run
+// takes none. The member block before the then-block holds the gateways'
+// listeners in the same split and `join` spelling; the validator places them.
+// It is told from the then-block as a subprocess's is, by the brace that
+// follows. `else fail` writes no default flow, so the engine stops the run
 // when no condition holds; `fail` is soft, so `var fail: boolean` stays legal.
 IfStatement:
-    'if' '(' condition=ConditionValue ConditionItems ')' SettingsParens? then=Block
+    'if' '(' condition=ConditionValue ConditionItems ')' SettingsParens? AttributeBlock? then=Block
     (elseIfs+=ElseIf)*
     ('else' (elseBlock=Block | fail=ID))?;
 
@@ -266,19 +271,26 @@ ElseIf:
     'else' 'if' '(' condition=ConditionValue ConditionItems ')' body=Block;
 
 // An XOR gateway and a back-edge, never standardLoopCharacteristics. One
-// gateway, so the parens take no `join` spelling; the validator says so.
+// gateway, so neither the parens nor the member block before the body take a
+// `join` spelling; the validator says so.
 WhileStatement:
-    'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens? body=Block;
+    'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens? AttributeBlock? body=Block;
 
+// The member block after `do` holds the loop gateway's listeners, as on a
+// `while`.
 DoWhileStatement:
-    'do' body=Block 'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens?;
+    'do' AttributeBlock? body=Block 'while' '(' condition=ConditionValue ConditionItems ')' SettingsParens?;
 
 // An AND fork and join, or an OR pair when any branch carries a condition.
 // The parens after the keyword hold the fork's settings and, `join`-prefixed,
-// the join's; a branch head takes none. A closing `else fail` is the OR
-// fork's form of the `if` one.
+// the join's; a branch head takes none. Listener lines before the first branch
+// belong to the fork, or with a `join`-prefixed event to the join, and the
+// validator places them. A brace directly after a listener is read as that
+// listener's parameter block whenever it can be one, so an empty or
+// parameters-only bare first branch must follow a written `{}` on the last
+// listener. A closing `else fail` is the OR fork's form of the `if` one.
 ParallelStatement:
-    'parallel' SettingsParens? '{' branches+=ParallelBranch (branches+=ParallelBranch)+ ('else' fail=ID)? '}';
+    'parallel' SettingsParens? '{' listeners+=Listener* branches+=ParallelBranch (branches+=ParallelBranch)+ ('else' fail=ID)? '}';
 
 ParallelBranch:
     ('if' '(' condition=ConditionValue ConditionItems ')' | otherwise?='else')? body=Block;
@@ -333,13 +345,15 @@ EmitStatement:
 // each keeps its own validator entry and lowering. A `RaceBranch` is not a
 // statement and carries no name, so nothing can `goto` one branch of a race;
 // the parens before the block hold the gateway's settings and, `join`-prefixed,
-// the join's.
+// the join's, and listener lines before the first branch the same gateways'
+// listeners. A branch opens with its trigger word, so a brace after a listener
+// is always the listener's parameter block.
 AwaitStatement:
     'await' (
         {infer IntermediateCatchEvent}
         trigger=ID (name=Name)? SettingsParens? AttributeBlock?
       | {infer RaceStatement}
-        SettingsParens? '{' branches+=RaceBranch (branches+=RaceBranch)+ '}'
+        SettingsParens? '{' listeners+=Listener* branches+=RaceBranch (branches+=RaceBranch)+ '}'
     );
 
 // A catch header plus a body, told apart as a subprocess tells them apart: no

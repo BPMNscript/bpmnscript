@@ -64,7 +64,8 @@ An id the document already holds is stepped past, the way a synthesized element'
 A process registers its execution listeners with `on start` and `on end` lines at the top of its body, which is its member block, ahead of the declarations and statements, and the printer writes them under the header before the `var` and `error` declarations.
 Only those two events exist there, so the grammar names them as keywords in that position, and a handler such as `on error { }` opening the body still parses as a handler.
 The listener takes the same bindings, script block and fields as a step's, and the process's execution listeners lower to the `extensionElements` of the `bpmn:process`.
-A gateway and a sequence flow have no statement of their own in the script, so there is no block to hold a listener on either, and the importer drops one with a warning.
+A gateway takes its listeners on the statement that creates it, as `on start` and `on end` lines for the split and `on joinStart` and `on joinEnd` for the join, inside the braces of `parallel` and `await { }` before the first branch and in a member block between head and body on `if`, `while` and `do` ([ADR-0040](0040-what-a-synthesized-gateway-carries.md)).
+A sequence flow has no statement of its own in the script, so there is no block to hold a listener on it, and the importer drops one with a warning.
 
 An `on` handler takes no `input` or `output` line in either form, since the engine refuses a mapping on a boundary event and on an event sub-process alike.
 The attribute block rule for a handler therefore grants no parameters, and the validator's existing parameter-host message names the kinds that take one.

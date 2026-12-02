@@ -7,7 +7,6 @@
 // workspace packages and `normalize-ir.ts`, with `.ts` extensions.
 
 import {
-  HISTORY_TIME_TO_LIVE,
   eventIdentities,
   isGateway,
   isSynthesizedTerminalId,
@@ -148,29 +147,16 @@ function inCompareOrder(
   });
 }
 
-// Each bridge adjusts the original (`a`) one way, and a normalization switched
-// off takes its bridge away.
+// A bridge adjusts the original (`a`) one way, and switching its normalization
+// off takes it away.
 function bridge(
   a: BpmnProcess,
   b: BpmnProcess,
   off: ReadonlySet<NormalizationName>,
 ): BpmnProcess {
-  const withTimeToLive = off.has('default-history-time-to-live')
-    ? a
-    : withDefaultTimeToLive(a, b);
   return off.has('dangling-error-reference')
-    ? withTimeToLive
-    : withDanglingErrorDeclarations(withTimeToLive, b);
-}
-
-// One way only: the exporter writes `HISTORY_TIME_TO_LIVE` for an original
-// (`a`) that sets none, so a rebuild (`b`) carrying it is expected. A rebuild
-// that loses a value the original set is a real change.
-function withDefaultTimeToLive(a: BpmnProcess, b: BpmnProcess): BpmnProcess {
-  return a.historyTimeToLive === undefined &&
-    b.historyTimeToLive === HISTORY_TIME_TO_LIVE
-    ? { ...a, historyTimeToLive: HISTORY_TIME_TO_LIVE }
-    : a;
+    ? a
+    : withDanglingErrorDeclarations(a, b);
 }
 
 // One way only: an error code the original uses without declaring it (an
@@ -582,12 +568,13 @@ function containerSignature(container: BpmnProcess): string[] {
     outgoing.set(f.sourceRef, [...(outgoing.get(f.sourceRef) ?? []), f]);
   }
 
-  // A settings-free exclusive gateway is pure routing that a hoist or a loop
-  // printed as a `goto` adds or removes; its flow conditions still label the
-  // route. Any other gateway changes how the route runs.
+  // A settings-free, unnamed exclusive gateway is pure routing that a hoist or
+  // a loop printed as a `goto` adds or removes; its flow conditions still label
+  // the route. Any other gateway changes how the route runs, or carries a
+  // label the route must keep.
   // A join synchronizes its incoming flows, so their number is part of it.
   const gatewayMark = (el: FlowElement): string | undefined => {
-    const { name: _name, ...settings } = ownContent(el);
+    const settings = ownContent(el);
     if (el.kind === 'exclusiveGateway' && Object.keys(settings).length === 1) {
       return undefined;
     }
