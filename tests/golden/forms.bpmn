@@ -29,6 +29,10 @@
           </operaton:formField>
           <operaton:formField id="newsletter" label="Send the newsletter?" type="boolean" defaultValue="false" />
         </operaton:formData>
+        <operaton:formProperty id="channel" name="Contact channel" type="enum" required="true" writable="false" variable="contactChannel" default="mail">
+          <operaton:value id="mail" name="Mail" />
+          <operaton:value id="phone" />
+        </operaton:formProperty>
       </bpmn:extensionElements>
       <bpmn:outgoing>Flow_Applied_ConfirmPayment</bpmn:outgoing>
     </bpmn:startEvent>
@@ -50,6 +54,7 @@
             <operaton:properties>
               <operaton:property id="placeholder" value="Filled in by accounting" />
               <operaton:property id="help" value="Leave it empty; accounting fills it in" />
+              <operaton:property id="hidden" />
             </operaton:properties>
             <operaton:validation>
               <operaton:constraint name="readonly" />
@@ -61,9 +66,12 @@
             </operaton:validation>
           </operaton:formField>
         </operaton:formData>
+        <operaton:formProperty id="paidOn" name="Paid on" type="date" readable="false" datePattern="dd.MM.yyyy" />
+        <operaton:formProperty id="receipt" name="Receipt number" expression="#{receipts.next()}" default="none" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Applied_ConfirmPayment</bpmn:incoming>
       <bpmn:outgoing>Flow_ConfirmPayment_Gateway_gym-membership_2_split</bpmn:outgoing>
+      <bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" />
     </bpmn:userTask>
     <bpmn:exclusiveGateway id="Gateway_gym-membership_2_split" default="Flow_Gateway_gym-membership_2_split_default">
       <bpmn:incoming>Flow_ConfirmPayment_Gateway_gym-membership_2_split</bpmn:incoming>

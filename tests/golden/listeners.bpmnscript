@@ -8,6 +8,9 @@ process claim-settlement {
       field auditCategory = "claim-validation"
     }
     on end(expression: "${auditTrail.close(execution)}")
+    on take(class: "com.example.claims.RecordValidation") {
+      field auditCategory = "claim-routing"
+    }
   }
 
   subprocess AssessDamage(label: "Assess the damage") {
@@ -29,7 +32,15 @@ task.setVariable("assessmentRevised", true);
     end AssessmentClosed
   }
 
-  service PaySettlement(label: "Pay the settlement", class: "com.example.claims.PaySettlementDelegate")
+  parallel {
+    {
+      on take(expression: "${auditTrail.branch('payment')}")
+      service PaySettlement(label: "Pay the settlement", class: "com.example.claims.PaySettlementDelegate")
+    }
+    {
+      service NotifyClaimant(label: "Notify the claimant", class: "com.example.claims.NotifyClaimantDelegate")
+    }
+  }
 
   end ClaimSettled {
     on end(class: "com.example.claims.ArchiveClaim")
