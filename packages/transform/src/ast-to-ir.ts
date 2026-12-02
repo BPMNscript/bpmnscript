@@ -36,6 +36,7 @@ import {
   isCodeDecl,
   isLiteralString,
   isLiteralBool,
+  isLiteralNull,
   isLiteralInt,
   isLiteralDecimal,
   isVarRef,
@@ -58,8 +59,13 @@ import {
   ERROR_MAPPING_HEAD,
   EXECUTION_LISTENER_EVENTS,
   EXPRESSION_OPEN,
+  FLOW_LISTENER_EVENT,
+  gatewayStatementRuleOf,
+  headListenersOf,
   FIELD_DIRECTION,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_UNTYPED,
   INPUT_DIRECTION,
   isFormConstraintName,
   ON_TRIGGERS,
@@ -92,8 +98,10 @@ import {
   EXPRESSION_ANYWHERE,
   HISTORY_TIME_TO_LIVE_NONE,
   LABEL_KEY,
+  VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
+  VAR_TYPES,
 } from '@bpmn-script/language';
 import type {
   Model,
@@ -133,6 +141,8 @@ import type {
   Listener as AstListener,
   FormField as AstFormField,
   ErrorMapping as AstErrorMapping,
+  VarDecl,
+  VarType,
 } from '@bpmn-script/language';
 import type {
   BpmnDocument,
@@ -151,12 +161,14 @@ import type {
   ExecutionListener,
   ExtensionProperty,
   FieldInjection,
+  FlowContainer,
   FlowElement,
   FormConstraintName,
   FormField,
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   IoMapped,
   IoParameter,
@@ -172,6 +184,7 @@ import type {
   StartEvent as IrStartEvent,
   BoundaryEvent as IrBoundaryEvent,
   TaskListener,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -220,15 +233,26 @@ interface Frontier {
   waitingStarts?: string[];
 }
 
-/** `taken` is shared document-wide and seeded with every authored name. */
+/**
+ * `taken` is shared document-wide and seeded with every authored name.
+ * `takeBySource` holds a member block's take lines under the element whose
+ * outgoing flow runs them; it is shared per process, since an event
+ * sub-process's start sits in a nested container.
+ */
 interface Builder {
   readonly flowElements: FlowElement[];
   readonly sequenceFlows: IrSequenceFlow[];
   readonly taken: Set<string>;
+  readonly takeBySource: Map<string, ListenerBinding[]>;
 }
 
 function nestedBuilder(parent: Builder): Builder {
-  return { flowElements: [], sequenceFlows: [], taken: parent.taken };
+  return {
+    flowElements: [],
+    sequenceFlows: [],
+    taken: parent.taken,
+    takeBySource: parent.takeBySource,
+  };
 }
 
 /**
@@ -258,9 +282,11 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     flowElements: [],
     sequenceFlows: [],
     taken,
+    takeBySource: new Map(),
   };
 
   lowerContainerBody(builder, process.body, process.name, process.name);
+  attachTakeListeners(builder, builder.takeBySource);
 
   const settings = settingsOf(process.items);
   const { errorCodes, escalationCodes } = eventIdentities({
@@ -433,6 +459,10 @@ function lowerBlock(
 
     const frontier = lowerStatement(builder, stmt, x);
     const stmtEntry = frontier.entry!;
+    // A gateway statement's member block holds its gateways' listeners.
+    if (gatewayStatementRuleOf(stmt) === undefined && 'listeners' in stmt) {
+      registerTake(builder, stmtEntry, stmt.listeners);
+    }
 
     if (entry === null) {
       entry = stmtEntry;
@@ -542,6 +572,7 @@ function lowerStartEvent(builder: Builder, stmt: AstStartEvent): Frontier {
     ...readFormReference(settingsOf(stmt.items)),
     ...defined({
       formFields: lowerFormFields(stmt),
+      formProperties: lowerFormProperties(stmt),
       eventDefinition: startEventDefinition(stmt),
       initiator: attrValue(settingsOf(stmt.items), 'initiator'),
     }),
@@ -601,18 +632,53 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
     ...defined({
       assignee: attrValue(settings, 'assignee'),
       formFields: lowerFormFields(stmt),
+      formProperties: lowerFormProperties(stmt),
       candidateGroups: attrValue(settings, 'candidateGroups'),
       candidateUsers: attrValue(settings, 'candidateUsers'),
       dueDate: attrValue(settings, 'dueDate'),
       followUpDate: attrValue(settings, 'followUpDate'),
       priority: numericOrElAttrValue(settings, 'priority'),
       taskListeners: readTaskListeners(stmt.listeners),
+      variableDeclarations: readVariableDeclarations(stmt.vars),
     }),
     ...readLoop(stmt),
     ...readIoParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
   return { entry: stmt.name, exit: stmt.name };
+}
+
+function readVariableDeclarations(
+  vars: VarDecl[],
+): VariableDeclaration[] | undefined {
+  if (vars.length === 0) {
+    return undefined;
+  }
+  return vars.map((decl) => {
+    const settings = settingsOf(decl.items);
+    return {
+      name: decl.name,
+      type: toVarType(decl.type),
+      ...defined(
+        Object.fromEntries(
+          VARIABLE_DECLARATION_KEYS.map((key) => [
+            key,
+            attrValue(settings, key),
+          ]),
+        ),
+      ),
+    };
+  });
+}
+
+function toVarType(type: string): VarType {
+  const mapped = VAR_TYPES.find((t) => t === type);
+  if (mapped === undefined) {
+    throw new Error(
+      `astToIr: unsupported var type '${type}' (expected ${formatPlainWordList(VAR_TYPES)}).`,
+    );
+  }
+  return mapped;
 }
 
 /**
@@ -646,20 +712,59 @@ function readFormReference(attrs: KeyValueAttr[]): FormReference {
 function lowerFormFields(
   node: AstStartEvent | AstUserTask,
 ): FormField[] | undefined {
-  const fields = node.forms.flatMap((f) => f.fields);
+  const fields = node.forms
+    .filter((form) => form.kind === undefined)
+    .flatMap((form) => form.fields);
   if (fields.length === 0) {
     return undefined;
   }
   return fields.map(lowerFormField);
 }
 
+function lowerFormProperties(
+  node: AstStartEvent | AstUserTask,
+): FormProperty[] | undefined {
+  const fields = node.forms
+    .filter((form) => form.kind === FORM_PROPERTIES_WORD)
+    .flatMap((form) => form.fields);
+  if (fields.length === 0) {
+    return undefined;
+  }
+  return fields.map(lowerFormProperty);
+}
+
+function lowerFormProperty(f: AstFormField): FormProperty {
+  const settings = settingsOf(f.items);
+  const values = lowerEnumValues(f);
+  return {
+    id: f.id,
+    ...defined({
+      name: f.label,
+      type:
+        f.type === FORM_PROPERTY_UNTYPED ? undefined : toFormFieldType(f.type),
+      datePattern: attrValue(settings, DATE_PATTERN_KEY),
+      required: boolAttrValue(settings, 'required'),
+      readable: boolAttrValue(settings, 'readable'),
+      writable: boolAttrValue(settings, 'writable'),
+      variable: attrValue(settings, 'variable'),
+      expression: attrValue(settings, 'expression'),
+      defaultValue:
+        f.defaultValue === undefined
+          ? undefined
+          : renderFormDefault(f.defaultValue),
+    }),
+    ...(values.length > 0 ? { values } : {}),
+  };
+}
+
+function lowerEnumValues(f: AstFormField): FormFieldValue[] {
+  return f.values.map((v) => ({ id: v.id, ...defined({ label: v.label }) }));
+}
+
 function lowerFormField(f: AstFormField): FormField {
   const settings = settingsOf(f.items);
   const constraints = readFormFieldConstraints(settings);
-  const values: FormFieldValue[] = f.values.map((v) => ({
-    id: v.id,
-    ...defined({ label: v.label }),
-  }));
+  const values = lowerEnumValues(f);
   return {
     id: f.id,
     type: toFormFieldType(f.type),
@@ -1008,7 +1113,7 @@ function lowerForkBranches(
       builder,
       sourceId,
       lowered.entry ?? joinId,
-      branch.condition,
+      { ...branch.condition, ...headTake(branch.block) },
       branch.flowId,
     );
     joinContinuation(builder, lowered, joinId);
@@ -1041,7 +1146,10 @@ function lowerWhile(
   const body = lowerBlock(builder, stmt.body.statements, x);
 
   if (body.entry !== null) {
-    addFlow(builder, loopId, body.entry, condition);
+    addFlow(builder, loopId, body.entry, {
+      ...condition,
+      ...headTake(stmt.body),
+    });
   }
   if (body.exit !== null) {
     addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
@@ -1072,7 +1180,10 @@ function lowerDoWhile(
     addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
   }
   if (body.entry !== null) {
-    addFlow(builder, loopId, body.entry, condition);
+    addFlow(builder, loopId, body.entry, {
+      ...condition,
+      ...headTake(stmt.body),
+    });
   }
 
   return {
@@ -1180,6 +1291,7 @@ function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
       ...readEngineAttributes(branch),
     });
     addFlow(builder, raceId, catchId);
+    registerTake(builder, catchId, branch.listeners);
 
     const lowered = lowerBlock(builder, branch.body.statements, coord);
     addFlow(builder, catchId, lowered.entry ?? joinId);
@@ -1222,6 +1334,7 @@ function lowerOnHandler(builder: Builder, stmt: OnHandler, x: string): void {
   lowerContainerBody(nested, stmt.body.statements, x, id);
 
   const start = ensureHandlerStart(nested, id);
+  registerTake(builder, start.id, stmt.listeners);
   start.eventDefinition = handlerEventDefinition(stmt);
   if (hasFlag(stmt.items, 'alongside')) {
     start.isInterrupting = false;
@@ -1268,6 +1381,7 @@ function lowerBoundaryHandler(
     ...readEngineAttributes(stmt),
   };
   builder.flowElements.push(boundary);
+  registerTake(builder, id, stmt.listeners);
 
   const body = lowerBlock(builder, stmt.body.statements, x);
   if (eventDefinition.kind === 'compensation') {
@@ -1943,7 +2057,8 @@ function readExtensionProperties(
   params: AstIoParameter[],
 ): ExtensionProperty[] | undefined {
   const properties = textParams(params, PROPERTY_DIRECTION).map(
-    ({ name, text }) => ({ key: name, value: text }),
+    ({ name, text, written }) =>
+      isLiteralNull(written) ? { key: name } : { key: name, value: text },
   );
   return properties.length === 0 ? undefined : properties;
 }
@@ -2080,7 +2195,7 @@ function addFlow(
   builder: Builder,
   sourceRef: string,
   targetRef: string,
-  condition?: FlowCondition,
+  attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>,
   forcedId?: string,
 ): void {
   const id =
@@ -2088,10 +2203,60 @@ function addFlow(
 
   builder.sequenceFlows.push({
     id,
-    ...condition,
+    ...attrs,
     sourceRef,
     targetRef,
   });
+}
+
+function takeLines(listeners: AstListener[]): ListenerBinding[] {
+  return listeners
+    .filter((listener) => listener.event === FLOW_LISTENER_EVENT)
+    .map(listenerBinding);
+}
+
+/**
+ * An event sub-process's header lines and those of the start written in its
+ * body both land on the start's flow; the header's are registered last but
+ * run first, as written.
+ */
+function registerTake(
+  builder: Builder,
+  sourceId: string,
+  listeners: AstListener[],
+): void {
+  const take = takeLines(listeners);
+  if (take.length === 0) return;
+  const after = builder.takeBySource.get(sourceId) ?? [];
+  builder.takeBySource.set(sourceId, [...take, ...after]);
+}
+
+/**
+ * The take lines before a branch block's first statement, for the flow the
+ * gateway takes into the branch. A take line after a statement is in no slot.
+ */
+function headTake(block: Block): Pick<IrSequenceFlow, 'takeListeners'> {
+  const take = takeLines(headListenersOf(block));
+  return take.length > 0 ? { takeListeners: take } : {};
+}
+
+/**
+ * A member block's take lines go on every flow leaving their element. Most of
+ * those flows are created after the element is lowered, and an event
+ * sub-process's start is minted inside its body, so they are attached once
+ * the whole process is built.
+ */
+function attachTakeListeners(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+  bySource: ReadonlyMap<string, ListenerBinding[]>,
+): void {
+  for (const flow of container.sequenceFlows) {
+    const take = bySource.get(flow.sourceRef);
+    if (take !== undefined) flow.takeListeners = take;
+  }
+  for (const element of container.flowElements) {
+    if (element.kind === 'subProcess') attachTakeListeners(element, bySource);
+  }
 }
 
 function joinContinuation(

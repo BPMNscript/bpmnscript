@@ -20,6 +20,7 @@ import {
   END_TRIGGERS,
   ENGINE_ID_TEXT,
   EXECUTION_LISTENER_EVENTS,
+  FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   FORM_BOUND_TEXT,
@@ -31,10 +32,20 @@ import {
   ISO_DATE_ONLY_TEXT,
   isDynamicScriptPath,
   isPlainName,
+  isSpellableName,
+  VAR_TYPES,
+  VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
+  declarationSourceWithoutDst,
+  DECLARATION_WITHOUT_DST_NOTE,
+  declarationLinkWithoutSrc,
+  DECLARATION_LINK_WITHOUT_SRC_NOTE,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
   SCRIPT_RESOURCE_SCHEMES,
+  formPropertyBoolean,
+  FORM_PROPERTY_FALSE,
+  FORM_PROPERTY_TRUE,
   isFenceTag,
   scriptFormatOf,
   scriptResourceScheme,
@@ -77,6 +88,7 @@ import type {
   FormFieldConstraint,
   FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   FormRef,
   InclusiveGateway,
@@ -102,6 +114,7 @@ import type {
   Task,
   TaskListener,
   UserTask,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -325,6 +338,10 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ),
   ...ownedRows(FORM_REFERENCE_ATTRS, ['bpmn:StartEvent']),
   ...ownedRows(IMPLEMENTATION_ATTRS, IMPLEMENTATION_OWNERS),
+  ...ownedRows(
+    ['type', ...VARIABLE_DECLARATION_ATTRIBUTE_KEYS],
+    ['bpmn:Property'],
+  ),
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
@@ -365,6 +382,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
 
 const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:FormData', ['bpmn:StartEvent', 'bpmn:UserTask']],
+  ['operaton:FormProperty', ['initial:bpmn:StartEvent', 'bpmn:UserTask']],
   ['operaton:FailedJobRetryTimeCycle', JOB_SETTING_OWNERS],
   ['operaton:In', ['bpmn:CallActivity', 'throw:bpmn:SignalEventDefinition']],
   ['operaton:Out', ['bpmn:CallActivity']],
@@ -378,7 +396,10 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
       'bpmn:EndEvent',
     ],
   ],
-  ['operaton:ExecutionListener', [...ENGINE_ATTRIBUTE_OWNERS, 'bpmn:Process']],
+  [
+    'operaton:ExecutionListener',
+    [...ENGINE_ATTRIBUTE_OWNERS, 'bpmn:Process', 'bpmn:SequenceFlow'],
+  ],
   ['operaton:TaskListener', ['bpmn:UserTask']],
   ['operaton:Field', IMPLEMENTATION_OWNERS],
   ['operaton:Properties', [...SERVICE_TASK_LIKE_OWNERS, ...THROW_EVENT_TAGS]],
@@ -402,6 +423,22 @@ const CONSUMED_CHILD_ATTRS = consumptionTable([
     ['id', 'label', 'type', 'defaultValue', 'datePattern'],
   ],
   ['operaton:FormField/operaton:Value', ['id', 'name']],
+  [
+    'operaton:FormProperty',
+    [
+      'id',
+      'name',
+      'type',
+      'required',
+      'readable',
+      'writable',
+      'variable',
+      'expression',
+      'datePattern',
+      'default',
+    ],
+  ],
+  ['operaton:FormProperty/operaton:Value', ['id', 'name']],
   ['operaton:Properties', []],
   ['operaton:Property', ['id', 'value']],
   ['bpmn:ExtensionElements/operaton:Properties', []],
@@ -516,18 +553,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
   [
     'initial:bpmn:StartEvent/formHandlerClass',
     "reads it on the process's own start",
-  ],
-  [
-    'bpmn:SequenceFlow/operaton:ExecutionListener',
-    'runs it when the flow is taken, whatever its event says',
-  ],
-  [
-    'initial:bpmn:StartEvent/operaton:FormProperty',
-    'reads it as a field of the start form',
-  ],
-  [
-    'bpmn:UserTask/operaton:FormProperty',
-    'reads it as a field of the task form',
   ],
   [
     'bpmn:UserTask/formHandlerClass',
@@ -962,7 +987,6 @@ async function importDocument(
     warnings,
     reportedRootIds,
     recoveredPositions,
-    new Set(processEls.flatMap((el) => [...initialStartIds(el)])),
   );
   return { processes, warnings };
 }
@@ -1490,53 +1514,6 @@ function positionsUnderRoots(
   return positions;
 }
 
-interface FormPropertyOwner {
-  id: string;
-  type: string;
-  qualifier?: 'initial';
-}
-
-/**
- * The operaton moddle package declares no `formProperty`, so moddle reports it
- * as unparsable content with no owner. The owner is read back from the source
- * by the element's position.
- */
-function formPropertyOwners(
-  xml: string,
-  initialStarts: ReadonlySet<string>,
-): Map<string, FormPropertyOwner> {
-  const owners = new Map<string, FormPropertyOwner>();
-  const parser = new Parser();
-  const stack: { local: string; id?: string }[] = [];
-  parser.on(
-    'openTag',
-    (elementName, getAttrs, _decodeEntities, selfClosing, getContext) => {
-      const local = localNameOf(elementName);
-      const owner = stack.at(-2);
-      if (
-        local === 'formProperty' &&
-        stack.at(-1)?.local === 'extensionElements' &&
-        owner?.id !== undefined
-      ) {
-        const { line, column } = getContext();
-        owners.set(positionKey(line, column), {
-          id: owner.id,
-          type: `bpmn:${owner.local.charAt(0).toUpperCase()}${owner.local.slice(1)}`,
-          ...(owner.local === 'startEvent' && initialStarts.has(owner.id)
-            ? { qualifier: 'initial' as const }
-            : {}),
-        });
-      }
-      if (!selfClosing) stack.push({ local, id: getAttrs()['id'] });
-    },
-  );
-  parser.on('closeTag', (_elementName, _decodeEntities, selfClosing) => {
-    if (!selfClosing) stack.pop();
-  });
-  parser.parse(xml);
-  return owners;
-}
-
 interface DroppedCondition {
   xsiType: string;
   body: string;
@@ -1741,13 +1718,11 @@ function collectUnparsableResidualDrops(
   warnings: ImportWarning[],
   reportedRootIds: ReadonlySet<string>,
   recoveredPositions: ReadonlySet<string>,
-  initialStarts: ReadonlySet<string>,
 ): void {
   const underReportedRoot = new Set([
     ...positionsUnderRoots(xml, reportedRootIds),
     ...recoveredPositions,
   ]);
-  let formPropertyAt: Map<string, FormPropertyOwner> | undefined;
   for (const warning of moddleWarnings) {
     const message = String(warning.message ?? '');
     const match = /unparsable content <([^>]+)>/i.exec(message);
@@ -1760,21 +1735,6 @@ function collectUnparsableResidualDrops(
         ? positionKey(+lineMatch[1], +columnMatch[1])
         : undefined;
     if (at !== undefined && underReportedRoot.has(at)) continue;
-    const owner =
-      localNameOf(construct) === 'formProperty' && at !== undefined
-        ? (formPropertyAt ??= formPropertyOwners(xml, initialStarts)).get(at)
-        : undefined;
-    if (owner !== undefined) {
-      warnUnimportedSetting(
-        warnings,
-        owner.id,
-        "'operaton:formProperty'",
-        owner.type,
-        'operaton:FormProperty',
-        owner.qualifier,
-      );
-      continue;
-    }
     const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
     warnings.push({
       elementId: processId,
@@ -2091,15 +2051,6 @@ function isInitialStart(start: ModdleElement): boolean {
   return plainOrTimer === undefined
     ? starts.length === 1
     : plainOrTimer === start;
-}
-
-function initialStartIds(processEl: ModdleElement): Set<string> {
-  const children = (processEl.get('flowElements') ?? []) as ModdleElement[];
-  return new Set(
-    children
-      .filter((el) => el.$type === 'bpmn:StartEvent' && isInitialStart(el))
-      .flatMap((el) => (el.id === undefined ? [] : [el.id])),
-  );
 }
 
 const ACTIVITY_TYPES: ReadonlySet<string> = new Set(ACTIVITY_TAGS);
@@ -4774,6 +4725,8 @@ function collectUnmappedBpmnDrops(
     if (READ_BPMN_CHILDREN.has(prop.name)) continue;
     // `readAssignment` reads a user task's roles; no other activity's are read.
     if (prop.name === 'resources' && el.$type === 'bpmn:UserTask') continue;
+    // `readVariableDeclarations` carries them.
+    if (prop.name === 'properties' && el.$type === 'bpmn:UserTask') continue;
     const value = el.get(prop.name);
     // A single element is spelled as its property, a list item as its own type.
     const items = Array.isArray(value) ? value : [value];
@@ -4788,9 +4741,6 @@ function collectUnmappedBpmnDrops(
         message:
           `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
-        ...(el.$type === 'bpmn:UserTask' && child.$type === 'bpmn:Property'
-          ? ENGINE_READS
-          : {}),
       });
     }
   }
@@ -5182,14 +5132,20 @@ function readStartAttributes(
   id: string,
   hostKind: ContainerHostKind,
   warnings: ImportWarning[],
-): Pick<StartEvent, 'initiator' | 'formFields' | keyof FormReference> {
+): Pick<
+  StartEvent,
+  'initiator' | 'formFields' | 'formProperties' | keyof FormReference
+> {
   const initiator = readNamespacedText(el, 'initiator');
   if (hostKind === 'process') {
     const formReference = readStartFormReference(el, id, warnings);
     const formFields = readFormFields(el, id, warnings);
+    const formProperties = isInitialStart(el)
+      ? readFormProperties(el, id, warnings)
+      : undefined;
     return {
       ...formReference,
-      ...defined({ formFields, initiator }),
+      ...defined({ formFields, formProperties, initiator }),
     };
   }
   if (
@@ -6262,10 +6218,12 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const formKey = readNamespacedText(el, 'formKey');
   const formRef = readFormRef(el, id, USER_TASK_FORM_OWNER, warnings);
   const formFields = readFormFields(el, id, warnings);
+  const formProperties = readFormProperties(el, id, warnings);
   const taskListeners = readTaskListeners(el, id, warnings);
   const dueDate = readTaskDate(el, id, 'dueDate');
   const followUpDate = readTaskDate(el, id, 'followUpDate');
   const priority = readTaskPriority(el, id);
+  const variableDeclarations = readVariableDeclarations(el, id, warnings);
 
   return {
     kind: 'userTask',
@@ -6276,6 +6234,8 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
       formKey,
       formRef,
       formFields,
+      formProperties,
+      variableDeclarations,
       dueDate,
       followUpDate,
       priority,
@@ -6284,6 +6244,102 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
   };
+}
+
+/**
+ * `BpmnParse.parseProperty` names a property by `name`, else by `id`, and
+ * `parsePropertyCustomExtensions` reads the type and the six copy settings.
+ * It stores the type and never reads it, so a word outside the script types
+ * is written back as `any`.
+ */
+function readVariableDeclarations(
+  el: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): VariableDeclaration[] | undefined {
+  const properties = el.get('properties') as ModdleElement[];
+  if (properties.length === 0) return undefined;
+
+  return properties.map((property) => {
+    const id = readText(property, 'id');
+    const name = readText(property, 'name') ?? id;
+    if (name === undefined) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        "a 'bpmn:property' carries neither a 'name' nor an 'id'",
+        'note: Operaton refuses to deploy it',
+      );
+    }
+    if (!isSpellableName(name)) {
+      throw new UnsupportedVariableNameError(
+        ownerId,
+        "its 'bpmn:property' name",
+        name,
+      );
+    }
+
+    const written = readNamespacedText(property, 'type');
+    const known = VAR_TYPES.find((type) => type === written);
+    if (written !== undefined && known === undefined) {
+      warnings.push({
+        elementId: ownerId,
+        category: 'rewritten',
+        message:
+          `the type '${oneLine(written)}' of property '${name}' on '${ownerId}' is written back as 'any'\n` +
+          'note: Operaton stores the type and never reads it',
+      });
+    }
+
+    warnUnreadPropertyParts(property, ownerId, warnings);
+    const settings = Object.fromEntries(
+      VARIABLE_DECLARATION_ATTRIBUTE_KEYS.flatMap((key) => {
+        const value = readNamespacedText(property, key);
+        return value === undefined ? [] : [[key, value]];
+      }),
+    );
+    const source = declarationSourceWithoutDst((key) => key in settings);
+    if (source !== undefined) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `property '${name}' has '${source}' and no 'dst'`,
+        DECLARATION_WITHOUT_DST_NOTE,
+      );
+    }
+    if (declarationLinkWithoutSrc((key) => key in settings)) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `property '${name}' has 'link' and no 'src'`,
+        DECLARATION_LINK_WITHOUT_SRC_NOTE,
+      );
+    }
+    return {
+      name,
+      type: known ?? (written === undefined ? 'string' : 'any'),
+      ...defined({ id }),
+      ...settings,
+    };
+  });
+}
+
+/** A property's `itemSubjectRef`, documentation, data state and foreign parts have no slot. */
+function warnUnreadPropertyParts(
+  property: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): void {
+  const at = property.id ?? ownerId;
+  if (property.get('itemSubjectRef') !== undefined) {
+    warnings.push({
+      elementId: at,
+      category: 'unmappedConstruct',
+      message:
+        `attribute 'itemSubjectRef' on '${at}' was not imported\n` +
+        'note: Operaton never reads it, so the rebuilt document runs the same',
+    });
+  }
+  warnDocumentationDrop(property, at, 'a property', warnings);
+  collectUnmappedBpmnDrops(property, at, warnings);
+  collectExtensionDrops(property, at, warnings);
 }
 
 /**
@@ -7611,7 +7667,11 @@ function mapSequenceFlow(
     id,
     sourceRef,
     targetRef,
-    ...defined({ conditionExpression, conditionDocumentation }),
+    ...defined({
+      conditionExpression,
+      conditionDocumentation,
+      takeListeners: readTakeListeners(el, id, warnings),
+    }),
   };
 }
 
@@ -8312,13 +8372,36 @@ function refuseUnspellableVariable(
   );
 }
 
+/**
+ * Backticks carry any name but the empty one and one with a line break; the
+ * engine accepts any non-empty form field or form property id.
+ */
+function refuseUnquotableName(
+  name: string,
+  what: string,
+  ownerId: string,
+  why: string,
+): void {
+  if (isSpellableName(name)) return;
+  throw new UnsupportedExtensionFormError(
+    ownerId,
+    `${what} is one the script cannot spell`,
+    `note: ${why}, so writing another would change what runs, and a line break cannot be written even in backticks`,
+  );
+}
+
 function readFormField(
   field: ModdleElement,
   ownerId: string,
   warnings: ImportWarning[],
 ): FormField {
   const fieldId = requireId(field);
-  refuseUnspellableVariable(fieldId, "'operaton:formField'", ownerId);
+  refuseUnquotableName(
+    fieldId,
+    `the form field id '${oneLine(fieldId)}'`,
+    ownerId,
+    'the id is the variable the engine sets',
+  );
   const type = importFormFieldType(readString(field, 'type'), fieldId, ownerId);
   const ctx: FieldContext = {
     fieldId,
@@ -8378,6 +8461,101 @@ function readFormField(
     ...(constraints.length === 0 ? {} : { constraints }),
     ...(properties.length === 0 ? {} : { properties }),
   };
+}
+
+/**
+ * Read by `DefaultFormHandler.parseFormProperties` from a user task and from
+ * the process's own start, beside any `operaton:formData`. An absent type is
+ * allowed here.
+ */
+function readFormProperties(
+  el: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): FormProperty[] | undefined {
+  const report = reporter(warnings, ownerId);
+  const properties = extensionsOf(el, 'operaton:FormProperty').map((property) =>
+    readFormProperty(property, ownerId, report),
+  );
+  return properties.length === 0 ? undefined : properties;
+}
+
+function readFormProperty(
+  property: ModdleElement,
+  ownerId: string,
+  report: Report,
+): FormProperty {
+  const id = requireId(property);
+  refuseUnquotableName(
+    id,
+    `the form property id '${oneLine(id)}'`,
+    ownerId,
+    'the id keys the property in the form data',
+  );
+  const operatonType = readText(property, 'type');
+  const type =
+    operatonType === undefined
+      ? undefined
+      : importFormFieldType(operatonType, id, ownerId, 'form property');
+  const subject = `form property '${id}' of '${ownerId}'`;
+  let datePattern = readString(property, 'datePattern');
+  if (datePattern !== undefined && type !== 'date') {
+    report(
+      `'datePattern' on ${subject} was not imported\n` +
+        'note: Operaton reads it on a date property alone',
+    );
+    datePattern = undefined;
+  }
+  const values = readEnumValues(
+    property,
+    { type, subject, report },
+    'property',
+  );
+  const flag = (attribute: 'required' | 'readable' | 'writable') =>
+    readFormPropertyFlag(property, attribute, subject, ownerId, report);
+  return {
+    id,
+    ...defined({
+      name: readText(property, 'name'),
+      type,
+      datePattern,
+      required: flag('required'),
+      readable: flag('readable'),
+      writable: flag('writable'),
+      variable: readText(property, 'variable'),
+      expression: readText(property, 'expression'),
+      defaultValue: readText(property, 'default'),
+    }),
+    ...(values.length === 0 ? {} : { values }),
+  };
+}
+
+/** The engine reads ten spellings and fails the deployment on any other text. */
+function readFormPropertyFlag(
+  property: ModdleElement,
+  attribute: 'required' | 'readable' | 'writable',
+  subject: string,
+  ownerId: string,
+  report: Report,
+): boolean | undefined {
+  const written = readText(property, attribute);
+  if (written === undefined) return undefined;
+  const flag = formPropertyBoolean(written);
+  if (flag === undefined) {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${attribute}="${written}" on ${subject} is not a boolean`,
+      `note: Operaton fails the deployment on a flag that is not ${formatPlainWordList([...FORM_PROPERTY_TRUE, ...FORM_PROPERTY_FALSE])}`,
+    );
+  }
+  if (written !== String(flag)) {
+    report(
+      `'${attribute}="${written}"' on ${subject} was imported as ${flag}\n` +
+        `note: Operaton reads "${written}" as ${flag}, and the rebuilt document writes it as "${flag}"`,
+      'rewritten',
+    );
+  }
+  return flag;
 }
 
 interface DefaultMisfit {
@@ -8444,11 +8622,19 @@ function literalDefaultMisfit(
 
 /**
  * The engine reads enum values into a `LinkedHashMap`: a repeated id keeps its
- * first position and its last `name`.
+ * first position and its last `name`. A form property and a form field read
+ * them the same way; `noun` names the owner in the warnings.
  */
 function readEnumValues(
   field: ModdleElement,
-  { type, subject, report }: FieldContext,
+  {
+    type,
+    subject,
+    report,
+  }: Pick<FieldContext, 'subject' | 'report'> & {
+    type: FormFieldType | undefined;
+  },
+  noun: 'field' | 'property' = 'field',
 ): FormFieldValue[] {
   const valueEls = field.get('values') as ModdleElement[];
   if (valueEls.length === 0) return [];
@@ -8457,7 +8643,7 @@ function readEnumValues(
     report(
       `${n} 'operaton:value' ${n === 1 ? 'child' : 'children'} of ` +
         `${subject} ${n === 1 ? 'was' : 'were'} not imported\n` +
-        'note: Operaton reads them on an enum field alone',
+        `note: Operaton reads them on an enum ${noun} alone`,
     );
     return [];
   }
@@ -8595,13 +8781,13 @@ function readPropertyEntries(
   const byKey = new Map<string, ExtensionProperty>();
   entries.forEach((entry, i) => {
     const key = readString(entry, keyAttr);
-    // Both readers `put` the attribute as written, so `value=""` is an entry.
+    // Both readers `put` the attribute as written: `value=""` is an entry, and
+    // so is an absent value, as a `null` one.
     const raw = entry.get('value');
     const value = typeof raw === 'string' ? raw : undefined;
-    if (key === undefined || value === undefined) {
+    if (key === undefined) {
       report(
-        `'operaton:property' ${key === undefined ? `#${i + 1}` : `'${key}'`} ` +
-          `of ${subject} has no '${key === undefined ? keyAttr : 'value'}' and ` +
+        `'operaton:property' #${i + 1} of ${subject} has no '${keyAttr}' and ` +
           'was not imported',
         'extensionAttribute',
         true,
@@ -8615,7 +8801,7 @@ function readPropertyEntries(
         'rewritten',
       );
     }
-    byKey.set(key, { key, value });
+    byKey.set(key, value === undefined ? { key } : { key, value });
   });
   return [...byKey.values()];
 }
@@ -8624,6 +8810,7 @@ function importFormFieldType(
   operatonType: string | undefined,
   fieldId: string,
   ownerId: string,
+  noun?: 'form property',
 ): FormFieldType {
   const mapped =
     operatonType === undefined
@@ -8634,6 +8821,7 @@ function importFormFieldType(
       ownerId,
       fieldId,
       operatonType ?? '(none)',
+      noun,
     );
   }
   return mapped;
@@ -8932,20 +9120,15 @@ function readScriptSource(
 }
 
 /**
- * The fence ends at the first three backticks, so a backtick at the end of
- * the body would join the closing fence and leave one behind it.
+ * A fence closes at its own count of backticks, so a longer fence encloses any
+ * run in the body; a backtick at the end of the body would join the closing
+ * fence, whatever its length.
  */
 function checkScriptBody(code: string, where: string, refuse: Refusal): void {
-  if (code.includes('```')) {
-    throw refuse(
-      `${where} contains three consecutive backticks`,
-      'note: no script fence in BPMNscript can enclose them',
-    );
-  }
   if (code.endsWith('`')) {
     throw refuse(
       `${where} ends with a backtick`,
-      'note: a script fence in BPMNscript cannot end its body with a backtick',
+      'note: no fence can close right after a backtick',
     );
   }
 }
@@ -9032,6 +9215,43 @@ function readExecutionListeners(
     },
     () => ({}),
   );
+}
+
+/**
+ * `BpmnParse.parseExecutionListenersOnTransition` never reads `event` and runs
+ * every listener on a flow when the flow is taken, so any event imports and is
+ * written back as `take`.
+ */
+function readTakeListeners(
+  el: ModdleElement,
+  flowId: string,
+  warnings: ImportWarning[],
+): ListenerBinding[] | undefined {
+  const spec: ListenerSpec<string> = {
+    type: 'operaton:ExecutionListener',
+    tag: "'operaton:executionListener'",
+    events: [FLOW_LISTENER_EVENT],
+    ownerId: flowId,
+    warnings,
+  };
+  const found = extensionsOf(el, spec.type);
+  if (found.length === 0) return undefined;
+
+  const bindings = found.map((listener) => readListenerBinding(listener, spec));
+  if (
+    found.some(
+      (listener) => readString(listener, 'event') !== FLOW_LISTENER_EVENT,
+    )
+  ) {
+    warnings.push({
+      elementId: flowId,
+      category: 'rewritten',
+      message:
+        `listener on flow '${flowId}' is written back with the event '${FLOW_LISTENER_EVENT}'\n` +
+        "note: Operaton runs a flow's listener when the flow is taken, whatever its event says",
+    });
+  }
+  return bindings;
 }
 
 function readTaskListeners(

@@ -28,6 +28,7 @@ import {
   isCodeDecl,
   isDoWhileStatement,
   isEmitStatement,
+  isFormBlock,
   isFormField,
   isIfStatement,
   isListener,
@@ -40,6 +41,7 @@ import {
   isStatement,
   isSubProcess,
   isThrowStatement,
+  isVarDecl,
   isVarRef,
   isWhileStatement,
   CodeDecl,
@@ -54,6 +56,7 @@ import {
 } from './generated/ast.js';
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
+  hasLeavingFlow,
   isActivityStatement,
   isAttemptBlock,
   isEscalationLegalHost,
@@ -76,7 +79,11 @@ import {
   type VariableSymbolProvider,
 } from './variable-symbol-provider.js';
 import {
+  type AttributeOwner,
   attributeBlockRuleOf,
+  FLOW_LISTENER_EVENT,
+  isGatewayBranchBlock,
+  VARIABLE_DECLARATION_KEYS,
   BOOLEAN_SETTING_KEYS,
   BOUNDARY_TRIGGERS,
   BUSINESS_KEY_FIELD_KEY,
@@ -106,6 +113,9 @@ import {
   FIELD_DIRECTION,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_UNTYPED,
   gatewayStatementRuleOf,
   HANDLER_START_TRIGGERS,
   INPUT_DIRECTION,
@@ -113,6 +123,7 @@ import {
   GATEWAY_JOIN_KEYS,
   gatewayListenerEventsFor,
   HISTORY_TIME_TO_LIVE_NONE,
+  isPlainName,
   LABEL_KEY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
@@ -351,6 +362,20 @@ const FORM_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [BUSINESS_KEY_FIELD_KEY]: `${BUSINESS_KEY_FIELD_KEY}: true`,
 };
 
+/** `readable` and `writable` default to true, so only `false` changes anything. */
+const FORM_PROPERTY_SNIPPETS: Readonly<Record<string, string>> = {
+  ...SETTING_SNIPPETS,
+  readable: 'readable: false',
+  writable: 'writable: false',
+  variable: 'variable: "${1:name}"',
+  expression: 'expression: "${1:#{bean.value}}"',
+};
+
+/** A form field's `property` and value lines have no slot on a form property. */
+const inFormProperties = (field: AstNode): boolean =>
+  isFormBlock(field.$container) &&
+  field.$container.kind === FORM_PROPERTIES_WORD;
+
 const DECLARATION_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_CODE_FIELD]: `${EVENT_CODE_FIELD}: "\${1:code}"`,
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: "\${1:message}"`,
@@ -505,9 +530,21 @@ function flagWordsFor(node: AstNode): readonly string[] {
 }
 
 /** `undefined` where `node` has no parens of its own, which `owningElement` keys on. */
+/** Every declaration setting is text, a quoted string scaffolded with its own name. */
+const DECLARATION_SNIPPETS: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    VARIABLE_DECLARATION_KEYS.map((key) => [key, `${key}: "\${1:${key}}"`]),
+  );
+
 function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   if (isProcess(node)) {
     return settingForms(PROCESS_HEADER_KEYS);
+  }
+  // A process variable takes no settings.
+  if (isVarDecl(node)) {
+    return isProcess(node.$container)
+      ? []
+      : settingForms(VARIABLE_DECLARATION_KEYS, DECLARATION_SNIPPETS);
   }
   if (isListener(node)) {
     return settingForms([
@@ -516,7 +553,9 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
     ]);
   }
   if (isFormField(node)) {
-    return settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
+    return inFormProperties(node)
+      ? settingForms(FORM_PROPERTY_SETTING_KEYS, FORM_PROPERTY_SNIPPETS)
+      : settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
   }
   if (isCodeDecl(node)) {
     return settingForms(
@@ -599,7 +638,7 @@ function parameterDirectionsOf(owner: AstNode): readonly string[] {
     return bindsAField(owner) ? [FIELD_DIRECTION] : [];
   }
   if (isFormField(owner)) {
-    return [PROPERTY_DIRECTION];
+    return inFormProperties(owner) ? [] : [PROPERTY_DIRECTION];
   }
   const rule = attributeBlockRuleOf(owner);
   if (!rule) return [];
@@ -706,11 +745,7 @@ function gatewayListenerPositionAt(
 function gatewayOpeningBefore(
   handler: OnHandler,
 ): { gateway: AstNode; certain: boolean } | undefined {
-  const siblings = (handler.$container as unknown as Record<string, unknown>)[
-    handler.$containerProperty!
-  ];
-  if (!Array.isArray(siblings)) return undefined;
-  const previous: unknown = siblings[siblings.indexOf(handler) - 1];
+  const previous = previousSibling(handler);
   const block = isIfStatement(previous)
     ? previous.then
     : isWhileStatement(previous) || isDoWhileStatement(previous)
@@ -720,6 +755,15 @@ function gatewayOpeningBefore(
     !closesWithBrace(block.$cstNode) &&
     block.statements.length === 0
     ? { gateway: previous as AstNode, certain: block.listeners.length > 0 }
+    : undefined;
+}
+
+function previousSibling(handler: OnHandler): unknown {
+  const siblings = (handler.$container as unknown as Record<string, unknown>)[
+    handler.$containerProperty!
+  ];
+  return Array.isArray(siblings)
+    ? (siblings[siblings.indexOf(handler) - 1] as unknown)
     : undefined;
 }
 
@@ -744,6 +788,35 @@ const ownBraces = (node: AstNode): CstNode[] =>
 function opensProcessBody(handler: OnHandler): boolean {
   const process = handler.$container;
   return isProcess(process) && process.body[0] === handler;
+}
+
+/**
+ * As at the process head, a take listener may stand here, on the flow into the
+ * branch. In an unclosed branch the recovery ends the block before the handler
+ * and hangs the handler after the statement, as {@link gatewayOpeningBefore}
+ * describes, so an empty unclosed last block before it counts too.
+ */
+function opensBranchBlock(handler: OnHandler): boolean {
+  const container = handler.$container;
+  if (isBlock(container)) {
+    return (
+      isGatewayBranchBlock(container) && container.statements[0] === handler
+    );
+  }
+  const block = lastBranchBlockOf(previousSibling(handler));
+  return (
+    block?.$cstNode !== undefined &&
+    !closesWithBrace(block.$cstNode) &&
+    block.statements.length === 0
+  );
+}
+
+function lastBranchBlockOf(stmt: unknown): Block | undefined {
+  if (isIfStatement(stmt)) {
+    return stmt.elseBlock ?? stmt.elseIfs.at(-1)?.body ?? stmt.then;
+  }
+  if (isWhileStatement(stmt) || isDoWhileStatement(stmt)) return stmt.body;
+  return isParallelStatement(stmt) ? stmt.branches.at(-1)?.body : undefined;
 }
 
 /**
@@ -781,6 +854,14 @@ function handlerTriggerWords(
 function ruleNameOf(node: AstNode): string | undefined {
   return AstUtils.getContainerOfType(node, GrammarAST.isParserRule)?.name;
 }
+
+const opensAHandler = (context: CompletionContext): boolean =>
+  context.features.some(
+    ({ feature }) =>
+      GrammarAST.isKeyword(feature) &&
+      feature.value === 'on' &&
+      ruleNameOf(feature) === OnHandler.$type,
+  );
 
 /** Named by rule, since a datatype rule has no `$type` and `MapKey` assigns `key` too. */
 export const SETTING_KEY_RULE = 'ParenKey';
@@ -963,18 +1044,27 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       return;
     }
     // A form field's type admits any word; offer the form types instead of the grammar's var types.
-    if (
-      next.property === 'type' &&
-      AstUtils.getContainerOfType(context.node, isFormField)
-    ) {
+    const typedField = AstUtils.getContainerOfType(context.node, isFormField);
+    if (next.property === 'type' && typedField) {
       if (!GrammarAST.isKeyword(next.feature)) {
         this.acceptWords(
           context,
           acceptor,
-          FORM_FIELD_TYPES,
+          inFormProperties(typedField)
+            ? [...FORM_FIELD_TYPES, FORM_PROPERTY_UNTYPED]
+            : FORM_FIELD_TYPES,
           'BPMNscript form type',
         );
       }
+      return;
+    }
+    if (next.property === 'kind' && isFormBlock(context.node)) {
+      this.acceptWords(
+        context,
+        acceptor,
+        [FORM_PROPERTIES_WORD],
+        'BPMNscript form kind',
+      );
       return;
     }
     if (GrammarAST.isCrossReference(next.feature)) {
@@ -1059,6 +1149,11 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
           if (opening) {
             this.acceptListenerEvents(context, acceptor, opening.gateway);
             if (opening.certain) return;
+          }
+          if (opensBranchBlock(context.node)) {
+            this.acceptListenerEventWords(context, acceptor, [
+              FLOW_LISTENER_EVENT,
+            ]);
           } else if (opensProcessBody(context.node)) {
             this.acceptListenerEvents(
               context,
@@ -1198,6 +1293,8 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     const process = AstUtils.getContainerOfType(context.node, isProcess);
     if (process === undefined) return;
     for (const { name, type } of this.variables.collect(process).values()) {
+      // An expression reads a variable by its plain name; backticks do not.
+      if (!isPlainName(name)) continue;
       acceptor(context, {
         label: name,
         kind: CompletionItemKind.Variable,
@@ -1296,8 +1393,21 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       : host && attributeBlockRuleOf(host);
     const events = gateway
       ? gatewayListenerEventsFor(gateway)
-      : rule && listenerEventsFor(rule);
-    for (const event of events ?? []) {
+      : rule && [
+          ...listenerEventsFor(rule),
+          ...(!isProcess(host) && hasLeavingFlow(host as AttributeOwner)
+            ? [FLOW_LISTENER_EVENT]
+            : []),
+        ];
+    this.acceptListenerEventWords(context, acceptor, events ?? []);
+  }
+
+  private acceptListenerEventWords(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    events: readonly string[],
+  ): void {
+    for (const event of events) {
       // A listener's timer clause precedes its settings, so the tab stops swap on `timeout`.
       const timer = event === 'timeout' ? ' after "${1:PT1H}"' : '';
       const binding = event === 'timeout' ? '${2:' : '${1:';
@@ -1345,7 +1455,9 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       const gateway = gatewayListenerPositionAt(context);
       if (gateway)
         this.acceptGatewayListenerKeyword(context, acceptor, gateway);
-      if (ruleNameOf(keyword) === Listener.$type) {
+      // At the head of a block a listener's `on` comes before a handler's and
+      // Langium completes one keyword once, so there the handler forms stand in.
+      if (ruleNameOf(keyword) === Listener.$type && !opensAHandler(context)) {
         if (!gateway) {
           this.acceptListenerKeyword(
             context,
@@ -1364,6 +1476,12 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
         void super.completionForKeyword(context, keyword, acceptor);
       }
       return;
+    }
+    // Every member block admits a `var` line; only the process and a user task offer one.
+    if (keyword.value === 'var') {
+      const owner = owningElement(context);
+      const rule = owner && attributeBlockRuleOf(owner);
+      if (rule && !rule.variableDeclarations) return;
     }
     // Every member block admits a mapping; the rule, and on a throw the
     // trigger, say which take one.

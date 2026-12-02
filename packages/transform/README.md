@@ -53,9 +53,9 @@ interface BpmnProcess {
 }
 
 type FlowElement =
-  | StartEvent // kind: 'startEvent'  (+eventDefinition?, +initiator?, +formKey?, +formRef?, +formFields?)
+  | StartEvent // kind: 'startEvent'  (+eventDefinition?, +initiator?, +formKey?, +formRef?, +formFields?, +formProperties?)
   | EndEvent // kind: 'endEvent'  (+eventDefinition?: a typed throw, a terminate, or a cancel; +inputParameters?)
-  | UserTask // kind: 'userTask'  (+assignee?, +formKey?, +formRef?, +formFields?, +candidateGroups?/candidateUsers?/dueDate?/followUpDate?/priority?, +loop?)
+  | UserTask // kind: 'userTask'  (+assignee?, +formKey?, +formRef?, +formFields?, +formProperties?, +variableDeclarations?, +candidateGroups?/candidateUsers?/dueDate?/followUpDate?/priority?, +loop?)
   | ServiceTask // kind: 'serviceTask'  (+binding: class | expression | delegateExpression | external | decision | builtin | connector, +resultVariable?, +element?: send | businessRule, +loop?)
   | ScriptTask // kind: 'scriptTask'  (+format, +code, +resource?, +resultVariable?, +loop?)
   | Task // kind: 'task'  (no binding; the engine passes straight through; +loop?)
@@ -76,6 +76,7 @@ interface SequenceFlow {
   targetRef: string; // id of target FlowElement
   conditionExpression?: ConditionValue; // "${amount > 1000}", or a ScriptValue
   conditionDocumentation?: string; // the bpmn:documentation inside the condition
+  takeListeners?: ListenerBinding[]; // run in order each time a token takes the flow, written with event="take"
 }
 ```
 
@@ -87,6 +88,9 @@ Every gateway kind carries the five settings and `executionListeners` too, writt
 A `StartEvent` and a `UserTask` share the form reference, `formKey` or `formRef` with its binding, so a start carries it on every start of the process scope and the import refuses an invalid pair only on the default start, whose form the engine parses.
 They also carry `formFields`, the `operaton:formData` block: a `FormField` has a type (`string`, `number`, `boolean`, `date`, or `enum`), a label, a default, the `datePattern` a date is parsed with, an enum's `values`, its `constraints` in the order the engine validates them, each a name from the closed `FormConstraintName` union and a `config`, and its `properties`, the `operaton:property` entries.
 A field with `businessKey: true` is the one the form's `businessKey` attribute names, and a form holds at most one ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
+An `ExtensionProperty`, the entry of a field's and an external task's `operaton:property` list, has a `key` and an optional `value`, absent when the document writes none, which the engine stores as a `null` entry.
+A `StartEvent` and a `UserTask` also carry `formProperties`, the `operaton:formProperty` list the engine reads beside the form data: a `FormProperty` has an `id`, a `name`, an optional type (absent when the document writes none), a `datePattern`, an enum's `values`, the `required`, `readable` and `writable` flags as booleans, a `variable`, an `expression`, and a `defaultValue` written as `default`, each absent when the document leaves it out.
+A `UserTask` alone carries `variableDeclarations`, its `bpmn:property` children, each a `VariableDeclaration` of a `name`, a script variable `type`, an optional `id`, and `src`, `srcExpr`, `dst`, `dstExpr`, `link` and `linkExpr` as the text written ([ADR-0041](../../docs/decisions/0041-property-declarations-on-a-user-task.md)).
 
 The seven activity kinds additionally carry `inputParameters` and `outputParameters`, the `operaton:inputOutput` block in declaration order.
 An `IoParameter` is a name and one `IoValue`, tagged `text`, `script`, `list`, or `map`, so a value carrying two forms at once is unrepresentable rather than checked at runtime.
@@ -102,6 +106,7 @@ A flow's `conditionExpression` and a conditional definition's `condition` are a 
 `conditionSource` returns the text either form holds.
 A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle, and `timeout` is the one that carries a timer.
 An `ExecutionListener` and a `TaskListener` carry exactly one binding, tagged `class`, `expression`, `delegateExpression`, or `script`, the first three being three of the forms a service task binds by and the fourth an inline script, which no service task takes.
+A flow's `takeListeners` are those bindings with no event, since the engine runs every listener on a flow when the flow is taken ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
 A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning and `mapDecisionResult`, legal only when `element` is `businessRule`), `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it), or `connector` (an `operaton:connector` extension element, written `service X(connector: "<id>")`).
 The connector variant carries a `connectorId` and, when present, `inputParameters` (the connector's request) and `outputParameters` (variables set from its response), both absent rather than empty ([ADR-0035](../../docs/decisions/0035-connector-bindings.md)).
@@ -152,7 +157,7 @@ const { source, warnings: printWarnings } = irToDsl(processes); // sync; warns f
 `irToXml` of one process lays it out alone and writes no pool.
 Two or more processes get a `bpmn:collaboration` with one participant per process, laid out one pool at a time and stacked top to bottom in one diagram (`src/pool-layout.ts`, [ADR-0009](../../docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 `irToDsl` prints each process as a block and joins the blocks with one blank line.
-It writes a one-line script condition inline after its tag.
+It writes a one-line script condition inline after its tag, and every script in the shortest fence of three or more backticks whose length occurs as no run of backticks in the script.
 Import, print, compile and export keep every script language exactly as written, so `py` and `JavaScript` reach the engine unchanged, since Operaton may resolve an alias and its full name to different script engines ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 `src/index.ts` also exports the IR types, `isGateway`, `gatewayDefaultFlowId` and `conditionSource` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
 
@@ -230,7 +235,8 @@ An empty `operaton:decisionRef` refuses as well: the engine still takes the deci
 An empty `operaton:type` is a type outside the three, and an empty `operaton:delegateExpression` is not one template.
 A blank `operaton:class` on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty: the next binding wins, the class is reported with an `extensionAttribute` warning, and a task or a thrown message with a blank class and no other binding refuses as one with no binding, since Operaton refuses to deploy either.
 
-`UnsupportedFormFieldTypeError` covers a form field typed outside `string`/`long`/`boolean`/`date`/`enum`.
+`UnsupportedFormFieldTypeError` covers a form field or a form property typed outside `string`/`long`/`boolean`/`date`/`enum`.
+A form property without a type imports, since `FormTypes.parseFormPropertyType` allows one.
 
 `UnsupportedFormFieldConstraintError` covers a form field constraint the engine refuses to deploy or the script cannot spell.
 It also covers a bound on a type its validator refuses (`min` or `max` on a string field, `minlength` or `maxlength` on a number field) and a bound whose `config` is not an integer, since each fails every submission.
@@ -240,6 +246,7 @@ It is also a `validator` or a bound with no `config`, and a name repeated on one
 `UnsupportedFormReferenceError` covers a user task or the process's default start naming both a form key and a form reference, and a form reference with no binding, one outside `latest`, `deployment`, and `version`, or a `version` binding naming no version.
 
 `UnsupportedVariableNameError` covers a call activity's `operaton:in` or `operaton:out` whose `source` or `target` names a variable the script cannot write as a plain name (letters, digits, `_`, an inner `-`, no keyword), since a variable has no backtick form.
+It also covers a user task's `bpmn:property` whose name, or id when it has no name, holds a line break, which backticks cannot carry.
 
 `UnsupportedCallActivityError` covers a call activity naming neither a `calledElement` nor an `operaton:caseRef`, or both, which `BpmnParse.parseCallActivity` refuses to deploy.
 It covers one naming a `caseRef` alone, which the engine runs through `CaseCallActivityBehavior` and this surface has no form for.
@@ -287,15 +294,19 @@ A `bpmn:loopCardinality` template with a space or a line break before or after i
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's (such as `take` on a gateway, which `parseExecutionListenersOnScope` refuses to deploy as well), a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
-It is a form field `id` or an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
+It is an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
 It is a script language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `my lang` or `${day<3}`, which no known script engine has, so the engine deploys it and fails whenever the script runs.
-It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body containing three consecutive backticks or ending in a backtick, which no fence this language has can enclose.
+It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body ending in a backtick, which the closing run of any fence would join.
+It is a form field or a form property whose `id` holds a line break, which backticks cannot carry, since the id is the variable the engine sets or keys the value in the form data, and a form property `required`, `readable` or `writable` flag outside the ten spellings `BpmnParse.parseBooleanAttribute` reads, which fails the deployment.
+It is a `bpmn:property` on a user task with neither a `name` nor an `id`, which `parseProperty` fails the deployment on.
 On the engine's side, each naming the method: an `operaton:inputOutput` on a start event or a boundary event (`ensureNoIoMappingDefined`), on any gateway or on an event handler (`checkActivityInputOutputSupported`), and an `operaton:outputParameter` on an end event (`checkActivityOutputParameterSupported`).
 A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it.
 The retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
+A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
+A `link` with no `src` refuses as well, since `initialize` copies the variable `src` refers to and finds none.
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.
@@ -313,7 +324,7 @@ A padded body or one nesting a second template is refused, since the printer wou
 `UnsupportedConditionExpressionError` covers a sequence flow's condition typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
 A condition with a `language` imports as a script condition ([ADR-0038](../../docs/decisions/0038-script-conditions.md)), and the error covers the shapes of it the engine cannot run.
 That is an empty `language`, which `ScriptUtil.getScript` refuses to deploy, and an empty script without an `operaton:resource`, which `ScriptCondition.evaluate` fails on whenever it evaluates the condition.
-A language outside the shape of a fence tag, a script path with a scheme the engine cannot load, and a body containing three consecutive backticks or ending in a backtick refuse as in every other script slot.
+A language outside the shape of a fence tag, a script path with a scheme the engine cannot load, and a body ending in a backtick refuse as in every other script slot.
 It also covers a condition the engine evaluates to text, which `UelExpressionCondition.evaluate` refuses with "condition expression returns non-Boolean" whenever the flow is reached: a body with text around a template (`${a} == "true"`, `${a}&&${b}`, `LastAction=${x}`), and a body with no opener that cannot be wrapped as one template (`{a < 4}`).
 A conditional event's condition (`UnsupportedEventFeatureError`) and a repetition's `bpmn:completionCondition` (`UnsupportedLoopCharacteristicsError`, which refuses a padded body too, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed) refuse on the same grounds.
 The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it, and a script condition keeps its code trimmed.
@@ -349,11 +360,11 @@ A caller can pick out the drops that change what runs without parsing the messag
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
 Where the owner is one the engine does read the setting on, the warning says what the engine does with it and that the document written back runs without it.
-The importer carries a process's and a gateway's execution listeners, a process's `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, `operaton:inputOutput` on an end, throw or catch event, `async` and the `operaton:in` payload on a thrown signal, and the injected fields of a thrown message bound by class or delegate.
-The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) and `formHandlerClass` on the process's own start (`parseStartFormHandlers`).
+The importer carries a process's and a gateway's execution listeners, a process's `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, `operaton:inputOutput` on an end, throw or catch event, `async` and the `operaton:in` payload on a thrown signal, the injected fields of a thrown message bound by class or delegate, a sequence flow's execution listeners, and the form properties of a user task and of the process's initial start.
+The drop that remains is `formHandlerClass` on the process's own start (`parseStartFormHandlers`).
 A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.
-A `formProperty` on the process's own start or on a user task is dropped with the note that the engine reads it as a field of the start form or of the task form.
 Each of these carries `engineReads`.
+A `formProperty` on any other element, a start nested in a sub-process or a later start of the process included, is dropped as one the engine never reads there, since `DefaultFormHandler` parses it for a user task and the initial start alone.
 A `formData` `businessKey` that names no field of its form is dropped without it, with the note that Operaton marks only a field with that id, so the rebuilt document runs the same.
 A form reference on a start nested in a sub-process is dropped with the note that Operaton opens a start form on the default start alone, as is an invalid form key and form reference pair on a start of the process scope that is not the default start.
 An injected field dropped because its evaluated text has no spelling the round trip keeps, or because it declares no name, carries `engineReads` too.
@@ -377,7 +388,7 @@ A thrown message is a service task to the engine: `parseIntermediateThrowEvent` 
 A `resultVariable` beside `external` or no binding on a thrown message is dropped with a warning that `parseServiceTaskLike` hands it to an expression binding alone.
 The `errorCodeVariable` and `errorMessageVariable` on such a definition warn as they do on a thrown error: the engine stores them and reads them off the catching definition alone.
 A task's `operaton:property` is keyed by `name`, as `BpmnParseUtil.parseOperatonExtensionProperties` reads it, and a form field's by `id`, as `DefaultFormHandler.parseProperties` reads it, so each side reports the other attribute as unread.
-An entry missing its key or its value is skipped with a warning.
+An entry missing its key is skipped with a warning, and one missing its value imports without one, the `null` entry both readers store.
 A repetition naming its collection in both the BPMN and the `operaton:` spelling keeps the one `MultiInstanceActivityBehavior.resolveNrOfInstances` reads and reports the other: when exactly one of the two is an expression (a value containing `{`), that one, since `parseMultiInstanceLoopCharacteristics` stores an expression and a variable name in two fields and the expression field is read first.
 Otherwise it keeps the `bpmn:loopDataInputRef`, which the engine writes into the one field second.
 An element variable named in both spellings keeps the `bpmn:inputDataItem`, written second into the engine's one field.
@@ -430,7 +441,8 @@ It includes the `messageRef` of a thrown message that leads to no root, which th
 Beside the process, it covers a `bpmn:collaboration`'s participants and message flows, which `BpmnParse.parseCollaboration` records for the diagram alone, with one warning per pool naming the process it wraps and one per message flow naming its ends.
 A pool the rebuild of several processes draws again (it wraps an imported process and is unnamed, named like the process, or named after the humanized id of a nameless one) draws none.
 It also covers a process not marked `isExecutable="true"` beside an executable one, which `parseProcessDefinitions` does not deploy either, and a root element other than the error, escalation, message, and signal roots the events resolve against, such as a `bpmn:category`, a `bpmn:dataStore`, a `bpmn:itemDefinition`, or a `bpmn:interface`.
-On an element it touches: an artifact on a process or sub-process (a `bpmn:textAnnotation`, its `bpmn:association`, a `bpmn:group`), a `bpmn:ioSpecification`, a `bpmn:property`, a data association, a `bpmn:auditing` or `bpmn:monitoring` block, and a resource role the engine reads nothing of.
+On an element it touches: an artifact on a process or sub-process (a `bpmn:textAnnotation`, its `bpmn:association`, a `bpmn:group`), a `bpmn:ioSpecification`, a `bpmn:property` on anything but a user task, a data association, a `bpmn:auditing` or `bpmn:monitoring` block, and a resource role the engine reads nothing of.
+A user task's `bpmn:property` imports, and its `itemSubjectRef` and a `bpmn:dataState` inside it drop under this category, its documentation and any other extension content under their own.
 On a user task a `bpmn:humanPerformer` and a `bpmn:potentialOwner` are read instead, the way `BpmnParse.parseTaskDefinition` reads them: the performer's formal expression is the assignee, each owner's is split as `parseCommaSeparatedList` splits it into `user(x)` candidate users and `group(x)` or bare candidate groups, and the role-derived entries come before the `operaton:` attribute's own, in the engine's order.
 That split runs on the commas outside an expression alone, so a list written as one `${...}` or `#{...}` body stays a single entry.
 One `rewritten` warning per role names the rewrite, since the script writes `assignee`, `candidateUsers`, and `candidateGroups` and the exported document carries the Operaton attributes alone.
@@ -459,6 +471,9 @@ A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualT
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
 A spelling the engine reads as one of its own is imported under the spelling this tool writes, with a warning naming the rewrite.
 `operaton:async="true"` on a flow node imports as `asyncBefore` (`BpmnParse.isAsyncBefore`), and `operaton:resultVariableName` as `resultVariable` (`parseResultVariable`).
+A form property flag spelt `yes`, `on`, `enabled` or `active`, or `no`, `off`, `disabled` or `inactive`, imports as `true` or `false` with one warning per attribute, as `BpmnParse.parseBooleanAttribute` reads it.
+A sequence flow's listener with no `event`, or one other than `take`, is written back with `event="take"`, one warning per flow, since `parseExecutionListenersOnTransition` never reads the attribute.
+A user task property's `operaton:type` outside the script's variable types imports as `any`, since the engine stores the type and never reads it.
 A `calledElementBinding` or `decisionRefBinding` word outside the four `parseBinding` matches imports as `latest`, since `BaseCallableElement.isLatestBinding` reads no binding as latest.
 An `errorRef` naming no `bpmn:error` root imports as the error code spelled by its text, on a catch, a throw, and an external task's mapping alike: `parseBoundaryErrorEventDefinition`, `parseErrorStartEventDefinition`, `parseEndEvents`, and `parseOperatonErrorEventDefinitions` each take a dangling reference's text as the code, and the rebuilt document declares an error root carrying it.
 The warning reads `unresolved errorRef 'Declined'`, with the notes that Operaton uses it as the error code and that the rebuild adds a `bpmn:error` with that code.
@@ -545,6 +560,8 @@ On a route beside an unconditioned fallback the model diverts the run rather tha
 Each prints as the model has it and draws an error when the source is read back.
 
 `droppedSetting` covers job settings and execution listeners on a gateway left without a statement by the end of the walk, an elided pass-through or a gateway a jump was forwarded through among them.
+It also covers a sequence flow's listeners where the script has no `on take` slot: a join's out-flow, a loop's exit, an event-based gateway's flow to a catch, and a flow of a step with several outgoing flows.
+A merge the print elides hands its out-flow's listeners to each route into it, unless a route reaches it by a jump with no statement to carry them, and that flow is reported too.
 The process runs without them.
 
 `skippedJoin` covers a jump printed past a join: a route that takes it goes on at once instead of waiting for the others, so the steps after the join run once per such route.

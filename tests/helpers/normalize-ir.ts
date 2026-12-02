@@ -97,6 +97,12 @@ export function hasOnly(x: object, keys: readonly string[]): boolean {
   );
 }
 
+// A normalization that splices flows keeps their take listeners only where
+// every token passing the spliced flow ran exactly that sequence: a merge's
+// out-flow after each in-flow (`inlinePassThroughJoins`). Where a listener
+// would run a different number of times, as on a fork's in-flow or an inner
+// fork's connecting flow, the flow is not plain and the normalization does
+// not apply; a minted end's flow with listeners is no implicit end either.
 export function isPlainFlow(sf: SequenceFlow): boolean {
   return hasOnly(sf, ['id', 'sourceRef', 'targetRef']);
 }
@@ -226,7 +232,7 @@ function inlinePassThroughJoins(
   off: ReadonlySet<NormalizationName>,
 ): FlowContainer {
   const byId = new Map(ir.flowElements.map((fe) => [fe.id, fe]));
-  const successorOf = new Map<string, string>();
+  const outOf = new Map<string, SequenceFlow>();
   for (const fe of ir.flowElements) {
     if (!isGateway(fe) || fe.kind === 'eventBasedGateway') continue;
     if (!isInlinable(fe, off)) continue;
@@ -235,11 +241,12 @@ function inlinePassThroughJoins(
     if (outgoing.length !== 1 || incoming.length === 0) continue;
     if (outgoing[0].conditionExpression !== undefined) continue;
     if (incoming.length === 1 && !off.has('pass-through-gateways')) {
-      successorOf.set(fe.id, outgoing[0].targetRef);
+      outOf.set(fe.id, outgoing[0]);
     } else if (incoming.length > 1 && fe.kind === 'exclusiveGateway') {
-      successorOf.set(fe.id, outgoing[0].targetRef);
+      outOf.set(fe.id, outgoing[0]);
     }
   }
+  const successorOf = new Map([...outOf].map(([id, sf]) => [id, sf.targetRef]));
 
   // A chain of joins resolves to the first node that stays; a gateway-only
   // cycle is kept whole.
@@ -280,14 +287,26 @@ function inlinePassThroughJoins(
   }
   if (successorOf.size === 0) return ir;
 
+  // A token entering a removed gateway leaves through its one flow, so the
+  // spliced flow takes the listeners of each removed out-flow after its own
+  // (the rule at `isPlainFlow`).
+  const spliced = (sf: SequenceFlow): SequenceFlow => {
+    const take = [...(sf.takeListeners ?? [])];
+    for (let at = sf.targetRef; successorOf.has(at);) {
+      const out = outOf.get(at)!;
+      take.push(...(out.takeListeners ?? []));
+      at = out.targetRef;
+    }
+    return {
+      ...sf,
+      targetRef: resolve(sf.targetRef)!,
+      ...(take.length > 0 && { takeListeners: take }),
+    };
+  };
   const flowElements = ir.flowElements.filter((fe) => !successorOf.has(fe.id));
   const sequenceFlows = ir.sequenceFlows
     .filter((sf) => !successorOf.has(sf.sourceRef))
-    .map((sf) =>
-      successorOf.has(sf.targetRef)
-        ? { ...sf, targetRef: resolve(sf.targetRef)! }
-        : sf,
-    );
+    .map((sf) => (successorOf.has(sf.targetRef) ? spliced(sf) : sf));
 
   return { ...ir, flowElements, sequenceFlows };
 }

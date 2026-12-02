@@ -35,6 +35,7 @@ How should a condition that runs a script be written, how does the IR hold it, a
 - A fence as an expression primary: a script could stand under `&&`, and every JUEL consumer would need a case for it.
 - A separate IR field `conditionScript` beside `conditionExpression`: two fields, of which exactly one may be set.
 - A wrapper object around every UEL body in the IR: churn in every consumer for no gain.
+- A fence that closes on any run at least as long as its opening, as in CommonMark: a longer run in the body would close a shorter fence, so the printer would need a fence longer than every run in the body.
 
 ## Decision Outcome
 
@@ -74,7 +75,9 @@ A scripted flow takes its trimmed code, or the path of a loaded script, as its `
 The importer refuses an empty `language`, which `ScriptUtil.getScript` refuses to deploy.
 A language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, is refused in every script slot, since no known script engine has such a name.
 It refuses an empty script without a path, since `ScriptCondition.evaluate` fails on the null it returns.
-A body holding three backticks or ending in a backtick is refused in every script slot, since a fence ends at the first three backticks and so cannot enclose it.
+A fence opens with three or more backticks and closes at the first run of exactly that many, so a body holding a run of any other length fits inside it.
+The printer writes each script in the shortest fence of three or more backticks whose length occurs as no run in the body, in every script slot.
+A body ending in a backtick is refused in every script slot, since the closing run would join it whatever the fence's length.
 A path with a scheme the engine cannot load is refused as in every script slot.
 A language outside the known tags is carried with the `carriedAsWritten` warning in every script slot, and the printed fence draws the unsupported-tag warning.
 A body that opens with `${` is carried verbatim inside the fence, since the engine evaluates it to the script source in both documents alike.
@@ -102,6 +105,7 @@ The editor highlights the code of an inline fence in its language and matches th
 The parsing table in `packages/language/test/parsing.test.ts` holds a row per condition position and form, and the validator table in `packages/language/test/validating.test.ts` a row per diagnostic.
 The importer tables in `packages/transform/test/xml-to-ir.test.ts` hold a row per slot, per refusal and per alias.
 `packages/transform/test/ir-to-dsl.test.ts`, `packages/transform/test/ast-to-ir.test.ts` and `packages/transform/test/ir-to-xml.test.ts` pin the printed, compiled and exported forms, and `packages/extension/test/injection-grammar.test.ts` the highlighting of an inline fence.
+The fence length tests in `packages/language/test/vocabulary-sync.test.ts` hold the lexer, the Monarch grammar and `splitFencedScript` to one closing rule, `injection-grammar.test.ts` holds the highlighting to it, the shortest-fence table in `ir-to-dsl.test.ts` pins the fence the printer picks, and `tests/script-fences.round-trip.test.ts` takes bodies holding runs of three, four and five backticks through every hop.
 
 ## More Information
 

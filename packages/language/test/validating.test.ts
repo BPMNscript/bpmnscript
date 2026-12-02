@@ -10,6 +10,7 @@ import {
   AFTER_SHAPE_MESSAGE,
   alongsideMessage,
   AT_SHAPE_MESSAGE,
+  BLOCK_TAKE_MESSAGE,
   blockMemberMessage,
   booleanDefaultMessage,
   BUILTIN_REQUIRED_FIELDS,
@@ -30,6 +31,7 @@ import {
   COMPENSATION_PLACEMENT_MESSAGE,
   COMPENSATION_TARGET_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
+  conditionSettingShapeMessage,
   CONDITIONAL_TYPO_MESSAGE,
   CONNECTOR_ID_TEMPLATE_MESSAGE,
   connectorBindingMessage,
@@ -40,6 +42,9 @@ import {
   DEAD_LOOP_MESSAGE,
   decisionModifierMessage,
   DECLARATION_SETTINGS_ONLY_MESSAGE,
+  declarationTemplateMessage,
+  declarationWithoutDstMessage,
+  declarationLinkWithoutSrcMessage,
   dueDateShapeMessage,
   duplicateConditionStartMessage,
   duplicateNamedStartMessage,
@@ -72,6 +77,8 @@ import {
   FORM_REF_MISSING_MESSAGE,
   formFieldDirectionMessage,
   formFieldSettingsOnlyMessage,
+  gatewayTakeMessage,
+  handlerAsListenerMessage,
   HANDLER_DUPLICATE_RULE,
   headerLiteralMessage,
   HISTORY_TIME_TO_LIVE_MESSAGE,
@@ -105,14 +112,17 @@ import {
   NESTED_TEMPLATE_MESSAGE,
   noDefaultStartMessage,
   noFieldHostMessage,
+  noFlowToObserveMessage,
   noJobMessage,
   noMappingHostMessage,
   nonBooleanConditionMessage,
   noPerRunJobMessage,
   noPropertyHostMessage,
+  noVarHostMessage,
   numberDefaultMessage,
   onTriggerMessage,
   processListenerEventMessage,
+  PROCESS_VAR_SETTINGS_MESSAGE,
   outputParameterRefusedMessage,
   ELSE_FAIL_BESIDE_ELSE_MESSAGE,
   ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE,
@@ -661,9 +671,19 @@ checks('Validation - names in backticks', [
     'process p { var x: number start S if (`x` > 1) { end A } end E }',
     [
       "'x' in backticks is not a variable\n" +
-        'note: backticks spell the name of a step, a process or a code\n' +
+        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
         `help: to refer to a variable named 'x', write the quoted raw expression "\${x}"`,
     ],
+  ],
+  [
+    'a variable no JUEL identifier spells is reached through a string key in the help',
+    'process p { var `a b`: number var `my-var`: number start S if (`a b` > 1 || `my-var` > 1) { end A } end E }',
+    ['a b', 'my-var'].map(
+      (name) =>
+        `'${name}' in backticks is not a variable\n` +
+        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        `help: to refer to a variable named '${name}', write the quoted raw expression "\${execution.getVariable('${name}')}"`,
+    ),
   ],
 ]);
 
@@ -2539,14 +2559,6 @@ checks(
         ),
       ],
     ),
-    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
-      `${kind} refuses a flow's take listener and lists its own events`,
-      host('on take(class: "a.T")'),
-      [
-        "unknown listener event 'take'\n" +
-          `help: write ${isLoop(kind) ? "'start' or 'end'" : "'start', 'end', 'joinStart', or 'joinEnd'"}`,
-      ],
-    ]),
     [
       "a task listener on a gateway is the user-task error, noting the gateway's events",
       listenerHostOf('parallel')('on create(class: "a.C")'),
@@ -2583,12 +2595,317 @@ checks(
         ],
         ['a variable mapping', 'do-while', 'in y = "v"', []],
         ['a form', 'if', 'form { f: string }', []],
+        ['a var line', 'while', 'var x: string (id: "P")', []],
       ] as const
     ).map(([member, kind, line, others]): Case => [
       `${member} in the member block of ${kind} is refused, the block holding listeners only`,
       listenerHostOf(kind)(`on start(class: "a.S") ${line}`),
       [...others, "a gateway's member block holds listeners only"],
     ]),
+  ],
+);
+
+const TAKE = 'on take(class: "a.T")';
+/** Flowless kinds by the subject their diagnostic names. */
+const FLOWLESS_HOSTS: Readonly<Record<string, string>> = {
+  end: "'end'",
+  throw: "'throw'",
+};
+const branchHead = (body: string) => `process p { var a: boolean ${body} }`;
+
+checks('Validation - a take listener is valid exactly where a flow starts', [
+  ...BLOCK_HOSTS.map(([kind, , members]): Case => {
+    const flowless = FLOWLESS_HOSTS[kind];
+    return [
+      flowless === undefined
+        ? `the member block of ${kind} takes take listeners, with fields and a script body`
+        : `the member block of ${kind} has no flow leaving it for a take listener`,
+      members(`${TAKE} { field f = "v" } on take ${FENCE}js\nwork()\n${FENCE}`),
+      flowless === undefined
+        ? []
+        : [noFlowToObserveMessage(flowless), noFlowToObserveMessage(flowless)],
+    ];
+  }),
+  [
+    'the member block of a race branch observes the flow leaving its catch',
+    `process p { await { message("M") { ${TAKE} } { user A } signal("S") { user B } } }`,
+    [],
+  ],
+  [
+    'an undo step has no flow leaving it',
+    `process p { user A on A: compensation { user U { ${TAKE} } } }`,
+    [noFlowToObserveMessage('an undo step')],
+  ],
+  [
+    "an undo block's own member block has no flow leaving it",
+    `process p { user A on A: compensation { ${TAKE} } { user U } }`,
+    [noFlowToObserveMessage('an undo block')],
+  ],
+  ...(
+    [
+      [
+        'an if branch',
+        `if (a) { ${TAKE} { field f = "v" } on take(class: "a.U") user A }`,
+      ],
+      [
+        'an else if branch',
+        `if (a) { user A } else if (a == false) { ${TAKE} user B }`,
+      ],
+      ['an else branch', `if (a) { user A } else { ${TAKE} user B }`],
+      ['a parallel branch', `parallel { { ${TAKE} user A } { user B } }`],
+      ['a while body', `while (a) { ${TAKE} user A }`],
+      ['a do body', `do { ${TAKE} user A } while (a)`],
+      [
+        'a parallel branch after the fork listeners',
+        `parallel { on start(class: "g.S") { ${TAKE} user A } { user B } }`,
+      ],
+    ] as const
+  ).map(([branch, body]): Case => [
+    `the head of ${branch} takes take listeners`,
+    branchHead(body),
+    [],
+  ]),
+  [
+    'an if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { ${TAKE} } else { user B }`),
+    [],
+  ],
+  [
+    'an else if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else if (a == false) { ${TAKE} }`),
+    [],
+  ],
+  [
+    'an else branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else { ${TAKE} }`),
+    [],
+  ],
+  [
+    'a parallel branch holding only a take listener draws no empty-branch warning',
+    branchHead(`parallel { { user A } { ${TAKE} } }`),
+    [],
+  ],
+  [
+    'a truly empty branch beside take-only ones still warns',
+    branchHead(
+      `if (a) { ${TAKE} } else if (a == false) { } else { ${TAKE} }
+       parallel { { ${TAKE} } { } }`,
+    ),
+    [
+      warn(emptyBranch(`'else if' branch`)),
+      warn(emptyNumberedBranch(2, 'parallel')),
+    ],
+  ],
+  [
+    'a take listener at a branch head gets the checks every listener gets',
+    branchHead(`if (a) { on take after "PT1H"(class: "a.T") on take user A }`),
+    [
+      LISTENER_PARTICLE_ONLY,
+      bindingRequired(
+        "the 'on take' listener",
+        LISTENER_BINDINGS,
+        ', nor a fenced script body',
+      ),
+    ],
+  ],
+  ...GATEWAY_LISTENER_HOSTS.map(([kind, description, host]): Case => [
+    `the member block of ${kind} refuses a take listener`,
+    host(TAKE),
+    [gatewayTakeMessage(description, kind !== 'await')],
+  ]),
+  ...(
+    [
+      ['after the first step of a branch', `if (a) { user A ${TAKE} }`],
+      ['at the head of a subprocess body', `subprocess S { ${TAKE} user A }`],
+      [
+        'at the head of a handler body',
+        `user A on A: message("M") { ${TAKE} user B }`,
+      ],
+      [
+        'at the head of a race branch body',
+        `await { message("M") { ${TAKE} user A } signal("S") { user B } }`,
+      ],
+    ] as const
+  ).map(([where, body]): Case => [
+    `a take listener ${where} belongs to nothing`,
+    branchHead(body),
+    [BLOCK_TAKE_MESSAGE],
+  ]),
+  [
+    'a take listener at the top of a process is a misplaced process listener',
+    `process p { ${TAKE} { } user A }`,
+    [
+      notValidOn('class', 'an event handler'),
+      processListenerEventMessage('take'),
+    ],
+  ],
+  [
+    'an empty host-less handler at a branch head reads as a listener and says so',
+    branchHead(`if (a) { on error { } on message("M") { } user A }`),
+    [handlerAsListenerMessage('error'), handlerAsListenerMessage('message')],
+  ],
+]);
+
+const declared = (settings: string, rest = '') =>
+  `process p { user U { var x: string (${settings}) } ${rest} }`;
+const DECLARATION = 'a property declaration';
+const idUsed = (id: string) =>
+  `property id '${id}' is already used in this file\n${SHARED_ID_NOTE}`;
+
+checks(
+  'Validation - a user task declares engine properties with var lines and nothing else does',
+  [
+    [
+      'a user task takes a var line with every setting',
+      declared(
+        `id: "Property_1", src: "a", srcExpr: "\${a}", dst: b, dstExpr: "#{b}", link: "c", linkExpr: '\${c}'`,
+      ),
+      [],
+    ],
+    [
+      "a data input association's placeholder property is clean",
+      `process p { user A { var __targetRef_placeholder: string (id: "Property_0u5gswi") } }`,
+      [],
+    ],
+    [
+      'a var line with no settings declares a property by name alone',
+      `process p { user U { var x: json var y: any } }`,
+      [],
+    ],
+    [
+      'a property is no process variable: it declares nothing and clashes with nothing',
+      `process p { var x: number user U { var x: string var y: string } if (y == "a" && x > 1) { user B } }`,
+      [warn(undeclared('y'))],
+    ],
+    // A call's member block admits no var line in the grammar.
+    ...BLOCK_HOSTS.filter(([kind]) => kind !== 'user' && kind !== 'call').map(
+      ([kind, description, members]): Case => [
+        `${kind} refuses a var line`,
+        members('var x: string'),
+        [noVarHostMessage(description)],
+      ],
+    ),
+    [
+      'a process-level var line takes no parens',
+      `process p { var x: string (id: "P") user A }`,
+      [PROCESS_VAR_SETTINGS_MESSAGE],
+    ],
+    [
+      'a declaration refuses an unknown key, a repeated key, a value and a flag',
+      declared('foo: "a", src: "a", src: "b", dst: d, "c", local'),
+      [
+        duplicateSetting('src'),
+        notValidOn('foo', DECLARATION),
+        flagNotValidOn('local', DECLARATION),
+        settingsOnlyMessage(DECLARATION),
+      ],
+    ],
+    ...(
+      [
+        ['src', 'a', '"a"', false],
+        ['dst', 'a', '"a"', false],
+        ['link', 'a', '"a"', false],
+        ['id', 'Property_1', '"Property_1"', false],
+        ['srcExpr', 'a', '"a"', true],
+        ['dstExpr', 'a', '"a"', true],
+        ['linkExpr', 'a', '"a"', true],
+      ] as const
+    ).flatMap(([key, bare, quoted, template]): Case[] => {
+      const dst =
+        (key === 'dst' ? '' : ', dst: d') + (key === 'link' ? ', src: s' : '');
+      return [
+        [
+          `${key} takes a bare word and a quoted string`,
+          `process p { user U { var x: string (${key}: ${bare}${dst}) var y: string (${key === 'id' ? 'id: "Property_2"' : `${key}: ${quoted}`}${dst}) } }`,
+          [],
+        ],
+        [
+          `${key} ${template ? 'takes' : 'refuses'} a template and refuses a number`,
+          `process p { user U { var x: string (${key}: "\${t}"${dst}) var y: string (${key}: 1${dst}) } }`,
+          [
+            ...(template ? [] : [declarationTemplateMessage(key)]),
+            conditionSettingShapeMessage(key),
+          ],
+        ],
+      ];
+    }),
+    [
+      'each setting that gives a starting value needs a dst, which a dstExpr does not stand in for, and a dst alone is clean',
+      `process p { user U {
+        var a: string (src: s)
+        var b: string (srcExpr: "\${s}", dstExpr: "\${t}")
+        var c: string (src: s, link: l)
+        var d: string (linkExpr: "\${l}")
+        var e: string (dst: t)
+        var f: string (src: s, dst: t)
+      } }`,
+      [
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('srcExpr'),
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('linkExpr'),
+      ],
+    ],
+    [
+      'a link needs the src it copies, a linkExpr and a link beside a src do not',
+      `process p { user U {
+        var a: string (link: l, dst: t)
+        var b: string (linkExpr: "\${l}", dst: t)
+        var c: string (src: s, link: l, dst: t)
+      } }`,
+      [declarationLinkWithoutSrcMessage()],
+    ],
+    [
+      'a property name and a form field or property id that is a keyword or holds a space go in backticks',
+      `process p { user U {
+        var \`end\`: string (dst: t)
+        var \`my prop\`: any
+        form { \`start\`: string \`a b\`: number }
+        form properties { \`on\`: any \`x y\`: string "L" }
+      } }`,
+      [],
+    ],
+    [
+      'a property id is unique among the ids of the file',
+      `process p { user U { var x: string (id: "P") var y: string (id: "P") var z: string (id: "U") var w: string (id: "p") var v: string (id: "Q") } }
+process q { user Q }`,
+      [idUsed('P'), idUsed('U'), idUsed('p'), idUsed('Q')],
+    ],
+    [
+      'a property id misses the shapes the compiler generates',
+      declared('id: "Flow_a_b"') +
+        `\nprocess q { user Q { var y: string (id: "StartEvent_q") } }`,
+      [
+        `property id 'Flow_a_b' matches a reserved id pattern\n` +
+          `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`,
+        `property id 'StartEvent_q' is the id generated for the implicit start event of 'q'\n` +
+          'help: choose another name',
+      ],
+    ],
+    [
+      'a property id is one Operaton deploys',
+      declared('id: "1-a"'),
+      [
+        "'1-a' is not an id Operaton deploys\n" +
+          "note: Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
+      ],
+    ],
+  ],
+);
+
+checks(
+  'Validation - a property line takes null on a form field and an external task',
+  [
+    [
+      'a form field property takes null',
+      `process p { start S { form { f: string { property k = null property j = "v" } } } user A }`,
+      [],
+    ],
+    [
+      'an external task property takes null',
+      `process p { service A(topic: "t") { property k = null property j = "v" } }`,
+      [],
+    ],
   ],
 );
 
@@ -2959,6 +3276,160 @@ checks('Validation - form fields', [
     "an io direction in a non-enum field's block names no value lines",
     `process p { start S { form { p: string { input x = "1" } } } }`,
     [formFieldDirectionMessage('p', 'input', false)],
+  ],
+]);
+
+const PROPERTY_TYPES = 'string, number, boolean, date, enum, or any';
+const PROPERTY_KEYS =
+  "'required', 'readable', 'writable', 'variable', 'expression', or 'pattern'";
+const VARIABLE_SHAPE =
+  "setting 'variable' is not a quoted name or a bare word\nnote: the engine reads it as text and never evaluates it\nhelp: write 'variable: \"name\"'";
+const EXPRESSION_SHAPE = `setting 'expression' is not a quoted string or a "\${...}" expression\nhelp: put the value in quotes`;
+const formPropertiesIn = (fields: string) =>
+  `process p { user T { form properties { ${fields} } } }`;
+const unknownFormProperty = (id: string, key: string) =>
+  `unknown form property setting '${key}' on '${id}'\nhelp: write ${PROPERTY_KEYS}`;
+const propertyPatternMisfit = (id: string, type: string) =>
+  `setting 'pattern' does not fit the ${type} form property '${id}'\n` +
+  "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type";
+const propertyValueLines = (id: string, type: string) =>
+  `the ${type} form property '${id}' cannot take value lines\n` +
+  "note: value lines belong on an 'enum' form property";
+const propertyMember = (id: string, direction: string) =>
+  `form property '${id}' cannot take '${direction}' lines\n` +
+  (direction === 'property'
+    ? 'note: a form property has no properties'
+    : "note: its block takes value lines on an 'enum' form property alone");
+
+checks('Validation - form properties', [
+  [
+    'a form properties block takes every engine setting, an untyped property, enum values and a bare variable word',
+    formPropertiesIn(
+      `amount: number "Amount" = 5 (required: true, readable: false, writable: false, variable: "v", expression: "#{bean.x}")
+       plan: enum "Plan" (variable: other) { a "A" b }
+       day: date (pattern: "dd/MM/yyyy", expression: "x")
+       free: any`,
+    ),
+    [],
+  ],
+  [
+    'a form properties block stands beside a form block, and their fields never disagree on a type',
+    `process p { user T { form { a: number } form properties { a: string } } }`,
+    [],
+  ],
+  [
+    'a form properties block stands on the default start',
+    `process p { start S { form properties { a: string } } user T }`,
+    [],
+  ],
+  [
+    'a form word other than properties is refused',
+    `process p { user T { form fields { a: string } } }`,
+    [
+      "unknown form block 'fields'\nhelp: write 'form { }' or 'form properties { }'",
+    ],
+  ],
+  [
+    'a second form properties block is one error, and the form block is counted apart',
+    `process p { user T { form { a: string } form properties { b: string } form properties { c: string } } }`,
+    [
+      "a user task has a second 'form properties' block\nnote: it may declare one 'form properties' block at most",
+    ],
+  ],
+  [
+    'a form properties block on a service task is refused like a form block',
+    `process p { service S(class: "com.x.Y") { form properties { a: string } } }`,
+    [
+      "a service task cannot declare a 'form properties' block\nnote: forms belong on start events and user tasks",
+    ],
+  ],
+  [
+    'a form property type outside the form types and any is refused',
+    formPropertiesIn(`a: json (required: true)`),
+    [
+      `form property 'a' has type 'json', which a form cannot use\nhelp: use ${PROPERTY_TYPES}`,
+    ],
+  ],
+  [
+    'a form field constraint is an unknown key on a form property',
+    formPropertiesIn(
+      `a: number (minlength: 2, readonly: true, businessKey: true)`,
+    ),
+    [
+      unknownFormProperty('a', 'minlength'),
+      unknownFormProperty('a', 'readonly'),
+      unknownFormProperty('a', 'businessKey'),
+    ],
+  ],
+  [
+    'a bare word in a form property parens is not a setting',
+    formPropertiesIn(`a: string (required)`),
+    [
+      warn(undeclared('required')),
+      "'required' in form property 'a' is not a 'key: value' setting",
+    ],
+  ],
+  [
+    'a date pattern fits a date form property alone',
+    formPropertiesIn(
+      `a: string (pattern: "dd/MM/yyyy") b: any (pattern: "dd/MM/yyyy") c: date (pattern: "Q")`,
+    ),
+    [
+      propertyPatternMisfit('a', 'string'),
+      propertyPatternMisfit('b', 'any'),
+      PATTERN_LETTERS_MESSAGE,
+    ],
+  ],
+  [
+    'a flag, a variable and an expression each take their one value shape',
+    formPropertiesIn(
+      `a: string (required: "yes", variable: 1, expression: other) b: string (expression: 1, variable: "${'${x}'}")`,
+    ),
+    [
+      booleanShapeMessage('required'),
+      VARIABLE_SHAPE,
+      EXPRESSION_SHAPE,
+      EXPRESSION_SHAPE,
+      VARIABLE_SHAPE,
+    ],
+  ],
+  [
+    'value lines and member lines are refused off an enum form property',
+    formPropertiesIn(
+      `a: string { x } b: enum { y property k = "v" } c: any { z input i = "1" }`,
+    ),
+    [
+      propertyValueLines('a', 'string'),
+      propertyMember('b', 'property'),
+      propertyValueLines('c', 'any'),
+      propertyMember('c', 'input'),
+    ],
+  ],
+  [
+    'two form properties of one id are one error, whatever their types',
+    formPropertiesIn(`a: string a: number`),
+    ["duplicate form property 'a'"],
+  ],
+  [
+    "a form property, typed or not, declares the variable its 'variable' names, else its id, and nothing when an expression takes the value",
+    `process p {
+      user T { form properties {
+        a: number (variable: total)
+        b: number (variable: "sum")
+        c: number (expression: "\${order.count}")
+        d: number (variable: count, expression: "\${order.count}")
+        e: number
+        f: any
+        g: any (variable: shown)
+      } }
+      if (a > 1 || b > 1 || c > 1 || d > 1 || total > 1 || sum > 1 || count > 1 || e > 1 || f > 1 || shown > 1) { user B }
+    }`,
+    [
+      warn(undeclared('a')),
+      warn(undeclared('b')),
+      warn(undeclared('c')),
+      warn(undeclared('d')),
+    ],
   ],
 ]);
 
@@ -5989,7 +6460,7 @@ const UNPARSED_SLOT: Array<
   [
     'a `var` name',
     `process p { var while: number start S end E }`,
-    reservedWord('while'),
+    reservedWordAsName('while'),
   ],
   [
     'a `goto` target',
@@ -6270,7 +6741,7 @@ describe('Validation - an unparsed slot', () => {
       await diagnosticsOf(
         `process p { var until: number var each: number start S end E }`,
       ),
-    ).toEqual([reservedWord('until'), reservedWord('each')]);
+    ).toEqual([reservedWordAsName('until'), reservedWordAsName('each')]);
   });
 });
 

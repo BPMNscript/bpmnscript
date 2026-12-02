@@ -130,11 +130,16 @@ export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
   declare readonly fieldId: string;
   declare readonly fieldType: string;
 
-  constructor(elementId: string, fieldId: string, fieldType: string) {
+  constructor(
+    elementId: string,
+    fieldId: string,
+    fieldType: string,
+    noun: 'form field' | 'form property' = 'form field',
+  ) {
     super(
-      `form field '${fieldId}' on '${elementId}' has the unsupported type '${fieldType}'`,
+      `${noun} '${fieldId}' on '${elementId}' has the unsupported type '${fieldType}'`,
       [
-        `note: the supported form field types are ${quotedList(['string', 'long', 'boolean', 'date', 'enum'], 'and')}`,
+        `note: the supported ${noun} types are ${quotedList(['string', 'long', 'boolean', 'date', 'enum'], 'and')}`,
       ],
       { elementId, fieldId, fieldType },
     );

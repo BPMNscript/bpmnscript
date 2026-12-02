@@ -35,7 +35,7 @@ import {
   textValue,
   timerDef,
 } from './helpers/ir-fixtures.js';
-import { ir, parse } from './helpers/parse.js';
+import { ir, parse, validate } from './helpers/parse.js';
 
 // Round trips pin valid lowering; this file keeps synthesized ids, fallbacks on rejected source and silent normalizations.
 
@@ -649,6 +649,271 @@ describe('astToIr: gateway labels and listeners', () => {
   });
 });
 
+describe('astToIr: flow take listeners', () => {
+  const take = (className: string) => [classBinding(className)];
+  const listenedFlows = (container: FlowContainer): unknown[] => [
+    ...container.sequenceFlows.flatMap(({ id, sourceRef, targetRef, ...f }) =>
+      f.takeListeners === undefined
+        ? []
+        : [{ id, sourceRef, targetRef, takeListeners: f.takeListeners }],
+    ),
+    ...container.flowElements.flatMap((fe) =>
+      fe.kind === 'subProcess' ? listenedFlows(fe) : [],
+    ),
+  ];
+  const flow = (sourceRef: string, targetRef: string, id?: string) => ({
+    id: id ?? `Flow_${sourceRef}_${targetRef}`,
+    sourceRef,
+    targetRef,
+  });
+
+  // Rows reading "no flow" go red when a gateway's member block or a line
+  // after a statement is read as a slot; every other row when its slot is.
+  it.each([
+    [
+      "a step's take line lands on its flow to the next step",
+      'user A { on take(class: "t") } user B',
+      [{ ...flow('A', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      'several take lines run in the order written, fields and scripts included',
+      'user A { on take(class: "t") { field f = "v" }  on take(expression: "${x}")  on take ```groovy\nx = 1\n``` } user B',
+      [
+        {
+          ...flow('A', 'B'),
+          takeListeners: [
+            { ...classBinding('t'), fields: [{ name: 'f', value: 'v' }] },
+            exprBinding('${x}'),
+            scriptValue('groovy', 'x = 1\n'),
+          ],
+        },
+      ],
+    ],
+    [
+      "the last step's take line lands on its flow to the implicit end",
+      'user A { on take(class: "t") }',
+      [{ ...flow('A', 'EndEvent_P'), takeListeners: take('t') }],
+    ],
+    [
+      "a step's take line lands on its flow into a parallel fork",
+      'user A { on take(class: "t") } parallel { { user B } { user C } }',
+      [{ ...flow('A', 'Gateway_P_1_fork'), takeListeners: take('t') }],
+    ],
+    [
+      "a step's take line lands on its flow into a loop",
+      'user A { on take(class: "t") } while (x) { user B }',
+      [{ ...flow('A', 'Gateway_P_1_loop'), takeListeners: take('t') }],
+    ],
+    [
+      "a loop body's last step's take line lands on its flow back to the loop",
+      'while (x) { user A { on take(class: "t") } }',
+      [{ ...flow('A', 'Gateway_P_0_loop'), takeListeners: take('t') }],
+    ],
+    [
+      "a branch's last step's take line lands on its flow to the join",
+      'if (x) { user A { on take(class: "t") } } else { user B }',
+      [{ ...flow('A', 'Gateway_P_0_join'), takeListeners: take('t') }],
+    ],
+    [
+      "a start's take line lands on its flow",
+      'start S { on take(class: "t") } user A',
+      [{ ...flow('S', 'A'), takeListeners: take('t') }],
+    ],
+    [
+      "a catch's take line lands on its flow",
+      'await message W("M") { on take(class: "t") } user B',
+      [{ ...flow('W', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      "a thrown signal's take line lands on its flow",
+      'emit signal X("S") { on take(class: "t") } user B',
+      [{ ...flow('X', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      "a sub-process's take line lands on its flow out, not inside it",
+      'subprocess Sub { on take(class: "t") } { user B } user C',
+      [{ ...flow('Sub', 'C'), takeListeners: take('t') }],
+    ],
+    [
+      "a call's take line lands on its flow",
+      'call C(process: "p") { on take(class: "t") } user B',
+      [{ ...flow('C', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      "a boundary handler's take line lands on the boundary event's flow",
+      'user A on A: signal("S") { on take(class: "t") } { user B }',
+      [{ ...flow('Boundary_A_signal', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      "an empty boundary handler's take line lands on the flow to its end",
+      'user A on A: signal("S") { on take(class: "t") } { }',
+      [
+        {
+          ...flow('Boundary_A_signal', 'EndEvent_Boundary_A_signal'),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      "an event sub-process's take line lands on its start's flow",
+      'user A on message("M") { on take(class: "t") } { user B }',
+      [
+        {
+          ...flow('StartEvent_EventSubProcess_P_1', 'B'),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      "an event sub-process's take lines run before those of the start written in its body",
+      'user A on message("M") { on take(class: "h") } { start S0 { on take(class: "s") } user X }',
+      [
+        {
+          ...flow('S0', 'X'),
+          takeListeners: [classBinding('h'), classBinding('s')],
+        },
+      ],
+    ],
+    [
+      "a race branch's take line lands on its catch's flow",
+      'await { message("M") { on take(class: "t") } { user B } signal("S") { user C } }',
+      [{ ...flow('Catch_P_0_b0', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      'a then-block head lands on the flow into the then-block',
+      'if (x) { on take(class: "t") user A }',
+      [{ ...flow('Gateway_P_0_split', 'A'), takeListeners: take('t') }],
+    ],
+    [
+      'an else-if head lands on the flow into its block',
+      'if (x) { user A } else if (y) { on take(class: "t") user B }',
+      [{ ...flow('Gateway_P_0_split', 'B'), takeListeners: take('t') }],
+    ],
+    [
+      'an else head lands on the default flow',
+      'if (x) { user A } else { on take(class: "t") user B }',
+      [
+        {
+          ...flow(
+            'Gateway_P_0_split',
+            'B',
+            makeDefaultFlowId('Gateway_P_0_split'),
+          ),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      'an else holding only take lines puts them on the default flow to the join',
+      'if (x) { user A } else { on take(class: "t") }',
+      [
+        {
+          ...flow(
+            'Gateway_P_0_split',
+            'Gateway_P_0_join',
+            makeDefaultFlowId('Gateway_P_0_split'),
+          ),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      'an empty then-block before else fail puts them on the conditioned flow to the join',
+      'if (x) { on take(class: "t") } else fail',
+      [
+        {
+          ...flow('Gateway_P_0_split', 'Gateway_P_0_join'),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      'a parallel branch head lands on the flow into the branch',
+      'parallel { { on take(class: "t") user A } { user B } }',
+      [{ ...flow('Gateway_P_0_fork', 'A'), takeListeners: take('t') }],
+    ],
+    [
+      'an empty parallel branch puts them on the flow straight to the join',
+      'parallel { { on take(class: "t") } { user B } }',
+      [
+        {
+          ...flow('Gateway_P_0_fork', 'Gateway_P_0_join'),
+          takeListeners: take('t'),
+        },
+      ],
+    ],
+    [
+      'a while body head lands on the flow into the body',
+      'while (x) { on take(class: "t") user A }',
+      [{ ...flow('Gateway_P_0_loop', 'A'), takeListeners: take('t') }],
+    ],
+    [
+      'a do body head lands on the back edge',
+      'do { on take(class: "t") user A } while (x)',
+      [{ ...flow('Gateway_P_0_loop', 'A'), takeListeners: take('t') }],
+    ],
+    [
+      "a take line after a branch's first statement lands on no flow",
+      'if (x) { user A  on take(class: "t") }',
+      [],
+    ],
+    [
+      "a take line in a gateway's member block lands on no flow",
+      'if (x) { on take(class: "t") } { user A }',
+      [],
+    ],
+  ] as const)('%s', async (_title, statements, expected) => {
+    expect(listenedFlows(await ir(inProcess(statements)))).toEqual(expected);
+  });
+});
+
+describe('astToIr: user task property declarations', () => {
+  // Rows go red when the lowering stops reading `vars`, drops a key from the
+  // settings list, or reorders the lines.
+  it('var lines of a user task compile to its declarations in the order written, settings as text', async () => {
+    await expectLowering(
+      [
+        ['var amount: number', [{ name: 'amount', type: 'number' }]],
+        [
+          'var a: string (id: "Property_1")\n var b: json (id: Prop_2, src: orders, srcExpr: "${order.address}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}")',
+          [
+            { name: 'a', type: 'string', id: 'Property_1' },
+            {
+              name: 'b',
+              type: 'json',
+              id: 'Prop_2',
+              src: 'orders',
+              srcExpr: '${order.address}',
+              dst: 'x',
+              dstExpr: '${y}',
+              link: 'z',
+              linkExpr: '${w}',
+            },
+          ],
+        ],
+      ],
+      (written) => `process P { user A { ${written} } }`,
+      (process) => {
+        const node = byId(process, 'A');
+        return node.kind === 'userTask' ? node.variableDeclarations : undefined;
+      },
+    );
+  });
+
+  it('the validator accepts the var lines the compiler reads', async () => {
+    const { diagnostics } = await validate(
+      'process P { user A { var b: json (id: Prop_2, src: orders, srcExpr: "${o}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}") } }',
+    );
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('a user task without var lines carries no declarations', async () => {
+    expect(byId(await ir('process P { user A }'), 'A')).not.toHaveProperty(
+      'variableDeclarations',
+    );
+  });
+});
+
 describe('astToIr: error mapping conditions', () => {
   it('a quoted plain string in an error mapping compiles back exactly as written, any other condition as before', async () => {
     await expectLowering(
@@ -1134,5 +1399,70 @@ describe("astToIr: a condition trigger's variable name and events", () => {
       inProcess,
       conditionalDefsDeep,
     );
+  });
+});
+
+describe('astToIr: form properties', () => {
+  // Compiled from the parsed tree; the validator's form properties rules are not applied here.
+  const SOURCE = `process p {
+  start S {
+    form properties { ticket: string }
+  }
+  user Review {
+    form { note: string "Note" }
+    form properties {
+      amount: number "Amount" = 5 (required: true, readable: false, writable: false, variable: "total", expression: "#{bean.x}")
+      memo: any
+      kind: enum "Kind" = "a" {
+        a "Alpha"
+        b
+      }
+      due: date (pattern: "yyyy-MM-dd")
+      urgent: boolean = "#{bean.urgent}" (required: false, writable: true)
+    }
+  }
+}`;
+
+  it('a form properties block compiles to the element form properties, beside the form fields, with any as no type', async () => {
+    const result = await ir(SOURCE);
+    expect(byId(result, 'S')).toEqual({
+      kind: 'startEvent',
+      id: 'S',
+      formProperties: [{ id: 'ticket', type: 'string' }],
+    });
+    expect(byId(result, 'Review')).toEqual({
+      kind: 'userTask',
+      id: 'Review',
+      formFields: [{ id: 'note', type: 'string', label: 'Note' }],
+      formProperties: [
+        {
+          id: 'amount',
+          name: 'Amount',
+          type: 'number',
+          defaultValue: '5',
+          required: true,
+          readable: false,
+          writable: false,
+          variable: 'total',
+          expression: '#{bean.x}',
+        },
+        { id: 'memo' },
+        {
+          id: 'kind',
+          name: 'Kind',
+          type: 'enum',
+          defaultValue: 'a',
+          values: [{ id: 'a', label: 'Alpha' }, { id: 'b' }],
+        },
+        { id: 'due', type: 'date', datePattern: 'yyyy-MM-dd' },
+        {
+          id: 'urgent',
+          type: 'boolean',
+          defaultValue: '#{bean.urgent}',
+          required: false,
+          writable: true,
+        },
+      ],
+    });
   });
 });

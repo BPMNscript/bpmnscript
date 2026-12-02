@@ -54,6 +54,7 @@ import type {
   SubProcess,
   ThrowStatement,
   UserTask,
+  VarDecl,
   VarRef,
   VarType,
   WhileStatement,
@@ -207,6 +208,10 @@ import {
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_VARIABLE_KEY,
   formatPlainWordList,
   formatWordList,
   formFieldVariableType,
@@ -267,6 +272,15 @@ import {
   USER_TASK_VERBATIM_KEYS,
   variableEventEntries,
   VALUE_DOCUMENTATION_KEYS,
+  headListenersOf,
+  isGatewayBranchBlock,
+  VARIABLE_DECLARATION_EXPRESSION_KEYS,
+  VARIABLE_DECLARATION_ID_KEY,
+  VARIABLE_DECLARATION_KEYS,
+  declarationSourceWithoutDst,
+  DECLARATION_WITHOUT_DST_NOTE,
+  declarationLinkWithoutSrc,
+  DECLARATION_LINK_WITHOUT_SRC_NOTE,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -350,6 +364,8 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...Object.values(VALUE_DOCUMENTATION_KEYS),
   ...CONDITION_TRIGGER_KEYS,
   joinSettingKey(LABEL_KEY),
+  ...VARIABLE_DECLARATION_KEYS,
+  FORM_PROPERTY_VARIABLE_KEY,
 ]);
 
 const CONDITIONAL_VARIABLE_EVENT_SET: ReadonlySet<string> = new Set(
@@ -496,6 +512,13 @@ const FORM_FIELD_TYPE_SET: ReadonlySet<string> = new Set(FORM_FIELD_TYPES);
 const FORM_FIELD_SETTING_KEY_SET: ReadonlySet<string> = new Set(
   FORM_FIELD_SETTING_KEYS,
 );
+const FORM_PROPERTY_SETTING_KEY_SET: ReadonlySet<string> = new Set(
+  FORM_PROPERTY_SETTING_KEYS,
+);
+const FORM_PROPERTY_TYPES: readonly string[] = [
+  ...FORM_FIELD_TYPES,
+  FORM_PROPERTY_UNTYPED,
+];
 const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   GATEWAY_JOIN_LISTENER_EVENTS,
 );
@@ -937,6 +960,9 @@ const JUEL_RAW_TEMPLATE_WORD_SET: ReadonlySet<string> = new Set([
   ...JUEL_LITERAL_WORDS,
 ]);
 
+/** A name JUEL reads as one variable; any other is reached through a string key. */
+const JUEL_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
 export const juelKeywordMessage = (word: string, key: string) =>
   diagnosticText(
     `'${word}' is a JUEL keyword, so the engine refuses any expression naming it`,
@@ -1146,6 +1172,79 @@ export const unknownFormFieldSettingMessage = (id: string, key: string) =>
     `help: write ${formatWordList(FORM_FIELD_SETTING_KEYS)}`,
   );
 
+/** The label a form block is written with: `form` or `form properties`. */
+const formBlockLabel = (form: FormBlock): string =>
+  form.kind === FORM_PROPERTIES_WORD ? `form ${FORM_PROPERTIES_WORD}` : 'form';
+
+export const unknownFormBlockMessage = (word: string) =>
+  diagnosticText(
+    `unknown form block '${word}'`,
+    `help: write 'form { }' or 'form ${FORM_PROPERTIES_WORD} { }'`,
+  );
+
+export const secondFormBlockMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} has a second '${label}' block`,
+    `note: it may declare one '${label}' block at most`,
+  );
+
+export const formBlockHostMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} cannot declare a '${label}' block`,
+    'note: forms belong on start events and user tasks',
+  );
+
+export const formPropertyTypeMessage = (id: string, type: string) =>
+  diagnosticText(
+    `form property '${id}' has type '${type}', which a form cannot use`,
+    `help: use ${formatPlainWordList(FORM_PROPERTY_TYPES)}`,
+  );
+
+export const formPropertySettingsOnlyMessage = (id: string, text: string) =>
+  `'${text}' in form property '${id}' is not a 'key: value' setting`;
+
+export const unknownFormPropertySettingMessage = (id: string, key: string) =>
+  diagnosticText(
+    `unknown form property setting '${key}' on '${id}'`,
+    `help: write ${formatWordList(FORM_PROPERTY_SETTING_KEYS)}`,
+  );
+
+export const formPropertyPatternMisfitMessage = (id: string, type: string) =>
+  diagnosticText(
+    `setting 'pattern' does not fit the ${type} form property '${id}'`,
+    "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type",
+  );
+
+export const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
+  "setting 'variable' is not a quoted name or a bare word",
+  'note: the engine reads it as text and never evaluates it',
+  `help: write 'variable: "name"'`,
+);
+
+/** The `key: value` text slot every quoted-string setting shares. */
+export const textValueShapeMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is not a quoted string or a "\${...}" expression`,
+    'help: put the value in quotes',
+  );
+
+export const formPropertyValuesMessage = (id: string, type: string) =>
+  diagnosticText(
+    `the ${type} form property '${id}' cannot take value lines`,
+    "note: value lines belong on an 'enum' form property",
+  );
+
+export const formPropertyMemberMessage = (id: string, direction: string) =>
+  diagnosticText(
+    `form property '${id}' cannot take '${direction}' lines`,
+    direction === PROPERTY_DIRECTION
+      ? 'note: a form property has no properties'
+      : "note: its block takes value lines on an 'enum' form property alone",
+  );
+
+export const duplicateFormPropertyMessage = (id: string) =>
+  `duplicate form property '${id}'`;
+
 export const constraintMisfitMessage = (
   name: string,
   field: FormField,
@@ -1323,6 +1422,22 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   | typeof BUSINESS_KEY_FIELD_KEY,
   ValueShapeRule
 >;
+
+/** A bare word is the variable's name, read as text. */
+const variableName: ValueShapeRule = (_key, value) =>
+  writtenText(value) === undefined ? FORM_PROPERTY_VARIABLE_MESSAGE : undefined;
+
+const quotedText: ValueShapeRule = (key, value) =>
+  isFieldValue(value) ? undefined : textValueShapeMessage(key);
+
+const FORM_PROPERTY_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
+  required: unquotedBoolean,
+  readable: unquotedBoolean,
+  writable: unquotedBoolean,
+  [FORM_PROPERTY_VARIABLE_KEY]: variableName,
+  expression: quotedText,
+  [DATE_PATTERN_KEY]: datePatternShape,
+};
 
 const headerLiteral: ValueShapeRule = (key, value) =>
   isLiteralString(value) ? undefined : headerLiteralMessage(key);
@@ -1570,7 +1685,11 @@ export function stepNameEqualsProcessMessage(name: string): string {
   );
 }
 
-type NameSubject = 'statement' | 'process';
+type NameSubject = 'statement' | 'process' | 'property';
+
+/** A property declaration writes its id apart from its name. */
+const subjectNoun = (subject: NameSubject): string =>
+  subject === 'property' ? 'property id' : `${subject} name`;
 
 export function mintedTerminalMessage(
   name: string,
@@ -1579,15 +1698,22 @@ export function mintedTerminalMessage(
   subject: NameSubject = 'statement',
 ): string {
   return diagnosticText(
-    `${subject} name '${name}' is the id generated for the implicit ${role} event of '${container}'`,
+    `${subjectNoun(subject)} '${name}' is the id generated for the implicit ${role} event of '${container}'`,
     'help: choose another name',
   );
 }
 
 function reservedNameMessage(name: string, subject: NameSubject): string {
   return diagnosticText(
-    `${subject} name '${name}' matches a reserved id pattern`,
+    `${subjectNoun(subject)} '${name}' matches a reserved id pattern`,
     `note: the shapes ${RESERVED_ID_SHAPE_LIST} are reserved for ids the compiler generates`,
+  );
+}
+
+export function propertyIdUsedMessage(id: string): string {
+  return diagnosticText(
+    `property id '${id}' is already used in this file`,
+    'note: the compiled file can hold only one element with that id',
   );
 }
 
@@ -1693,6 +1819,114 @@ export function blockMemberMessage(what: string, verb: string): string {
   return diagnosticText(
     `${what} written inside a body belongs to nothing and is dropped`,
     `help: put it in the attribute block of the element it ${verb}, the braces before that element's body`,
+  );
+}
+
+const VAR_DECL_DESCRIPTION = 'a property declaration';
+
+export function noVarHostMessage(description: string): string {
+  return diagnosticText(
+    `${description} cannot declare a 'var' line`,
+    'note: Operaton declares properties on a user task only',
+  );
+}
+
+export const PROCESS_VAR_SETTINGS_MESSAGE = diagnosticText(
+  "a 'var' line in the process takes no parens",
+  'note: a process variable takes no settings',
+  "help: to declare a property on a user task, write the line in the task's member block",
+);
+
+const VARIABLE_DECLARATION_KEY_SET: ReadonlySet<string> = new Set(
+  VARIABLE_DECLARATION_KEYS,
+);
+
+const VARIABLE_DECLARATION_EXPRESSION_KEY_SET: ReadonlySet<string> = new Set(
+  VARIABLE_DECLARATION_EXPRESSION_KEYS,
+);
+
+/** Each evaluated setting is its text setting's name with `Expr` appended. */
+export function declarationTemplateMessage(key: string): string {
+  const evaluated = `${key}Expr`;
+  return diagnosticText(
+    `setting '${key}' holds a "\${...}" template, which the engine never evaluates`,
+    VARIABLE_DECLARATION_EXPRESSION_KEY_SET.has(evaluated) &&
+      `help: write '${evaluated}' to have the engine evaluate it`,
+  );
+}
+
+export function declarationWithoutDstMessage(key: string): string {
+  return diagnosticText(
+    `setting '${key}' gives a starting value, but the line has no 'dst' to write it to`,
+    DECLARATION_WITHOUT_DST_NOTE,
+    "help: add 'dst' with the name of the variable to write",
+  );
+}
+
+export function declarationLinkWithoutSrcMessage(): string {
+  return diagnosticText(
+    "setting 'link' copies the variable 'src' names, but the line has no 'src'",
+    DECLARATION_LINK_WITHOUT_SRC_NOTE,
+    "help: add 'src' with the name of the variable to copy",
+  );
+}
+
+/** The engine reads every setting as text, and evaluates the expression ones. */
+function declarationValueMessage(key: string, value: Expr): string | undefined {
+  if (isRawExpr(value)) {
+    return VARIABLE_DECLARATION_EXPRESSION_KEY_SET.has(key)
+      ? undefined
+      : declarationTemplateMessage(key);
+  }
+  return writtenText(value) === undefined
+    ? conditionSettingShapeMessage(key)
+    : undefined;
+}
+
+/** A quoted string or a bare word without accessors, the text written. */
+function writtenText(value: Expr | undefined): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  return isVarRef(value) && value.accessors.length === 0
+    ? value.ref.$refText
+    : undefined;
+}
+
+export const BLOCK_TAKE_MESSAGE = diagnosticText(
+  'a listener written inside a body belongs to nothing and is dropped',
+  `help: write 'on ${FLOW_LISTENER_EVENT}' in the member block of the element the flow leaves, or first in the branch block the flow enters`,
+);
+
+export function noFlowToObserveMessage(subject: string): string {
+  return diagnosticText(
+    `${subject} has no flow leaving it to observe`,
+    `note: 'on ${FLOW_LISTENER_EVENT}' observes the flow leaving the element it is written in`,
+  );
+}
+
+/** An await block's flows into its catches have no slot, so only a branching gateway gets the help. */
+export function gatewayTakeMessage(
+  description: string,
+  branchBlocks: boolean,
+): string {
+  return diagnosticText(
+    `'on ${FLOW_LISTENER_EVENT}' cannot stand among the listeners of ${description}`,
+    branchBlocks
+      ? 'note: each branch is entered by a flow of its own'
+      : 'note: the flow from an await block into a catch has no place for a take listener',
+    branchBlocks &&
+      'help: write it first in the branch block whose flow it observes',
+  );
+}
+
+/**
+ * A host-less handler with an empty body before the first statement parses as
+ * a listener line, since the block's head reads listeners first.
+ */
+export function handlerAsListenerMessage(word: string): string {
+  return diagnosticText(
+    `'on ${word}' here reads as a listener, and '${word}' is no listener event`,
+    'note: an event handler with an empty body, written before the first step, parses as a listener line',
+    'help: give it a step in its body, or move it after the last step of this body',
   );
 }
 
@@ -2231,7 +2465,16 @@ function settingsOnlyOwnerDescription(
   owner: ParenValue['$container'],
 ): string | undefined {
   if (isProcess(owner)) return 'a process header';
-  if (isListener(owner)) return 'a listener';
+  // A handler read as a listener is refused whole.
+  if (isListener(owner)) {
+    return owner.event !== undefined && ON_TRIGGERS_SET.has(owner.event)
+      ? undefined
+      : 'a listener';
+  }
+  // A process variable refuses its parens whole.
+  if (isVarDecl(owner)) {
+    return isProcess(owner.$container) ? undefined : VAR_DECL_DESCRIPTION;
+  }
   if (
     isFormField(owner) ||
     isCodeDecl(owner) ||
@@ -2314,7 +2557,59 @@ export class BpmnScriptValidator {
     this.checkLinkCatchesAcrossProcesses(processes, nodesOf, accept);
     this.checkMessageStartsAcrossProcesses(processes, accept);
     this.checkErrorMessagesAcrossProcesses(processes, nodesOf, accept);
+    this.checkPropertyIds(processes, nodesOf, accept);
   };
+
+  /**
+   * A declaration's id is an element id like a statement name, and shares the
+   * file's one id space with every step and process.
+   */
+  private checkPropertyIds(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const nodes = processes.flatMap((process) => nodesOf.get(process)!);
+    const taken = new Set([
+      ...processes.map((process) => process.name!),
+      ...nodes.filter(isNamedStatement).map((node) => node.name),
+    ]);
+    const containers = [
+      ...processes.map((process) => process.name!),
+      ...nodes.filter(isSubProcess).flatMap((node) => node.name ?? []),
+    ];
+    for (const decl of nodes.filter(isVarDecl)) {
+      if (!attributeBlockRuleOf(decl.$container)?.variableDeclarations) {
+        continue;
+      }
+      const setting = settingsOf(decl.items).find(
+        (item) => item.key === VARIABLE_DECLARATION_ID_KEY,
+      );
+      const id = setting && writtenText(setting.value);
+      if (id === undefined) continue;
+      const container = containers.find(
+        (name) => mintedTerminalRole(id, name) !== undefined,
+      );
+      const message = !ENGINE_ID_TEXT.test(id)
+        ? notAnEngineIdMessage(id)
+        : isReservedName(id)
+          ? reservedNameMessage(id, 'property')
+          : container !== undefined
+            ? mintedTerminalMessage(
+                id,
+                mintedTerminalRole(id, container)!,
+                container,
+                'property',
+              )
+            : taken.has(id)
+              ? propertyIdUsedMessage(id)
+              : undefined;
+      taken.add(id);
+      if (message !== undefined) {
+        accept('error', message, { node: setting!, property: 'value' });
+      }
+    }
+  }
 
   /** A process name becomes the process id, so it must miss every id the compiler generates. */
   private checkProcessNameShapes(
@@ -2879,6 +3174,7 @@ export class BpmnScriptValidator {
       }
       if (!isStartEvent(node) && !isUserTask(node)) continue;
       for (const form of node.forms) {
+        if (form.kind !== undefined) continue;
         for (const field of form.fields) {
           if (field.id === undefined || field.type === undefined) continue;
           const type = formFieldVariableType(field.type);
@@ -3005,13 +3301,72 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const decl of process.decls) {
-      if (isVarDecl(decl) && JUEL_RESERVED_WORD_SET.has(decl.name)) {
+      if (!isVarDecl(decl)) continue;
+      if (JUEL_RESERVED_WORD_SET.has(decl.name)) {
         accept(
           'error',
           juelKeywordMessage(decl.name, variableKeySpelling(decl.name)),
           { node: decl, property: 'name' },
         );
       }
+      if (decl.items.length > 0) {
+        accept('error', PROCESS_VAR_SETTINGS_MESSAGE, {
+          node: decl,
+          property: 'items',
+        });
+      }
+    }
+  }
+
+  /** On a user task a `var` line is the engine's property declaration, never a process variable. */
+  private checkVarDecls(
+    decls: readonly VarDecl[],
+    rule: AttributeBlockRule,
+    accept: ValidationAcceptor,
+  ): void {
+    for (const decl of decls) {
+      if (!rule.variableDeclarations) {
+        accept('error', noVarHostMessage(rule.description), { node: decl });
+        continue;
+      }
+      const settings = settingsOf(decl.items);
+      this.checkDuplicateKeys(settings, accept);
+      this.checkAttributeKeys(
+        settings,
+        VARIABLE_DECLARATION_KEY_SET,
+        VAR_DECL_DESCRIPTION,
+        accept,
+      );
+      for (const setting of settings) {
+        if (!VARIABLE_DECLARATION_KEY_SET.has(setting.key)) continue;
+        const message = declarationValueMessage(setting.key, setting.value);
+        if (message !== undefined) {
+          accept('error', message, { node: setting, property: 'value' });
+        }
+      }
+      const source = declarationSourceWithoutDst((key) =>
+        settings.some((setting) => setting.key === key),
+      );
+      const sourceSetting = settings.find((setting) => setting.key === source);
+      if (sourceSetting !== undefined) {
+        accept('error', declarationWithoutDstMessage(sourceSetting.key), {
+          node: sourceSetting,
+          property: 'key',
+        });
+      }
+      const link = settings.find((setting) => setting.key === 'link');
+      if (
+        link !== undefined &&
+        declarationLinkWithoutSrc((key) =>
+          settings.some((setting) => setting.key === key),
+        )
+      ) {
+        accept('error', declarationLinkWithoutSrcMessage(), {
+          node: link,
+          property: 'key',
+        });
+      }
+      this.checkFlags(decl.items, [], VAR_DECL_DESCRIPTION, accept);
     }
   }
 
@@ -3031,12 +3386,17 @@ export class BpmnScriptValidator {
 
     const container = expr.$container;
     if (isVarRef(expr) && isQuotedOutsideCode(expr)) {
+      const name = expr.ref.$refText;
+      const key =
+        JUEL_IDENTIFIER.test(name) && !JUEL_RAW_TEMPLATE_WORD_SET.has(name)
+          ? name
+          : variableKeySpelling(name);
       accept(
         'error',
         diagnosticText(
-          `'${expr.ref.$refText}' in backticks is not a variable`,
-          'note: backticks spell the name of a step, a process or a code',
-          `help: to refer to a variable named '${expr.ref.$refText}', write the quoted raw expression "\${${expr.ref.$refText}}"`,
+          `'${name}' in backticks is not a variable`,
+          'note: backticks spell a declared name; an expression reads a variable by its plain name',
+          `help: to refer to a variable named '${name}', write the quoted raw expression "\${${key}}"`,
         ),
         { node: expr, property: 'ref' },
       );
@@ -3594,18 +3954,24 @@ export class BpmnScriptValidator {
     ownerDescription: string,
     accept: ValidationAcceptor,
   ): void {
-    forms.slice(1).forEach((form) => {
-      accept(
-        'error',
-        diagnosticText(
-          `${ownerDescription} has a second 'form' block`,
-          "note: it may declare one 'form' block at most",
-        ),
-        { node: form },
-      );
-    });
+    for (const kind of [undefined, FORM_PROPERTIES_WORD]) {
+      forms
+        .filter((form) => form.kind === kind)
+        .slice(1)
+        .forEach((form) => {
+          accept(
+            'error',
+            secondFormBlockMessage(ownerDescription, formBlockLabel(form)),
+            { node: form },
+          );
+        });
+    }
 
     for (const form of forms) {
+      if (form.kind === FORM_PROPERTIES_WORD) {
+        this.checkFormProperties(form, accept);
+        continue;
+      }
       forEachDuplicate(
         form.fields,
         (field) => field.id,
@@ -3632,6 +3998,114 @@ export class BpmnScriptValidator {
         accept('error', SECOND_BUSINESS_KEY_FIELD_MESSAGE, {
           node: flag,
           property: 'key',
+        });
+      }
+    }
+  }
+
+  /** The grammar admits any word after `form`; only `properties` stands for a block the engine reads. */
+  private refuseUnknownFormWords(
+    forms: FormBlock[],
+    accept: ValidationAcceptor,
+  ): FormBlock[] {
+    return forms.filter((form) => {
+      if (form.kind === undefined || form.kind === FORM_PROPERTIES_WORD) {
+        return true;
+      }
+      accept('error', unknownFormBlockMessage(form.kind), {
+        node: form,
+        property: 'kind',
+      });
+      return false;
+    });
+  }
+
+  /**
+   * A form property is `operaton:formProperty`: its keys are read as
+   * attributes, a misspelt boolean fails the deployment, and no property line
+   * has a slot.
+   */
+  private checkFormProperties(
+    form: FormBlock,
+    accept: ValidationAcceptor,
+  ): void {
+    forEachDuplicate(
+      form.fields,
+      (field) => field.id,
+      (field) =>
+        accept('error', duplicateFormPropertyMessage(field.id), {
+          node: field,
+          property: 'id',
+        }),
+    );
+    for (const field of form.fields) {
+      if (field.id === undefined || field.type === undefined) continue;
+      if (!FORM_PROPERTY_TYPES.includes(field.type)) {
+        accept('error', formPropertyTypeMessage(field.id, field.type), {
+          node: field,
+          property: 'type',
+        });
+      }
+
+      for (const item of field.items) {
+        if (!isSetting(item)) {
+          accept(
+            'error',
+            formPropertySettingsOnlyMessage(
+              field.id,
+              item.$cstNode?.text ?? '',
+            ),
+            { node: item },
+          );
+        }
+      }
+      const settings = settingsOf(field.items);
+      this.checkDuplicateKeys(settings, accept);
+      for (const setting of settings) {
+        if (!FORM_PROPERTY_SETTING_KEY_SET.has(setting.key)) {
+          accept(
+            'error',
+            unknownFormPropertySettingMessage(field.id, setting.key),
+            { node: setting, property: 'key' },
+          );
+        } else if (setting.key === DATE_PATTERN_KEY && field.type !== 'date') {
+          accept(
+            'error',
+            formPropertyPatternMisfitMessage(field.id, field.type),
+            { node: setting, property: 'key' },
+          );
+        } else {
+          const shape = FORM_PROPERTY_VALUE_RULES[setting.key]?.(
+            setting.key,
+            setting.value,
+          );
+          if (shape !== undefined) {
+            accept('error', shape, { node: setting, property: 'value' });
+          }
+        }
+      }
+
+      if (field.type === 'enum') {
+        forEachDuplicate(
+          field.values,
+          (value) => value.id,
+          (value) =>
+            accept('error', duplicateValueMessage(value.id), {
+              node: value,
+              property: 'id',
+            }),
+        );
+      } else {
+        for (const value of field.values) {
+          accept('error', formPropertyValuesMessage(field.id, field.type), {
+            node: value,
+          });
+        }
+      }
+      for (const param of field.params) {
+        accept('error', formPropertyMemberMessage(field.id, param.direction), {
+          node: param,
+          property: 'direction',
         });
       }
     }
@@ -3747,12 +4221,15 @@ export class BpmnScriptValidator {
     this.checkDuplicateParameters(properties, accept);
   }
 
-  /** A property is a `value` attribute, so it takes the shapes a field's `stringValue` takes. */
+  /**
+   * A property is a `value` attribute, so it takes the shapes a field's
+   * `stringValue` takes; `null` writes no attribute, a `null` map entry.
+   */
   private checkPropertyValue(
     param: IoParameter,
     accept: ValidationAcceptor,
   ): void {
-    if (!isFieldValue(param.value)) {
+    if (!isLiteralNull(param.value) && !isFieldValue(param.value)) {
       accept('error', propertyValueMessage(param.name), {
         node: param,
         property: 'value',
@@ -3766,14 +4243,9 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const form of forms) {
-      accept(
-        'error',
-        diagnosticText(
-          `${description} cannot declare a 'form' block`,
-          'note: forms belong on start events and user tasks',
-        ),
-        { node: form },
-      );
+      accept('error', formBlockHostMessage(description, formBlockLabel(form)), {
+        node: form,
+      });
     }
   }
 
@@ -3880,14 +4352,10 @@ export class BpmnScriptValidator {
         !isLiteralString(attr.value) &&
         !isRawExpr(attr.value)
       ) {
-        accept(
-          'error',
-          diagnosticText(
-            `setting '${attr.key}' is not a quoted string or a "\${...}" expression`,
-            'help: put the value in quotes',
-          ),
-          { node: attr, property: 'value' },
-        );
+        accept('error', textValueShapeMessage(attr.key), {
+          node: attr,
+          property: 'value',
+        });
       } else if (
         DUE_DATE_KEY_SET.has(attr.key) &&
         isLiteralString(attr.value) &&
@@ -3951,13 +4419,15 @@ export class BpmnScriptValidator {
     this.checkJobSettingPairing(owner, rule, settings, accept);
     this.checkFlags(owner.items, rule.flags, rule.description, accept);
     if ('forms' in owner) {
+      const forms = this.refuseUnknownFormWords(owner.forms, accept);
       if (rule.forms) {
-        this.checkFormBlocks(owner.forms, rule.description, accept);
+        this.checkFormBlocks(forms, rule.description, accept);
       } else {
-        this.rejectFormBlock(owner.forms, rule.description, accept);
+        this.rejectFormBlock(forms, rule.description, accept);
       }
     }
     this.checkIoParameters(owner, rule, accept);
+    if ('vars' in owner) this.checkVarDecls(owner.vars, rule, accept);
     if ('mappings' in owner) this.checkMappings(owner, accept);
     this.checkExternalExtras(owner, rule, accept);
     this.checkListeners(owner, rule, accept);
@@ -4441,10 +4911,31 @@ export class BpmnScriptValidator {
     const events = listenerEventsFor(rule);
     // Operaton appends listeners per event and runs them in order, so a repeat is legal.
     for (const listener of owner.listeners) {
-      if (this.checkListenerEvent(listener, rule.description, events, accept)) {
+      if (listener.event === FLOW_LISTENER_EVENT && !isProcess(owner)) {
+        this.checkMemberTakeListener(listener, owner, accept);
+      } else if (
+        this.checkListenerEvent(listener, rule.description, events, accept)
+      ) {
         this.checkListenerBody(listener, accept);
       }
     }
+  }
+
+  /** A member block's take listener lands on the one flow leaving its element. */
+  private checkMemberTakeListener(
+    listener: Listener,
+    owner: AttributeOwner,
+    accept: ValidationAcceptor,
+  ): void {
+    const flowless = flowlessSubject(owner);
+    if (flowless === undefined) {
+      this.checkListenerBody(listener, accept);
+      return;
+    }
+    accept('error', noFlowToObserveMessage(flowless), {
+      node: listener,
+      property: 'event',
+    });
   }
 
   private checkListenerBody(
@@ -4595,6 +5086,7 @@ export class BpmnScriptValidator {
         ...stmt.params,
         ...stmt.errorMappings,
         ...stmt.mappings,
+        ...stmt.vars,
       ]) {
         accept('error', GATEWAY_MEMBER_MESSAGE, { node: member });
       }
@@ -4605,6 +5097,14 @@ export class BpmnScriptValidator {
       const event = listener.event;
       if (event === undefined) continue;
       const target = { node: listener, property: 'event' } as const;
+      if (event === FLOW_LISTENER_EVENT) {
+        accept(
+          'error',
+          gatewayTakeMessage(rule.description, !isRaceStatement(stmt)),
+          target,
+        );
+        continue;
+      }
       if (!rule.join && GATEWAY_JOIN_LISTENER_EVENT_SET.has(event)) {
         accept(
           'error',
@@ -4710,28 +5210,19 @@ export class BpmnScriptValidator {
     // Beside `else fail` an empty branch is how a case carries on rather than
     // failing, so it is no slip.
     if (stmt.fail !== undefined) return;
-    this.checkEmptyBlock(
-      stmt.then,
-      'warning',
-      "the 'if' branch has no steps",
-      accept,
-    );
+    this.checkEmptyBranch(stmt.then, "the 'if' branch has no steps", accept);
     for (const elseIf of stmt.elseIfs) {
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         elseIf.body,
-        'warning',
         "the 'else if' branch has no steps",
         accept,
       );
     }
-    if (stmt.elseBlock) {
-      this.checkEmptyBlock(
-        stmt.elseBlock,
-        'warning',
-        "the 'else' branch has no steps",
-        accept,
-      );
-    }
+    this.checkEmptyBranch(
+      stmt.elseBlock,
+      "the 'else' branch has no steps",
+      accept,
+    );
   };
 
   checkWhileStatement = (
@@ -4776,11 +5267,26 @@ export class BpmnScriptValidator {
         { node: param, property: 'direction' },
       );
     }
+    const head = new Set(headListenersOf(block));
+    const takesFlowListeners = isGatewayBranchBlock(block);
     for (const listener of block.listeners) {
-      accept('error', blockMemberMessage('a listener', 'observes'), {
-        node: listener,
-        property: 'event',
-      });
+      const event = listener.event;
+      const target = { node: listener, property: 'event' } as const;
+      if (event === FLOW_LISTENER_EVENT) {
+        if (takesFlowListeners && head.has(listener)) {
+          this.checkListenerBody(listener, accept);
+        } else {
+          accept('error', BLOCK_TAKE_MESSAGE, target);
+        }
+      } else if (
+        event !== undefined &&
+        head.has(listener) &&
+        ON_TRIGGERS_SET.has(event)
+      ) {
+        accept('error', handlerAsListenerMessage(event), target);
+      } else {
+        accept('error', blockMemberMessage('a listener', 'observes'), target);
+      }
     }
   };
 
@@ -4828,9 +5334,8 @@ export class BpmnScriptValidator {
     this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       if (stmt.fail !== undefined && branch.condition !== undefined) return;
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         branch.body,
-        'warning',
         `branch ${index + 1} of the 'parallel' statement has no steps`,
         accept,
       );
@@ -4910,6 +5415,22 @@ export class BpmnScriptValidator {
         ),
     );
   };
+
+  /** A take listener runs when the branch's route is taken, so a branch holding only one still does something. */
+  private checkEmptyBranch(
+    block: Block | undefined,
+    message: string,
+    accept: ValidationAcceptor,
+  ): void {
+    if (
+      block?.listeners.some(
+        (listener) => listener.event === FLOW_LISTENER_EVENT,
+      )
+    ) {
+      return;
+    }
+    this.checkEmptyBlock(block, 'warning', message, accept);
+  }
 
   private checkEmptyBlock(
     block: Block | undefined,
@@ -5838,13 +6359,23 @@ function checkEngineIds(
     if (node.name === undefined || ENGINE_ID_TEXT.test(node.name)) continue;
     accept(
       'error',
-      diagnosticText(
-        `'${node.name}' is not an id Operaton deploys`,
-        "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
+      notAnEngineIdMessage(
+        node.name,
+        "the name becomes the element's id, and ",
       ),
-      { node, property: 'name' },
+      {
+        node,
+        property: 'name',
+      },
     );
   }
+}
+
+function notAnEngineIdMessage(id: string, becomes = ''): string {
+  return diagnosticText(
+    `'${id}' is not an id Operaton deploys`,
+    `note: ${becomes}Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'`,
+  );
 }
 
 /** Exported so the printer can warn about an imported id. */
@@ -6205,6 +6736,29 @@ export function isUndoStep(stmt: Statement): boolean {
     handler.host !== undefined &&
     handler.trigger === 'compensation'
   );
+}
+
+/**
+ * How a diagnostic refers to an element no sequence flow leaves: an end event
+ * and a compensation handler or its boundary event. A link throw has none
+ * either, but its own check refuses every listener on it.
+ */
+function flowlessSubject(owner: AttributeOwner): string | undefined {
+  if (isEndEvent(owner)) return `'end'`;
+  if (isThrowStatement(owner)) return `'throw'`;
+  if (
+    isOnHandler(owner) &&
+    owner.host !== undefined &&
+    owner.trigger === 'compensation'
+  ) {
+    return 'an undo block';
+  }
+  return !isRaceBranch(owner) && isUndoStep(owner) ? 'an undo step' : undefined;
+}
+
+/** Whether a take listener in the owner's member block has a flow to land on. */
+export function hasLeavingFlow(owner: AttributeOwner): boolean {
+  return flowlessSubject(owner) === undefined;
 }
 
 /** Operaton parses a repeated undo step last, so only its multi-instance body is left to resolve. */

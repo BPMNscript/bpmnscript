@@ -15,6 +15,7 @@ import {
   isEmitStatement,
   isEndEvent,
   isErrorMapping,
+  isFormBlock,
   isFormField,
   isIfStatement,
   isIntermediateCatchEvent,
@@ -63,6 +64,10 @@ export class BpmnScriptSemanticTokenProvider extends AbstractSemanticTokenProvid
       keyword('key');
     } else if (isIoParameter(node)) {
       keyword('direction');
+    } else if (isFormBlock(node)) {
+      if (node.kind !== undefined) {
+        keyword('kind');
+      }
     } else if (isFormField(node)) {
       keyword('type');
     } else if (isListener(node)) {

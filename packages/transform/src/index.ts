@@ -47,6 +47,8 @@ export type {
   FormFieldConstraint,
   FormConstraintName,
   ExtensionProperty,
+  VariableDeclaration,
+  FormProperty,
   ErrorMapping,
   ServiceTaskBinding,
 } from './ir/types.js';

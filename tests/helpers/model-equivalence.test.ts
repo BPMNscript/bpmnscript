@@ -1786,3 +1786,227 @@ describe('script conditions', () => {
     expect(compareModels(a, b)).toEqual(want);
   });
 });
+
+// A user task T whose take lines go on its flow to A, compiled.
+const takes = (...names: string[]) =>
+  compile(`process p {
+  user T {${names.map((n) => ` on take(class: "com.acme.${n}")`).join('')} }
+  user A
+}`);
+const [takesAB, takesA, takesBA] = await Promise.all([
+  takes('a', 'b'),
+  takes('a'),
+  takes('b', 'a'),
+]);
+
+describe('take listeners through the splicing normalizations', () => {
+  const listeners = (names: string[]) =>
+    names.map((n) => ({ kind: 'class' as const, className: `com.acme.${n}` }));
+  // Sets the take listeners of each flow named `source -> target`.
+  const taking = (
+    ir: BpmnProcess,
+    lists: Record<string, string[]>,
+  ): BpmnProcess => ({
+    ...ir,
+    sequenceFlows: ir.sequenceFlows.map((f) => {
+      const names = lists[`${f.sourceRef} -> ${f.targetRef}`];
+      return names === undefined
+        ? f
+        : { ...f, takeListeners: listeners(names) };
+    }),
+  });
+  // The compiled flow `source -> target` routed through a settings-free
+  // gateway `M`, with `into` on the flow into it and `out` on the flow out.
+  const through = (
+    ir: BpmnProcess,
+    [source, target]: [string, string],
+    into: string[],
+    out: string[],
+  ): BpmnProcess => ({
+    ...ir,
+    flowElements: [
+      ...ir.flowElements,
+      { kind: 'exclusiveGateway', id: 'M' } as FlowElement,
+    ],
+    sequenceFlows: ir.sequenceFlows.flatMap((f) =>
+      f.sourceRef === source && f.targetRef === target
+        ? [
+            { id: 'Flow_in', sourceRef: source, targetRef: 'M' },
+            { id: 'Flow_out', sourceRef: 'M', targetRef: target },
+          ].map((g, i) => {
+            const names = i === 0 ? into : out;
+            return names.length === 0
+              ? g
+              : { ...g, takeListeners: listeners(names) };
+          })
+        : [f],
+    ),
+  });
+  const TA: [string, string] = ['T', 'A'];
+
+  // A and B meet at the merge J in front of C, or meet at C directly.
+  const meeting = (lists: Record<string, string[]>, join: boolean) =>
+    taking(
+      model(
+        {
+          A: 'userTask',
+          B: 'userTask',
+          C: 'userTask',
+          ...(join ? { J: 'exclusiveGateway' } : {}),
+        },
+        join ? ['A -> J', 'B -> J', 'J -> C'] : ['A -> C', 'B -> C'],
+      ),
+      lists,
+    );
+  // T forks to B and C through `kind`, or leaves to both itself.
+  const forking = (
+    lists: Record<string, string[]>,
+    kind?: 'parallelGateway' | 'inclusiveGateway',
+  ) =>
+    taking(
+      kind === undefined
+        ? model({ T: 'userTask', B: 'userTask', C: 'userTask' }, [
+            'T -> B',
+            'T -> C',
+          ])
+        : model({ T: 'userTask', F: kind, B: 'userTask', C: 'userTask' }, [
+            'T -> F',
+            'F -> B',
+            'F -> C',
+          ]),
+      lists,
+    );
+
+  const PASS = [['synthesized-ids'], ['pass-through-gateways']];
+  const MERGE = [['uncontrolled-flow']];
+  it.each<
+    [
+      title: string,
+      a: BpmnProcess,
+      b: BpmnProcess,
+      level: ModelComparison,
+      names: string[][],
+    ]
+  >([
+    [
+      "a pass-through gateway's in-flow listeners stay on the spliced flow",
+      through(takesAB, TA, ['a', 'b'], []),
+      takesAB,
+      'same',
+      PASS,
+    ],
+    [
+      "a pass-through gateway's out-flow listeners move onto the spliced flow",
+      through(takesAB, TA, [], ['a', 'b']),
+      takesAB,
+      'same',
+      PASS,
+    ],
+    [
+      'listeners on both flows of a pass-through gateway run in path order',
+      through(takesAB, TA, ['a'], ['b']),
+      takesAB,
+      'same',
+      PASS,
+    ],
+    [
+      'listeners of a pass-through gateway in the other order are changed',
+      through(takesAB, TA, ['a'], ['b']),
+      takesBA,
+      'changed',
+      [],
+    ],
+    [
+      "a rebuild losing a pass-through gateway's out-flow listener is changed",
+      through(takesAB, TA, ['a'], ['b']),
+      takesA,
+      'changed',
+      [],
+    ],
+    [
+      "an implicit merge keeps an in-flow's listener",
+      meeting({ 'A -> C': ['a'] }, false),
+      meeting({ 'A -> J': ['a'] }, true),
+      'same',
+      MERGE,
+    ],
+    [
+      "an implicit merge runs its out-flow's listeners after each in-flow's",
+      meeting({ 'A -> C': ['a', 'x'], 'B -> C': ['x'] }, false),
+      meeting({ 'A -> J': ['a'], 'J -> C': ['x'] }, true),
+      'same',
+      MERGE,
+    ],
+    [
+      "a rebuild losing an implicit merge's out-flow listener is changed",
+      meeting({ 'J -> C': ['x'] }, true),
+      meeting({}, false),
+      'changed',
+      [],
+    ],
+    [
+      "an implicit split keeps its out-flows' listeners",
+      forking({ 'F -> B': ['b'] }, 'parallelGateway'),
+      forking({ 'T -> B': ['b'] }),
+      'same',
+      [['synthesized-ids'], ['uncontrolled-flow']],
+    ],
+    [
+      "a rebuild losing an implicit split's out-flow listener is changed",
+      forking({ 'F -> B': ['b'] }, 'parallelGateway'),
+      forking({}),
+      'changed',
+      [],
+    ],
+    // Inlined, the fork's in-flow would run once per branch.
+    [
+      'a parallel split with an in-flow listener is not inlined',
+      forking({ 'T -> F': ['x'] }, 'parallelGateway'),
+      forking({}),
+      'changed',
+      [],
+    ],
+    [
+      'an inclusive split with an in-flow listener is not inlined',
+      forking({ 'T -> F': ['x'] }, 'inclusiveGateway'),
+      forking({}),
+      'changed',
+      [],
+    ],
+    [
+      "a nested fork's out-flow listeners stay on the merged fork's flows",
+      taking(innerFork(), { 'G -> B': ['b'] }),
+      taking(flatFork(), { 'F -> B': ['b'] }),
+      'same',
+      [['synthesized-ids'], ['nested-forks']],
+    ],
+    [
+      "a rebuild losing a nested fork's out-flow listener is changed",
+      taking(innerFork(), { 'G -> B': ['b'] }),
+      flatFork(),
+      'changed',
+      [],
+    ],
+    // Merged, the connecting flow's listeners would run once, not per branch.
+    [
+      'a nested fork whose connecting flow has a listener is not merged',
+      taking(innerFork(), { 'F -> G': ['x'] }),
+      flatFork(),
+      'changed',
+      [],
+    ],
+    [
+      'a minted end reached through a flow with a listener stays',
+      stops(),
+      taking(stops('EndEvent_p'), { 'T -> EndEvent_p': ['x'] }),
+      'changed',
+      [],
+    ],
+  ])('%s', (_title, a, b, level, names) => {
+    const report = compareModels(a, b);
+    expect({
+      level: report.level,
+      names: report.normalizations.map((n) => n.names),
+    }).toEqual({ level, names });
+  });
+});

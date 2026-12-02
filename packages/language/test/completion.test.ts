@@ -248,6 +248,12 @@ const PROCESS_BODY: Item[] = [
   ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
 ];
 
+/** A block's head listener lines put `on` ahead of the statements there too. */
+const BLOCK_HEAD: Item[] = [
+  ...HANDLERS,
+  ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
+];
+
 const VARS = 'var amount: number\n  var ok: boolean';
 const VARIABLES: Item[] = [
   ['amount', 'number', 'amount', CompletionItemKind.Variable],
@@ -373,14 +379,7 @@ const LOOP_LISTENER_KEYWORD = gatewayListenerKeyword('start,end');
  * The caret's tokens cannot tell a member block from the body, so the steps
  * stay on offer and the gateway listener stands before the handlers.
  */
-const withGatewayListener = (keyword: Item): Item[] => {
-  const handlers = STATEMENTS.indexOf(HANDLERS[0]!);
-  return [
-    ...STATEMENTS.slice(0, handlers),
-    keyword,
-    ...STATEMENTS.slice(handlers),
-  ];
-};
+const withGatewayListener = (keyword: Item): Item[] => [keyword, ...BLOCK_HEAD];
 
 const FORM_KEYWORD: Item = ['form', KEYWORD, 'form'];
 
@@ -394,6 +393,19 @@ const FORM_FIELD_PARENS: Item[] = [
   ['validator', SETTING, 'validator: "${1:com.example.Validator}"'],
   ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
   ['businessKey', SETTING, 'businessKey: true'],
+];
+
+const FORM_WORD_ITEMS: Item[] = [
+  ['properties', 'BPMNscript form kind', 'properties'],
+];
+
+const FORM_PROPERTY_PARENS: Item[] = [
+  ['required', SETTING, 'required: true'],
+  ['readable', SETTING, 'readable: false'],
+  ['writable', SETTING, 'writable: false'],
+  ['variable', SETTING, 'variable: "${1:name}"'],
+  ['expression', SETTING, 'expression: "${1:#{bean.value}}"'],
+  ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
 ];
 
 const PROPERTY: Item = [
@@ -413,7 +425,13 @@ const ERROR_MAPPING: Item = [
   'error ${1:CODE} when ${2:condition}',
 ];
 
-const BLOCK_MEMBERS: Item[] = [FORM_KEYWORD, ...PARAMETERS, LISTENER_KEYWORD];
+/** A user task's block, the one taking a form and a var line. */
+const BLOCK_MEMBERS: Item[] = [
+  FORM_KEYWORD,
+  ...PARAMETERS,
+  LISTENER_KEYWORD,
+  HEADER_DECLS[0]!,
+];
 
 const CLASS_BLOCK_MEMBERS: Item[] = [...PARAMETERS, FIELD, LISTENER_KEYWORD];
 
@@ -618,6 +636,16 @@ const START_PARENS: Item[] = [
 
 const LISTENER_PARENS: Item[] = BINDINGS;
 
+const DECLARATION_PARENS: Item[] = [
+  ['id', SETTING, 'id: "${1:id}"'],
+  ['src', SETTING, 'src: "${1:src}"'],
+  ['srcExpr', SETTING, 'srcExpr: "${1:srcExpr}"'],
+  ['dst', SETTING, 'dst: "${1:dst}"'],
+  ['dstExpr', SETTING, 'dstExpr: "${1:dstExpr}"'],
+  ['link', SETTING, 'link: "${1:link}"'],
+  ['linkExpr', SETTING, 'linkExpr: "${1:linkExpr}"'],
+];
+
 const listenerEvent = (event: string): Item => [
   event,
   LISTENER_EVENT,
@@ -625,6 +653,8 @@ const listenerEvent = (event: string): Item => [
 ];
 
 const EXECUTION_EVENTS: Item[] = [listenerEvent('start'), listenerEvent('end')];
+
+const TAKE_EVENT: Item = listenerEvent('take');
 
 const TASK_EVENTS: Item[] = [
   ...EXECUTION_EVENTS,
@@ -772,9 +802,9 @@ describe('the completions offered at a caret', () => {
       ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
     ],
     [
-      'the first `on` after a do head offers the split events alone, before the handler triggers the parser cannot yet rule out',
+      'the first `on` after a do head offers the split events and, since the block may be the body, take, before the handler triggers the parser cannot yet rule out',
       'process p {\n  var a: boolean\n  do {\n    on |\n  } {\n    user A\n  } while (a)\n}',
-      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+      [...EXECUTION_EVENTS, TAKE_EVENT, ...ON_TRIGGERS],
     ],
     [
       'an `on` after a listener in the member block of an if offers the split and join events alone',
@@ -959,12 +989,12 @@ describe('the completions offered at a caret', () => {
     [
       'a subprocess body offers the statements and no member',
       'process p {\n  subprocess S {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an attempt body offers the statements and no member',
       'process p {\n  attempt A {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a subprocess body offers the statements alone after a step too',
@@ -974,12 +1004,12 @@ describe('the completions offered at a caret', () => {
     [
       'a branch body offers the statements',
       'process p {\n  var a: boolean\n  if (a) {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an unclosed user block still offers the task listener events',
       'process p {\n  user T {\n    on |',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       "a listener's block holds an injected field and nothing else",
@@ -990,12 +1020,12 @@ describe('the completions offered at a caret', () => {
     [
       'a host-less handler block offers no parameter',
       'process p {\n  start S\n  on error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a hosted handler block offers no parameter either',
       'process p {\n  user U\n  on U: error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a listener offers the three ways a listener binds',
@@ -1013,19 +1043,59 @@ describe('the completions offered at a caret', () => {
       LISTENER_PARENS,
     ],
     [
-      'a user block offers the task listener events as well as the execution ones',
+      'a user block offers the task listener events as well as the execution ones and take',
       'process p {\n  user T {\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       'a user block offers the task listener events after a preceding member',
       'process p {\n  user T {\n    input x = 1\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
-      'a service block offers only the execution listener events',
+      'a service block offers the execution listener events and take',
       'process p {\n  service S {\n    on |\n  }\n}',
+      [...EXECUTION_EVENTS, TAKE_EVENT],
+    ],
+    [
+      'an end block offers no take, since no flow leaves an end',
+      'process p {\n  start S\n  end E {\n    on |\n  }\n}',
       EXECUTION_EVENTS,
+    ],
+    [
+      'the head of an else branch offers take before the handler triggers',
+      'process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on |\n  }\n}',
+      [
+        ['A', 'UserTask', 'A', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'the head of a parallel branch offers take before the handler triggers',
+      'process p {\n  parallel {\n    {\n      on |\n      user A\n    }\n    { user B }\n  }\n}',
+      [
+        ['B', 'UserTask', 'B', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'a subprocess body head offers no take',
+      'process p {\n  subprocess S {\n    on |\n    user A\n  }\n}',
+      [
+        ...ON_TRIGGERS,
+        [
+          'compensation',
+          'the undo block of this subprocess or step',
+          'compensation',
+        ],
+      ],
+    ],
+    [
+      'the parens of a var line in a user block offer the declaration keys',
+      'process p {\n  user T {\n    var x: string (|)\n  }\n}',
+      DECLARATION_PARENS,
     ],
     [
       'the VarType slot keeps plain keyword completions, not snippets',
@@ -1115,6 +1185,11 @@ describe('the completions offered at a caret', () => {
       [...LITERALS, ...VARIABLES],
     ],
     [
+      'a variable named by a keyword or a space is left out, since an expression reads none by that name',
+      `process p {\n  ${VARS}\n  var \`a b\`: string\n  var \`end\`: string\n  if (|) {\n    user A\n  }\n}`,
+      [...LITERALS, ...VARIABLES],
+    ],
+    [
       'a typed prefix narrows the offer to the variables matching it',
       `process p {\n  ${VARS}\n  if (am|) {\n    user A\n  }\n}`,
       [VARIABLES[0]!],
@@ -1169,6 +1244,21 @@ describe('the completions offered at a caret', () => {
       "a form field's parens offer its settings after a preceding one",
       'process p {\n  start S {\n    form {\n      amount: number (required: true, |)\n    }\n  }\n}',
       FORM_FIELD_PARENS,
+    ],
+    [
+      "a form properties field's parens offer the form property keys and no constraint",
+      'process p {\n  user T {\n    form properties {\n      amount: number (required: true, |)\n    }\n  }\n}',
+      FORM_PROPERTY_PARENS,
+    ],
+    [
+      "a form properties field's block offers no property direction after a value line",
+      'process p {\n  user T {\n    form properties {\n      plan: enum {\n        basic "Basic"\n        |\n      }\n    }\n  }\n}',
+      [],
+    ],
+    [
+      'form offers the properties word beside its block',
+      'process p {\n  user T {\n    form |\n  }\n}',
+      FORM_WORD_ITEMS,
     ],
     [
       "a form field's block offers the property direction after a value line",
@@ -1367,8 +1457,20 @@ describe('a scaffold parses and validates once accepted', () => {
       (binding) => `process p {\n  user T {\n    on create(${binding})\n  }\n}`,
     ),
     scaffolds(
+      'the parens of a var line, beside the dst a value source needs',
+      DECLARATION_PARENS,
+      (setting, label) =>
+        `process p {\n  user T {\n    var x: string (${setting}${label === 'dst' ? '' : ', dst: "d"'}${label === 'link' ? ', src: "s"' : ''})\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position at a branch head',
+      [TAKE_EVENT],
+      (listener) =>
+        `process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
       'the listener event position',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
       (listener) => `process p {\n  user T {\n    on ${listener}\n  }\n}`,
     ),
     scaffolds(
@@ -1404,6 +1506,12 @@ describe('a scaffold parses and validates once accepted', () => {
       FORM_FIELD_PARENS,
       (setting, label) =>
         `process p {\n  start S {\n    form {\n      f: ${fieldTypeTaking(label)} (${setting})\n    }\n  }\n}`,
+    ),
+    scaffolds(
+      'the parens of a form property',
+      FORM_PROPERTY_PARENS,
+      (setting, label) =>
+        `process p {\n  user T {\n    form properties {\n      f: ${label === 'pattern' ? 'date' : 'string'} (${setting})\n    }\n  }\n}`,
     ),
     scaffolds(
       "a form field's block",

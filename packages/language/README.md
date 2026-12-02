@@ -80,7 +80,7 @@ The backticks are not part of the name, so `` `Review` `` and `Review` are one n
 A step's name becomes its BPMN id, so even in backticks it holds only letters, digits, `_`, `-` and `.`, starting with a letter or `_`.
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
-A variable has no backtick form ([Variables](#variables)).
+A variable read has no backtick form ([Variables](#variables)).
 A step name is unique within the process, a step can't share the process's id, and a name can't match a pattern the compiler synthesizes ids from, its own or the diagram's `_di`, `BPMNDiagram_`, and `BPMNPlane_` ids ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 A step, a call and a sub-process take their diagram name from their id, so `ReviewInvoice` shows as "Review Invoice".
@@ -105,6 +105,8 @@ Using a declared variable where its type cannot fit, as a condition or an operan
 A `string` variable in an ordered comparison is fine beside another string, which JUEL compares lexically, and draws a warning beside a number, since the engine converts the text and fails when it holds none.
 A form field or a catch binding that types a variable already declared with another type draws a warning, since the engine keeps no type per process variable.
 A form field, a catch binding, a parameter and a repetition's element declare a variable as well, and the repetition variables listed under [Repetition](#repetition) need no declaration.
+A declaration takes a name in backticks when the plain form cannot spell it, such as ``var `a b`: string`` at the process level or in a user task.
+The engine holds a variable of any name, but an expression cannot read one that is no plain name, so the process reaches it with `"${execution.getVariable('a b')}"`.
 The importer declares `var x: any` for every variable a printed script reads and nothing else declares ([ADR-0015](../../docs/decisions/0015-the-print-declares-every-variable-it-reads.md)).
 
 A variable named like a reserved word, such as `process`, is written as the raw expression `"${process}"`.
@@ -162,15 +164,18 @@ A condition can also be a fenced script ([Conditions that run a script](#conditi
 
 An element also carries members, which are not statements:
 
-| Member                                                            | What it does                                         | BPMN                       |
-| ----------------------------------------------------------------- | ---------------------------------------------------- | -------------------------- |
-| [`for each x in c`](#repetition)                                  | runs a step once per item, or a set number of times  | multi-instance marker      |
-| [`asyncBefore: true`](#engine-settings)                           | an engine setting, in the parens                     | `operaton:` attribute      |
-| [`form { ... }`](#forms)                                          | a form on a `start` or a `user` step                 | `operaton:formData`        |
-| [`input x = ...`, `output x = ...`](#input-and-output-parameters) | data into and out of a step                          | `operaton:inputOutput`     |
-| [`field x = ...`](#field-injection)                               | a value injected into the step's Java implementation | `operaton:field`           |
-| [`property x = ...`](#external-task-extras)                       | a key and text on a form field or an external task   | `operaton:property`        |
-| [`on create(class: "...")`](#listeners)                           | code run on a step's lifecycle                       | execution or task listener |
+| Member                                                            | What it does                                         | BPMN                         |
+| ----------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------- |
+| [`for each x in c`](#repetition)                                  | runs a step once per item, or a set number of times  | multi-instance marker        |
+| [`asyncBefore: true`](#engine-settings)                           | an engine setting, in the parens                     | `operaton:` attribute        |
+| [`form { ... }`](#forms)                                          | a form on a `start` or a `user` step                 | `operaton:formData`          |
+| [`form properties { ... }`](#form-properties)                     | the engine's other form shape, on the same steps     | `operaton:formProperty`      |
+| [`var x: number (...)`](#task-properties)                         | an engine property declared on a `user` step         | `bpmn:property`              |
+| [`input x = ...`, `output x = ...`](#input-and-output-parameters) | data into and out of a step                          | `operaton:inputOutput`       |
+| [`field x = ...`](#field-injection)                               | a value injected into the step's Java implementation | `operaton:field`             |
+| [`property x = ...`](#external-task-extras)                       | a key and text on a form field or an external task   | `operaton:property`          |
+| [`on create(class: "...")`](#listeners)                           | code run on a step's lifecycle                       | execution or task listener   |
+| [`on take(class: "...")`](#flow-listeners)                        | code run when the flow leaving the step is taken     | execution listener on a flow |
 
 Every step, event, and handler takes the [engine settings](#engine-settings) and an execution listener, except an `emit link`, and most take input and output parameters.
 The gateway statements take both for the gateways they create, together with a label, and the process header takes neither.
@@ -183,7 +188,7 @@ A few rules hold for every body:
 - A step after an `end`, a `throw`, a `goto`, an `emit link`, or a block whose every branch ends that way can never run, which is an error, unless a `goto` targets it.
   A `start`, an `await link`, or a handler can follow such a statement.
 - A `do` body that always ends or redirects the flow is an error, since nothing would reach the loop's check.
-- A parameter or listener written in a body rather than in an element's braces is an error.
+- A parameter or listener written in a body rather than in an element's braces is an error, except an `on take` line opening a branch block ([Flow listeners](#flow-listeners)).
 
 ## The process header
 
@@ -231,7 +236,7 @@ process claim-intake {
 ```
 
 Only `start` and `end` exist at this position.
-A gateway takes its listeners on the statement that creates it, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings), and a sequence flow takes none.
+A gateway takes its listeners on the statement that creates it, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings), and a sequence flow takes them where it starts, see [Flow listeners](#flow-listeners).
 
 ## Tasks
 
@@ -252,6 +257,35 @@ A `user` task is a step a person performs in Tasklist.
 `1.5` would deploy and fail when the step runs.
 On a `start` it is the number itself, since the engine reads a start form's version without evaluating it.
 `binding` and `version` are mutually exclusive in all three places.
+
+#### Task properties
+
+A `var` line in a `user` task's braces declares one of the engine's task properties, a `bpmn:property` ([ADR-0041](../../docs/decisions/0041-property-declarations-on-a-user-task.md)):
+
+```bpmnscript
+process claim-review {
+  var total: number
+
+  user Review(assignee: "demo") {
+    var amount: number (id: "Property_1", src: "total", dst: "amount")
+    var limit: number (srcExpr: "${total * 2}", dst: "limit")
+  }
+}
+```
+
+A task with such a line runs in a scope execution of its own, and each line sets the variable `dst` refers to when the task starts.
+`src` copies the process variable it refers to, and fails the start when that variable is absent.
+`srcExpr` writes the value of its expression instead, `link` repeats the copy `src` makes, and `linkExpr` evaluates as `srcExpr` does.
+The write goes where any variable write goes: to an existing variable of that name, and otherwise to the outermost scope, usually the process instance, so the value outlives the task.
+A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` or `dstExpr` is an error, since the engine fails it when the task starts.
+A `link` with no `src` is an error as well, since it copies the variable `src` refers to.
+A name goes in backticks when the plain form cannot spell it, such as a keyword or a name with a space.
+The engine copies nothing back when the task ends, so `dstExpr` has no effect, and it never reads the type.
+A line with no parens makes the task a scope and sets nothing.
+
+`id` is the property's BPMN id, unique in the file.
+Every setting takes a quoted string or a bare word, and `srcExpr`, `dstExpr` and `linkExpr` take a `"${...}"` template as well.
+The line declares no process variable, so it has no part in the type checks, and a `var` line in the braces of any other element is an error.
 
 ### Forms
 
@@ -344,9 +378,56 @@ Value ids are unique, a literal default has to name one of them, and a value lin
 An `enum` with no values draws a warning, since the engine deploys it and then rejects every submission.
 
 A `property <key> = "<value>"` line in a field's braces attaches a key and text that a custom form can read, and the engine itself never acts on it.
-It fits any field type, its value is a quoted string or a `"${...}"` expression, and it is the only other member a field's braces take.
+It fits any field type, its value is a quoted string, a `"${...}"` expression, or `null` for a key without a value, and it is the only other member a field's braces take.
+`property k = null` writes no `value`, which the engine stores as a `null` entry, here and on an [external task](#external-task-extras).
 
 A `form` block on any element other than a process's own `start` or a `user` task is an error.
+
+#### Form properties
+
+A `form properties` block holds the engine's other form shape, `operaton:formProperty`, which a `start` and a `user` task take beside or instead of `form`, one block of each at most:
+
+```bpmnscript
+process leave-request {
+  start Requested {
+    form properties {
+      days: number "Days" = 1 (required: true)
+      kind: enum "Kind" {
+        vacation "Vacation"
+        sick "Sick leave"
+      }
+    }
+  }
+  user Approve(assignee: "demo") {
+    form properties {
+      days: number "Days" (writable: false)
+      approved: boolean "Approved?" (required: true, variable: leaveApproved)
+      audit: any (readable: false)
+      from: date "From" (pattern: "dd/MM/yyyy")
+    }
+  }
+  end Done
+}
+```
+
+A form property reads as a field does, `id: type "name" = default (settings) { values }`.
+The type is a field type or `any`, which leaves the type out and declares the variable as `any`, since the engine writes the submitted value whatever the type.
+An id the plain name cannot spell, such as a keyword or one holding a space, goes in backticks, as `` `start`: string `` does.
+The default is an expression the engine evaluates when the property holds no value, and on a submission that leaves the property out it writes the default to the variable, even when the property is not writable.
+The parens take these settings, and an `enum` property lists its values in the braces as a field does:
+
+| Setting                 | What the engine does                                                           | Value                                         |
+| ----------------------- | ------------------------------------------------------------------------------ | --------------------------------------------- |
+| `required: true`        | refuses a submission without the property, unless it has a default             | `true` or `false`, `false` when left out      |
+| `readable: false`       | leaves the property out of the form data                                       | `true` or `false`, `true` when left out       |
+| `writable: false`       | refuses a submission that holds the property                                   | `true` or `false`, `true` when left out       |
+| `variable: "<name>"`    | reads and writes that variable instead of the one the id refers to             | a quoted name or a bare word, never evaluated |
+| `expression: "${...}"`  | reads and writes the value through the expression, when `variable` is left out | a quoted string or a `"${...}"` expression    |
+| `pattern: "dd/MM/yyyy"` | parses a submitted `date` with that format                                     | on a `date` property, as on a field           |
+
+Form property ids are unique within the block.
+The block is checked on its own, so a field and a form property may share an id.
+A start takes it under the start rules of a `form` block, and a word other than `properties` after `form` is an error.
 
 ### Service tasks
 
@@ -461,6 +542,17 @@ Every other tag needs a JSR-223 script engine on the engine's classpath, which i
 For `freemarker` that engine is Operaton's template-engine module, which the Tomcat and WildFly distributions bundle and Operaton Run leaves out.
 An unknown tag draws a warning and is carried as written, since any JSR-223 engine registered under that name resolves it.
 An unterminated fence is an error, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
+
+A fence opens with three or more backticks and closes at the first run of exactly as many.
+A script ending in a backtick fits no fence, since the closing run would join it, and a script holding a run of three goes in a fence of four:
+
+`````bpmnscript
+process quote {
+  script Note ````groovy
+  println "```"
+  ````
+}
+`````
 
 A script can load its source from a file instead.
 An empty fence tagged with the language, followed by `from` and a quoted path, runs the file at that path:
@@ -596,7 +688,7 @@ process claim-intake {
 A `service`, `send`, or `decide` task bound with `topic` hands its work to an external worker, and three members exist for that binding alone:
 
 - `taskPriority: <n>` in the parens is the priority a worker's fetch can order by: an integer, a quoted integer such as `"-5"`, a bare variable name, or a `"${...}"` expression.
-- `property <key> = "<value>"` in the braces is a key and text the worker receives when it fetches with `includeExtensionProperties`, the same line a form field takes.
+- `property <key> = "<value>"` in the braces is a key and text the worker receives when it fetches with `includeExtensionProperties`, the same line a form field takes, `null` included.
 - `error <Code> when <condition>` in the braces raises a declared [error code](#the-event-layer) when the condition holds, checked when the worker reports a failure and again on completion.
   Mappings run in the written order and the first true one wins.
   Beside the process variables, the condition can read `externalTask.errorMessage`, `externalTask.errorDetails`, and `externalTask.retries`.
@@ -630,6 +722,7 @@ A process takes execution listeners at the top of its body, see [Process listene
 | execution | the process, at the top of its body               | `start`, `end`                                                    |
 | execution | a gateway, on the statement that creates it       | `start`, `end`, and `joinStart`, `joinEnd` for the join           |
 | task      | a `user` task                                     | `create`, `assignment`, `complete`, `update`, `delete`, `timeout` |
+| execution | the flow where it starts, see below               | `take`                                                            |
 
 A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script, which may be [loaded from a file](#script-tasks).
 A listener with both a fenced script and a `class`, `expression`, or `delegate` is an error.
@@ -649,6 +742,39 @@ process claim-review {
   }
 }
 ````
+
+#### Flow listeners
+
+`on take` is an execution listener on a sequence flow, which runs each time a token takes the flow.
+A flow has no statement of its own, so the line goes where the flow starts ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
+In the braces of a step, a `start`, an `await`, an `emit`, a sub-process or a call, it observes the one flow leaving that element.
+A handler and a race branch's catch take it in the member block between head and body, for the flow their trigger starts: `on Review: timer("PT1H") { on take(class: "com.example.Late") } { user Remind }`.
+A flow a gateway takes into a branch is observed by a line opening the branch block: an `if`, `else if` or `else` block, a `parallel` branch, or the body of `while` or `do`, where it is the flow from the loop's test into the body.
+
+```bpmnscript
+process order-check {
+  var big: boolean
+
+  start Received
+  user Review(assignee: "demo") {
+    on take(class: "com.example.AuditReview")
+  }
+  if (big) {
+    on take(expression: "${audit.big(execution)}")
+    user Approve(assignee: "manager")
+  } else {
+    on take(class: "com.example.AuditSmall")
+    user Check(assignee: "clerk")
+  }
+  end Done
+}
+```
+
+Several lines run in the order written, and a take listener takes the bindings, script and fields of any other listener.
+A branch holding take lines and no step still draws the empty-branch warning.
+A take line is an error on `end`, `throw`, and an undo block or step, which no flow leaves, in a gateway's member block or the braces of `parallel` and `await { }`, after a statement, and at the head of a sub-process, handler or race branch body.
+Four flows have no place for one: the flow out of a join, a loop's exit, the flow from `await { }` into a catch, and any flow of a step with several outgoing flows.
+A script printed from a file with a listener on such a flow leaves it out with a warning.
 
 ## Control flow
 
@@ -681,6 +807,7 @@ The gateway gets no default flow, so the engine fails with `ENGINE-02004 No outg
 That is an engine exception, not a BPMN error, so no `on error` handler catches it.
 The transaction that reached the gateway rolls back: a start request fails and leaves no instance, a task completion fails and leaves the task open, and behind an `asyncBefore` the job fails and raises an incident once its retries run out.
 An empty branch beside `else fail` is how a case carries on rather than failing, so it draws no warning.
+A branch of an `if` or `parallel` that holds only an `on take` listener draws none either, since the listener runs when that route is taken.
 
 A `parallel` block whose every branch is conditioned takes the same closing `else fail`, see the next section.
 A loop takes none, and a word other than `fail` after `else` is an error.

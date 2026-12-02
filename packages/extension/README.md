@@ -61,6 +61,7 @@ The base TextMate grammar is generated from the `language` package's Langium gra
 `packages/language/textmate-postprocess.mjs` adjusts it after generation, so a hyphenated name keeps its color past the first `-`, and numbers and operators get a scope.
 
 A hand-maintained injection grammar (`injection/bpmn-script.injection.tmLanguage.json`) colors a fenced script the way a Markdown fenced code block works, wherever the fence stands: a `script` task's body, a listener, a parameter value, or a condition, inline or on several lines.
+A fence opens with three or more backticks and the highlighting ends at the first run of exactly as many, as the parser reads it.
 The opening tag selects the embedded scope (`source.js`, `source.python`, `source.ruby`, `source.groovy`), matched without regard to case.
 `feel` and any other accepted tag without an installed grammar stay uncolored.
 Inside the fence there is highlighting only, with no completion, hover, or diagnostics.

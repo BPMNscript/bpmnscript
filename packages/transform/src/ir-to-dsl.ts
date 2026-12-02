@@ -21,8 +21,14 @@ import {
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
+  fenceFor,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_VARIABLE_KEY,
   FIELD_DIRECTION,
+  FLOW_LISTENER_EVENT,
   formatPlainWordList,
+  formPropertyVariableSource,
   HISTORY_TIME_TO_LIVE_NONE,
   ID_TEXT,
   isPlainName,
@@ -48,6 +54,8 @@ import {
   USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
+  VARIABLE_DECLARATION_EXPRESSION_KEYS,
+  VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
@@ -66,8 +74,8 @@ import type {
   FlowElement,
   FormField,
   FormFieldConstraint,
-  FormFieldType,
   FormFieldValue,
+  FormProperty,
   FormReference,
   Gateway,
   IoMapped,
@@ -80,6 +88,7 @@ import type {
   SequenceFlow,
   ServiceTaskBinding,
   SettingsCarrier,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -179,7 +188,10 @@ function printProcess(model: BpmnProcess): {
   warnGatewayDocumentation(process, warnings);
   warnRefusedStatements(process, warnings);
 
-  const emitter = new Emitter(process, warnings, names);
+  const emitter = new Emitter(process, warnings, names, {
+    placed: new Set(),
+    missed: new Set(),
+  });
   const body = emitter.emit();
 
   const declarations = [
@@ -522,6 +534,32 @@ interface Branch {
 }
 
 /**
+ * Flows whose take lines printed, and those a route could not carry them on.
+ * One per process: an event sub-process's header prints the take lines of a
+ * flow inside it.
+ */
+interface TakeLedger {
+  placed: Set<SequenceFlow>;
+  missed: Set<SequenceFlow>;
+}
+
+/**
+ * The statement printed last, while nothing has printed behind it. The
+ * compiler draws its one route out to whatever follows, so a merge the print
+ * removes after it hands its route's take lines back to it. `frontier` is
+ * where that route has got to.
+ */
+interface TakeSite {
+  lines: string[];
+  start: number;
+  length: number;
+  end: number;
+  frontier: string;
+  carried: Lines[];
+  render: (carried: Lines[]) => Lines;
+}
+
+/**
  * One per container: the parent's CFG treats a sub-process as one opaque node.
  */
 class Emitter {
@@ -562,6 +600,7 @@ class Emitter {
   private readonly ownMerges: ReadonlyMap<string, string>;
   /** The back edges that close a do-while on their gateway's test. */
   private readonly doWhileTests: ReadonlySet<SequenceFlow>;
+  private site: TakeSite | undefined;
 
   private readonly container: FlowContainer;
   /** The container's undo steps, kept out of every walk of `container`. */
@@ -571,6 +610,7 @@ class Emitter {
     whole: FlowContainer,
     private readonly warnings: PrintWarning[],
     private readonly names: PrintNames,
+    private readonly takes: TakeLedger,
     /** An event sub-process prints its start trigger in the `on` header. */
     private readonly startTriggerSuppressed = false,
   ) {
@@ -865,6 +905,14 @@ class Emitter {
         this.warnings.push(droppedSettingWarning(el.id, 'listeners'));
       }
     }
+    for (const f of this.container.sequenceFlows) {
+      if (
+        (f.takeListeners?.length ?? 0) > 0 &&
+        (!this.takes.placed.has(f) || this.takes.missed.has(f))
+      ) {
+        this.warnings.push(unplacedTakeWarning(f.id));
+      }
+    }
 
     // The validator refuses a `goto` into an `await`/`parallel` branch from
     // outside that branch.
@@ -950,7 +998,12 @@ class Emitter {
       this.emittedNodes.add(el.id);
       this.branchOf.set(el.id, this.branchPath);
       lines.push(
-        ...renderStartEvent(el, this.startTriggerSuppressed, this.names),
+        ...renderStartEvent(
+          el,
+          this.startTriggerSuppressed,
+          this.names,
+          this.ownTake(el.id),
+        ),
       );
       this.consume(this.soleRoute(el.id)!);
     }
@@ -1101,8 +1154,8 @@ class Emitter {
     this.emittedNodes.add(handler.id);
     pushBlock(
       lines,
-      buildOnHeader(handler, this.names),
-      new Emitter(handler, this.warnings, this.names, true).emit(),
+      buildOnHeader(handler, this.names, (flow) => this.takeLines(flow)),
+      new Emitter(handler, this.warnings, this.names, this.takes, true).emit(),
     );
   }
 
@@ -1127,13 +1180,97 @@ class Emitter {
           { ...this.container, flowElements: [undoStep], sequenceFlows: [] },
           this.warnings,
           this.names,
+          this.takes,
         ).emit(),
       );
     } else {
       const next = this.followLinear(boundary.id, undefined, body, depth);
       if (next !== STOP) this.emitFrom(next, undefined, body, depth);
     }
-    pushBlock(lines, buildBoundaryHeader(boundary, this.names), body);
+    pushBlock(
+      lines,
+      buildBoundaryHeader(boundary, this.names, this.ownTake(boundary.id)),
+      body,
+    );
+  }
+
+  /** Records the flow's take lines as printed. */
+  private takeLines(flow: SequenceFlow | undefined): Lines[] {
+    const listeners = flow?.takeListeners ?? [];
+    if (listeners.length === 0) return [];
+    this.takes.placed.add(flow!);
+    return listeners.map((binding) =>
+      renderListener(FLOW_LISTENER_EVENT, binding),
+    );
+  }
+
+  /**
+   * The compiler puts a member block's take lines on the one route it draws
+   * out of the element.
+   */
+  private ownTake(id: string): Lines[] {
+    return this.takeLines(this.soleRoute(id));
+  }
+
+  /**
+   * A route a gateway takes into a branch opens the branch block. A step's
+   * own routes have no gateway in the script to take them from.
+   */
+  private branchTake(route: SequenceFlow): string[] {
+    if (!this.isGatewayId(route.sourceRef)) return [];
+    return this.takeLines(route)
+      .flat()
+      .map((line) => INDENT + line);
+  }
+
+  private openSite(
+    lines: string[],
+    start: number,
+    length: number,
+    id: string,
+    render: (carried: Lines[]) => Lines,
+  ): void {
+    const route = this.soleRoute(id);
+    this.site =
+      route === undefined
+        ? undefined
+        : {
+            lines,
+            start,
+            length,
+            end: lines.length,
+            frontier: route.targetRef,
+            carried: [],
+            render,
+          };
+  }
+
+  /**
+   * A route out of a gateway the print removes continues the route of the
+   * statement before it, which then carries its take lines too. Only a merge
+   * that lets each arriving token through on its own qualifies; a
+   * synchronizing join runs its route out once for several in.
+   */
+  private carryThrough(flow: SequenceFlow, lines: string[]): void {
+    if (!this.isGatewayId(flow.sourceRef)) return;
+    const site = this.site;
+    const listeners = flow.takeListeners ?? [];
+    if (
+      site?.lines !== lines ||
+      lines.length !== site.end ||
+      site.frontier !== flow.sourceRef ||
+      this.isSynchronizing(flow.sourceRef)
+    ) {
+      if (listeners.length > 0) this.takes.missed.add(flow);
+      return;
+    }
+    site.frontier = flow.targetRef;
+    if (listeners.length === 0) return;
+    site.carried.push(...this.takeLines(flow));
+    const stmt = site.render(site.carried);
+    lines.splice(site.start, site.length, ...stmt);
+    site.end += stmt.length - site.length;
+    site.length = stmt.length;
   }
 
   private emitFrom(
@@ -1412,16 +1549,21 @@ class Emitter {
         );
       }
       this.emittedNodes.add(id);
-      const head = el.element === 'transaction' ? 'attempt' : 'subprocess';
+      const keyword = el.element === 'transaction' ? 'attempt' : 'subprocess';
+      const header = (carried: Lines[]): Lines =>
+        bodyHeader(
+          `${keyword} ${printName(id)}${repeatClause(el)}`,
+          [...namedSettings(el), ...engineSettings(el)],
+          structuredMembers(el, [...this.ownTake(id), ...carried]),
+        );
+      const head = header([]);
+      const start = lines.length;
       pushBlock(
         lines,
-        bodyHeader(
-          `${head} ${printName(id)}${repeatClause(el)}`,
-          [...namedSettings(el), ...engineSettings(el)],
-          structuredMembers(el),
-        ),
-        new Emitter(el, this.warnings, this.names).emit(),
+        head,
+        new Emitter(el, this.warnings, this.names, this.takes).emit(),
       );
+      this.openSite(lines, start, head.length, id, header);
       return this.followLinear(id, stop, lines, depth);
     }
 
@@ -1434,6 +1576,7 @@ class Emitter {
 
     this.emittedNodes.add(id);
     const stmt = this.renderStatement(el);
+    this.site = undefined;
     if (
       stmt !== undefined &&
       el.kind === 'endEvent' &&
@@ -1450,6 +1593,13 @@ class Emitter {
       }
     } else if (stmt !== undefined) {
       lines.push(...stmt);
+      this.openSite(
+        lines,
+        lines.length - stmt.length,
+        stmt.length,
+        id,
+        (carried) => this.renderStatement(el, carried)!,
+      );
     }
     const linked = this.linkedCatch.get(id);
     if (linked !== undefined) return linked;
@@ -1633,14 +1783,21 @@ class Emitter {
           ? gatewayOpen(`if (${condition})`, parts)
           : [`} else if (${condition}) {`]),
       );
-      lines.push(...this.emitIfBranch(f, join, splitId, depth));
+      lines.push(
+        ...this.branchTake(f),
+        ...this.emitIfBranch(f, join, splitId, depth),
+      );
     });
 
-    // The compiler lowers an empty `else` as none, so it is never printed.
+    // The compiler lowers an empty `else` as none, so it prints only for the
+    // take lines of the route it stands for.
     const elseBody =
       elseFlow === undefined
         ? []
-        : this.emitIfBranch(elseFlow, join, splitId, depth);
+        : [
+            ...this.branchTake(elseFlow),
+            ...this.emitIfBranch(elseFlow, join, splitId, depth),
+          ];
     if (elseBody.length > 0) lines.push('} else {', ...elseBody);
     lines.push(fails ? `} else ${ELSE_FAIL_WORD}` : '}');
   }
@@ -2196,7 +2353,8 @@ class Emitter {
 
   /**
    * The routes left after `spent` are consumed before the body walk, so a jump
-   * onto the head sees the same routing.
+   * onto the head sees the same routing. The first spent route is the one the
+   * test takes into the body, whose take lines open it.
    */
   private emitLoop(
     loopId: string,
@@ -2212,7 +2370,7 @@ class Emitter {
     const rest = this.unconsumedOut(loopId);
     for (const f of rest) this.consumedFlows.add(f.id);
     const [open, close] = frame(this.takeHeadSettings(loopId));
-    lines.push(...open);
+    lines.push(...open, ...this.branchTake(spent[0]!));
     this.emitBranch(entry, loopId, lines, depth);
     lines.push(close);
     return this.emitRoutes(loopId, rest, stop, lines, depth);
@@ -2385,7 +2543,7 @@ class Emitter {
 
     const { settings, listeners } = this.blockSettings(splitId, join);
     const blocks = branches.map((f) => {
-      const body: string[] = [];
+      const body = this.branchTake(f);
       this.emitBranch(f.targetRef, join, body, depth, f);
       return { head: this.branchHead(fork, f), body };
     });
@@ -2548,7 +2706,8 @@ class Emitter {
     return (
       fork.kind === 'inclusiveGateway' &&
       flow.id === fork.fallbackId &&
-      flow.targetRef === join
+      flow.targetRef === join &&
+      (flow.takeListeners?.length ?? 0) === 0
     );
   }
 
@@ -2719,7 +2878,7 @@ class Emitter {
       const head = bodyHeader(
         trigger.head,
         [...trigger.items, ...jobSettingItems(el)],
-        structuredMembers(el),
+        structuredMembers(el, this.ownTake(el.id)),
       );
       for (const l of head) lines.push(INDENT + l);
       for (const l of branchLines) lines.push(INDENT + l);
@@ -2759,6 +2918,7 @@ class Emitter {
     lines: string[],
   ): string | typeof STOP {
     this.consume(flow);
+    this.carryThrough(flow, lines);
     return this.continueAt(flow.targetRef, stop, lines);
   }
 
@@ -2821,8 +2981,10 @@ class Emitter {
    */
   private pushGoto(target: string, lines: string[]): void {
     const crossed = new Set<string>();
-    const real = this.forwardToRealTarget(target, crossed);
+    const path: SequenceFlow[] = [];
+    const real = this.forwardToRealTarget(target, crossed, path);
     if (real !== undefined) {
+      for (const f of path) this.carryThrough(f, lines);
       for (const id of crossed) {
         if (this.isSynchronizing(id) && !this.skippedJoins.has(id)) {
           this.skippedJoins.add(id);
@@ -2845,6 +3007,7 @@ class Emitter {
   private forwardToRealTarget(
     target: string,
     seen: Set<string>,
+    path: SequenceFlow[] = [],
   ): string | undefined {
     const el = this.byId.get(target);
     if (el === undefined) return target;
@@ -2859,7 +3022,8 @@ class Emitter {
     if (unconsumed.length === 1) forward = unconsumed[0];
     else if (outs.length === 1) forward = outs[0];
     if (forward === undefined) return undefined;
-    return this.forwardToRealTarget(forward.targetRef, seen);
+    path.push(forward);
+    return this.forwardToRealTarget(forward.targetRef, seen, path);
   }
 
   /**
@@ -2877,13 +3041,27 @@ class Emitter {
       : ` ${printName(el.id)}`;
   }
 
-  private renderStatement(el: FlowElement): Lines | undefined {
+  /** `carried` holds take lines a removed merge handed back to the statement. */
+  private renderStatement(
+    el: FlowElement,
+    carried: Lines[] = [],
+  ): Lines | undefined {
+    if (
+      el.kind === 'startEvent' &&
+      isElidedOnPrint(el, this.container, this.startTriggerSuppressed)
+    ) {
+      return undefined;
+    }
+    // Only a statement that prints a member block may claim its route's lines.
+    const take = (): Lines[] => [...this.ownTake(el.id), ...carried];
     switch (el.kind) {
       case 'startEvent':
-        if (isElidedOnPrint(el, this.container, this.startTriggerSuppressed)) {
-          return undefined;
-        }
-        return renderStartEvent(el, this.startTriggerSuppressed, this.names);
+        return renderStartEvent(
+          el,
+          this.startTriggerSuppressed,
+          this.names,
+          take(),
+        );
       case 'endEvent': {
         const members = startOrEndMembers(el);
         const definition = el.eventDefinition;
@@ -2917,7 +3095,7 @@ class Emitter {
             ...throwBindingSettings(el),
             ...jobSettingItems(el),
           ],
-          throwMembers(el, el.eventDefinition, structuredMembers(el)),
+          throwMembers(el, el.eventDefinition, structuredMembers(el, take())),
         );
       }
       case 'intermediateCatchEvent': {
@@ -2925,25 +3103,25 @@ class Emitter {
         return bracketed(
           `await ${trigger.head}${this.terminalNameSuffix(el)}`,
           [...trigger.items, ...jobSettingItems(el)],
-          structuredMembers(el),
+          structuredMembers(el, take()),
         );
       }
       case 'userTask':
-        return renderUserTask(el, this.names);
+        return renderUserTask(el, this.names, take());
       case 'serviceTask':
-        return renderServiceTask(el, this.names);
+        return renderServiceTask(el, this.names, take());
       case 'task':
         return bracketed(
           `step ${printName(el.id)}${repeatClause(el)}`,
           [...namedSettings(el), ...engineSettings(el)],
-          structuredMembers(el),
+          structuredMembers(el, take()),
         );
       case 'receiveTask':
-        return renderReceiveTask(el, this.names);
+        return renderReceiveTask(el, this.names, take());
       case 'callActivity':
-        return renderCallActivity(el, this.names);
+        return renderCallActivity(el, this.names, take());
       case 'scriptTask':
-        return renderScriptTask(el, this.names);
+        return renderScriptTask(el, this.names, take());
       // Printed by `emitNode`; listed for exhaustiveness.
       case 'subProcess':
       case 'boundaryEvent':
@@ -3224,6 +3402,17 @@ function droppedSettingWarning(
       'note: the script derives every split and every merge from its block ' +
       'structure, and this gateway has no statement to carry them, so the ' +
       'process runs without them',
+  };
+}
+
+function unplacedTakeWarning(flowId: string): PrintWarning {
+  return {
+    elementId: flowId,
+    category: 'droppedSetting',
+    message:
+      `listeners on flow '${flowId}' were not written to the script\n` +
+      'note: the script has no block where this flow starts, so the process ' +
+      'runs without them',
   };
 }
 
@@ -3570,16 +3759,15 @@ function carriesPrintableContent(
 
 function startOrEndMembers(
   el: Extract<FlowElement, { kind: 'startEvent' | 'endEvent' }>,
+  take: Lines[] = [],
 ): Lines[] {
-  const form =
-    el.kind === 'startEvent' && el.formFields !== undefined
-      ? [renderFormBlock(el.formFields)]
-      : [];
-  return [...form, ...structuredMembers(el)];
+  const forms = el.kind === 'startEvent' ? formBlocks(el) : [];
+  return [...forms, ...structuredMembers(el, take)];
 }
 
-function structuredMembers(el: SettingsCarrier): Lines[] {
-  return [...ioParameters(el), ...listenerMembers(el)];
+/** `take` holds the take lines of the flow the element starts, after its own listeners. */
+function structuredMembers(el: SettingsCarrier, take: Lines[] = []): Lines[] {
+  return [...ioParameters(el), ...listenerMembers(el), ...take];
 }
 
 /** `keyOf` respells each key for a second carrier sharing the parens. */
@@ -3821,15 +4009,16 @@ function renderCodeBinding(binding: CodeBinding): string {
  */
 function renderScript(source: ScriptSource, inline = false): string {
   const { format: tag, code, resource } = source;
-  const fence =
+  const fence = fenceFor(code);
+  const fenced =
     code === '' && resource !== undefined
-      ? `\`\`\`${tag}\`\`\``
+      ? `${fence}${tag}${fence}`
       : inline && !/[\r\n]/.test(code)
-        ? `\`\`\`${tag} ${code}\`\`\``
-        : `\`\`\`${tag}\n${code}\`\`\``;
+        ? `${fence}${tag} ${code}${fence}`
+        : `${fence}${tag}\n${code}${fence}`;
   return resource === undefined
-    ? fence
-    : `${fence} ${SCRIPT_RESOURCE_WORD} ${quote(resource)}`;
+    ? fenced
+    : `${fenced} ${SCRIPT_RESOURCE_WORD} ${quote(resource)}`;
 }
 
 /**
@@ -3891,12 +4080,13 @@ function renderThrow(
 }
 
 /**
- * An elided start's timer-job settings lift into the header, where the compiler
- * puts them back.
+ * An elided start's timer-job settings and the take lines of its flow lift
+ * into the header, where the compiler puts them back.
  */
 function buildOnHeader(
   handler: Extract<FlowElement, { kind: 'subProcess' }>,
   names: PrintNames,
+  takeLines: (flow: SequenceFlow | undefined) => Lines[],
 ): Lines {
   const start = handler.flowElements.find(
     (e): e is Extract<FlowElement, { kind: 'startEvent' }> =>
@@ -3908,9 +4098,12 @@ function buildOnHeader(
     );
   }
   const trigger = renderTrigger(start.eventDefinition, names);
-  const lifted = isElidedOnPrint(start, handler, true)
+  const elided = isElidedOnPrint(start, handler, true);
+  const lifted = elided
     ? jobSettingItems(splitTimerJobSettings(start).timer)
     : [];
+  const routes = handler.sequenceFlows.filter((f) => f.sourceRef === start.id);
+  const take = elided && routes.length === 1 ? takeLines(routes[0]) : [];
   return bodyHeader(
     `on ${trigger.head}`,
     [
@@ -3919,13 +4112,14 @@ function buildOnHeader(
       ...lifted,
       ...alongsideFlag(start.isInterrupting === false),
     ],
-    structuredMembers(handler),
+    structuredMembers(handler, take),
   );
 }
 
 function buildBoundaryHeader(
   boundary: Extract<FlowElement, { kind: 'boundaryEvent' }>,
   names: PrintNames,
+  take: Lines[],
 ): Lines {
   const trigger = renderTrigger(boundary.eventDefinition, names);
   return bodyHeader(
@@ -3935,7 +4129,7 @@ function buildBoundaryHeader(
       ...jobSettingItems(boundary),
       ...alongsideFlag(boundary.cancelActivity === false),
     ],
-    structuredMembers(boundary),
+    structuredMembers(boundary, take),
   );
 }
 
@@ -4056,6 +4250,7 @@ function renderStartEvent(
   el: Extract<FlowElement, { kind: 'startEvent' }>,
   startTriggerSuppressed: boolean,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const trigger =
     el.eventDefinition === undefined || startTriggerSuppressed
@@ -4073,13 +4268,14 @@ function renderStartEvent(
         : [setting('initiator', quote(el.initiator))]),
       ...jobSettingItems(el),
     ],
-    startOrEndMembers(el),
+    startOrEndMembers(el, take),
   );
 }
 
 function renderUserTask(
   el: Extract<FlowElement, { kind: 'userTask' }>,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const settings = namedSettings(el);
   for (const key of USER_TASK_SETTING_KEYS) {
@@ -4096,12 +4292,27 @@ function renderUserTask(
     );
   }
   settings.push(...engineSettings(el));
-  const form =
-    el.formFields === undefined ? [] : [renderFormBlock(el.formFields)];
   return bracketed(`user ${printName(el.id)}${repeatClause(el)}`, settings, [
-    ...form,
-    ...structuredMembers(el),
+    ...(el.variableDeclarations ?? []).map(renderVariableDeclaration),
+    ...formBlocks(el),
+    ...structuredMembers(el, take),
   ]);
+}
+
+/**
+ * The engine evaluates the `Expr` settings, so they print as templates; it
+ * reads the rest as text, so a leading `${` there stays text.
+ */
+function renderVariableDeclaration(decl: VariableDeclaration): Lines {
+  const settings = VARIABLE_DECLARATION_KEYS.flatMap((key) => {
+    const value = decl[key];
+    if (value === undefined) return [];
+    const evaluated = (
+      VARIABLE_DECLARATION_EXPRESSION_KEYS as readonly string[]
+    ).includes(key);
+    return [setting(key, evaluated ? quote(value) : quoteLiteral(value))];
+  });
+  return [`var ${printName(decl.name)}: ${decl.type}${headSettings(settings)}`];
 }
 
 const USER_TASK_VERBATIM_KEY_SET: ReadonlySet<string> = new Set(
@@ -4134,13 +4345,29 @@ function formReferenceSettings(el: FormReference): string[] {
   ];
 }
 
-/** Braces even with no fields: `form` alone does not parse. */
-function renderFormBlock(formFields: FormField[]): Lines {
+/** `form { }` for the fields, then `form properties { }`; the engine reads both. */
+function formBlocks(el: {
+  formFields?: FormField[];
+  formProperties?: FormProperty[];
+}): Lines[] {
   return [
-    'form {',
-    ...formFields.flatMap(renderFormField).map((line) => INDENT + line),
-    '}',
+    ...(el.formFields === undefined
+      ? []
+      : [renderFormBlock('form', el.formFields.flatMap(renderFormField))]),
+    ...(el.formProperties === undefined || el.formProperties.length === 0
+      ? []
+      : [
+          renderFormBlock(
+            `form ${FORM_PROPERTIES_WORD}`,
+            el.formProperties.flatMap(renderFormProperty),
+          ),
+        ]),
   ];
+}
+
+/** Braces even with no fields: `form` alone does not parse. */
+function renderFormBlock(head: string, fieldLines: Lines): Lines {
+  return [`${head} {`, ...fieldLines.map((line) => INDENT + line), '}'];
 }
 
 function renderFormField(field: FormField): Lines {
@@ -4150,12 +4377,60 @@ function renderFormField(field: FormField): Lines {
     field.defaultValue !== undefined
       ? ` = ${renderFormDefault(field.defaultValue, field.type)}`
       : '';
-  const head = `${field.id}: ${field.type}${label}${def}`;
-  const settings = fieldSettings(field);
-  // Unlike statement heads, a field puts a space before its parens.
-  const headWithSettings =
-    settings.length === 0 ? head : `${head} ${parens(settings)}`;
-  return withMembers(headWithSettings, fieldBlockMembers(field));
+  return renderFieldHead(
+    `${printName(field.id)}: ${field.type}${label}${def}`,
+    fieldSettings(field),
+    fieldBlockMembers(field),
+  );
+}
+
+/** A property's `name` is plain text and its `default` an expression, as on a field. */
+function renderFormProperty(property: FormProperty): Lines {
+  const type = property.type ?? FORM_PROPERTY_UNTYPED;
+  const label =
+    property.name !== undefined ? ` ${quoteLiteral(property.name)}` : '';
+  const def =
+    property.defaultValue !== undefined
+      ? ` = ${renderFormDefault(property.defaultValue, type)}`
+      : '';
+  const settings = [
+    ...optionalSetting(DATE_PATTERN_KEY, property.datePattern, quote),
+    ...optionalSetting('required', property.required, String),
+    ...optionalSetting('readable', property.readable, String),
+    ...optionalSetting('writable', property.writable, String),
+    ...optionalSetting(FORM_PROPERTY_VARIABLE_KEY, property.variable, (name) =>
+      isPlainName(name) ? name : quoteLiteral(name),
+    ),
+    ...optionalSetting('expression', property.expression, quote),
+  ];
+  const values = (property.values ?? []).map((value) => [
+    renderFormValue(value),
+  ]);
+  return renderFieldHead(
+    `${printName(property.id)}: ${type}${label}${def}`,
+    settings,
+    values,
+  );
+}
+
+function optionalSetting<T>(
+  key: string,
+  value: T | undefined,
+  render: (value: T) => string,
+): string[] {
+  return value === undefined ? [] : [setting(key, render(value))];
+}
+
+/** Unlike statement heads, a field puts a space before its parens. */
+function renderFieldHead(
+  head: string,
+  settings: string[],
+  members: Lines[],
+): Lines {
+  return withMembers(
+    settings.length === 0 ? head : `${head} ${parens(settings)}`,
+    members,
+  );
 }
 
 /**
@@ -4163,7 +4438,7 @@ function renderFormField(field: FormField): Lines {
  * Operaton evaluates a default as an expression, so anything else bare
  * (`maybe`, `1 + 1`, `-3`) would change meaning.
  */
-function renderFormDefault(value: string, type: FormFieldType): string {
+function renderFormDefault(value: string, type: string): string {
   const bare =
     (type === 'number' || type === 'boolean') &&
     FORM_DEFAULT_LITERAL.test(value) &&
@@ -4229,7 +4504,7 @@ function renderFormValue(value: FormFieldValue): string {
  */
 function propertyMembers(properties: ExtensionProperty[] | undefined): Lines[] {
   return (properties ?? []).map((p) => [
-    `${PROPERTY_DIRECTION} ${printName(p.key)} = ${quote(p.value)}`,
+    `${PROPERTY_DIRECTION} ${printName(p.key)} = ${p.value === undefined ? 'null' : quote(p.value)}`,
   ]);
 }
 
@@ -4257,6 +4532,7 @@ function renderErrorMappingCondition(body: string): string {
 function renderReceiveTask(
   el: Extract<FlowElement, { kind: 'receiveTask' }>,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const settings = [
     ...namedSettings(el),
@@ -4268,7 +4544,7 @@ function renderReceiveTask(
   return bracketed(
     `receive ${printName(el.id)}${repeatClause(el)}`,
     settings,
-    structuredMembers(el),
+    structuredMembers(el, take),
   );
 }
 
@@ -4281,6 +4557,7 @@ const SERVICE_TASK_LIKE_KEYWORD = {
 function renderServiceTask(
   el: Extract<FlowElement, { kind: 'serviceTask' }>,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const keyword = SERVICE_TASK_LIKE_KEYWORD[el.element ?? 'service'];
   const binding = el.binding;
@@ -4305,7 +4582,7 @@ function renderServiceTask(
       ...(binding.kind === 'connector'
         ? parameterLines(binding, REQUEST_DIRECTION, RESPONSE_DIRECTION)
         : []),
-      ...structuredMembers(el),
+      ...structuredMembers(el, take),
     ],
   );
 }
@@ -4403,6 +4680,7 @@ function versionBindingSetting(binding: VersionBinding): string {
 function renderCallActivity(
   el: Extract<FlowElement, { kind: 'callActivity' }>,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const settings: string[] = [
     ...namedSettings(el),
@@ -4440,6 +4718,7 @@ function renderCallActivity(
   for (const mapping of el.outMappings ?? []) {
     members.push([renderCallMapping('out', mapping)]);
   }
+  members.push(...take);
 
   return bracketed(
     `call ${printName(el.id)}${repeatClause(el)}`,
@@ -4496,6 +4775,7 @@ function renderCallMapping(
 function renderScriptTask(
   el: Extract<FlowElement, { kind: 'scriptTask' }>,
   names: PrintNames,
+  take: Lines[] = [],
 ): Lines {
   const settings = [
     ...namedSettings(el),
@@ -4505,7 +4785,7 @@ function renderScriptTask(
   const lines = bracketed(
     `script ${printName(el.id)}${repeatClause(el)}`,
     settings,
-    structuredMembers(el),
+    structuredMembers(el, take),
   );
   lines[lines.length - 1] += ` ${renderScript(el)}`;
   return lines;
@@ -4646,6 +4926,19 @@ function variableDecls(process: BpmnProcess): string[] {
     for (const el of container.flowElements) {
       if ('formFields' in el) {
         for (const field of el.formFields ?? []) typed.add(field.id);
+      }
+      if ('formProperties' in el) {
+        for (const property of el.formProperties ?? []) {
+          const source = formPropertyVariableSource(
+            property.variable !== undefined,
+            property.expression !== undefined,
+          );
+          const declared =
+            source === 'variable' ? property.variable : property.id;
+          if (source !== undefined && declared !== undefined) {
+            typed.add(declared);
+          }
+        }
       }
       const def = 'eventDefinition' in el ? el.eventDefinition : undefined;
       if (def?.kind === 'error' || def?.kind === 'escalation') {

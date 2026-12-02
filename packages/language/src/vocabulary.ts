@@ -5,9 +5,17 @@
 
 import type { AstNode, Grammar } from 'langium';
 import { AstUtils, GrammarAST, GrammarUtils } from 'langium';
-import { isSubProcess } from './generated/ast.js';
+import {
+  isDoWhileStatement,
+  isElseIf,
+  isIfStatement,
+  isParallelBranch,
+  isSubProcess,
+  isWhileStatement,
+} from './generated/ast.js';
 import { BpmnScriptGrammar } from './generated/grammar.js';
 import type {
+  Block,
   BusinessRuleTask,
   CallActivity,
   EmitStatement,
@@ -590,8 +598,39 @@ export const GATEWAY_LISTENER_EVENTS: readonly string[] =
 export const GATEWAY_JOIN_LISTENER_EVENTS: readonly string[] =
   GATEWAY_LISTENER_EVENTS.map(joinSettingKey);
 
-/** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
+/**
+ * Operaton's event for a sequence-flow listener, the only one it runs there.
+ * The line stands in the member block of the element the flow leaves, or at
+ * the head of the branch block a gateway's flow enters (the body of a loop for
+ * the loop's flow into it).
+ */
 export const FLOW_LISTENER_EVENT = 'take';
+
+/**
+ * The listener lines before a block's first statement, every one when it has
+ * none. A head listener of a gateway's branch block observes the flow the
+ * gateway takes into it; any other listener in a body observes nothing.
+ */
+export function headListenersOf(block: Block): Listener[] {
+  const first = block.statements[0]?.$cstNode?.offset;
+  return first === undefined
+    ? block.listeners
+    : block.listeners.filter(
+        (listener) => (listener.$cstNode?.offset ?? first) < first,
+      );
+}
+
+/** The blocks a gateway's flow enters: an `if` chain's, a loop's body and a parallel branch. */
+export function isGatewayBranchBlock(block: Block): boolean {
+  const container = block.$container;
+  return (
+    isIfStatement(container) ||
+    isElseIf(container) ||
+    isWhileStatement(container) ||
+    isDoWhileStatement(container) ||
+    isParallelBranch(container)
+  );
+}
 
 /** User tasks alone, spelled as `BpmnParse.parseTaskListeners` accepts them. */
 export const TASK_LISTENER_EVENTS = [
@@ -602,6 +641,75 @@ export const TASK_LISTENER_EVENTS = [
   'delete',
   'timeout',
 ] as const;
+
+/**
+ * The settings of a `var` line in a user task, an engine property declaration.
+ * `id` is the element's id; the others are the `operaton:` attributes
+ * `BpmnParse.parsePropertyCustomExtensions` reads: `src`/`srcExpr` and
+ * `link`/`linkExpr` set the variable named by `dst` when the task starts, and
+ * nothing copies back through `dst`/`dstExpr`.
+ */
+export const VARIABLE_DECLARATION_ID_KEY = 'id';
+
+/** The declaration settings written as `operaton:` attributes, every one but `id`. */
+export const VARIABLE_DECLARATION_ATTRIBUTE_KEYS = [
+  'src',
+  'srcExpr',
+  'dst',
+  'dstExpr',
+  'link',
+  'linkExpr',
+] as const;
+
+export const VARIABLE_DECLARATION_KEYS = [
+  VARIABLE_DECLARATION_ID_KEY,
+  ...VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
+] as const;
+
+/** The settings that start the variable, each of which writes the variable `dst` names. */
+export const VARIABLE_DECLARATION_SOURCE_KEYS = [
+  'src',
+  'srcExpr',
+  'link',
+  'linkExpr',
+] as const satisfies ReadonlyArray<
+  (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]
+>;
+
+/**
+ * The first setting that gives a starting value when `dst` is missing. The
+ * engine writes that value under `dst` alone, a null variable name without
+ * it, and the insert fails each time the task starts; `dstExpr` is read only
+ * when a scope is torn down, which never happens to these declarations.
+ */
+export function declarationSourceWithoutDst(
+  has: (key: (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]) => boolean,
+): string | undefined {
+  return has('dst') ? undefined : VARIABLE_DECLARATION_SOURCE_KEYS.find(has);
+}
+
+export const DECLARATION_WITHOUT_DST_NOTE =
+  "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts";
+
+/**
+ * `link` copies the variable `src` names and looks up a null name when `src`
+ * is missing, so it finds no variable and the task fails each time it starts.
+ */
+export function declarationLinkWithoutSrc(
+  has: (key: (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]) => boolean,
+): boolean {
+  return has('link') && !has('src');
+}
+
+export const DECLARATION_LINK_WITHOUT_SRC_NOTE =
+  "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts";
+
+/** The declaration settings the engine evaluates as an expression; the rest it reads as text. */
+export const VARIABLE_DECLARATION_EXPRESSION_KEYS = [
+  'srcExpr',
+  'dstExpr',
+  'linkExpr',
+] as const satisfies ReadonlyArray<(typeof VARIABLE_DECLARATION_KEYS)[number]>;
 
 /** In completion order; the keys keep the list in step with the grammar's `VarType`. */
 export const VAR_TYPES = Object.keys({
@@ -708,6 +816,16 @@ export function isPlainName(text: string): boolean {
 /** The `QUOTED_NAME` escape: a backslash takes the next character literally. */
 export function printName(text: string): string {
   return isPlainName(text) ? text : `\`${text.replace(/[`\\]/g, '\\$&')}\``;
+}
+
+const QUOTED_NAME_TEXT = new RegExp(
+  `^(?:${QUOTED_NAME_TERMINAL.source})$`,
+  QUOTED_NAME_TERMINAL.flags,
+);
+
+/** Whether `printName` writes the text back to the same text: any but the empty one and one with a line break. */
+export function isSpellableName(text: string): boolean {
+  return isPlainName(text) || QUOTED_NAME_TEXT.test(printName(text));
 }
 
 export function unquoteName(quoted: string): string {
@@ -843,6 +961,74 @@ export const FORM_FIELD_SETTING_KEYS: readonly string[] = [
   DATE_PATTERN_KEY,
   BUSINESS_KEY_FIELD_KEY,
 ];
+
+/**
+ * `form properties { }` holds `operaton:formProperty` entries, which Operaton
+ * reads beside `formData` on the same user tasks and initial start.
+ */
+export const FORM_PROPERTIES_WORD = 'properties';
+
+/** Names the process variable a form property reads and writes, as text: a bare word there is no variable use. */
+export const FORM_PROPERTY_VARIABLE_KEY = 'variable';
+
+/** Where a form property's value is written instead, when `variable` is absent. */
+export const FORM_PROPERTY_EXPRESSION_KEY = 'expression';
+
+/**
+ * Which variable a submitted form property declares: the one `variable` names,
+ * none when only `expression` is set (it writes no variable of its own), else
+ * the one its id names.
+ */
+export function formPropertyVariableSource(
+  hasVariable: boolean,
+  hasExpression: boolean,
+): 'variable' | 'id' | undefined {
+  if (hasVariable) return 'variable';
+  return hasExpression ? undefined : 'id';
+}
+
+/**
+ * A form property's settings, named as `DefaultFormHandler.parseFormProperties`
+ * reads them, `pattern` standing for `datePattern` as on a form field. The
+ * label is its `name` and `= value` its `default`.
+ */
+export const FORM_PROPERTY_SETTING_KEYS: readonly string[] = [
+  'required',
+  'readable',
+  'writable',
+  FORM_PROPERTY_VARIABLE_KEY,
+  FORM_PROPERTY_EXPRESSION_KEY,
+  DATE_PATTERN_KEY,
+];
+
+/** The type of a form property that writes no `type`, which the engine allows there alone. */
+export const FORM_PROPERTY_UNTYPED: VarType = 'any';
+
+export const FORM_PROPERTY_TRUE: readonly string[] = [
+  'true',
+  'enabled',
+  'on',
+  'active',
+  'yes',
+];
+export const FORM_PROPERTY_FALSE: readonly string[] = [
+  'false',
+  'disabled',
+  'off',
+  'inactive',
+  'no',
+];
+
+/**
+ * The value of a form property's `required`, `readable` or `writable` as
+ * `BpmnParse.parseBooleanAttribute` reads it, case-sensitively; any other text
+ * fails the deployment.
+ */
+export function formPropertyBoolean(text: string): boolean | undefined {
+  if (FORM_PROPERTY_TRUE.includes(text)) return true;
+  if (FORM_PROPERTY_FALSE.includes(text)) return false;
+  return undefined;
+}
 
 /** Soft words: an unknown one is a validator diagnostic, not a parse error. */
 export const ON_TRIGGERS = [
@@ -1076,13 +1262,34 @@ export function isFenceTag(language: string): boolean {
 }
 
 /**
- * The tag runs to the first whitespace, so a scriptFormat such as
+ * A fence opens with this many backticks or more and closes at the first run
+ * of exactly as many, one rule for the lexer, the Monarch and TextMate
+ * grammars and the split below.
+ */
+export const FENCE_MIN_LENGTH = 3;
+
+/**
+ * The shortest fence no run of backticks in the code would close. A body
+ * ending in a backtick fits no fence, since the closing run would join it, so
+ * callers refuse that body first.
+ */
+export function fenceFor(code: string): string {
+  const runs = new Set(code.match(/`+/g)?.map((run) => run.length));
+  let length = FENCE_MIN_LENGTH;
+  while (runs.has(length)) length++;
+  return '`'.repeat(length);
+}
+
+/**
+ * The fence is as long as its opening run of backticks. The tag runs to the
+ * first whitespace, so a scriptFormat such as
  * `http://www.java.com/java` reads whole. One line terminator after the tag is
  * dropped and `\r\n` becomes `\n`, so a CRLF checkout writes the same
  * `<bpmn:script>` as an LF one.
  */
 export function splitFencedScript(raw: string): { tag: string; code: string } {
-  const inner = raw.slice(3, -3);
+  const fence = /^`*/.exec(raw)![0].length;
+  const inner = raw.slice(fence, -fence);
   const tag = /^\S*/.exec(inner)?.[0] ?? '';
   const rest = inner.slice(tag.length);
   const afterOpeningLine = rest.startsWith('\r\n')
@@ -1151,6 +1358,8 @@ export interface AttributeBlockRule {
   /** `in` and `out` lines, the variables handed to the receiving side. */
   readonly mappings: boolean;
   readonly taskListeners: boolean;
+  /** `var` lines: Operaton reads `bpmn:property` on a user task alone. */
+  readonly variableDeclarations: boolean;
   /**
    * `taskPriority`, `property` and `error ... when` lines, each checked against
    * the binding. A thrown message could bind a topic, but none is written for it.
@@ -1174,6 +1383,7 @@ function withDefaults(spec: BlockRuleSpec): Omit<AttributeBlockRule, 'keys'> {
     fields: false,
     mappings: false,
     taskListeners: false,
+    variableDeclarations: false,
     externalExtras: false,
     connector: false,
     ...spec,
@@ -1234,6 +1444,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     repeats: true,
     parameters: true,
     taskListeners: true,
+    variableDeclarations: true,
   }),
   ServiceTask: withKeys({
     description: 'a service task',

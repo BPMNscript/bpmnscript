@@ -20,7 +20,7 @@ A few stand alone as inputs for one direction only.
 | `intermediate-catch.{bpmnscript,bpmn}` | `await` on the four triggers a token blocks on and continues past                        |
 | `engine-attributes.{bpmnscript,bpmn}`  | The flat engine settings, and both ways of naming a form                                 |
 | `input-output.{bpmnscript,bpmn}`       | `operaton:inputOutput` in all four value forms                                           |
-| `listeners.{bpmnscript,bpmn}`          | Both listener kinds, and field injection on a class and a delegate binding               |
+| `listeners.{bpmnscript,bpmn}`          | Both listener kinds, take listeners on a step and a parallel branch, and field injection |
 | `event-positions.{bpmnscript,bpmn}`    | A message start, `emit`/`throw message`, and a terminate end                             |
 | `task-kinds.{bpmnscript,bpmn}`         | The generic, send, receive, and decision task kinds                                      |
 | `repetition.{bpmnscript,bpmn}`         | Every form of the repeat clause                                                          |
@@ -29,7 +29,7 @@ A few stand alone as inputs for one direction only.
 | `documentation.{bpmnscript,bpmn}`      | Human-facing text, on the header and on every carrying kind                              |
 | `multiple-starts.{bpmnscript,bpmn}`    | Four starts on one process, across two chains                                            |
 | `link-events.{bpmnscript,bpmn}`        | The link pair, in the process and in a sub-process, with two throws to one catch         |
-| `forms.{bpmnscript,bpmn}`              | Every extension a form field takes: constraints, a date pattern, enum values, properties |
+| `forms.{bpmnscript,bpmn}`              | Form field extensions, a valueless property, `form properties` and a task `var` line     |
 | `external-task.{bpmnscript,bpmn}`      | The extras a topic-bound task carries: priority, properties, error mappings              |
 | `script-resources.{bpmnscript,bpmn}`   | Scripts loaded from a file, on a task, both listener kinds, an input and an output map   |
 | `gateway-settings.{bpmnscript,bpmn}`   | Job settings, labels and listeners on the five gateway statements, split and join        |

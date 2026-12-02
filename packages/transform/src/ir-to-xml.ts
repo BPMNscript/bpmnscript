@@ -7,8 +7,10 @@
 import {
   ENGINE_KEYS,
   EXPRESSION_OPEN,
+  FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
+  VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
@@ -49,6 +51,7 @@ import type {
   FormReference,
   FormFieldConstraint,
   FormFieldType,
+  FormProperty,
   IoParameter,
   IoValue,
   JobSettings,
@@ -58,6 +61,7 @@ import type {
   SequenceFlow,
   ServiceTaskBinding,
   TaskListener,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -839,7 +843,7 @@ function buildContainerChildren(
   for (const flow of container.sequenceFlows) {
     sequenceFlowById.set(
       flow.id,
-      createSequenceFlow(moddle, flow, flowNodeById),
+      createSequenceFlow(moddle, flow, flowNodeById, roots),
     );
   }
 
@@ -974,6 +978,11 @@ function createFlowNode(
         if (value !== undefined) {
           attrs[`operaton:${key}`] = value;
         }
+      }
+      if (node.variableDeclarations !== undefined) {
+        attrs.properties = node.variableDeclarations.map((declaration) =>
+          buildPropertyDeclaration(moddle, declaration),
+        );
       }
       return moddle.create('bpmn:UserTask', attrs);
     }
@@ -1334,6 +1343,9 @@ function buildExtensionElements(
   if ('formFields' in node && node.formFields !== undefined) {
     values.push(buildFormData(moddle, node.formFields));
   }
+  if ('formProperties' in node) {
+    values.push(...buildFormProperties(moddle, node.formProperties ?? []));
+  }
   if (node.kind === 'callActivity') {
     values.push(...buildCallExtensionValues(moddle, node));
   }
@@ -1485,7 +1497,7 @@ function buildField(
 function buildListener(
   moddle: BpmnModdleInstance,
   type: 'operaton:ExecutionListener' | 'operaton:TaskListener',
-  listener: ExecutionListener | TaskListener,
+  listener: { event: string; binding: ListenerBinding } | TaskListener,
   roots: RootElementIndex,
   id?: string,
 ): ModdleElement {
@@ -1598,6 +1610,55 @@ function buildFormData(
   });
 }
 
+/** Each flag is written as `true` or `false`, the one spelling of the engine's ten. */
+function buildFormProperties(
+  moddle: BpmnModdleInstance,
+  formProperties: readonly FormProperty[],
+): ModdleElement[] {
+  const text = (value: string | boolean | undefined): string | undefined =>
+    value === undefined ? undefined : String(value);
+  return formProperties.map((property) =>
+    moddle.create('operaton:FormProperty', {
+      id: property.id,
+      name: property.name,
+      type:
+        property.type === undefined
+          ? undefined
+          : FORM_FIELD_TYPE_TO_OPERATON[property.type],
+      required: text(property.required),
+      readable: text(property.readable),
+      writable: text(property.writable),
+      variable: property.variable,
+      expression: property.expression,
+      datePattern: property.datePattern,
+      default: property.defaultValue,
+      values: (property.values ?? []).map((value) =>
+        moddle.create('operaton:Value', { id: value.id, name: value.label }),
+      ),
+    }),
+  );
+}
+
+/** `BpmnParse.parseProperty` reads `name`; `string` is the engine's default type, so it writes none. */
+function buildPropertyDeclaration(
+  moddle: BpmnModdleInstance,
+  declaration: VariableDeclaration,
+): ModdleElement {
+  const settings = Object.fromEntries(
+    VARIABLE_DECLARATION_ATTRIBUTE_KEYS.filter(
+      (key) => declaration[key] !== undefined,
+    ).map((key) => [`operaton:${key}`, declaration[key]]),
+  );
+  return moddle.create('bpmn:Property', {
+    ...(declaration.id === undefined ? {} : { id: declaration.id }),
+    name: declaration.name,
+    ...(declaration.type === 'string'
+      ? {}
+      : { 'operaton:type': declaration.type }),
+    ...settings,
+  });
+}
+
 /**
  * Form field properties are keyed by `id`, task properties by `name`
  * (`DefaultFormHandler` vs `BpmnParseUtil`).
@@ -1695,12 +1756,25 @@ function createSequenceFlow(
   moddle: BpmnModdleInstance,
   flow: SequenceFlow,
   flowNodeById: Map<string, ModdleElement>,
+  roots: RootElementIndex,
 ): ModdleElement {
   const attrs: Record<string, unknown> = {
     id: flow.id,
     sourceRef: requireById(flowNodeById, flow.sourceRef),
     targetRef: requireById(flowNodeById, flow.targetRef),
   };
+  if (flow.takeListeners !== undefined) {
+    attrs.extensionElements = moddle.create('bpmn:ExtensionElements', {
+      values: flow.takeListeners.map((binding) =>
+        buildListener(
+          moddle,
+          'operaton:ExecutionListener',
+          { event: FLOW_LISTENER_EVENT, binding },
+          roots,
+        ),
+      ),
+    });
+  }
   if (flow.conditionExpression !== undefined) {
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);

@@ -47,9 +47,12 @@ ProcessDecl:
 Name returns string:
     ID | QUOTED_NAME;
 
-// `VarType` is aligned with Operaton's variable types.
+// `VarType` is aligned with Operaton's variable types. In the process it
+// declares a process variable, and the validator refuses parens there; in a
+// member block it declares an engine property on the element, the parens
+// holding the property's id and the settings that copy a value into it.
 VarDecl:
-    'var' name=ID ':' type=VarType;
+    'var' name=Name ':' type=VarType SettingsParens?;
 
 VarType returns string:
     'string' | 'number' | 'boolean' | 'date' | 'json' | 'any';
@@ -64,8 +67,15 @@ Statement:
     | OnHandler | ThrowStatement | EmitStatement | AwaitStatement;
 
 // The process body is an implicit block with no braces, handled by `Process`.
+// The head of a gateway's branch block holds the take listeners of the flow
+// into it, so there `on take(...) { field f = "v" }` is a listener with a
+// field: where both readings fit the same tokens, the parser takes the first
+// loop. After a statement the same line is a handler. The lookahead would log
+// both choices as ambiguities on every parse; the module turns that off.
+// Folding the head loop into the second would remove the first ambiguity but
+// changes how an unfinished `on` there recovers, which completion reads.
 Block:
-    '{' (statements+=Statement | listeners+=Listener | params+=IoParameter)* '}';
+    '{' listeners+=Listener* (statements+=Statement | listeners+=Listener | params+=IoParameter)* '}';
 
 // The trigger clause is the one `on` and `await` use; only the process's own
 // start carries one, and the validator rejects it elsewhere. `name=Name` is
@@ -120,9 +130,9 @@ fragment ScriptSource:
 // follows it. A parameter and an error mapping, the two members opening with
 // an identifier, are told apart at the third token. A variable mapping opens
 // with the `in` or `out` keyword; it stands on a call and on a thrown signal,
-// and the validator places it.
+// and a `var` line declares an engine property; the validator places both.
 fragment AttributeBlock:
-    '{' (forms+=FormBlock | params+=IoParameter | listeners+=Listener | errorMappings+=ErrorMapping | mappings+=VariableMapping)* '}';
+    '{' (forms+=FormBlock | params+=IoParameter | listeners+=Listener | errorMappings+=ErrorMapping | mappings+=VariableMapping | vars+=VarDecl)* '}';
 
 // `error PaymentDeclined when <condition>`. Both words are soft: `when` is
 // told from a parameter's `=` at the third token, so the line costs no
@@ -142,16 +152,19 @@ fragment RepeatClause:
     (sequential?='sequentially')?
     ('until' '(' completion=Expr (',' completionItems+=ParenItem)* ')')?;
 
-// A list on the owning element, so a second block is flaggable.
+// A list on the owning element, so a second block is flaggable. The word
+// after `form` is soft and picks the form's kind: none for `formData`,
+// `properties` for `formProperty`; the validator refuses any other word.
 FormBlock:
-    'form' '{' fields+=FormField* '}';
+    'form' (kind=ID)? '{' fields+=FormField* '}';
 
-// `id`, not `name=ID`, so a field and a `var` of the same id coexist instead
+// `id`, not `name=Name`, so a field and a `var` of the same id coexist instead
 // of colliding in the symbol table. The block cannot be read as the next
-// field, which opens with `ID ':'`; its two member shapes are told apart at
-// the third token (`=`).
+// field, which opens with a name and `:`; its two member shapes are told apart at
+// the third token (`=`). The id is the key the engine submits the value under,
+// so one a plain `ID` cannot spell (a keyword, a space) goes in backticks.
 FormField:
-    id=ID ':' type=FormFieldType (label=STRING)? ('=' defaultValue=Expr)?
+    id=Name ':' type=FormFieldType (label=STRING)? ('=' defaultValue=Expr)?
     SettingsParens?
     ('{' (values+=EnumValue | params+=IoParameter)* '}')?;
 
@@ -225,11 +238,13 @@ ScriptLiteral:
 
 // `on` at statement position catches a BPMN event; inside a member block it
 // registers a lifecycle callback, `on <event>(class: "...")`, a `timeout` one
-// also carrying a timer clause. Its block holds parameters alone, so a
-// callback nests neither a form nor another callback, and cannot be read as
-// the next member: nothing else a member block holds starts with `{`. A bare
-// `parallel` branch does, and the parser then takes the block for the
-// listener's whenever it can be one.
+// also carrying a timer clause. A `take` callback belongs to a sequence flow:
+// it stands in the member block of the element the flow leaves, or at the
+// head of the branch block a gateway's flow enters. Its block holds parameters
+// alone, so a callback nests neither a form nor another callback, and cannot
+// be read as the next member: nothing else a member block holds starts with
+// `{`. A bare `parallel` branch does, and the parser then takes the block for
+// the listener's whenever it can be one.
 Listener:
     'on' event=ListenerEvent ListenerTail;
 
@@ -471,10 +486,11 @@ terminal DECIMAL returns number: /[0-9]+\.[0-9]+/;
 terminal INT returns string: /[0-9]+/;
 
 // One token, so code-like text such as `if (a) { }` inside the fence is never
-// lexed as DSL; `[\s\S]*?` matches across newlines up to the first closing
-// fence. The downstream split takes everything up to the first whitespace as
-// the tag.
-terminal FENCED_SCRIPT: /```[a-zA-Z]+[\s\S]*?```/;
+// lexed as DSL. It opens with three or more backticks and closes at the first
+// run of exactly as many, with no backtick on either side, so a longer fence
+// encloses a shorter run and a shorter fence a longer one. The downstream
+// split takes everything up to the first whitespace as the tag.
+terminal FENCED_SCRIPT: /(`{3,})[a-zA-Z]+[\s\S]*?(?<!`)\1(?!`)/;
 
 // Before STRING: the two regexes overlap on a body opening with `${` or `#{`,
 // and declaration order is what makes that input a RawExpr.

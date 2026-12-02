@@ -503,7 +503,7 @@ describe('per-element attribution of a dropped extension child', () => {
     <bpmn:serviceTask id="T">
       <bpmn:extensionElements>
         <operaton:failedJobRetryTimeCycle>R3/PT10M</operaton:failedJobRetryTimeCycle>
-        <operaton:formProperty />
+        <operaton:formGroup />
       </bpmn:extensionElements>
     </bpmn:serviceTask>
   </bpmn:process>
@@ -515,7 +515,57 @@ describe('per-element attribution of a dropped extension child', () => {
       ['operaton:FailedJobRetryTimeCycle'],
     );
     expect(warnings).toHaveLength(1);
-    expect(warnings[0].message).toContain('operaton:formProperty');
+    expect(warnings[0].message).toContain('operaton:formGroup');
+  });
+});
+
+describe('a form property declares the attributes and enum values DefaultFormHandler reads', () => {
+  it('parses every attribute as text and the values as operaton:Value children, and writes them back', async () => {
+    const fixture = `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:userTask id="T">
+      <bpmn:extensionElements>
+        <operaton:formProperty id="p" name="N" type="enum" required="yes" readable="no" writable="on" variable="v" expression="#{e}" datePattern="dd" default="a">
+          <operaton:value id="a" name="A" />
+        </operaton:formProperty>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const { process, warnings } = await parseProcess(operatonModdle(), fixture);
+    const [property] = extensionValues(elementsOf(process)[0]);
+
+    expect(warnings).toEqual([]);
+    expect(property.$type).toBe('operaton:FormProperty');
+    expect({
+      ...property.$attrs,
+      id: property.get('id'),
+      name: property.get('name'),
+      type: property.get('type'),
+      required: property.get('required'),
+      readable: property.get('readable'),
+      writable: property.get('writable'),
+      variable: property.get('variable'),
+      expression: property.get('expression'),
+      datePattern: property.get('datePattern'),
+      default: property.get('default'),
+      values: (property.get('values') as { id: string; name: string }[]).map(
+        (value) => [value.id, value.name],
+      ),
+    }).toEqual({
+      id: 'p',
+      name: 'N',
+      type: 'enum',
+      required: 'yes',
+      readable: 'no',
+      writable: 'on',
+      variable: 'v',
+      expression: '#{e}',
+      datePattern: 'dd',
+      default: 'a',
+      values: [['a', 'A']],
+    });
   });
 });
 
@@ -591,6 +641,53 @@ describe("a script task's resource is a declared property", () => {
         '<bpmn:scriptTask xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
         'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" ' +
         'id="Quote" scriptFormat="groovy" operaton:resource="classpath://quote.groovy" />',
+    ]);
+  });
+});
+
+describe("a user task's property declares the settings BpmnParse.parsePropertyCustomExtensions reads off it", () => {
+  it('reads the seven operaton attributes as declared strings and writes them back', async () => {
+    const moddle = operatonModdle();
+    const { process, warnings } = await parseProcess(
+      moddle,
+      `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:userTask id="Review">
+      <bpmn:property id="Property_1" name="copy" operaton:type="long" operaton:src="a" operaton:srcExpr="\${b}"
+                     operaton:dst="c" operaton:dstExpr="\${d}" operaton:link="e" operaton:linkExpr="\${f}" />
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>`,
+    );
+    const [property] = elementsOf(process)[0].get(
+      'properties',
+    ) as ModdleElement[];
+    const names = [
+      'type',
+      'src',
+      'srcExpr',
+      'dst',
+      'dstExpr',
+      'link',
+      'linkExpr',
+    ];
+
+    const { xml } = await moddle.toXML(
+      moddle.create('bpmn:Property', { name: 'n', 'operaton:type': 'number' }),
+      { format: false },
+    );
+    expect([
+      warnings,
+      names.map((n) => property.get(`operaton:${n}`)),
+      property.$attrs,
+      xml,
+    ]).toEqual([
+      [],
+      ['long', 'a', '${b}', 'c', '${d}', 'e', '${f}'],
+      {},
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<bpmn:property xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+        'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" name="n" operaton:type="number" />',
     ]);
   });
 });

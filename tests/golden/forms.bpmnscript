@@ -1,7 +1,9 @@
 // Forms round-trip fixture: every extension a form field takes, spread over a
 // start form and a task form, so one artifact carries an enum with labelled
 // and bare values, every built-in constraint, a custom validator, a date
-// pattern, and property lines on two field types.
+// pattern, and property lines on two field types, one of them without a value.
+// A `form properties` block stands beside the form on the start and the task,
+// and the task also declares a property of its own with a `var` line.
 
 process gym-membership {
   start Applied(label: "Membership requested") {
@@ -16,15 +18,27 @@ process gym-membership {
       }
       newsletter: boolean "Send the newsletter?" = false
     }
+    form properties {
+      channel: enum "Contact channel" = "mail" (required: true, writable: false, variable: "contactChannel") {
+        mail "Mail"
+        phone
+      }
+    }
   }
 
   user ConfirmPayment(label: "Confirm the first payment", assignee: "demo") {
+    var invoiceRef: string (id: "Property_invoice", src: "invoiceNumber", dst: "invoiceRef")
+    form properties {
+      paidOn: date "Paid on" (pattern: "dd.MM.yyyy", readable: false)
+      receipt: any "Receipt number" = "none" (expression: "#{receipts.next()}")
+    }
     form {
       amount: number "Amount in euros" = 0 (min: 0, max: 5000)
       iban: string "IBAN" (validator: "com.example.gym.IbanValidator")
       reference: string "Payment reference" (readonly: true) {
         property placeholder = "Filled in by accounting"
         property help = "Leave it empty; accounting fills it in"
+        property hidden = null
       }
       confirmed: boolean "Payment received?" (required: true)
     }

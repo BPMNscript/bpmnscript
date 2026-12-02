@@ -45,13 +45,16 @@ import type {
   CatchEventDefinition,
   FlowElement,
   FormField,
+  FormProperty,
   FormReference,
   Gateway,
   IoMapped,
   LoopCharacteristics,
   ScriptSource,
   ServiceTask,
+  VariableDeclaration,
 } from '../src/ir/types.js';
+import { xmlToIr } from '../src/xml-to-ir.js';
 
 /**
  * Every event identity at once: an error handler and a compensation handler
@@ -1923,6 +1926,102 @@ describe('irToXml: user task forms', () => {
   });
 });
 
+describe('irToXml: form properties', () => {
+  // Dropping the builder call or an attribute in it turns the matching line red.
+  it('writes each form property where Operaton reads it, beside the form data, on a user task and on the start, with only the attributes the IR carries', async () => {
+    const formProperties: FormProperty[] = [
+      {
+        id: 'amount',
+        name: 'Amount',
+        type: 'number',
+        required: true,
+        readable: false,
+        writable: false,
+        variable: 'total',
+        expression: '#{bean.x}',
+        defaultValue: '5',
+      },
+      { id: 'memo' },
+      {
+        id: 'kind',
+        type: 'enum',
+        values: [{ id: 'a', label: 'Alpha' }, { id: 'b' }],
+      },
+      { id: 'due', type: 'date', datePattern: 'yyyy-MM-dd' },
+    ];
+    const xml = await irToXml([
+      chained([
+        { kind: 'startEvent', id: 'Start', formProperties },
+        {
+          kind: 'userTask',
+          id: 'Task',
+          formFields: [{ id: 'note', type: 'string' }],
+          formProperties,
+        },
+      ]),
+    ]);
+    const block = `<bpmn:extensionElements>
+        <operaton:formProperty id="amount" name="Amount" type="long" required="true" readable="false" writable="false" variable="total" expression="#{bean.x}" default="5" />
+        <operaton:formProperty id="memo" />
+        <operaton:formProperty id="kind" type="enum">
+          <operaton:value id="a" name="Alpha" />
+          <operaton:value id="b" />
+        </operaton:formProperty>
+        <operaton:formProperty id="due" type="date" datePattern="yyyy-MM-dd" />
+      </bpmn:extensionElements>`;
+    expect(
+      xml.match(/<bpmn:extensionElements>[\s\S]*?<\/bpmn:extensionElements>/g),
+    ).toEqual([
+      block,
+      block.replace(
+        '<bpmn:extensionElements>\n',
+        '<bpmn:extensionElements>\n        <operaton:formData>\n          <operaton:formField id="note" type="string" />\n        </operaton:formData>\n',
+      ),
+    ]);
+    const { processes } = await xmlToIr(xml);
+    expect(
+      processes[0].flowElements.map((el) =>
+        'formProperties' in el ? el.formProperties : undefined,
+      ),
+    ).toEqual([formProperties, formProperties]);
+  });
+});
+
+describe('irToXml: user task property declarations', () => {
+  it('writes each declaration as a bpmn:property where Operaton reads it, name always, id and settings only when present, string writing no type, and the import reads it back unchanged', async () => {
+    const variableDeclarations: VariableDeclaration[] = [
+      { name: 'a', type: 'string' },
+      { name: 'amount', type: 'number', id: 'Property_1' },
+      {
+        name: 'b',
+        type: 'any',
+        src: 'orders',
+        srcExpr: '${order.address}',
+        dst: 'x',
+        dstExpr: '${y}',
+        link: 'z',
+        linkExpr: '${w}',
+      },
+    ];
+    const xml = await irToXml([
+      around({ kind: 'userTask', id: 'Task', variableDeclarations }),
+    ]);
+    const task = xml.slice(
+      xml.indexOf('<bpmn:userTask id="Task"'),
+      xml.indexOf('</bpmn:userTask>'),
+    );
+    expect(task.match(/<bpmn:property [^>]*\/>/g)).toEqual([
+      '<bpmn:property name="a" />',
+      '<bpmn:property id="Property_1" name="amount" operaton:type="number" />',
+      '<bpmn:property name="b" operaton:type="any" operaton:src="orders" operaton:srcExpr="${order.address}" operaton:dst="x" operaton:dstExpr="${y}" operaton:link="z" operaton:linkExpr="${w}" />',
+    ]);
+    const { processes } = await xmlToIr(xml);
+    expect(
+      processes[0].flowElements.find((fe) => fe.kind === 'userTask'),
+    ).toMatchObject({ variableDeclarations });
+  });
+});
+
 describe('irToXml: task kinds', () => {
   it('emits a bare bpmn:task, and one bpmn:Message root shared by a receive task and an await of its name, re-read clean', async () => {
     const xml = await irToXml([
@@ -2495,6 +2594,41 @@ describe('irToXml: settings compiled from a script', () => {
         '<bpmn:exclusiveGateway id="Gateway_P_1_split" name="Large amount?" default="Flow_Gateway_P_1_split_default"><bpmn:extensionElements><operaton:executionListener event="start" class="com.acme.Audit"><operaton:field name="level" stringValue="high" /></operaton:executionListener><operaton:failedJobRetryTimeCycle>R3/PT1M</operaton:failedJobRetryTimeCycle></bpmn:extensionElements><bpmn:incoming>Flow_S_Gateway_P_1_split</bpmn:incoming><bpmn:outgoing>Flow_Gateway_P_1_split_Approve</bpmn:outgoing><bpmn:outgoing>Flow_Gateway_P_1_split_default</bpmn:outgoing></bpmn:exclusiveGateway>',
         '<bpmn:exclusiveGateway id="Gateway_P_1_join" name="Merged" operaton:asyncBefore="true"><bpmn:extensionElements><operaton:executionListener event="end" expression="${audit.done()}" /></bpmn:extensionElements><bpmn:incoming>Flow_Approve_Gateway_P_1_join</bpmn:incoming><bpmn:incoming>Flow_AutoApprove_Gateway_P_1_join</bpmn:incoming><bpmn:outgoing>Flow_Gateway_P_1_join_E</bpmn:outgoing></bpmn:exclusiveGateway>',
       ],
+    ],
+    [
+      'take lines are written in order as take listeners on the flow they observe, where Operaton reads them',
+      `process P {
+  var x: boolean
+  start S
+  if (x) {
+    on take(class: "com.acme.Audit") { field level = "high" }
+    on take(expression: "\${audit.took()}")
+    user A
+  } else { user B }
+  end E
+}`,
+      (p) =>
+        p.sequenceFlows.flatMap(({ id, takeListeners }) =>
+          takeListeners === undefined ? [] : [[id, takeListeners]],
+        ),
+      [
+        [
+          'Flow_Gateway_P_1_split_A',
+          [
+            {
+              ...classBinding('com.acme.Audit'),
+              fields: [{ name: 'level', value: 'high' }],
+            },
+            classBindingExpression('${audit.took()}'),
+          ],
+        ],
+      ],
+      (xml) =>
+        extractNodeBlock(xml, 'Flow_Gateway_P_1_split_A').replace(
+          />\s+</g,
+          '><',
+        ),
+      '<bpmn:sequenceFlow id="Flow_Gateway_P_1_split_A" name="x" sourceRef="Gateway_P_1_split" targetRef="A"><bpmn:extensionElements><operaton:executionListener event="take" class="com.acme.Audit"><operaton:field name="level" stringValue="high" /></operaton:executionListener><operaton:executionListener event="take" expression="${audit.took()}" /></bpmn:extensionElements><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${x}</bpmn:conditionExpression></bpmn:sequenceFlow>',
     ],
     [
       'process priorities become attributes of the process, verbatim',
