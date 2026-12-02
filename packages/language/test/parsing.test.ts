@@ -1055,6 +1055,11 @@ const notATypeWord = (word: string) =>
 const UNCLOSED_BLOCK =
   "expected '}' before the end of the file\nnote: a block is still open";
 
+const LISTENER_BLOCK_MESSAGE =
+  'a listener takes its binding in the parens\n' +
+  'note: the block after a listener holds parameters only\n' +
+  "help: write it as 'on <event>(class: ...)'";
+
 const REPEAT_CLAUSE_GUIDANCE =
   "a repeat clause ('for ...') follows a statement that does not take one\n" +
   'note: a repeat clause attaches to the step that repeats\n' +
@@ -1387,13 +1392,12 @@ describe('Parsing - a slot has one spelling', () => {
       'a listener binding is written in the parens, not in a block of its own',
       `process p { user U { on create { class = "com.acme.L" } } }`,
       `process p { user U { on create(class: "com.acme.L") } }`,
-      // A parallel branch may follow a listener, so a block no parameter
-      // opens is read as the next branch, and the member block ends before it.
+      // Recovery skips the stray brace and reads on in the member block, so
+      // two follow-on errors trail the one that explains the slip.
       [
-        "expected '}' after '{'",
+        LISTENER_BLOCK_MESSAGE,
         "'class' does not open a block member\n" +
-          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms\n" +
-          "help: write a setting in the parens, as '(class: ...)'",
+          'note: a block holds parameters, fields, mappings, listeners and forms',
         "unexpected '}' outside any process",
       ],
     ],

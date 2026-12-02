@@ -75,6 +75,7 @@ import {
   HANDLER_DUPLICATE_RULE,
   headerLiteralMessage,
   HISTORY_TIME_TO_LIVE_MESSAGE,
+  HISTORY_TIME_TO_LIVE_NONE,
   booleanShapeMessage,
   hostedHandlerStartMessage,
   hyphenNameMessage,
@@ -2417,6 +2418,174 @@ checks('Validation - gateway settings', [
     [],
   ],
 ]);
+
+const LOOP_NOTE = 'note: a loop has one gateway';
+
+checks(
+  'Validation - a gateway takes a label for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a label beside its job settings`,
+        head('label: "Split", asyncBefore: true, retryCycle: "R3/PT1M"'),
+        [],
+      ],
+      [
+        `${kind} takes a bare label, which asks for no async flag and refers to no variable`,
+        head('label: Split'),
+        [],
+      ],
+    ]),
+    ...JOIN_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a join label beside the join's job settings`,
+        head('label: "Split", joinLabel: "Merged", joinAsyncBefore: true'),
+        [],
+      ],
+      [
+        `${kind} takes a bare join label, which refers to no variable`,
+        head('joinLabel: Merged'),
+        [],
+      ],
+    ]),
+    ...LOOP_HOSTS.map(([kind, description, head]): Case => [
+      `a join label on ${kind} is the loop-join error, which offers the label`,
+      head('joinLabel: "J"'),
+      [
+        `setting 'joinLabel' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'label'`,
+      ],
+    ]),
+    [
+      'a join label on an if whose every branch ends has no join to name',
+      `process p { var a: boolean if (a) (label: "S", joinLabel: "J") { end A } else { end B } }`,
+      [warn(prunedJoinMessage('if statement', 'joinLabel'))],
+    ],
+    [
+      "a label in the condition's own parens is pointed to the gateway's parens",
+      `process p { var a: boolean if (a, label: "L") { user A } while (a, label: "L") { user B } }`,
+      Array<string>(2).fill(
+        "only 'conditionDocumentation' can follow a condition inside its parentheses\n" +
+          "help: a gateway's label goes in the parens after the condition",
+      ),
+    ],
+  ],
+);
+
+/** Each statement with the given listener lines where it holds them. */
+const GATEWAY_LISTENER_HOSTS: ReadonlyArray<
+  [kind: string, description: string, host: (lines: string) => string]
+> = [
+  [
+    'if',
+    'an if statement',
+    (l) =>
+      `process p { var a: boolean if (a) { ${l} } { user A } else { user C } }`,
+  ],
+  [
+    'while',
+    'a while loop',
+    (l) => `process p { var a: boolean while (a) { ${l} } { user A } }`,
+  ],
+  [
+    'do-while',
+    'a do-while loop',
+    (l) => `process p { var a: boolean do { ${l} } { user A } while (a) }`,
+  ],
+  [
+    'parallel',
+    'a parallel statement',
+    (l) => `process p { parallel { ${l} { user A } { user B } } }`,
+  ],
+  [
+    'await',
+    'an await block',
+    (l) =>
+      `process p { await { ${l} message("M") { user A } signal("S") { user B } } }`,
+  ],
+];
+const isLoop = (kind: string) => kind.includes('while');
+const listenerHostOf = (kind: string) =>
+  GATEWAY_LISTENER_HOSTS.find(([k]) => k === kind)![2];
+
+checks(
+  'Validation - a gateway takes start and end listeners for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
+      `${kind} takes start and end listeners, with fields and a script body`,
+      host(
+        `on start(class: "a.S") { field f = "v" } on end ${FENCE}js\nwork()\n${FENCE} on start(expression: "\${true}")`,
+      ),
+      [],
+    ]),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => !isLoop(kind)).map(
+      ([kind, , host]): Case => [
+        `${kind} takes joinStart and joinEnd listeners for its join`,
+        host('on joinStart(class: "a.J") on joinEnd(delegate: "${j}")'),
+        [],
+      ],
+    ),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => isLoop(kind)).map(
+      ([kind, description, host]): Case => [
+        `a join listener on ${kind} is the loop-join error, which offers the plain event`,
+        host('on joinStart(class: "a.J") on joinEnd(class: "a.J")'),
+        ['start', 'end'].map(
+          (event) =>
+            `listener event 'join${event[0]!.toUpperCase()}${event.slice(1)}' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'on ${event}'`,
+        ),
+      ],
+    ),
+    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
+      `${kind} refuses a flow's take listener and lists its own events`,
+      host('on take(class: "a.T")'),
+      [
+        "unknown listener event 'take'\n" +
+          `help: write ${isLoop(kind) ? "'start' or 'end'" : "'start', 'end', 'joinStart', or 'joinEnd'"}`,
+      ],
+    ]),
+    [
+      "a task listener on a gateway is the user-task error, noting the gateway's events",
+      listenerHostOf('parallel')('on create(class: "a.C")'),
+      [
+        "'on create' is a task listener, which only a user task has\n" +
+          "note: a parallel statement takes 'start', 'end', 'joinStart', or 'joinEnd'",
+      ],
+    ],
+    [
+      'a gateway listener gets the binding check every listener gets',
+      listenerHostOf('while')('on start'),
+      [
+        "the 'on start' listener has no 'class', 'expression', or 'delegate' setting, nor a fenced script body",
+      ],
+    ],
+    [
+      'a join listener on an if whose every branch ends has no join to observe',
+      `process p { var a: boolean if (a) { on start(class: "a.S") on joinEnd(class: "a.J") } { end A } else { end B } }`,
+      [
+        warn(
+          "listener 'on joinEnd' has no effect\n" +
+            'note: every branch of this if statement ends its path, so there is no join for it to set',
+        ),
+      ],
+    ],
+    ...(
+      [
+        ['a parameter', 'if', 'input x = "v"', []],
+        [
+          'an error mapping',
+          'while',
+          'error E when "${x}"',
+          ["'E' is not declared\nhelp: add 'error E' to the process"],
+        ],
+        ['a variable mapping', 'do-while', 'in y = "v"', []],
+        ['a form', 'if', 'form { f: string }', []],
+      ] as const
+    ).map(([member, kind, line, others]): Case => [
+      `${member} in the member block of ${kind} is refused, the block holding listeners only`,
+      listenerHostOf(kind)(`on start(class: "a.S") ${line}`),
+      [...others, "a gateway's member block holds listeners only"],
+    ]),
+  ],
+);
 
 checks('Validation - job-setting pairing', [
   [
@@ -5567,6 +5736,37 @@ checks('Validation - process header value shapes', [
   [
     'a bareword historyTimeToLive is refused the same way and names no variable',
     header('historyTimeToLive: P90D'),
+    [HISTORY_TIME_TO_LIVE_MESSAGE],
+  ],
+  [
+    'a quoted "none" is text the engine cannot parse, and the refusal offers the bare word',
+    header('historyTimeToLive: "none"'),
+    [
+      "setting 'historyTimeToLive' is not a quoted number of days\n" +
+        'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else\n' +
+        'help: write "P<n>D", "<n>", or none',
+    ],
+  ],
+  ...[
+    ['alone', header(`historyTimeToLive: ${HISTORY_TIME_TO_LIVE_NONE}`)],
+    [
+      'beside a variable of that name, which it does not refer to',
+      `process p(historyTimeToLive: none) { var none: string start S end E }`,
+    ],
+  ].map(([title, source]): Case => [
+    `a process may set no history time to live, ${title}, and is warned that the engine must supply one`,
+    source!,
+    [
+      warn(
+        'this process deploys only where the engine sets a default time to live\n' +
+          "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default\n" +
+          `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default`,
+      ),
+    ],
+  ]),
+  [
+    'none with an accessor is no keyword value',
+    header('historyTimeToLive: none.days'),
     [HISTORY_TIME_TO_LIVE_MESSAGE],
   ],
   [

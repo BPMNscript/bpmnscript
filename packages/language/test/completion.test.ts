@@ -315,14 +315,24 @@ const RUN_SETTINGS: Item[] = [
   ['runRetryCycle', SETTING, 'runRetryCycle: "${1:R3/PT10M}"'],
 ];
 
-const SPLIT_AND_JOIN_PARENS: Item[] = [...ENGINE_SETTINGS, ...JOIN_SETTINGS];
+const JOIN_LABEL: Item = ['joinLabel', SETTING, 'joinLabel: "${1:label}"'];
+
+/** The split's label and job settings, then the join's. */
+const SPLIT_AND_JOIN_PARENS: Item[] = [
+  LABEL,
+  ...ENGINE_SETTINGS,
+  JOIN_LABEL,
+  ...JOIN_SETTINGS,
+];
 
 /** A loop has one gateway, so no join keys. */
-const LOOP_PARENS: Item[] = ENGINE_SETTINGS;
+const LOOP_PARENS: Item[] = [LABEL, ...ENGINE_SETTINGS];
 
 /** Without the one key the validator refuses on an await head. */
 const AWAIT_PARENS: Item[] = [
+  LABEL,
   ...ENGINE_SETTINGS.filter(([label]) => label !== 'asyncAfter'),
+  JOIN_LABEL,
   ...JOIN_SETTINGS,
 ];
 
@@ -342,6 +352,34 @@ const LISTENER_KEYWORD: Item = [
   'run code when this step reaches a lifecycle point',
   'on ${1|start,end|}(class: "${2:com.example.Listener}")',
 ];
+
+const GATEWAY_LISTENER_DETAIL =
+  "run code when this statement's gateway starts or ends";
+
+const gatewayListenerKeyword = (events: string): Item => [
+  'on',
+  GATEWAY_LISTENER_DETAIL,
+  `on \${1|${events}|}(class: "\${2:com.example.Listener}")`,
+];
+
+const SPLIT_AND_JOIN_LISTENER_KEYWORD = gatewayListenerKeyword(
+  'start,end,joinStart,joinEnd',
+);
+
+const LOOP_LISTENER_KEYWORD = gatewayListenerKeyword('start,end');
+
+/**
+ * The caret's tokens cannot tell a member block from the body, so the steps
+ * stay on offer and the gateway listener stands before the handlers.
+ */
+const withGatewayListener = (keyword: Item): Item[] => {
+  const handlers = STATEMENTS.indexOf(HANDLERS[0]!);
+  return [
+    ...STATEMENTS.slice(0, handlers),
+    keyword,
+    ...STATEMENTS.slice(handlers),
+  ];
+};
 
 const FORM_KEYWORD: Item = ['form', KEYWORD, 'form'];
 
@@ -704,9 +742,48 @@ describe('the completions offered at a caret', () => {
       CATCH_TRIGGERS,
     ],
     [
-      'a race branch header offers every await trigger but link, and before the first branch a listener',
+      'a race branch header offers every await trigger but link, and before the first branch a gateway listener',
       'process p {\n  await { |\n}',
-      [LISTENER_KEYWORD, ...RACE_TRIGGERS],
+      [SPLIT_AND_JOIN_LISTENER_KEYWORD, ...RACE_TRIGGERS],
+    ],
+    [
+      'before the first parallel branch a gateway listener is offered',
+      'process p {\n  parallel {\n    |\n    { user A }\n    { user B }\n  }\n}',
+      [
+        SPLIT_AND_JOIN_LISTENER_KEYWORD,
+        STATEMENTS.find(([label]) => label === 'if')!,
+        ['else', KEYWORD, 'else'],
+      ],
+    ],
+    [
+      'the member block of an if offers the gateway listener, split and join',
+      'process p {\n  var a: boolean\n  if (a) {\n    |\n  } {\n    user A\n  }\n}',
+      withGatewayListener(SPLIT_AND_JOIN_LISTENER_KEYWORD),
+    ],
+    [
+      'the member block of a while loop offers the loop gateway listener',
+      'process p {\n  var a: boolean\n  while (a) {\n    |\n  } {\n    user A\n  }\n}',
+      withGatewayListener(LOOP_LISTENER_KEYWORD),
+    ],
+    [
+      'the listener event position of a parallel statement offers the split and join events',
+      'process p {\n  parallel {\n    on |\n    { user A }\n    { user B }\n  }\n}',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+    ],
+    [
+      'the first `on` after a do head offers the split events alone, before the handler triggers the parser cannot yet rule out',
+      'process p {\n  var a: boolean\n  do {\n    on |\n  } {\n    user A\n  } while (a)\n}',
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'an `on` after a listener in the member block of an if offers the split and join events alone',
+      'process p {\n  var a: boolean\n  if (a) {\n    on start(class: "a.S")\n    on |\n  } {\n    user A\n  }\n}',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+    ],
+    [
+      'the historyTimeToLive value offers the word for none',
+      'process p(historyTimeToLive: |) {\n  user T\n}',
+      [['none', SETTING_VALUE, 'none']],
     ],
     [
       'the start trigger position offers the kinds a process can start on',
@@ -1297,6 +1374,18 @@ describe('a scaffold parses and validates once accepted', () => {
       'the event position of a process listener',
       EXECUTION_EVENTS,
       (listener) => `process p {\n  on ${listener}\n  user T\n}`,
+    ),
+    scaffolds(
+      'the event position of a parallel statement',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+      (listener) =>
+        `process p {\n  parallel {\n    on ${listener}\n    { user A }\n    { user B }\n  }\n}`,
+    ),
+    scaffolds(
+      'the parens of an if statement',
+      SPLIT_AND_JOIN_PARENS,
+      (setting) =>
+        `process p {\n  var a: boolean\n  if (a) (${setting}) {\n    user A\n  }\n}`,
     ),
     scaffolds(
       'the trigger position of a handler',

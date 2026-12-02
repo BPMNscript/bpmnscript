@@ -172,13 +172,19 @@ import {
   END_TRIGGERS,
   ENGINE_ID_TEXT,
   ENGINE_KEYS,
+  GATEWAY_HEAD_KEYS,
+  GATEWAY_JOIN_KEYS,
+  GATEWAY_JOIN_LISTENER_EVENTS,
+  gatewayListenerEventsFor,
+  GATEWAY_LISTENER_EVENTS,
+  HISTORY_TIME_TO_LIVE_NONE,
+  LABEL_KEY,
   engineSpellings,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
   EVENT_BINDING_FIELD_SET,
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
-  EXECUTION_LISTENER_EVENTS,
   FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
   isVersionText,
@@ -204,8 +210,6 @@ import {
   ISO_DATE_TIME_BODY,
   isJavaInt,
   JODA_PERIOD_BODY,
-  JOIN_ENGINE_KEYS,
-  JOIN_KEY_BY_ENGINE_KEY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
   JUEL_RESERVED_WORDS,
@@ -336,6 +340,7 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   'validator',
   ...Object.values(CALL_MAPPER_KEY_BY_KIND),
   ...Object.values(VALUE_DOCUMENTATION_KEYS),
+  joinSettingKey(LABEL_KEY),
 ]);
 
 const TIMER_JOB_KEYS_WITHOUT_PRIORITY: readonly string[] =
@@ -421,19 +426,24 @@ const START_TRIGGERS_SET: ReadonlySet<string> = new Set(START_TRIGGERS);
 const THROW_TRIGGERS_SET: ReadonlySet<string> = new Set(THROW_TRIGGERS);
 const EMIT_TRIGGERS_SET: ReadonlySet<string> = new Set(EMIT_TRIGGERS);
 const ENGINE_KEY_SET: ReadonlySet<string> = new Set(ENGINE_KEYS);
-const JOIN_ENGINE_KEY_SET: ReadonlySet<string> = new Set(JOIN_ENGINE_KEYS);
 const RUN_ENGINE_KEY_SET: ReadonlySet<string> = new Set(RUN_ENGINE_KEYS);
 const ENGINE_KEY_BY_RUN_KEY: Readonly<Record<string, string>> =
   Object.fromEntries(ENGINE_KEYS.map((key) => [runSettingKey(key), key]));
 /** No per-run spelling exists (see `RUN_ENGINE_KEYS`), so it draws its own refusal. */
 const RUN_JOB_PRIORITY_KEY = runSettingKey('jobPriority');
-const SPLIT_AND_JOIN_KEY_SET: ReadonlySet<string> = new Set([
-  ...ENGINE_KEYS,
-  ...JOIN_ENGINE_KEYS,
+const GATEWAY_HEAD_KEY_SET: ReadonlySet<string> = new Set(GATEWAY_HEAD_KEYS);
+const GATEWAY_JOIN_KEY_SET: ReadonlySet<string> = new Set(GATEWAY_JOIN_KEYS);
+const GATEWAY_SPLIT_AND_JOIN_KEY_SET: ReadonlySet<string> = new Set([
+  ...GATEWAY_HEAD_KEYS,
+  ...GATEWAY_JOIN_KEYS,
 ]);
-const ENGINE_KEY_BY_JOIN_KEY: Readonly<Record<string, string>> =
+const HEAD_KEY_BY_JOIN_KEY: Readonly<Record<string, string>> =
   Object.fromEntries(
-    Object.entries(JOIN_KEY_BY_ENGINE_KEY).map(([key, join]) => [join, key]),
+    GATEWAY_HEAD_KEYS.map((key) => [joinSettingKey(key), key]),
+  );
+const GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    GATEWAY_LISTENER_EVENTS.map((event) => [joinSettingKey(event), event]),
   );
 const IO_DIRECTION_SET: ReadonlySet<string> = new Set(IO_DIRECTIONS);
 const VARIABLE_DIRECTION_SET: ReadonlySet<string> = new Set([
@@ -464,8 +474,8 @@ const FORM_FIELD_TYPE_SET: ReadonlySet<string> = new Set(FORM_FIELD_TYPES);
 const FORM_FIELD_SETTING_KEY_SET: ReadonlySet<string> = new Set(
   FORM_FIELD_SETTING_KEYS,
 );
-const EXECUTION_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
-  EXECUTION_LISTENER_EVENTS,
+const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
+  GATEWAY_JOIN_LISTENER_EVENTS,
 );
 const TASK_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   TASK_LISTENER_EVENTS,
@@ -704,7 +714,13 @@ export const decisionModifierMessage = (key: string) =>
 export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
   "setting 'historyTimeToLive' is not a quoted number of days",
   'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else',
-  `help: write "P<n>D" or "<n>"`,
+  `help: write "P<n>D", "<n>", or ${HISTORY_TIME_TO_LIVE_NONE}`,
+);
+
+export const NO_HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
+  'this process deploys only where the engine sets a default time to live',
+  "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default",
+  `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default`,
 );
 
 export const VERSION_TAG_LITERAL_MESSAGE = diagnosticText(
@@ -737,6 +753,11 @@ export const runWithoutClauseMessage = (key: string, description: string) =>
   );
 
 const CONDITION_ITEM_MESSAGE = `only '${VALUE_DOCUMENTATION_KEYS.condition}' can follow a condition inside its parentheses`;
+
+const CONDITION_LABEL_MESSAGE = diagnosticText(
+  CONDITION_ITEM_MESSAGE,
+  "help: a gateway's label goes in the parens after the condition",
+);
 
 const CONDITION_DOCUMENTATION_KEY_MESSAGE = diagnosticText(
   `'${DOCUMENTATION_KEY}' cannot document a condition`,
@@ -1247,10 +1268,15 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
 const headerLiteral: ValueShapeRule = (key, value) =>
   isLiteralString(value) ? undefined : headerLiteralMessage(key);
 
+/** The bare word is a keyword value here, whatever variable shares its name. */
 const historyTimeToLive: ValueShapeRule = (_key, value) =>
   isQuotedMatching(value, HISTORY_TIME_TO_LIVE_TEXT)
     ? undefined
-    : HISTORY_TIME_TO_LIVE_MESSAGE;
+    : isVarRef(value) &&
+        value.accessors.length === 0 &&
+        value.ref.$refText === HISTORY_TIME_TO_LIVE_NONE
+      ? NO_HISTORY_TIME_TO_LIVE_MESSAGE
+      : HISTORY_TIME_TO_LIVE_MESSAGE;
 
 const versionTag: ValueShapeRule = (_key, value) =>
   !isLiteralString(value)
@@ -1779,8 +1805,19 @@ export const loopJoinKeyMessage = (key: string, description: string) =>
   diagnosticText(
     `setting '${key}' is not valid on ${description}`,
     'note: a loop has one gateway',
-    `help: write '${ENGINE_KEY_BY_JOIN_KEY[key]}'`,
+    `help: write '${HEAD_KEY_BY_JOIN_KEY[key]}'`,
   );
+
+export const loopJoinListenerMessage = (event: string, description: string) =>
+  diagnosticText(
+    `listener event '${event}' is not valid on ${description}`,
+    'note: a loop has one gateway',
+    `help: write 'on ${GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT[event]}'`,
+  );
+
+/** Operaton reads `start` and `end` listeners on a gateway, and nothing else in the block lowers. */
+export const GATEWAY_MEMBER_MESSAGE =
+  "a gateway's member block holds listeners only";
 
 export const refusedHeadKeyMessage = (
   key: string,
@@ -1792,10 +1829,16 @@ export const refusedHeadKeyMessage = (
     'help: write it on the branch triggers',
   );
 
+const prunedJoinNote = (description: string) =>
+  `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to set`;
+
 export const prunedJoinMessage = (description: string, key: string) =>
+  diagnosticText(`setting '${key}' has no effect`, prunedJoinNote(description));
+
+export const prunedJoinListenerMessage = (description: string, event: string) =>
   diagnosticText(
-    `setting '${key}' has no effect`,
-    `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to set`,
+    `listener 'on ${event}' has no effect`,
+    prunedJoinNote(description),
   );
 
 export const noJobMessage = (
@@ -2847,7 +2890,10 @@ export class BpmnScriptValidator {
       );
       if (message !== undefined) {
         accept(
-          CANDIDATE_STARTER_KEYS.has(attr.key) ? 'warning' : 'error',
+          CANDIDATE_STARTER_KEYS.has(attr.key) ||
+            message === NO_HISTORY_TIME_TO_LIVE_MESSAGE
+            ? 'warning'
+            : 'error',
           message,
           { node: attr, property: 'value' },
         );
@@ -3899,7 +3945,11 @@ export class BpmnScriptValidator {
       const message =
         isSetting(item) && item.key === DOCUMENTATION_KEY
           ? CONDITION_DOCUMENTATION_KEY_MESSAGE
-          : CONDITION_ITEM_MESSAGE;
+          : isSetting(item) &&
+              item.key === LABEL_KEY &&
+              gatewayStatementRuleOf(item.$container) !== undefined
+            ? CONDITION_LABEL_MESSAGE
+            : CONDITION_ITEM_MESSAGE;
       accept('error', message, { node: item });
       return;
     }
@@ -4269,47 +4319,47 @@ export class BpmnScriptValidator {
     rule: AttributeBlockRule,
     accept: ValidationAcceptor,
   ): void {
+    const events = listenerEventsFor(rule);
     // Operaton appends listeners per event and runs them in order, so a repeat is legal.
     for (const listener of owner.listeners) {
-      if (!this.checkListenerEvent(listener, rule, accept)) {
-        continue;
+      if (this.checkListenerEvent(listener, rule.description, events, accept)) {
+        this.checkListenerBody(listener, accept);
       }
-      this.checkListenerTimer(listener, accept);
-      this.checkListenerBinding(listener, accept);
-      this.checkListenerFields(listener, accept);
     }
   }
 
+  private checkListenerBody(
+    listener: Listener,
+    accept: ValidationAcceptor,
+  ): void {
+    this.checkListenerTimer(listener, accept);
+    this.checkListenerBinding(listener, accept);
+    this.checkListenerFields(listener, accept);
+  }
+
+  /** `events` holds the task events exactly where the owner takes them. */
   private checkListenerEvent(
     listener: Listener,
-    rule: AttributeBlockRule,
+    description: string,
+    events: readonly string[],
     accept: ValidationAcceptor,
   ): boolean {
     if (listener.event === undefined) return false;
 
-    if (EXECUTION_LISTENER_EVENT_SET.has(listener.event)) {
+    if (events.includes(listener.event)) {
       return true;
-    }
-    if (TASK_LISTENER_EVENT_SET.has(listener.event)) {
-      if (rule.taskListeners) {
-        return true;
-      }
-      accept(
-        'error',
-        diagnosticText(
-          `'on ${listener.event}' is a task listener, which only a user task has`,
-          `note: ${rule.description} takes ${formatWordList(EXECUTION_LISTENER_EVENTS)}`,
-        ),
-        { node: listener, property: 'event' },
-      );
-      return false;
     }
     accept(
       'error',
-      diagnosticText(
-        `unknown listener event '${listener.event}'`,
-        `help: write ${formatWordList(listenerEventsFor(rule))}`,
-      ),
+      TASK_LISTENER_EVENT_SET.has(listener.event)
+        ? diagnosticText(
+            `'on ${listener.event}' is a task listener, which only a user task has`,
+            `note: ${description} takes ${formatWordList(events)}`,
+          )
+        : diagnosticText(
+            `unknown listener event '${listener.event}'`,
+            `help: write ${formatWordList(events)}`,
+          ),
       { node: listener, property: 'event' },
     );
     return false;
@@ -4403,6 +4453,63 @@ export class BpmnScriptValidator {
     }
   }
 
+  private checkGateway(
+    stmt: GatewayStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    this.checkGatewaySettings(stmt, accept);
+    this.checkGatewayMembers(stmt, accept);
+  }
+
+  /**
+   * The split's listeners take the plain events and the join's the
+   * `join`-prefixed ones, as the settings do; a pruned join's listeners warn.
+   */
+  private checkGatewayMembers(
+    stmt: GatewayStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    const rule = gatewayStatementRuleOf(stmt)!;
+    if (!isParallelStatement(stmt) && !isRaceStatement(stmt)) {
+      for (const member of [
+        ...stmt.forms,
+        ...stmt.params,
+        ...stmt.errorMappings,
+        ...stmt.mappings,
+      ]) {
+        accept('error', GATEWAY_MEMBER_MESSAGE, { node: member });
+      }
+    }
+    const events = gatewayListenerEventsFor(rule);
+    const pruned = rule.join && statementTerminates(stmt);
+    for (const listener of stmt.listeners) {
+      const event = listener.event;
+      if (event === undefined) continue;
+      const target = { node: listener, property: 'event' } as const;
+      if (!rule.join && GATEWAY_JOIN_LISTENER_EVENT_SET.has(event)) {
+        accept(
+          'error',
+          loopJoinListenerMessage(event, rule.description),
+          target,
+        );
+        continue;
+      }
+      if (
+        !this.checkListenerEvent(listener, rule.description, events, accept)
+      ) {
+        continue;
+      }
+      if (pruned && GATEWAY_JOIN_LISTENER_EVENT_SET.has(event)) {
+        accept(
+          'warning',
+          prunedJoinListenerMessage(rule.description, event),
+          target,
+        );
+      }
+      this.checkListenerBody(listener, accept);
+    }
+  }
+
   /**
    * A join every branch closes is pruned by the transform, so a setting for it
    * warns and the pairing warning stays quiet.
@@ -4424,7 +4531,7 @@ export class BpmnScriptValidator {
     this.checkFlags(stmt.items, [], rule.description, accept);
 
     const joinSettings = settings.filter((setting) =>
-      JOIN_ENGINE_KEY_SET.has(setting.key),
+      GATEWAY_JOIN_KEY_SET.has(setting.key),
     );
     if (!rule.join) {
       for (const setting of joinSettings) {
@@ -4437,8 +4544,8 @@ export class BpmnScriptValidator {
     this.checkAttributeKeys(
       rule.join
         ? settings
-        : settings.filter((setting) => !JOIN_ENGINE_KEY_SET.has(setting.key)),
-      rule.join ? SPLIT_AND_JOIN_KEY_SET : ENGINE_KEY_SET,
+        : settings.filter((setting) => !GATEWAY_JOIN_KEY_SET.has(setting.key)),
+      rule.join ? GATEWAY_SPLIT_AND_JOIN_KEY_SET : GATEWAY_HEAD_KEY_SET,
       rule.description,
       accept,
     );
@@ -4479,7 +4586,7 @@ export class BpmnScriptValidator {
   }
 
   checkIfStatement = (stmt: IfStatement, accept: ValidationAcceptor): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     checkElseFailWord(stmt, accept);
     // Beside `else fail` an empty branch is how a case carries on rather than
     // failing, so it is no slip.
@@ -4512,7 +4619,7 @@ export class BpmnScriptValidator {
     stmt: WhileStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     this.checkEmptyBlock(
       stmt.body,
       'error',
@@ -4525,7 +4632,7 @@ export class BpmnScriptValidator {
     stmt: DoWhileStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     this.checkEmptyBlock(
       stmt.body,
       'error',
@@ -4599,7 +4706,7 @@ export class BpmnScriptValidator {
     stmt: ParallelStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       if (stmt.fail !== undefined && branch.condition !== undefined) return;
       this.checkEmptyBlock(
@@ -4660,7 +4767,7 @@ export class BpmnScriptValidator {
     stmt: RaceStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       this.checkAttributeBlock(branch, accept);
       this.checkEmptyBlock(

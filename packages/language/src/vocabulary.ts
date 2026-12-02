@@ -1321,6 +1321,14 @@ export function gatewayStatementRuleOf(
   return rules[node.$type];
 }
 
+export function gatewayListenerEventsFor(
+  rule: GatewayStatementRule,
+): readonly string[] {
+  return rule.join
+    ? [...GATEWAY_LISTENER_EVENTS, ...GATEWAY_JOIN_LISTENER_EVENTS]
+    : GATEWAY_LISTENER_EVENTS;
+}
+
 export function listenerEventsFor(rule: AttributeBlockRule): readonly string[] {
   return rule.taskListeners
     ? [...EXECUTION_LISTENER_EVENTS, ...TASK_LISTENER_EVENTS]
