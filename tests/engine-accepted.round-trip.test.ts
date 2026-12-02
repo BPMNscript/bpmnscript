@@ -279,7 +279,7 @@ it.each<
     between('<bpmn:userTask id="T" />\n<bpmn:userTask id="O" />'),
     printedBetween('user T'),
     [['unreachable', 'O']],
-    ['a O'],
+    [],
   ],
   [
     'routes out of a sub-process that stop without an end event are joined',

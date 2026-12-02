@@ -50,7 +50,8 @@ ${PARTS.map((p, i) => (i === index ? part : p)).join('\n')}
 const base = withPart(-1, '');
 
 const joinSource = `process p {
-  if (true) (joinAsyncAfter: true) {
+  var c: any
+  if (c) (joinAsyncAfter: true) {
   } else {
     await timer Wait(at: "2027-01-01T00:00:00")
   }
@@ -239,7 +240,8 @@ const table: [title: string, a: string, b: string, want: ModelComparison][] = [
     "a route that skips an if's joinAsyncAfter join is changed",
     joinSource,
     `process p {
-  if (true) (joinAsyncAfter: true) {
+  var c: any
+  if (c) (joinAsyncAfter: true) {
   } else {
     goto Wait
   }
@@ -1412,8 +1414,27 @@ const builtTable: [
   ],
   [
     'a fork behind an exclusive split against one flat split is changed',
-    withFields(innerFork(), 'F', { kind: 'exclusiveGateway' }),
-    withFields(flatFork(), 'F', { kind: 'exclusiveGateway' }),
+    model(
+      {
+        S: 'startEvent',
+        F: 'exclusiveGateway',
+        G: 'parallelGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> A ? ${a}', 'F -> G', 'G -> B', 'G -> C'],
+    ),
+    model(
+      {
+        S: 'startEvent',
+        F: 'exclusiveGateway',
+        A: 'userTask',
+        B: 'userTask',
+        C: 'userTask',
+      },
+      ['S -> F', 'F -> A ? ${a}', 'F -> B ? ${b}', 'F -> C'],
+    ),
     'changed',
   ],
   [
@@ -1428,7 +1449,7 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> F', 'F -> A', 'F -> G', 'T -> G', 'G -> B', 'G -> C'],
+      ['S -> F', 'S -> T', 'F -> A', 'F -> G', 'T -> G', 'G -> B', 'G -> C'],
     ),
     model(
       {
@@ -1478,7 +1499,7 @@ const builtTable: [
     'restructured',
   ],
   [
-    'two forks that only feed each other, splitting their routes differently, are restructured',
+    'two forks that feed each other, splitting their routes differently, are changed',
     model(
       {
         S: 'startEvent',
@@ -1489,7 +1510,15 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> E', 'G1 -> G2', 'G1 -> A', 'G2 -> G1', 'G2 -> B', 'G2 -> C'],
+      [
+        'S -> E',
+        'S -> G1',
+        'G1 -> G2',
+        'G1 -> A',
+        'G2 -> G1',
+        'G2 -> B',
+        'G2 -> C',
+      ],
     ),
     model(
       {
@@ -1501,9 +1530,17 @@ const builtTable: [
         B: 'userTask',
         C: 'userTask',
       },
-      ['S -> E', 'G1 -> G2', 'G1 -> A', 'G1 -> B', 'G2 -> G1', 'G2 -> C'],
+      [
+        'S -> E',
+        'S -> G1',
+        'G1 -> G2',
+        'G1 -> A',
+        'G1 -> B',
+        'G2 -> G1',
+        'G2 -> C',
+      ],
     ),
-    'restructured',
+    'changed',
   ],
 ];
 
@@ -2317,5 +2354,50 @@ describe('a compiled guard compares with the original it prints from', () => {
       names: report.normalizations.flatMap((n) => n.names),
       differences: report.differences,
     }).toEqual({ level: 'same', names, differences: [] });
+  });
+});
+
+describe('an original with a branch nothing can activate', () => {
+  const original = {
+    ...model(
+      {
+        StartEvent_p: 'startEvent',
+        G: 'exclusiveGateway',
+        B: 'task',
+        C: 'task',
+        EndEvent_p: 'endEvent',
+      },
+      [
+        'StartEvent_p -> G',
+        'G -> B',
+        'G -> C ? ${c}',
+        'B -> EndEvent_p',
+        'C -> EndEvent_p',
+      ],
+    ),
+    historyTimeToLive: HISTORY_TIME_TO_LIVE,
+  };
+
+  // Revert: removing the `unreachable` step from `normalizeContainer`
+  // leaves step `C` as an element only the original has.
+  it('compares with its rebuild once the dead step is left out, naming unreachable', async () => {
+    const report = compareModels(
+      await compile('process p {\n  step B\n}'),
+      original,
+    );
+    expect({
+      level: report.level,
+      names: report.normalizations.flatMap((n) => n.names),
+      differences: report.differences,
+    }).toEqual({
+      level: 'same',
+      names: [
+        'synthesized-ids',
+        'pass-through-gateways',
+        'unconditioned-last-route',
+        'unreachable',
+      ],
+      differences: [],
+    });
   });
 });

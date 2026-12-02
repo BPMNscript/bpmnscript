@@ -33,6 +33,7 @@ export const NORMALIZATIONS = [
   'nested-forks',
   'dangling-error-reference',
   'derived-name',
+  'unreachable',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
@@ -117,9 +118,11 @@ function normalizeContainer<T extends FlowContainer>(
   const described = off.has('gateway-names')
     ? read
     : withoutGatewayDocumentation(read);
-  const reachable = off.has('unconditioned-last-route')
+  const taken = off.has('unconditioned-last-route')
     ? described
     : withoutSoleDefaults(withoutShadowedRoutes(described));
+  // After the shadowed routes, so a step only they led to is dead too.
+  const reachable = off.has('unreachable') ? taken : withoutUnreachable(taken);
   const joined = inlinePassThroughJoins(reachable, off);
   // Nested forks merge first, while the outer fork is still a gateway.
   const forks = off.has('nested-forks')
@@ -673,6 +676,67 @@ function withoutIgnoredConditions(ir: FlowContainer): FlowContainer {
       const { conditionExpression: _read, ...plain } = sf;
       return plain;
     }),
+  };
+}
+
+// Operaton starts an element of a container only from one of these: a start
+// event; an event sub-process, which listens while its container runs; a
+// boundary event of a started host; a link catch, since the flow into a link
+// throw is rewired onto the catch of the same name (`BpmnParse` link event
+// targets); a compensation handler, which its boundary's association makes
+// the host's handler (`BpmnParse.parseAssociation`); and the target of any
+// flow of a started element. A container without a start event is refused at
+// deployment (`BpmnParse`, "must define a startEvent element"), so one that
+// has none is left whole. Anything else never runs, as a flow it cannot reach
+// leaves it to a started element.
+// An exception, not bookkeeping: process instance modification starts any
+// activity directly (`ActivityBeforeInstantiationCmd`,
+// `ActivityAfterInstantiationCmd`), so the original can run what the
+// comparison leaves out. A removed sub-process takes its body with it.
+function withoutUnreachable(ir: FlowContainer): FlowContainer {
+  if (!ir.flowElements.some((fe) => fe.kind === 'startEvent')) return ir;
+  const linkName = (fe: FlowElement): string | undefined =>
+    'eventDefinition' in fe && fe.eventDefinition?.kind === 'link'
+      ? fe.eventDefinition.linkName
+      : undefined;
+  const live = new Set<string>();
+  const pending: string[] = ir.flowElements
+    .filter(
+      (fe) =>
+        fe.kind === 'startEvent' ||
+        (fe.kind === 'subProcess' && fe.triggeredByEvent === true),
+    )
+    .map((fe) => fe.id);
+  do {
+    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+      if (live.has(id)) continue;
+      live.add(id);
+      for (const sf of ir.sequenceFlows)
+        if (sf.sourceRef === id) pending.push(sf.targetRef);
+    }
+    const thrown = new Set(
+      ir.flowElements
+        .filter((fe) => fe.kind === 'intermediateThrowEvent' && live.has(fe.id))
+        .map(linkName),
+    );
+    for (const fe of ir.flowElements) {
+      if (fe.kind === 'boundaryEvent') {
+        if (live.has(fe.attachedToRef)) pending.push(fe.id);
+        if (live.has(fe.id) && fe.compensationHandler !== undefined)
+          pending.push(fe.compensationHandler);
+      } else if (fe.kind === 'intermediateCatchEvent') {
+        const name = linkName(fe);
+        if (name !== undefined && thrown.has(name)) pending.push(fe.id);
+      }
+    }
+  } while (pending.some((id) => !live.has(id)));
+  if (ir.flowElements.every((fe) => live.has(fe.id))) return ir;
+  return {
+    ...ir,
+    flowElements: ir.flowElements.filter((fe) => live.has(fe.id)),
+    sequenceFlows: ir.sequenceFlows.filter(
+      (sf) => live.has(sf.sourceRef) && live.has(sf.targetRef),
+    ),
   };
 }
 

@@ -23,6 +23,7 @@ function boundary(
   attachedToRef: string,
   eventDefinition: EventDefinition,
   cancelActivity?: false,
+  compensationHandler?: string,
 ): FlowElement {
   return {
     kind: 'boundaryEvent',
@@ -30,6 +31,7 @@ function boundary(
     attachedToRef,
     eventDefinition,
     ...(cancelActivity === false ? { cancelActivity } : {}),
+    ...(compensationHandler === undefined ? {} : { compensationHandler }),
   } as FlowElement;
 }
 
@@ -880,7 +882,7 @@ describe('normalizeIr switches', () => {
     else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
   });
 
-  it('the normalizations end with the derived name', () => {
+  it('the normalizations end with unreachable', () => {
     expect(NORMALIZATIONS).toEqual([
       'synthesized-ids',
       'gateway-names',
@@ -893,6 +895,7 @@ describe('normalizeIr switches', () => {
       'nested-forks',
       'dangling-error-reference',
       'derived-name',
+      'unreachable',
     ]);
   });
 
@@ -1489,5 +1492,236 @@ describe('normalizeIr gateways that stay where selection could differ', () => {
         (fe) => fe.kind === 'exclusiveGateway',
       )?.documentation,
     ]).toEqual(['Paid?', undefined]);
+  });
+});
+
+describe('normalizeIr elements nothing can activate', () => {
+  const KEYED =
+    /Gateway_\w+_\[in:[^\]]*\]_\[out:[^\]]*\]|Boundary_\[host:(\w+)\].*?\]_\[(?:non-)?interrupting\]|EventSubProcess_.*?\]_\[(?:non-)?interrupting\]/g;
+  const shown = (text: string): string =>
+    text.replace(KEYED, (key, host?: string) =>
+      host !== undefined
+        ? `Boundary@${host}`
+        : key.startsWith('Gateway')
+          ? 'G'
+          : 'Handler',
+    );
+  const elementsOf = (ir: FlowElement | BpmnProcess): string[] =>
+    ('flowElements' in ir ? ir.flowElements : [])
+      .map((fe) =>
+        fe.kind === 'subProcess'
+          ? `${shown(fe.id)}(${elementsOf(fe).join(' ')})`
+          : shown(fe.id),
+      )
+      .sort();
+  const view = (ir: BpmnProcess) => ({
+    elements: elementsOf(ir),
+    flows: ir.sequenceFlows
+      .map((sf) => `${shown(sf.sourceRef)}->${shown(sf.targetRef)}`)
+      .sort(),
+  });
+
+  const start: FlowElement = { kind: 'startEvent', id: 'S0' };
+  const link = (
+    kind: 'intermediateThrowEvent' | 'intermediateCatchEvent',
+    id: string,
+    linkName: string,
+  ): FlowElement =>
+    ({ kind, id, eventDefinition: { kind: 'link', linkName } }) as FlowElement;
+  const compensation = (id: string, host: string, handler: string) =>
+    boundary(id, host, { kind: 'compensation' }, undefined, handler);
+  const body = (
+    id: string,
+    flowElements: FlowElement[],
+    sequenceFlows: SequenceFlow[],
+    triggeredByEvent?: true,
+  ): FlowElement =>
+    ({
+      kind: 'subProcess',
+      id,
+      flowElements,
+      sequenceFlows,
+      ...(triggeredByEvent === undefined ? {} : { triggeredByEvent }),
+    }) as FlowElement;
+
+  const MESSAGE_START: FlowElement = {
+    kind: 'startEvent',
+    id: 'HS',
+    eventDefinition: { kind: 'message', messageName: 'm' },
+  } as FlowElement;
+
+  // Revert: dropping the `unreachable` guard in `normalizeContainer`, or
+  // making `withoutUnreachable` keep everything, leaves the dead elements in
+  // the first assertion; deleting the start-event guard empties the last row.
+  it.each([
+    {
+      title: 'a step no flow reaches, and the flow it sends',
+      ir: process(
+        [start, ...tasks('A', 'D')],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'D', 'S0'],
+    },
+    {
+      title: 'a cycle whose steps only reach each other',
+      ir: process(
+        [start, ...tasks('A', 'D', 'E')],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'E'), flow('f3', 'E', 'D')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'D', 'E', 'S0'],
+    },
+    {
+      title: 'a step behind a route the gateway never takes',
+      ir: process(
+        [start, ...tasks('B', 'C'), { kind: 'exclusiveGateway', id: 'G' }],
+        [
+          flow('f1', 'S0', 'G'),
+          flow('f2', 'G', 'B'),
+          { ...flow('f3', 'G', 'C'), conditionExpression: '${c}' },
+        ],
+      ),
+      expected: { elements: ['B', 'S0'], flows: ['S0->B'] },
+      withoutIt: ['B', 'C', 'S0'],
+    },
+    {
+      title: 'a link catch whose name a live throw carries',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'x'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: {
+        elements: ['A', 'B', 'K', 'S0', 'T'],
+        flows: ['S0->A', 'A->T', 'K->B'],
+      },
+      withoutIt: ['A', 'B', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a link catch whose only throw has another name',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'y'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: { elements: ['A', 'S0', 'T'], flows: ['S0->A', 'A->T'] },
+      withoutIt: ['A', 'B', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a link catch whose only throw is itself dead',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'B', 'D'),
+          link('intermediateThrowEvent', 'T', 'x'),
+          link('intermediateCatchEvent', 'K', 'x'),
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'D', 'T'), flow('f3', 'K', 'B')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'B', 'D', 'K', 'S0', 'T'],
+    },
+    {
+      title: 'a compensation handler of a boundary on a live host',
+      ir: process(
+        [start, ...tasks('A', 'U'), compensation('Bc', 'A', 'U')],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'Boundary@A', 'S0', 'U'], flows: ['S0->A'] },
+      withoutIt: ['A', 'Boundary@A', 'S0', 'U'],
+    },
+    {
+      title: 'a compensation handler of a boundary on a dead host',
+      ir: process(
+        [start, ...tasks('A', 'D', 'U'), compensation('Bc', 'D', 'U')],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'Boundary@D', 'D', 'S0', 'U'],
+    },
+    {
+      title: 'a boundary of a live host that nothing else reaches',
+      ir: process(
+        [start, ...tasks('A', 'B'), boundary('Bt', 'A', TIMER_PT2H)],
+        [flow('f1', 'S0', 'A'), flow('f2', 'Bt', 'B')],
+      ),
+      expected: {
+        elements: ['A', 'B', 'Boundary@A', 'S0'],
+        flows: ['S0->A', 'Boundary@A->B'],
+      },
+      withoutIt: ['A', 'B', 'Boundary@A', 'S0'],
+    },
+    {
+      title: 'a dead sub-process with its body',
+      ir: process(
+        [
+          start,
+          ...tasks('A'),
+          body(
+            'P',
+            [{ kind: 'startEvent', id: 'PS' }, ...tasks('PA')],
+            [flow('g1', 'PS', 'PA')],
+          ),
+        ],
+        [flow('f1', 'S0', 'A')],
+      ),
+      expected: { elements: ['A', 'S0'], flows: ['S0->A'] },
+      withoutIt: ['A', 'P(PA PS)', 'S0'],
+    },
+    {
+      title:
+        'an event sub-process in a live sub-process, and a dead step in it',
+      ir: process(
+        [
+          start,
+          body(
+            'P',
+            [
+              { kind: 'startEvent', id: 'PS' },
+              ...tasks('PA', 'PD'),
+              body(
+                'H',
+                [MESSAGE_START, ...tasks('HT')],
+                [flow('h1', 'HS', 'HT')],
+                true,
+              ),
+            ],
+            [flow('g1', 'PS', 'PA')],
+          ),
+        ],
+        [flow('f1', 'S0', 'P')],
+      ),
+      expected: {
+        elements: ['P(Handler(HS HT) PA PS)', 'S0'],
+        flows: ['S0->P'],
+      },
+      withoutIt: ['P(Handler(HS HT) PA PD PS)', 'S0'],
+    },
+    {
+      title:
+        'a model without a start event, which the engine refuses to deploy',
+      ir: process(tasks('A', 'D'), [flow('f1', 'D', 'A')]),
+      expected: { elements: ['A', 'D'], flows: ['D->A'] },
+      withoutIt: ['A', 'D'],
+    },
+  ])('$title', ({ ir, expected, withoutIt }) => {
+    expect(view(normalizeIr(ir))).toEqual({
+      ...expected,
+      flows: [...expected.flows].sort(),
+    });
+    expect(
+      elementsOf(
+        normalizeIr(ir, new Set(['unreachable' as NormalizationName])),
+      ),
+    ).toEqual(withoutIt);
   });
 });
