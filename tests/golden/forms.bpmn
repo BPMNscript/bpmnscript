@@ -71,7 +71,7 @@
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Applied_ConfirmPayment</bpmn:incoming>
       <bpmn:outgoing>Flow_ConfirmPayment_Gateway_gym-membership_2_split</bpmn:outgoing>
-      <bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" />
+      <bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" operaton:dst="invoiceRef" />
     </bpmn:userTask>
     <bpmn:exclusiveGateway id="Gateway_gym-membership_2_split" default="Flow_Gateway_gym-membership_2_split_default">
       <bpmn:incoming>Flow_ConfirmPayment_Gateway_gym-membership_2_split</bpmn:incoming>

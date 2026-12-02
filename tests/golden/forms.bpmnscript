@@ -27,7 +27,7 @@ process gym-membership {
   }
 
   user ConfirmPayment(label: "Confirm the first payment", assignee: "demo") {
-    var invoiceRef: string (id: "Property_invoice", src: "invoiceNumber")
+    var invoiceRef: string (id: "Property_invoice", src: "invoiceNumber", dst: "invoiceRef")
     form properties {
       paidOn: date "Paid on" (pattern: "dd.MM.yyyy", readable: false)
       receipt: any "Receipt number" = "none" (expression: "#{receipts.next()}")

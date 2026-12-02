@@ -277,6 +277,8 @@ import {
   VARIABLE_DECLARATION_EXPRESSION_KEYS,
   VARIABLE_DECLARATION_ID_KEY,
   VARIABLE_DECLARATION_KEYS,
+  declarationSourceWithoutDst,
+  DECLARATION_WITHOUT_DST_NOTE,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -1418,9 +1420,7 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
 
 /** A bare word is the variable's name, read as text. */
 const variableName: ValueShapeRule = (_key, value) =>
-  isLiteralString(value) || (isVarRef(value) && value.accessors.length === 0)
-    ? undefined
-    : FORM_PROPERTY_VARIABLE_MESSAGE;
+  writtenText(value) === undefined ? FORM_PROPERTY_VARIABLE_MESSAGE : undefined;
 
 const quotedText: ValueShapeRule = (key, value) =>
   isFieldValue(value) ? undefined : textValueShapeMessage(key);
@@ -1850,6 +1850,14 @@ export function declarationTemplateMessage(key: string): string {
   );
 }
 
+export function declarationWithoutDstMessage(key: string): string {
+  return diagnosticText(
+    `setting '${key}' gives a starting value, but the line has no 'dst' to write it to`,
+    DECLARATION_WITHOUT_DST_NOTE,
+    "help: add 'dst' with the name of the variable to write",
+  );
+}
+
 /** The engine reads every setting as text, and evaluates the expression ones. */
 function declarationValueMessage(key: string, value: Expr): string | undefined {
   if (isRawExpr(value)) {
@@ -1857,13 +1865,13 @@ function declarationValueMessage(key: string, value: Expr): string | undefined {
       ? undefined
       : declarationTemplateMessage(key);
   }
-  return declarationText(value) === undefined
+  return writtenText(value) === undefined
     ? conditionSettingShapeMessage(key)
     : undefined;
 }
 
-/** A quoted string or a bare word, the text written. */
-function declarationText(value: Expr): string | undefined {
+/** A quoted string or a bare word without accessors, the text written. */
+function writtenText(value: Expr | undefined): string | undefined {
   if (isLiteralString(value)) return value.value;
   return isVarRef(value) && value.accessors.length === 0
     ? value.ref.$refText
@@ -1905,7 +1913,7 @@ export function handlerAsListenerMessage(word: string): string {
   return diagnosticText(
     `'on ${word}' here reads as a listener, and '${word}' is no listener event`,
     'note: an event handler with an empty body, written before the first step, parses as a listener line',
-    'help: move it after the last step of this body and put the steps it runs in its body',
+    'help: give it a step in its body, or move it after the last step of this body',
   );
 }
 
@@ -2564,7 +2572,7 @@ export class BpmnScriptValidator {
       const setting = settingsOf(decl.items).find(
         (item) => item.key === VARIABLE_DECLARATION_ID_KEY,
       );
-      const id = setting && declarationText(setting.value);
+      const id = setting && writtenText(setting.value);
       if (id === undefined) continue;
       const container = containers.find(
         (name) => mintedTerminalRole(id, name) !== undefined,
@@ -3322,6 +3330,16 @@ export class BpmnScriptValidator {
         if (message !== undefined) {
           accept('error', message, { node: setting, property: 'value' });
         }
+      }
+      const source = declarationSourceWithoutDst((key) =>
+        settings.some((setting) => setting.key === key),
+      );
+      const sourceSetting = settings.find((setting) => setting.key === source);
+      if (sourceSetting !== undefined) {
+        accept('error', declarationWithoutDstMessage(sourceSetting.key), {
+          node: sourceSetting,
+          property: 'key',
+        });
       }
       this.checkFlags(decl.items, [], VAR_DECL_DESCRIPTION, accept);
     }

@@ -6742,13 +6742,14 @@ describe('xmlToIr: user task property declarations', () => {
     ],
     [
       'a property with only an id is named by it and keeps it as its id',
-      '<bpmn:property id="orderAddress" operaton:srcExpr="${order.address}" />',
+      '<bpmn:property id="orderAddress" operaton:srcExpr="${order.address}" operaton:dst="address" />',
       [
         {
           name: 'orderAddress',
           type: 'string',
           id: 'orderAddress',
           srcExpr: '${order.address}',
+          dst: 'address',
         },
       ],
       [],
@@ -6815,15 +6816,34 @@ describe('xmlToIr: user task property declarations', () => {
     expect(
       await declarationsOf(
         taskWith(
-          '<bpmn:property name="n" camunda:type="number" camunda:link="x" />',
+          '<bpmn:property name="n" camunda:type="number" camunda:link="x" camunda:dst="y" />',
           camundaDoc,
         ),
       ),
     ).toEqual({
-      declarations: [{ name: 'n', type: 'number', link: 'x' }],
+      declarations: [{ name: 'n', type: 'number', link: 'x', dst: 'y' }],
       warnings: [CAMUNDA_ALIAS_WARNING],
     });
   });
+
+  it.each([
+    ['src', 'operaton:src="a"'],
+    ['srcExpr', 'operaton:srcExpr="${a}" operaton:dstExpr="${b}"'],
+    ['link', 'operaton:link="a"'],
+    ['linkExpr', 'operaton:linkExpr="${a}"'],
+  ])(
+    "a property whose '%s' gives a starting value with no dst to write it to is refused, a dstExpr not standing in",
+    async (key, attrs) => {
+      const refusal = await xmlToIr(
+        taskWith(`<bpmn:property name="n" ${attrs} />`),
+      ).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(UnsupportedExtensionFormError);
+      expect((refusal as Error).message).toBe(
+        `the Operaton extension content on 'T' cannot be imported: property 'n' has '${key}' and no 'dst'\n` +
+          "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts",
+      );
+    },
+  );
 
   it('the parts of a property Operaton does not read are reported while the property is carried', async () => {
     const { declarations, warnings } = await declarationsOf(
@@ -11918,12 +11938,14 @@ describe('xmlToIr: form properties', () => {
     [
       'a flag the engine cannot read is refused',
       '<operaton:formProperty id="p" required="maybe" />',
-      "required=\"maybe\" on form property 'p' of 'T' is not a boolean",
+      "the Operaton extension content on 'T' cannot be imported: required=\"maybe\" on form property 'p' of 'T' is not a boolean\n" +
+        'note: Operaton fails the deployment on a flag that is not true, enabled, on, active, yes, false, disabled, off, inactive, or no',
     ],
     [
-      'a type no form type is registered under is refused',
+      'a type no form type is registered under is refused as a form property',
       '<operaton:formProperty id="p" type="double" />',
-      "form field 'p' on 'T' has the unsupported type 'double'",
+      "form property 'p' on 'T' has the unsupported type 'double'\n" +
+        "note: the supported form property types are 'string', 'long', 'boolean', 'date', and 'enum'",
     ],
     [
       'an id the script cannot spell is refused',

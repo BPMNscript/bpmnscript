@@ -70,7 +70,10 @@ Statement:
 // The head of a gateway's branch block holds the take listeners of the flow
 // into it, so there `on take(...) { field f = "v" }` is a listener with a
 // field: where both readings fit the same tokens, the parser takes the first
-// loop. After a statement the same line is a handler.
+// loop. After a statement the same line is a handler. The lookahead would log
+// both choices as ambiguities on every parse; the module turns that off.
+// Folding the head loop into the second would remove the first ambiguity but
+// changes how an unfinished `on` there recovers, which completion reads.
 Block:
     '{' listeners+=Listener* (statements+=Statement | listeners+=Listener | params+=IoParameter)* '}';
 

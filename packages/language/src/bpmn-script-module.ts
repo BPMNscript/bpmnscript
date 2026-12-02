@@ -1,4 +1,11 @@
-import { type Module, createGrammarConfig, inject } from 'langium';
+import { LLStarLookaheadStrategy } from 'chevrotain-allstar';
+import {
+  type LangiumCoreServices,
+  type Module,
+  createCompletionParser,
+  createGrammarConfig,
+  inject,
+} from 'langium';
 import {
   createDefaultModule,
   createDefaultSharedModule,
@@ -52,11 +59,45 @@ export type BpmnScriptAddedServices = {
 
 export type BpmnScriptServices = LangiumServices & BpmnScriptAddedServices;
 
+/**
+ * `Block` settles two ambiguities by taking the first alternative that fits
+ * (a head take line, and `on take(...) { field f = "v" }` after a statement),
+ * and the default lookahead logs each choice to the console on every parse
+ * that meets it. Only the default
+ * strategy gets Langium's `incomplete` flag, the completion parser's guessing
+ * at the end of partial input, so the completion parser is built with its own.
+ */
+function quietLookahead(incomplete: boolean) {
+  return {
+    lookaheadStrategy: new LLStarLookaheadStrategy({
+      logging: () => undefined,
+      incomplete,
+    }),
+  };
+}
+
+function withParserConfig<T extends LangiumCoreServices>(
+  services: T,
+  config: ReturnType<typeof quietLookahead>,
+): T {
+  // Langium's services are proxies with no own properties to spread.
+  return Object.create(services, {
+    parser: {
+      value: Object.create(services.parser, {
+        ParserConfig: { value: config },
+      }),
+    },
+  }) as T;
+}
+
 export const BpmnScriptModule: Module<
   BpmnScriptServices,
   PartialLangiumServices & BpmnScriptAddedServices
 > = {
   parser: {
+    ParserConfig: () => quietLookahead(false),
+    CompletionParser: (services) =>
+      createCompletionParser(withParserConfig(services, quietLookahead(true))),
     ParserErrorMessageProvider: (services) =>
       new BpmnScriptParserErrorMessageProvider(services),
     LexerErrorMessageProvider: () => new BpmnScriptLexerErrorMessageProvider(),

@@ -6328,6 +6328,42 @@ x = 1\`\`\`
     expect(await diagnosticTexts(source)).toEqual(diagnostics);
   });
 
+  it("an event sub-process's take lines print on the start written in its body, which compiles back to the same flow", async () => {
+    const authored = `process p {
+  start S
+  user A
+  end E
+  on message("Cancel") {
+    on take(class: "com.acme.Handler")
+  } {
+    start Undo {
+      on take(class: "com.acme.Start")
+    }
+    user Revert
+  }
+}
+`;
+    const compiled = await reDesugar(authored);
+    const { source, warnings } = printDsl([compiled]);
+
+    expect(source).toBe(`process p {
+  start S
+  user A
+  end E
+  on message("Cancel") {
+    start Undo {
+      on take(class: "com.acme.Handler")
+      on take(class: "com.acme.Start")
+    }
+    user Revert
+  }
+}
+`);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(await reDesugar(source)).toEqual(compiled);
+  });
+
   const audit = (className: string): SequenceFlow['takeListeners'] => [
     { kind: 'class', className },
   ];
@@ -6620,6 +6656,7 @@ describe("irToDsl: a user task's declarations print as var lines", () => {
           name: '__targetRef_placeholder',
           type: 'any',
           srcExpr: '${order.total}',
+          dst: 'placeholder',
           dstExpr: '${target}',
           linkExpr: '${link}',
         },
@@ -6632,7 +6669,7 @@ describe("irToDsl: a user task's declarations print as var lines", () => {
   user Review {
     var plain: string
     var amount: number (id: "Property_1", src: "total", dst: "amount", link: "shared")
-    var __targetRef_placeholder: any (srcExpr: "\${order.total}", dstExpr: "\${target}", linkExpr: "\${link}")
+    var __targetRef_placeholder: any (srcExpr: "\${order.total}", dst: "placeholder", dstExpr: "\${target}", linkExpr: "\${link}")
   }
   end E
 }

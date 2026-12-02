@@ -305,6 +305,7 @@ A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or 
 The retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
+A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.

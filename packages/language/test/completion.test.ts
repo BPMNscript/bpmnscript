@@ -1452,10 +1452,10 @@ describe('a scaffold parses and validates once accepted', () => {
       (binding) => `process p {\n  user T {\n    on create(${binding})\n  }\n}`,
     ),
     scaffolds(
-      'the parens of a var line',
+      'the parens of a var line, beside the dst a value source needs',
       DECLARATION_PARENS,
-      (setting) =>
-        `process p {\n  user T {\n    var x: string (${setting})\n  }\n}`,
+      (setting, label) =>
+        `process p {\n  user T {\n    var x: string (${setting}${label === 'dst' ? '' : ', dst: "d"'})\n  }\n}`,
     ),
     scaffolds(
       'the event position at a branch head',

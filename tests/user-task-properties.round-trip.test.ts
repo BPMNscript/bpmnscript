@@ -70,27 +70,29 @@ describe('a user task property declaration keeps its id, type and engine setting
       ],
     ],
     [
-      'srcExpr and dstExpr',
+      'srcExpr, dst and dstExpr',
       property(
-        'id="Property_4" name="calc" operaton:srcExpr="${outer * 2}" operaton:dstExpr="${target}"',
+        'id="Property_4" name="calc" operaton:srcExpr="${outer * 2}" operaton:dst="calc" operaton:dstExpr="${target}"',
       ),
       [
-        'var calc: string (id: "Property_4", srcExpr: "${outer * 2}", dstExpr: "${target}")',
+        'var calc: string (id: "Property_4", srcExpr: "${outer * 2}", dst: "calc", dstExpr: "${target}")',
       ],
       [],
       [
-        '<bpmn:property id="Property_4" name="calc" operaton:srcExpr="${outer * 2}" operaton:dstExpr="${target}" />',
+        '<bpmn:property id="Property_4" name="calc" operaton:srcExpr="${outer * 2}" operaton:dst="calc" operaton:dstExpr="${target}" />',
       ],
     ],
     [
-      'link and linkExpr',
+      'src, dst, link and linkExpr',
       property(
-        'id="Property_5" name="shared" operaton:link="a" operaton:linkExpr="${b}"',
+        'id="Property_5" name="shared" operaton:src="a" operaton:dst="shared" operaton:link="a" operaton:linkExpr="${b}"',
       ),
-      ['var shared: string (id: "Property_5", link: "a", linkExpr: "${b}")'],
+      [
+        'var shared: string (id: "Property_5", src: "a", dst: "shared", link: "a", linkExpr: "${b}")',
+      ],
       [],
       [
-        '<bpmn:property id="Property_5" name="shared" operaton:link="a" operaton:linkExpr="${b}" />',
+        '<bpmn:property id="Property_5" name="shared" operaton:src="a" operaton:dst="shared" operaton:link="a" operaton:linkExpr="${b}" />',
       ],
     ],
     [

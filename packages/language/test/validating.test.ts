@@ -43,6 +43,7 @@ import {
   decisionModifierMessage,
   DECLARATION_SETTINGS_ONLY_MESSAGE,
   declarationTemplateMessage,
+  declarationWithoutDstMessage,
   dueDateShapeMessage,
   duplicateConditionStartMessage,
   duplicateNamedStartMessage,
@@ -2759,7 +2760,7 @@ checks(
     ],
     [
       'a declaration refuses an unknown key, a repeated key, a value and a flag',
-      declared('foo: "a", src: "a", src: "b", "c", local'),
+      declared('foo: "a", src: "a", src: "b", dst: d, "c", local'),
       [
         duplicateSetting('src'),
         notValidOn('foo', DECLARATION),
@@ -2777,21 +2778,41 @@ checks(
         ['dstExpr', 'a', '"a"', true],
         ['linkExpr', 'a', '"a"', true],
       ] as const
-    ).flatMap(([key, bare, quoted, template]): Case[] => [
-      [
-        `${key} takes a bare word and a quoted string`,
-        `process p { user U { var x: string (${key}: ${bare}) var y: string (${key === 'id' ? 'id: "Property_2"' : `${key}: ${quoted}`}) } }`,
-        [],
-      ],
-      [
-        `${key} ${template ? 'takes' : 'refuses'} a template and refuses a number`,
-        `process p { user U { var x: string (${key}: "\${t}") var y: string (${key}: 1) } }`,
+    ).flatMap(([key, bare, quoted, template]): Case[] => {
+      const dst = key === 'dst' ? '' : ', dst: d';
+      return [
         [
-          ...(template ? [] : [declarationTemplateMessage(key)]),
-          conditionSettingShapeMessage(key),
+          `${key} takes a bare word and a quoted string`,
+          `process p { user U { var x: string (${key}: ${bare}${dst}) var y: string (${key === 'id' ? 'id: "Property_2"' : `${key}: ${quoted}`}${dst}) } }`,
+          [],
         ],
+        [
+          `${key} ${template ? 'takes' : 'refuses'} a template and refuses a number`,
+          `process p { user U { var x: string (${key}: "\${t}"${dst}) var y: string (${key}: 1${dst}) } }`,
+          [
+            ...(template ? [] : [declarationTemplateMessage(key)]),
+            conditionSettingShapeMessage(key),
+          ],
+        ],
+      ];
+    }),
+    [
+      'each setting that gives a starting value needs a dst, which a dstExpr does not stand in for, and a dst alone is clean',
+      `process p { user U {
+        var a: string (src: s)
+        var b: string (srcExpr: "\${s}", dstExpr: "\${t}")
+        var c: string (src: s, link: l)
+        var d: string (linkExpr: "\${l}")
+        var e: string (dst: t)
+        var f: string (src: s, dst: t)
+      } }`,
+      [
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('srcExpr'),
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('linkExpr'),
       ],
-    ]),
+    ],
     [
       'a property id is unique among the ids of the file',
       `process p { user U { var x: string (id: "P") var y: string (id: "P") var z: string (id: "U") var w: string (id: "p") var v: string (id: "Q") } }
@@ -3336,6 +3357,25 @@ checks('Validation - form properties', [
     'two form properties of one id are one error, whatever their types',
     formPropertiesIn(`a: string a: number`),
     ["duplicate form property 'a'"],
+  ],
+  [
+    "a form property declares the variable its 'variable' names, else its id, and nothing when an expression takes the value",
+    `process p {
+      user T { form properties {
+        a: number (variable: total)
+        b: number (variable: "sum")
+        c: number (expression: "\${order.count}")
+        d: number (variable: count, expression: "\${order.count}")
+        e: number
+      } }
+      if (a > 1 || b > 1 || c > 1 || d > 1 || total > 1 || sum > 1 || count > 1 || e > 1) { user B }
+    }`,
+    [
+      warn(undeclared('a')),
+      warn(undeclared('b')),
+      warn(undeclared('c')),
+      warn(undeclared('d')),
+    ],
   ],
 ]);
 

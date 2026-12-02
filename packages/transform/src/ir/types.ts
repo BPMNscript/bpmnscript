@@ -207,9 +207,12 @@ export interface ExtensionProperty {
 }
 
 /**
- * An `operaton:property` on a user task. The engine declares the variable on
- * the task's own scope and starts it from `src`, `srcExpr`, `link` or
- * `linkExpr`; nothing reads the type, and `dst` and `dstExpr` never copy back.
+ * A `bpmn:property` on a user task: the engine makes the task a scope and,
+ * when it starts, writes the variable named by `dst` from `src`, `srcExpr`,
+ * `link` or `linkExpr`; nothing reads the type or copies back. The write lands
+ * on the nearest scope that already holds that variable, else on the process
+ * instance, never on the task alone. `link` copies `src` once more and fails
+ * without it.
  */
 export interface VariableDeclaration {
   /** The property's `name` attribute. */
@@ -218,11 +221,11 @@ export interface VariableDeclaration {
   type: VarType;
   /** The property's `id`, when the document has one. */
   id?: string;
-  /** Outer variable copied into the task's scope when it starts. */
+  /** Outer variable copied when the task starts. */
   src?: string;
   /** Expression evaluated against the outer scope for the starting value. */
   srcExpr?: string;
-  /** Variable the starting value is written to on the task's scope. */
+  /** Variable the starting value is written to. */
   dst?: string;
   /** Expression naming that variable. */
   dstExpr?: string;

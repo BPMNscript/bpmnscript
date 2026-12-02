@@ -10,7 +10,7 @@ import {
   FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
-  VARIABLE_DECLARATION_KEYS,
+  VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
@@ -1645,8 +1645,8 @@ function buildPropertyDeclaration(
   declaration: VariableDeclaration,
 ): ModdleElement {
   const settings = Object.fromEntries(
-    VARIABLE_DECLARATION_KEYS.filter(
-      (key) => key !== 'id' && declaration[key] !== undefined,
+    VARIABLE_DECLARATION_ATTRIBUTE_KEYS.filter(
+      (key) => declaration[key] !== undefined,
     ).map((key) => [`operaton:${key}`, declaration[key]]),
   );
   return moddle.create('bpmn:Property', {

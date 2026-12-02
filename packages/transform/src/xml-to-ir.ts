@@ -33,12 +33,16 @@ import {
   isDynamicScriptPath,
   isPlainName,
   VAR_TYPES,
-  VARIABLE_DECLARATION_KEYS,
+  VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
+  declarationSourceWithoutDst,
+  DECLARATION_WITHOUT_DST_NOTE,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
   SCRIPT_RESOURCE_SCHEMES,
   formPropertyBoolean,
+  FORM_PROPERTY_FALSE,
+  FORM_PROPERTY_TRUE,
   isFenceTag,
   scriptFormatOf,
   scriptResourceScheme,
@@ -314,11 +318,6 @@ function ownedRows(
   return names.map((name): ConsumptionRow => [name, owners]);
 }
 
-/** The settings of a property besides its `id`, which `bpmn:Property` declares itself. */
-const PROPERTY_COPY_KEYS = VARIABLE_DECLARATION_KEYS.filter(
-  (key): key is Exclude<typeof key, 'id'> => key !== 'id',
-);
-
 /**
  * A row silences the sweep for every shape of its owner, so a name read on one
  * shape only is reported by hand. A `throw:` owner silences it on a throw
@@ -336,7 +335,10 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ),
   ...ownedRows(FORM_REFERENCE_ATTRS, ['bpmn:StartEvent']),
   ...ownedRows(IMPLEMENTATION_ATTRS, IMPLEMENTATION_OWNERS),
-  ...ownedRows(['type', ...PROPERTY_COPY_KEYS], ['bpmn:Property']),
+  ...ownedRows(
+    ['type', ...VARIABLE_DECLARATION_ATTRIBUTE_KEYS],
+    ['bpmn:Property'],
+  ),
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
@@ -6287,11 +6289,19 @@ function readVariableDeclarations(
 
     warnUnreadPropertyParts(property, ownerId, warnings);
     const settings = Object.fromEntries(
-      PROPERTY_COPY_KEYS.flatMap((key) => {
+      VARIABLE_DECLARATION_ATTRIBUTE_KEYS.flatMap((key) => {
         const value = readNamespacedText(property, key);
         return value === undefined ? [] : [[key, value]];
       }),
     );
+    const source = declarationSourceWithoutDst((key) => key in settings);
+    if (source !== undefined) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        `property '${name}' has '${source}' and no 'dst'`,
+        DECLARATION_WITHOUT_DST_NOTE,
+      );
+    }
     return {
       name,
       type: known ?? (written === undefined ? 'string' : 'any'),
@@ -8454,7 +8464,7 @@ function readFormProperty(
   const type =
     operatonType === undefined
       ? undefined
-      : importFormFieldType(operatonType, id, ownerId);
+      : importFormFieldType(operatonType, id, ownerId, 'form property');
   const subject = `form property '${id}' of '${ownerId}'`;
   let datePattern = readString(property, 'datePattern');
   if (datePattern !== undefined && type !== 'date') {
@@ -8503,7 +8513,7 @@ function readFormPropertyFlag(
     throw new UnsupportedExtensionFormError(
       ownerId,
       `${attribute}="${written}" on ${subject} is not a boolean`,
-      'note: Operaton fails the deployment on a flag that is not true, enabled, on, active, yes, false, disabled, off, inactive or no',
+      `note: Operaton fails the deployment on a flag that is not ${formatPlainWordList([...FORM_PROPERTY_TRUE, ...FORM_PROPERTY_FALSE])}`,
     );
   }
   if (written !== String(flag)) {
@@ -8768,6 +8778,7 @@ function importFormFieldType(
   operatonType: string | undefined,
   fieldId: string,
   ownerId: string,
+  noun?: 'form property',
 ): FormFieldType {
   const mapped =
     operatonType === undefined
@@ -8778,6 +8789,7 @@ function importFormFieldType(
       ownerId,
       fieldId,
       operatonType ?? '(none)',
+      noun,
     );
   }
   return mapped;

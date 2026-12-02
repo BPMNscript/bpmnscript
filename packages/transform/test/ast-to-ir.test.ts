@@ -765,6 +765,16 @@ describe('astToIr: flow take listeners', () => {
       ],
     ],
     [
+      "an event sub-process's take lines run before those of the start written in its body",
+      'user A on message("M") { on take(class: "h") } { start S0 { on take(class: "s") } user X }',
+      [
+        {
+          ...flow('S0', 'X'),
+          takeListeners: [classBinding('h'), classBinding('s')],
+        },
+      ],
+    ],
+    [
       "a race branch's take line lands on its catch's flow",
       'await { message("M") { on take(class: "t") } { user B } signal("S") { user C } }',
       [{ ...flow('Catch_P_0_b0', 'B'), takeListeners: take('t') }],

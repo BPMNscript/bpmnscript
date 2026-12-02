@@ -646,13 +646,13 @@ export const TASK_LISTENER_EVENTS = [
  * The settings of a `var` line in a user task, an engine property declaration.
  * `id` is the element's id; the others are the `operaton:` attributes
  * `BpmnParse.parsePropertyCustomExtensions` reads: `src`/`srcExpr` and
- * `link`/`linkExpr` set the variable named by `dst` on the task's own scope
- * when it starts, and nothing copies back through `dst`/`dstExpr`.
+ * `link`/`linkExpr` set the variable named by `dst` when the task starts, and
+ * nothing copies back through `dst`/`dstExpr`.
  */
 export const VARIABLE_DECLARATION_ID_KEY = 'id';
 
-export const VARIABLE_DECLARATION_KEYS = [
-  VARIABLE_DECLARATION_ID_KEY,
+/** The declaration settings written as `operaton:` attributes, every one but `id`. */
+export const VARIABLE_DECLARATION_ATTRIBUTE_KEYS = [
   'src',
   'srcExpr',
   'dst',
@@ -660,6 +660,36 @@ export const VARIABLE_DECLARATION_KEYS = [
   'link',
   'linkExpr',
 ] as const;
+
+export const VARIABLE_DECLARATION_KEYS = [
+  VARIABLE_DECLARATION_ID_KEY,
+  ...VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
+] as const;
+
+/** The settings that start the variable, each of which writes the variable `dst` names. */
+export const VARIABLE_DECLARATION_SOURCE_KEYS = [
+  'src',
+  'srcExpr',
+  'link',
+  'linkExpr',
+] as const satisfies ReadonlyArray<
+  (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]
+>;
+
+/**
+ * The first setting that gives a starting value when `dst` is missing. The
+ * engine writes that value under `dst` alone, a null variable name without
+ * it, and the insert fails each time the task starts; `dstExpr` is read only
+ * when a scope is torn down, which never happens to these declarations.
+ */
+export function declarationSourceWithoutDst(
+  has: (key: (typeof VARIABLE_DECLARATION_ATTRIBUTE_KEYS)[number]) => boolean,
+): string | undefined {
+  return has('dst') ? undefined : VARIABLE_DECLARATION_SOURCE_KEYS.find(has);
+}
+
+export const DECLARATION_WITHOUT_DST_NOTE =
+  "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts";
 
 /** The declaration settings the engine evaluates as an expression; the rest it reads as text. */
 export const VARIABLE_DECLARATION_EXPRESSION_KEYS = [
@@ -918,6 +948,9 @@ export const FORM_PROPERTIES_WORD = 'properties';
 /** Names the process variable a form property reads and writes, as text: a bare word there is no variable use. */
 export const FORM_PROPERTY_VARIABLE_KEY = 'variable';
 
+/** Where a form property's value is written instead, when `variable` is absent. */
+export const FORM_PROPERTY_EXPRESSION_KEY = 'expression';
+
 /**
  * A form property's settings, named as `DefaultFormHandler.parseFormProperties`
  * reads them, `pattern` standing for `datePattern` as on a form field. The
@@ -928,15 +961,27 @@ export const FORM_PROPERTY_SETTING_KEYS: readonly string[] = [
   'readable',
   'writable',
   FORM_PROPERTY_VARIABLE_KEY,
-  'expression',
+  FORM_PROPERTY_EXPRESSION_KEY,
   DATE_PATTERN_KEY,
 ];
 
 /** The type of a form property that writes no `type`, which the engine allows there alone. */
 export const FORM_PROPERTY_UNTYPED: VarType = 'any';
 
-const FORM_PROPERTY_TRUE = ['true', 'enabled', 'on', 'active', 'yes'];
-const FORM_PROPERTY_FALSE = ['false', 'disabled', 'off', 'inactive', 'no'];
+export const FORM_PROPERTY_TRUE: readonly string[] = [
+  'true',
+  'enabled',
+  'on',
+  'active',
+  'yes',
+];
+export const FORM_PROPERTY_FALSE: readonly string[] = [
+  'false',
+  'disabled',
+  'off',
+  'inactive',
+  'no',
+];
 
 /**
  * The value of a form property's `required`, `readable` or `writable` as

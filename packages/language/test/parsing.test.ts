@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { AstUtils, DocumentValidator, EmptyFileSystem } from 'langium';
 import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
@@ -544,6 +544,30 @@ describe('Parsing - gateway settings', () => {
       ).toBe(expected);
     },
   );
+
+  // A fresh parser per row: the lookahead reports an ambiguity only the first
+  // time it computes the prediction, then caches it.
+  test.each([
+    [
+      'a take line at the head of a branch block',
+      'if (x) { on take(class: "a.T") user A }',
+    ],
+    [
+      'a braced take line after a step, which reads as a listener or a handler',
+      `if (x) { user A ${TAKE} }`,
+    ],
+  ])('parsing %s writes nothing to the console', async (_title, statement) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      const fresh = parseHelper<Model>(
+        createBpmnScriptServices(EmptyFileSystem).BpmnScript,
+      );
+      await fresh(`process p { ${statement} }`);
+      expect(log.mock.calls).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 
   test('a subprocess member block keeps its listener and its body', async () => {
     await expectBody(

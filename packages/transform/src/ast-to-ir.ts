@@ -2215,13 +2215,20 @@ function takeLines(listeners: AstListener[]): ListenerBinding[] {
     .map(listenerBinding);
 }
 
+/**
+ * An event sub-process's header lines and those of the start written in its
+ * body both land on the start's flow; the header's are registered last but
+ * run first, as written.
+ */
 function registerTake(
   builder: Builder,
   sourceId: string,
   listeners: AstListener[],
 ): void {
   const take = takeLines(listeners);
-  if (take.length > 0) builder.takeBySource.set(sourceId, take);
+  if (take.length === 0) return;
+  const after = builder.takeBySource.get(sourceId) ?? [];
+  builder.takeBySource.set(sourceId, [...take, ...after]);
 }
 
 /**

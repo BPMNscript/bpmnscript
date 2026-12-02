@@ -163,6 +163,7 @@ const CONFIRM_PAYMENT_DECLARATIONS: VariableDeclaration[] = [
     type: 'string',
     id: 'Property_invoice',
     src: 'invoiceNumber',
+    dst: 'invoiceRef',
   },
 ];
 
@@ -186,7 +187,7 @@ it('keeps form properties and the task property declaration at every hop and thr
     '<operaton:formProperty id="paidOn" name="Paid on" type="date" readable="false" datePattern="dd.MM.yyyy" />',
     '<operaton:formProperty id="receipt" name="Receipt number" expression="#{receipts.next()}" default="none" />',
     '<operaton:property id="hidden" />',
-    '<bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" />',
+    '<bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" operaton:dst="invoiceRef" />',
   ]) {
     expect(rt.frozenXml).toContain(fragment);
   }
