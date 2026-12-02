@@ -304,3 +304,48 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
     expect(result.errors).toEqual([]);
   });
 });
+
+describe('a bare-text condition on a route the engine never takes', () => {
+  // `C` is reached only through the route, so the print has to keep it.
+  const bareText = bpmnDoc(
+    [
+      '    <bpmn:startEvent id="S" />',
+      '    <bpmn:userTask id="A" />',
+      '    <bpmn:exclusiveGateway id="G" />',
+      '    <bpmn:userTask id="B" />',
+      '    <bpmn:userTask id="C" />',
+      '    <bpmn:endEvent id="E" />',
+      flow('F0', 'S', 'A'),
+      flow('F1', 'A', 'G'),
+      flow('F2', 'G', 'B'),
+      flow('F3', 'G', 'C', 'some condition'),
+      flow('F4', 'B', 'E'),
+      flow('F5', 'C', 'E'),
+    ].join('\n'),
+  );
+
+  it('prints as true instead of an expression the engine cannot parse, and says so', async () => {
+    const result = await rebuild(bareText);
+
+    expect(result.source).toBe(
+      [
+        'process p {',
+        '  start S',
+        '  user A',
+        '  if (true) {',
+        '    user B',
+        '  } else if (true) {',
+        '    user C',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    expect(result.warnings).toEqual([
+      ['behaviourChanged', 'F3'],
+      ['droppedCondition', 'F3'],
+    ]);
+    expect(result.errors).toEqual([]);
+  });
+});

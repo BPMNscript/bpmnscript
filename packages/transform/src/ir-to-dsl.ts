@@ -1504,9 +1504,11 @@ class Emitter {
    * a block. The first such step claims the place; any other keeps its own.
    */
   private claimsTail(id: string, depth: number): boolean {
-    if (!this.placeTailLast || depth === 0 || this.boundaryBodies > 0) {
-      return false;
-    }
+    if (!this.placeTailLast) return false;
+    // A handler never claims the place, but must not print the claimed step
+    // inline: when it is the handler's own host, the compiler refuses that.
+    if (this.boundaryBodies > 0) return this.tail === id;
+    if (depth === 0) return false;
     if (this.tail === undefined && this.endsTheToken(id)) this.tail = id;
     return this.tail === id;
   }
@@ -1989,7 +1991,7 @@ class Emitter {
       .filter((f) => f !== elseFlow)
       .sort((a, b) => order.indexOf(a) - order.indexOf(b))
       .map((f): [condition: string, flow: SequenceFlow] => [
-        weighed.includes(f) ? renderCondition(f, this.names) : 'true',
+        weighed.includes(f) ? this.routeCondition(f) : 'true',
         f,
       ]);
 
@@ -2922,7 +2924,7 @@ class Emitter {
     if (fork.kind !== 'inclusiveGateway') return '';
     if (flow.id === fork.fallbackId) return 'else ';
     if (flow.conditionExpression !== undefined) {
-      return `if (${renderCondition(flow, this.names)}) `;
+      return `if (${this.routeCondition(flow)}) `;
     }
     return trueHeads ? 'if (true) ' : '';
   }
@@ -3113,6 +3115,29 @@ class Emitter {
     const outs = this.unconsumedOut(el.id);
     if (outs.length > 1) return undefined;
     return outs[0] === undefined ? { el } : { el, body: outs[0] };
+  }
+
+  /**
+   * The head text for a route's condition. The importer keeps a body without
+   * an opener only where the engine never evaluates it, and the script can
+   * only spell it inside `${...}`, which the engine then has to parse. Text
+   * that is no expression would fail the deployment, so such a route prints as
+   * `true`: it is never taken either way.
+   */
+  private routeCondition(flow: SequenceFlow): string {
+    const condition = flow.conditionExpression;
+    if (
+      typeof condition !== 'string' ||
+      EXPRESSION_ANYWHERE.test(condition) ||
+      parseJuel(condition).kind === 'structured'
+    ) {
+      return renderCondition(flow, this.names);
+    }
+    this.warnings.push(unspellableConditionWarning(flow.id, condition));
+    return renderCondition(
+      { ...flow, conditionExpression: '${true}' },
+      this.names,
+    );
   }
 
   /**
@@ -3744,6 +3769,19 @@ function choiceFallbackConditionWarning(
       'note: an exclusive gateway takes one route, and the engine refuses ' +
       'to deploy one whose fallback is weighed, so the original process does ' +
       'not deploy, while the rebuilt one deploys and runs',
+  };
+}
+
+function unspellableConditionWarning(
+  flowId: string,
+  condition: string,
+): PrintWarning {
+  return {
+    elementId: flowId,
+    category: 'droppedCondition',
+    message:
+      `condition '${oneLine(condition)}' on '${flowId}' was written as 'true'\n` +
+      'note: it has no opener and is no expression, and the route is never taken, so the run is the same',
   };
 }
 
