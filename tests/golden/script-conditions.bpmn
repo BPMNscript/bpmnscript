@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_parcel-routing" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+  <bpmn:process id="parcel-routing" name="Parcel Routing" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="ParcelScanned">
+      <bpmn:outgoing>Flow_ParcelScanned_WeighParcel</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="WeighParcel" name="Weigh the parcel" operaton:assignee="clerk">
+      <bpmn:incoming>Flow_ParcelScanned_WeighParcel</bpmn:incoming>
+      <bpmn:outgoing>Flow_WeighParcel_Gateway_parcel-routing_2_split</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_parcel-routing_2_split" default="Flow_Gateway_parcel-routing_2_split_default">
+      <bpmn:incoming>Flow_WeighParcel_Gateway_parcel-routing_2_split</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_2_split_BookFreight</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_2_split_ShipInland</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_2_split_ShipExpress</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_2_split_default</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gateway_parcel-routing_2_join">
+      <bpmn:incoming>Flow_BookFreight_Gateway_parcel-routing_2_join</bpmn:incoming>
+      <bpmn:incoming>Flow_ShipInland_Gateway_parcel-routing_2_join</bpmn:incoming>
+      <bpmn:incoming>Flow_ShipExpress_Gateway_parcel-routing_2_join</bpmn:incoming>
+      <bpmn:incoming>Flow_ShipOverseas_Gateway_parcel-routing_2_join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_2_join_Gateway_parcel-routing_3_loop</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="BookFreight" name="Book a freight slot" operaton:assignee="dispatch">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_2_split_BookFreight</bpmn:incoming>
+      <bpmn:outgoing>Flow_BookFreight_Gateway_parcel-routing_2_join</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ShipInland" name="Ship within Europe" operaton:class="com.example.parcels.InlandDelegate">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_2_split_ShipInland</bpmn:incoming>
+      <bpmn:outgoing>Flow_ShipInland_Gateway_parcel-routing_2_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ShipExpress" name="Ship by courier" operaton:class="com.example.parcels.ExpressDelegate">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_2_split_ShipExpress</bpmn:incoming>
+      <bpmn:outgoing>Flow_ShipExpress_Gateway_parcel-routing_2_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ShipOverseas" name="Ship overseas" operaton:class="com.example.parcels.OverseasDelegate">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_2_split_default</bpmn:incoming>
+      <bpmn:outgoing>Flow_ShipOverseas_Gateway_parcel-routing_2_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gateway_parcel-routing_3_loop" default="Flow_Gateway_parcel-routing_3_loop_default">
+      <bpmn:incoming>Flow_ReprintLabel_Gateway_parcel-routing_3_loop</bpmn:incoming>
+      <bpmn:incoming>Flow_Gateway_parcel-routing_2_join_Gateway_parcel-routing_3_loop</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_3_loop_ReprintLabel</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_parcel-routing_3_loop_default</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ReprintLabel" name="Reprint the label" operaton:assignee="clerk">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_3_loop_ReprintLabel</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReprintLabel_Gateway_parcel-routing_3_loop</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:intermediateCatchEvent id="Catch_parcel-routing_4">
+      <bpmn:incoming>Flow_Gateway_parcel-routing_3_loop_default</bpmn:incoming>
+      <bpmn:outgoing>Flow_Catch_parcel-routing_4_ParcelDispatched</bpmn:outgoing>
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition xsi:type="bpmn:tFormalExpression" language="groovy">execution.getVariable("pickupReady")</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="ParcelDispatched">
+      <bpmn:incoming>Flow_Catch_parcel-routing_4_ParcelDispatched</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ParcelScanned_WeighParcel" sourceRef="ParcelScanned" targetRef="WeighParcel" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_2_split_BookFreight" name="execution.getVariable(&#34;weight&#34;) &#62; 30" sourceRef="Gateway_parcel-routing_2_split" targetRef="BookFreight">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy">execution.getVariable("weight") &gt; 30</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_BookFreight_Gateway_parcel-routing_2_join" sourceRef="BookFreight" targetRef="Gateway_parcel-routing_2_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_2_split_ShipInland" name="def zone = execution.getVariable(&#34;zone&#34;)&#10;zone in [&#34;EU&#34;, &#34;CH&#34;]" sourceRef="Gateway_parcel-routing_2_split" targetRef="ShipInland">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy">def zone = execution.getVariable("zone")
+zone in ["EU", "CH"]</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ShipInland_Gateway_parcel-routing_2_join" sourceRef="ShipInland" targetRef="Gateway_parcel-routing_2_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_2_split_ShipExpress" name="deployment://scripts/express.groovy" sourceRef="Gateway_parcel-routing_2_split" targetRef="ShipExpress">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy" operaton:resource="deployment://scripts/express.groovy" />
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ShipExpress_Gateway_parcel-routing_2_join" sourceRef="ShipExpress" targetRef="Gateway_parcel-routing_2_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_2_split_default" sourceRef="Gateway_parcel-routing_2_split" targetRef="ShipOverseas" />
+    <bpmn:sequenceFlow id="Flow_ShipOverseas_Gateway_parcel-routing_2_join" sourceRef="ShipOverseas" targetRef="Gateway_parcel-routing_2_join" />
+    <bpmn:sequenceFlow id="Flow_WeighParcel_Gateway_parcel-routing_2_split" sourceRef="WeighParcel" targetRef="Gateway_parcel-routing_2_split" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_3_loop_ReprintLabel" name="execution.getVariable(&#34;labelMissing&#34;) == true;" sourceRef="Gateway_parcel-routing_3_loop" targetRef="ReprintLabel">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="javascript">execution.getVariable("labelMissing") == true;</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ReprintLabel_Gateway_parcel-routing_3_loop" sourceRef="ReprintLabel" targetRef="Gateway_parcel-routing_3_loop" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_2_join_Gateway_parcel-routing_3_loop" sourceRef="Gateway_parcel-routing_2_join" targetRef="Gateway_parcel-routing_3_loop" />
+    <bpmn:sequenceFlow id="Flow_Gateway_parcel-routing_3_loop_default" sourceRef="Gateway_parcel-routing_3_loop" targetRef="Catch_parcel-routing_4" />
+    <bpmn:sequenceFlow id="Flow_Catch_parcel-routing_4_ParcelDispatched" sourceRef="Catch_parcel-routing_4" targetRef="ParcelDispatched" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_parcel-routing">
+    <bpmndi:BPMNPlane id="BPMNPlane_parcel-routing" bpmnElement="parcel-routing">
+      <bpmndi:BPMNShape id="ParcelScanned_di" bpmnElement="ParcelScanned">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="WeighParcel_di" bpmnElement="WeighParcel">
+        <dc:Bounds x="175" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_parcel-routing_2_split_di" bpmnElement="Gateway_parcel-routing_2_split" isMarkerVisible="true">
+        <dc:Bounds x="350" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BookFreight_di" bpmnElement="BookFreight">
+        <dc:Bounds x="475" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_parcel-routing_2_join_di" bpmnElement="Gateway_parcel-routing_2_join" isMarkerVisible="true">
+        <dc:Bounds x="650" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_parcel-routing_3_loop_di" bpmnElement="Gateway_parcel-routing_3_loop" isMarkerVisible="true">
+        <dc:Bounds x="800" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReprintLabel_di" bpmnElement="ReprintLabel">
+        <dc:Bounds x="925" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ShipInland_di" bpmnElement="ShipInland">
+        <dc:Bounds x="475" y="170" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Catch_parcel-routing_4_di" bpmnElement="Catch_parcel-routing_4">
+        <dc:Bounds x="957" y="192" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ParcelDispatched_di" bpmnElement="ParcelDispatched">
+        <dc:Bounds x="1107" y="192" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ShipExpress_di" bpmnElement="ShipExpress">
+        <dc:Bounds x="475" y="310" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ShipOverseas_di" bpmnElement="ShipOverseas">
+        <dc:Bounds x="475" y="450" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ParcelScanned_WeighParcel_di" bpmnElement="Flow_ParcelScanned_WeighParcel">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="175" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_WeighParcel_Gateway_parcel-routing_2_split_di" bpmnElement="Flow_WeighParcel_Gateway_parcel-routing_2_split">
+        <di:waypoint x="275" y="70" />
+        <di:waypoint x="350" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_2_split_BookFreight_di" bpmnElement="Flow_Gateway_parcel-routing_2_split_BookFreight">
+        <di:waypoint x="400" y="70" />
+        <di:waypoint x="475" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_2_split_ShipInland_di" bpmnElement="Flow_Gateway_parcel-routing_2_split_ShipInland">
+        <di:waypoint x="375" y="95" />
+        <di:waypoint x="375" y="210" />
+        <di:waypoint x="475" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_2_split_ShipExpress_di" bpmnElement="Flow_Gateway_parcel-routing_2_split_ShipExpress">
+        <di:waypoint x="375" y="95" />
+        <di:waypoint x="375" y="350" />
+        <di:waypoint x="475" y="350" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_2_split_default_di" bpmnElement="Flow_Gateway_parcel-routing_2_split_default">
+        <di:waypoint x="375" y="95" />
+        <di:waypoint x="375" y="490" />
+        <di:waypoint x="475" y="490" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_BookFreight_Gateway_parcel-routing_2_join_di" bpmnElement="Flow_BookFreight_Gateway_parcel-routing_2_join">
+        <di:waypoint x="575" y="70" />
+        <di:waypoint x="650" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_2_join_Gateway_parcel-routing_3_loop_di" bpmnElement="Flow_Gateway_parcel-routing_2_join_Gateway_parcel-routing_3_loop">
+        <di:waypoint x="700" y="70" />
+        <di:waypoint x="800" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_3_loop_ReprintLabel_di" bpmnElement="Flow_Gateway_parcel-routing_3_loop_ReprintLabel">
+        <di:waypoint x="850" y="70" />
+        <di:waypoint x="925" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_parcel-routing_3_loop_default_di" bpmnElement="Flow_Gateway_parcel-routing_3_loop_default">
+        <di:waypoint x="825" y="95" />
+        <di:waypoint x="825" y="210" />
+        <di:waypoint x="957" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReprintLabel_Gateway_parcel-routing_3_loop_di" bpmnElement="Flow_ReprintLabel_Gateway_parcel-routing_3_loop">
+        <di:waypoint x="975" y="110" />
+        <di:waypoint x="975" y="140" />
+        <di:waypoint x="825" y="140" />
+        <di:waypoint x="825" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ShipInland_Gateway_parcel-routing_2_join_di" bpmnElement="Flow_ShipInland_Gateway_parcel-routing_2_join">
+        <di:waypoint x="575" y="210" />
+        <di:waypoint x="675" y="210" />
+        <di:waypoint x="675" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Catch_parcel-routing_4_ParcelDispatched_di" bpmnElement="Flow_Catch_parcel-routing_4_ParcelDispatched">
+        <di:waypoint x="993" y="210" />
+        <di:waypoint x="1107" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ShipExpress_Gateway_parcel-routing_2_join_di" bpmnElement="Flow_ShipExpress_Gateway_parcel-routing_2_join">
+        <di:waypoint x="575" y="350" />
+        <di:waypoint x="675" y="350" />
+        <di:waypoint x="675" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ShipOverseas_Gateway_parcel-routing_2_join_di" bpmnElement="Flow_ShipOverseas_Gateway_parcel-routing_2_join">
+        <di:waypoint x="575" y="490" />
+        <di:waypoint x="675" y="490" />
+        <di:waypoint x="675" y="95" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

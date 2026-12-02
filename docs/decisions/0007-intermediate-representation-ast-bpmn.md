@@ -10,8 +10,9 @@ decision-makers: Marlon Kranz
 
 BPMNscript compiles DSL source to BPMN 2.0 XML and decompiles BPMN 2.0 XML back to DSL source.
 The two directions are not mirror images.
-The DSL AST is block-structured (`if`, `while`, `parallel`, nested statements); BPMN is a flat graph of flow nodes and sequence flows.
-Compiling turns blocks into a gateway graph; decompiling recovers block structure from an arbitrary graph.
+The DSL AST is block-structured (`if`, `while`, `parallel`, nested statements).
+BPMN is a flat graph of flow nodes and sequence flows.
+Compiling turns blocks into a gateway graph, and decompiling recovers block structure from an arbitrary graph.
 
 Should both directions route through a shared intermediate representation (IR), or should each convert directly between the AST and BPMN XML?
 

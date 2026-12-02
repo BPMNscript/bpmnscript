@@ -13,7 +13,8 @@ A service task, a send task, a business rule task, and both listener kinds can c
 A user task and a start event can each carry a form key or a form reference by id and version.
 A form field carries four things beyond its id, type, label and default: a validation list, an enum's values, a date pattern, and a property list, read by `DefaultFormHandler.parseValidation`, `DefaultFormHandler.parseProperties`, and `FormTypes.parseFormPropertyType`.
 One field of a form can also be the one that holds the business key, which `DefaultFormHandler` reads off the `businessKey` attribute of the `formData` element.
-None of the three needs a new flow node or a new statement keyword; each needs a place inside a member block or a settings list an element already has.
+None of the three needs a new flow node or a new statement keyword.
+Each needs a place inside a member block or a settings list an element already has.
 
 What is open for a field is where that place is, since Operaton's moddle schema admits one almost anywhere `extensionElements` can appear while its parser reads one off only a narrow set of bindings.
 `IoParameter` already spells `input greeting = "hello"` and `output result = "${x}"` inside the brace block a service-task-like statement opens, and a field is the same shape: a name, an `=`, and a value that is either a literal or a raw expression.
@@ -71,7 +72,8 @@ The moddle already normalizes an `expression` attribute into a child element on 
 The one shape this rule cannot close is a `stringValue` that reads `${...}`: writing it back would turn a literal Operaton injects verbatim into an expression Operaton evaluates instead, so that shape keeps a drop warning naming the reason rather than being carried.
 
 Where a field is legal follows the engine, not the schema.
-`BpmnParse.parseServiceTaskLike` hands `parseFieldDeclarations` to `ClassDelegateActivityBehavior`, to `ServiceTaskDelegateExpressionActivityBehavior`, and to the mail and shell behaviours it instantiates itself; nothing else takes one.
+`BpmnParse.parseServiceTaskLike` hands `parseFieldDeclarations` to `ClassDelegateActivityBehavior`, to `ServiceTaskDelegateExpressionActivityBehavior`, and to the mail and shell behaviours it instantiates itself.
+Nothing else takes one.
 `ServiceTaskExpressionActivityBehavior` is built from an expression and a result variable with no field list, and `parseExternalServiceTask` is never handed one either.
 `parseExecutionListener` and `parseTaskListener` repeat the identical split for both listener kinds, neither of which binds a built-in type.
 

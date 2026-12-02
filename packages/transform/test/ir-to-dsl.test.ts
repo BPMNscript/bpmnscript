@@ -5,7 +5,9 @@ import { astToIr } from '../src/ast-to-ir.js';
 import { xmlToIr } from '../src/xml-to-ir.js';
 import { isGateway } from '../src/ir/types.js';
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { parse, validate } from './helpers/parse.js';
+import { ir, parse, validate } from './helpers/parse.js';
+import { AstUtils } from 'langium';
+import { isScriptLiteral } from '@bpmn-script/language';
 import { byId, only, onlyProcess } from './helpers/ir-query.js';
 import {
   around,
@@ -45,6 +47,7 @@ import {
 import type { PrintWarning } from '../src/ir-to-dsl.js';
 import type {
   BpmnProcess,
+  ConditionValue,
   ConnectorBinding,
   ExecutionListener,
   FieldInjection,
@@ -1653,7 +1656,8 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
           (f) =>
             f.id !== fallback &&
             (f.conditionExpression === undefined ||
-              holds(f.conditionExpression)),
+              (typeof f.conditionExpression === 'string' &&
+                holds(f.conditionExpression))),
         ) ?? outs.find((f) => f.id === fallback);
       if (next === undefined) return [...trace, 'stuck'];
       at = byId(ir, next.targetRef);
@@ -2724,6 +2728,9 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     );
   const loopProcess = (loop: LoopCharacteristics): BpmnProcess =>
     around({ ...task('Record'), asyncBefore: true, loop });
+  /** Every printed line that carries a condition. */
+  const conditionLines = (dsl: string): string[] =>
+    dsl.split('\n').filter((l) => /\b(if|until)\b/.test(l));
 
   it.each([
     [
@@ -2755,7 +2762,7 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     '%s',
     async (_title, ir, line) => {
       const dsl = await printed(ir);
-      expect(dsl.split('\n')).toContain(line);
+      expect(conditionLines(dsl)).toEqual([line]);
     },
   );
 
@@ -2771,7 +2778,7 @@ describe('irToDsl: a structured expression slot keeps its opener and its text', 
     'a composite flow condition with %s prints as written and rebuilds unchanged',
     async (_title, condition, line) => {
       const dsl = irToDsl(flowProcess(condition));
-      expect(dsl.split('\n')).toContain(line);
+      expect(conditionLines(dsl)).toEqual([line]);
       const rebuilt = await reDesugar(dsl);
       expect(
         rebuilt.sequenceFlows.flatMap((f) => f.conditionExpression ?? []),
@@ -2862,7 +2869,7 @@ const REPORT = {
     says: [
       'leaves as a jump',
       'or as a marker',
-      'written on its jump',
+      'a jump carrying its condition',
       'at most one branch is left running',
     ],
   },
@@ -5144,4 +5151,270 @@ process Second {
   const rebuilt = astToIr(reparsed.parseResult.value);
   expect(rebuilt).toEqual(document);
   expect(printDsl(rebuilt).source).toBe(source);
+});
+
+describe('irToDsl: script conditions', () => {
+  // Replaces every flow and conditional-event condition, sub-processes included.
+  function mapConditions(
+    container: FlowContainer,
+    f: (c: ConditionValue) => ConditionValue,
+  ): void {
+    for (const flow of container.sequenceFlows) {
+      if (flow.conditionExpression !== undefined) {
+        flow.conditionExpression = f(flow.conditionExpression);
+      }
+    }
+    for (const el of container.flowElements) {
+      if (
+        'eventDefinition' in el &&
+        el.eventDefinition?.kind === 'conditional'
+      ) {
+        el.eventDefinition.condition = f(el.eventDefinition.condition);
+      }
+      if (el.kind === 'subProcess') mapConditions(el, f);
+    }
+  }
+
+  const scriptConditionsOf = (process: BpmnProcess): ConditionValue[] => {
+    const found: ConditionValue[] = [];
+    mapConditions(process, (c) => {
+      if (typeof c !== 'string') found.push(c);
+      return c;
+    });
+    return found;
+  };
+
+  // Compiles a UEL source, then swaps each listed body for its script.
+  async function withScripts(
+    source: string,
+    scripts: Record<string, ConditionValue>,
+  ): Promise<BpmnProcess> {
+    const process = await ir(source);
+    mapConditions(process, (c) =>
+      typeof c === 'string' ? (scripts[c] ?? c) : c,
+    );
+    return process;
+  }
+
+  async function fenceBodies(source: string): Promise<string[]> {
+    const doc = await parse(source);
+    expect(doc.parseResult.parserErrors).toEqual([]);
+    return AstUtils.streamAst(doc.parseResult.value)
+      .filter(isScriptLiteral)
+      .map((node) =>
+        node.resource === undefined
+          ? node.body
+          : `${node.body} from ${node.resource}`,
+      )
+      .toArray();
+  }
+
+  const groovy = (code: string) => scriptValue('groovy', code);
+
+  it.each<
+    [
+      title: string,
+      source: string,
+      scripts: Record<string, ConditionValue>,
+      printedLines: string[],
+      bodies: string[],
+    ]
+  >([
+    [
+      'a one-line flow condition prints inline in the head, its documentation after it',
+      'process p {\n  start S\n  if (ok, conditionDocumentation: "d") { user A } else { user B }\n  end E\n}',
+      { '${ok}': groovy('amount > (100) && x{') },
+      [
+        'process p {',
+        '  start S',
+        '  if (```groovy amount > (100) && x{```, conditionDocumentation: "d") {',
+        '    user A',
+        '  } else {',
+        '    user B',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy amount > (100) && x{```'],
+    ],
+    [
+      'a multi-line flow condition prints as a block fence',
+      'process p {\n  start S\n  if (ok) { user A } else { user B }\n  end E\n}',
+      { '${ok}': groovy('def a = 1\na > 0') },
+      [
+        'process p {',
+        '  start S',
+        '  if (```groovy\ndef a = 1\na > 0```) {',
+        '    user A',
+        '  } else {',
+        '    user B',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy\ndef a = 1\na > 0```'],
+    ],
+    [
+      'a loaded flow condition prints its empty fence and path',
+      'process p {\n  start S\n  if (ok) { user A } else { user B }\n  end E\n}',
+      { '${ok}': { ...groovy(''), resource: 'deployment://c.groovy' } },
+      [
+        'process p {',
+        '  start S',
+        '  if (```groovy``` from "deployment://c.groovy") {',
+        '    user A',
+        '  } else {',
+        '    user B',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy``` from deployment://c.groovy'],
+    ],
+    [
+      'a multi-line else-if condition prints as a block fence',
+      'process p {\n  start S\n  if (a) { user A } else if (b) { user B } else { user C }\n  end E\n}',
+      { '${b}': groovy('b\n  && c') },
+      [
+        'process p {',
+        '  var a: any',
+        '  start S',
+        '  if (a) {',
+        '    user A',
+        '  } else if (```groovy\nb\n  && c```) {',
+        '    user B',
+        '  } else {',
+        '    user C',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy\nb\n  && c```'],
+    ],
+    [
+      'a while exit prints inline',
+      'process p {\n  start S\n  while (more) { user A }\n  end E\n}',
+      { '${more}': groovy('more()') },
+      [
+        'process p {',
+        '  start S',
+        '  while (```groovy more()```) {',
+        '    user A',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy more()```'],
+    ],
+    [
+      'a multi-line conditional catch prints as a block fence',
+      'process p {\n  start S\n  await condition(x > 1)\n  end E\n}',
+      { '${x > 1}': groovy('x\n> 1') },
+      [
+        'process p {',
+        '  start S',
+        '  await condition(```groovy\nx\n> 1```)',
+        '  end E',
+        '}',
+        '',
+      ],
+      ['```groovy\nx\n> 1```'],
+    ],
+    [
+      'a conditional boundary prints inline',
+      'process p {\n  start S\n  user T\n  end E\n  on T: condition(stale) {\n    user F\n  }\n}',
+      { '${stale}': groovy('stale') },
+      [
+        'process p {',
+        '  start S',
+        '  user T',
+        '  end E',
+        '  on T: condition(```groovy stale```) {',
+        '    user F',
+        '  }',
+        '}',
+        '',
+      ],
+      ['```groovy stale```'],
+    ],
+  ])('%s', async (_title, source, scripts, printedLines, bodies) => {
+    const dsl = irToDsl(await withScripts(source, scripts));
+
+    expect(dsl).toBe(printedLines.join('\n'));
+    expect(await fenceBodies(dsl)).toEqual(bodies);
+    expect((await validate(dsl)).diagnostics).toEqual([]);
+    expect(scriptConditionsOf(await ir(dsl))).toEqual(Object.values(scripts));
+  });
+
+  it.each([
+    ['a mixed-case name keeps its case', 'JavaScript'],
+    ['an alias keeps its short name', 'py'],
+    ['an unknown language', 'lxs'],
+  ])(
+    'every fence prints the language exactly as written and compiles back to it: %s',
+    async (_title, format) => {
+      const script = scriptValue(format, 'x');
+      const process = minimalProcess(
+        [
+          start('S'),
+          {
+            ...scriptTask('Sc', format, 'x'),
+            executionListeners: [{ event: 'end', binding: script }],
+            inputParameters: [ioParam('a', script)],
+          },
+          typedEvent('intermediateCatchEvent', 'W', {
+            kind: 'conditional',
+            condition: script,
+          }),
+          end('E'),
+        ],
+        chain('S', 'Sc', 'W', 'E'),
+      );
+      const dsl = irToDsl(process);
+
+      expect(
+        [...dsl.matchAll(/```(\S+)[\s\S]*?```/g)].map((m) => m[1]),
+      ).toEqual([format, format, format, format]);
+      expect((await parse(dsl)).parseResult.parserErrors).toEqual([]);
+      expect(
+        (
+          byId(await ir(dsl), 'Sc') as Extract<
+            FlowElement,
+            { kind: 'scriptTask' }
+          >
+        ).format,
+      ).toBe(format);
+    },
+  );
+
+  it('a warning quoting a script condition shows its code', () => {
+    const process = minimalProcess(
+      [start('S'), gateway('Split', 'Flow_B'), user('A'), user('B'), end('E')],
+      [
+        edge('S', 'Split'),
+        edge('Split', 'A', { condition: '${a}' }),
+        {
+          ...edge('Split', 'B', { id: 'Flow_B' }),
+          conditionExpression: groovy('b\n  && c'),
+        },
+        edge('A', 'E'),
+        edge('B', 'E'),
+      ],
+    );
+
+    expect(printDsl([process]).warnings).toEqual([
+      {
+        elementId: 'Split',
+        category: 'defaultFlow',
+        message:
+          "condition 'b\\n  && c' on the fallback of exclusive gateway 'Split' was dropped\n" +
+          'note: an exclusive gateway takes one route, and the engine refuses to deploy one whose fallback is weighed, so the original process does not deploy, while the rebuilt one deploys and runs',
+      },
+    ]);
+  });
 });

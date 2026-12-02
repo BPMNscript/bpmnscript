@@ -19,7 +19,7 @@ import {
   TRIGGER_PAYLOAD,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
-import { BLOCK_HOSTS, caretInSlot } from './helpers/block-hosts.js';
+import { BLOCK_HOSTS, caretInSlot, FENCE } from './helpers/block-hosts.js';
 import { withTextMessages } from './helpers/diagnostics.js';
 
 let services: BpmnScriptServices;
@@ -1452,6 +1452,24 @@ describe('offered is a subset of accepted', () => {
       (x) =>
         `process p {\n  var x: number\n  start S\n  on condition(x > 1, ${x}) {\n    end E\n  }\n}`,
       [...ENGINE_KEYS, VALUE_DOCUMENTATION_KEYS.condition, ALONGSIDE[0]],
+    ],
+    [
+      'a condition handler offers settings and the flag after its script',
+      (x) =>
+        `process p {\n  start S\n  on condition(${FENCE}groovy ready${FENCE}, ${x}) {\n    end E\n  }\n}`,
+      [...ENGINE_KEYS, VALUE_DOCUMENTATION_KEYS.condition, ALONGSIDE[0]],
+    ],
+    [
+      "a scripted if condition's parentheses offer its documentation key alone",
+      (x) =>
+        `process p {\n  if (${FENCE}groovy ready${FENCE}, ${x}) {\n    user A\n  }\n}`,
+      [VALUE_DOCUMENTATION_KEYS.condition],
+    ],
+    [
+      'a script condition offers nothing inside its fence',
+      (x) =>
+        `process p {\n  ${VARS}\n  if (${FENCE}groovy ${x}${FENCE}) {\n    user A\n  }\n}`,
+      [],
     ],
     [
       'a message handler offers nothing before its name is written',

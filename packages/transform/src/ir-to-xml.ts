@@ -34,6 +34,7 @@ import type {
   CallVariableMapper,
   CallVariableMapping,
   CodeBinding,
+  ConditionValue,
   ConnectorBinding,
   ErrorMapping,
   EventDefinition,
@@ -60,6 +61,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  conditionSource,
   eachElement,
   eventIdentities,
   isGateway,
@@ -670,7 +672,7 @@ function definitionAttrs(
       };
     case 'conditional':
       return {
-        condition: formalExpression(
+        condition: conditionExpression(
           moddle,
           def.condition,
           def.conditionDocumentation,
@@ -704,6 +706,26 @@ function formalExpression(
 ): ModdleElement {
   return moddle.create('bpmn:FormalExpression', {
     body,
+    ...documentationChild(moddle, documentation),
+  });
+}
+
+/**
+ * `BpmnParse` runs a condition with a `language` attribute as a script and
+ * reads its path from `operaton:resource` on the same element.
+ */
+function conditionExpression(
+  moddle: BpmnModdleInstance,
+  condition: ConditionValue,
+  documentation?: string,
+): ModdleElement {
+  if (typeof condition === 'string') {
+    return formalExpression(moddle, condition, documentation);
+  }
+  return moddle.create('bpmn:FormalExpression', {
+    language: condition.format,
+    body: condition.code,
+    'operaton:resource': condition.resource,
     ...documentationChild(moddle, documentation),
   });
 }
@@ -1615,11 +1637,13 @@ function callMappingAttrs(
 }
 
 /**
- * `${amount > 1000}` -> `amount > 1000`. The importer applies the same rule to
- * a flow's `name`.
+ * `${amount > 1000}` -> `amount > 1000`; a script's code, or the path it is
+ * loaded from. The importer applies the same rule to a flow's `name`.
  */
-export function conditionLabel(conditionExpression: string): string {
-  return conditionExpression.replace(/^\$\{([\s\S]*)\}$/, '$1');
+export function conditionLabel(condition: ConditionValue): string {
+  return typeof condition === 'string'
+    ? condition.replace(/^\$\{([\s\S]*)\}$/, '$1')
+    : conditionSource(condition).trim();
 }
 
 /** bpmn-moddle escapes the condition body itself. */
@@ -1636,7 +1660,7 @@ function createSequenceFlow(
   if (flow.conditionExpression !== undefined) {
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);
-    attrs.conditionExpression = formalExpression(
+    attrs.conditionExpression = conditionExpression(
       moddle,
       flow.conditionExpression,
       flow.conditionDocumentation,

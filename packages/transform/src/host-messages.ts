@@ -19,12 +19,12 @@ function describeRoot(xml: string): string {
   const colon = tag.indexOf(':');
   const decl = colon === -1 ? 'xmlns' : `xmlns:${tag.slice(0, colon)}`;
   const uri = new RegExp(`<${tag}[^>]*?\\s${decl}="([^"]+)"`).exec(xml)?.[1];
-  return [
-    '',
-    `note: the root element is '<${tag}>'`,
-    `note: BPMN expects '<bpmn:definitions>' in the namespace '${BPMN_NAMESPACE}'`,
-    ...(uri === undefined ? [] : [`note: the file declares '${decl}=${uri}'`]),
-  ].join('\n');
+  const declared =
+    uri === undefined ? '' : `, and the file declares '${decl}=${uri}'`;
+  return (
+    `\nnote: the root element is '<${tag}>'${declared}, ` +
+    `where BPMN expects '<bpmn:definitions>' in the namespace '${BPMN_NAMESPACE}'`
+  );
 }
 
 function printablePreview(text: string): string {

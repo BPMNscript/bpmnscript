@@ -3,7 +3,8 @@
 The language reference for BPMNscript, and the Langium package that implements it: grammar, parser, AST, validator, and language server.
 
 The grammar in [`src/bpmn-script.langium`](src/bpmn-script.langium) decides what parses.
-[Langium](https://langium.org/) generates the parser, the AST types, and a language server (highlighting, completion, hover, navigation, rename, inline diagnostics) from it; `npm run build` regenerates that code, and none of it is checked in.
+[Langium](https://langium.org/) generates the parser, the AST types, and a language server (highlighting, completion, hover, navigation, rename, inline diagnostics) from it.
+`npm run build` regenerates that code, and none of it is checked in.
 The validator, [`src/bpmn-script-validator.ts`](src/bpmn-script-validator.ts), adds the rules a grammar can't express, such as "a service task needs exactly one binding" or "a variable must be used as its declared type".
 
 The rest of this page teaches the language from the first process to the event layer, then lists the diagnostics and the package's own API and layout.
@@ -31,7 +32,7 @@ Declarations (`var` and the event codes) go at the top of the body, before the f
 `//` starts a line comment and `/* ... */` a block comment.
 
 Every element has the same shape ([ADR-0011](../../docs/decisions/0011-structured-grammar-one-bracket-shape.md)): a keyword, a name, then optional parens holding its settings, then optional braces holding what it is built from.
-`user ReviewInvoice(assignee: "demo")` has settings and no braces; a form, parameters and listeners go in the braces.
+`user ReviewInvoice(assignee: "demo")` has settings and no braces, and a form, parameters and listeners go in the braces.
 
 ## Several processes in one file
 
@@ -79,7 +80,7 @@ The backticks are not part of the name, so `` `Review` `` and `Review` are one n
 A step's name becomes its BPMN id, so even in backticks it holds only letters, digits, `_`, `-` and `.`, starting with a letter or `_`.
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
-A variable has no backtick form; see [Variables](#variables).
+A variable has no backtick form ([Variables](#variables)).
 A step name is unique within the process, a step can't share the process's id, and a name can't match a pattern the compiler synthesizes ids from, its own or the diagram's `_di`, `BPMNDiagram_`, and `BPMNPlane_` ids ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 A step, a call and a sub-process take their diagram name from their id, so `ReviewInvoice` shows as "Review Invoice".
@@ -98,14 +99,16 @@ A value inside an element is documented by a key named for the word that introdu
 `var <name>: <type>` declares a process variable so its uses get type-checked.
 The types are `string`, `number`, `boolean`, `date`, `json`, and `any`.
 Reading a variable nothing declares draws a warning, and declaring one twice is an error.
-Using a declared variable where its type cannot fit, as a condition or an operand of `<`, `<=`, `>`, `>=`, arithmetic, `&&` or `||`, is an error; `==` and `!=` are not checked.
+Using a declared variable where its type cannot fit, as a condition or an operand of `<`, `<=`, `>`, `>=`, arithmetic, `&&` or `||`, is an error.
+`==` and `!=` are not checked.
 A `string` variable in an ordered comparison is fine beside another string, which JUEL compares lexically, and draws a warning beside a number, since the engine converts the text and fails when it holds none.
 A form field or a catch binding that types a variable already declared with another type draws a warning, since the engine keeps no type per process variable.
 A form field, a catch binding, a parameter and a repetition's element declare a variable as well, and the repetition variables listed under [Repetition](#repetition) need no declaration.
 The importer declares `var x: any` for every variable a printed script reads and nothing else declares ([ADR-0015](../../docs/decisions/0015-the-print-declares-every-variable-it-reads.md)).
 
 A variable named like a reserved word, such as `process`, is written as the raw expression `"${process}"`.
-A name that ends up in an engine expression can't be a JUEL reserved word or contain a hyphen; the reserved words are `empty`, `div`, `mod`, `not`, `and`, `or`, `le`, `lt`, `eq`, `ne`, `ge`, `gt`, and `instanceof`, plus the literals `true`, `false`, and `null`.
+A name that ends up in an engine expression can't be a JUEL reserved word or contain a hyphen.
+The reserved words are `empty`, `div`, `mod`, `not`, `and`, `or`, `le`, `lt`, `eq`, `ne`, `ge`, `gt`, and `instanceof`, plus the literals `true`, `false`, and `null`.
 A catch binding's variable is the exception to both rules: the engine receives it by name and never renders it into an expression, so a hyphenated or reserved name is accepted there.
 The same words are refused as a property read inside a `"${...}"` template, such as `"${order.and}"`.
 
@@ -121,6 +124,7 @@ Anything outside that subset is written as a quoted raw template, `"${...}"` or 
 A raw template uses the escapes of a string literal, so `"${fn(\"a\")}"` is the expression `${fn("a")}` ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A condition whose static type is not boolean is an error, and so is a template with two `${...}` parts, such as `"${a} ${b}"`, used as an operand.
 `on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`.
+A condition can also be a fenced script ([Conditions that run a script](#conditions-that-run-a-script)).
 
 ## Statements
 
@@ -170,7 +174,7 @@ An element also carries members, which are not statements:
 Every step, event, and handler takes the [engine settings](#engine-settings) and an execution listener, except an `emit link`, and most take input and output parameters.
 The gateway statements take the engine settings alone, and the process header takes neither.
 The ten activities (`user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `subprocess`, `attempt`, and `call`) also take a repetition clause between the name and the parens.
-Inside an element's braces, `on` declares a listener; at statement position it declares an event handler, which always carries a body of statements ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
+Inside an element's braces, `on` declares a listener, and at statement position it declares an event handler, which always carries a body of statements ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
 A few rules hold for every body:
 
@@ -197,7 +201,7 @@ process invoice-approval(label: "Invoice approval", versionTag: "1.2", historyTi
 | `versionTag`                                      | a quoted string of at most 64 characters, labeling the deployed process definition  |
 | `historyTimeToLive`                               | days the engine keeps a finished instance's history, quoted as `"P<n>D"` or `"<n>"` |
 | `candidateStarterUsers`, `candidateStarterGroups` | quoted, comma-separated ids allowed to start the process from Tasklist              |
-| `isStartableInTasklist`                           | an unquoted boolean; `false` hides the process from Tasklist's start list           |
+| `isStartableInTasklist`                           | an unquoted boolean, and `false` hides the process from Tasklist's start list       |
 | `jobPriority`, `taskPriority`                     | the default priority of the process's jobs and external tasks, valued as on a step  |
 
 A `"${...}"` template in either candidate starter key draws a warning, since the engine stores each entry as an id as written.
@@ -234,12 +238,14 @@ A `user` task is a step a person performs in Tasklist.
 - `assignee`, `candidateUsers` and `candidateGroups` take user or group ids: a bare word or a quoted string is passed as written, and `"${who}"` reads a variable.
 - `dueDate` and `followUpDate` take a period starting with `P`, an ISO date-time such as `"2026-01-01T09:00:00"` in any spelling the engine's Joda parser reads (`"2026-1-5"`, `"+2026-01-05"`, a time alone such as `"T09:00"`), or an expression.
   Text holding a `"${...}"` template is evaluated before it is read, so `"2026-${month}-01"` is accepted.
-- `priority` is an integer or an expression yielding one; `"high"` would deploy and then fail every instance.
+- `priority` is an integer or an expression yielding one.
+  `"high"` would deploy and then fail every instance.
 - `formKey` or `formRef` names a form deployed elsewhere, never both.
   `formRef` also needs `binding: latest`, `binding: deployment`, or `version: <n>` beside it, since the engine refuses a form reference it cannot resolve a version for, and `binding` or `version` without a `formRef` is an error.
   A `start` takes the same four keys, see [Forms](#forms).
 
-`version` is a positive whole number, quoted or not, or an expression yielding one, here and on a `call` or a `decide` step; `1.5` would deploy and fail when the step runs.
+`version` is a positive whole number, quoted or not, or an expression yielding one, here and on a `call` or a `decide` step.
+`1.5` would deploy and fail when the step runs.
 On a `start` it is the number itself, since the engine reads a start form's version without evaluating it.
 `binding` and `version` are mutually exclusive in all three places.
 
@@ -297,12 +303,12 @@ The parens take the engine's form constraints, checked in the order written, plu
 
 | Setting                            | What the engine checks                                                                                       | Fits     | Value                                                                    |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------ |
-| `required: true`                   | a value was submitted, or the variable or default holds one; empty text fails                                | any type | the literal `true`                                                       |
+| `required: true`                   | a value was submitted, or the variable or default holds one, and empty text fails                            | any type | the literal `true`                                                       |
 | `readonly: true`                   | no value was submitted for the field                                                                         | any type | the literal `true`                                                       |
 | `min: <n>`, `max: <n>`             | the number is at least `n`, or below `n` (`max` is exclusive)                                                | `number` | an integer, or a quoted integer such as `"-5"`                           |
 | `minlength: <n>`, `maxlength: <n>` | the text has at least, or at most, `n` characters                                                            | `string` | an integer, or a quoted integer                                          |
 | `validator: "..."`                 | whatever the named class or expression decides                                                               | any type | a non-empty class name or a `"${...}"` expression                        |
-| `pattern: "..."`                   | nothing; it is the format a submitted date is parsed with                                                    | `date`   | `SimpleDateFormat` letters, quoted runs, and non-letters: `"dd/MM/yyyy"` |
+| `pattern: "..."`                   | nothing, since it is the format a submitted date is parsed with                                              | `date`   | `SimpleDateFormat` letters, quoted runs, and non-letters: `"dd/MM/yyyy"` |
 | `businessKey: true`                | skips the field's type conversion, validation and default on submit and still stores the value as a variable | any type | the literal `true`                                                       |
 
 A flag is on when written and off otherwise, so `required: false` is an error telling you to leave it out.
@@ -333,7 +339,7 @@ An `enum` field lists its values in the braces, one `id "Label"` line each in th
 Value ids are unique, a literal default has to name one of them, and a value line on a field that is not an `enum` is an error.
 An `enum` with no values draws a warning, since the engine deploys it and then rejects every submission.
 
-A `property <key> = "<value>"` line in a field's braces attaches a key and text that a custom form can read; the engine itself never acts on it.
+A `property <key> = "<value>"` line in a field's braces attaches a key and text that a custom form can read, and the engine itself never acts on it.
 It fits any field type, its value is a quoted string or a `"${...}"` expression, and it is the only other member a field's braces take.
 
 A `form` block on any element other than a process's own `start` or a `user` task is an error.
@@ -355,7 +361,8 @@ Quoted text under `delegate` is an error, since it resolves to no delegate, quot
 An empty binding value is an error.
 
 `resultVariable` names the variable the return value is stored in, and only an `expression` binding writes it.
-Beside `class` or `delegate` it is an error, since the engine refuses to deploy the combination; beside `topic` or `type` it deploys and is never written, so it draws a warning.
+Beside `class` or `delegate` it is an error, since the engine refuses to deploy the combination.
+Beside `topic` or `type` it deploys and is never written, so it draws a warning.
 
 ### Send, receive, and decision tasks
 
@@ -368,7 +375,8 @@ Without `message` it still waits, but only the engine's signal API can move it o
 
 A `decide` task with `decision: "<key>"` evaluates that decision table.
 `binding: latest`, `binding: deployment`, or `version: <n>` pins the deployed table version, as on a `call`.
-`mapDecisionResult` picks what lands in `resultVariable`: `singleEntry`, `singleResult`, `collectEntries`, or `resultList`; without a `resultVariable` it is never applied and draws a warning.
+`mapDecisionResult` picks what lands in `resultVariable`: `singleEntry`, `singleResult`, `collectEntries`, or `resultList`.
+Without a `resultVariable` it is never applied and draws a warning.
 Without `decision`, a `decide` task binds like a `service` task, and `binding`, `version` and `mapDecisionResult` are errors there.
 
 ### Mail and shell tasks
@@ -392,7 +400,7 @@ process notify-ops {
 }
 ```
 
-A mail task needs `to` and one of `text` or `html`; `cc` and `bcc` satisfy neither.
+A mail task needs `to` and one of `text` or `html`, and `cc` and `bcc` satisfy neither.
 `from` sets the sender, falling back to the engine's configured default, `subject` the subject line, and `charset` the encoding.
 
 A shell task needs `command`.
@@ -443,6 +451,7 @@ process tally {
 
 The tags are `juel`, `freemarker`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
 The tag runs to the first whitespace, so on a one-line fence a space separates it from the code.
+A tag is compiled and decompiled exactly as written, so `JavaScript` stays `JavaScript` and `py` stays `py`, since Operaton may resolve an alias and its full name to different script engines.
 `juel` ships inside the engine.
 Every other tag needs a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs and not at deployment.
 For `freemarker` that engine is Operaton's template-engine module, which the Tomcat and WildFly distributions bundle and Operaton Run leaves out.
@@ -673,7 +682,8 @@ A loop takes none, and a word other than `fail` after `else` is an error.
 ### Conditioning a parallel branch
 
 `parallel { { } { } }` runs two or more branches at the same time and continues when all have finished.
-A branch may open with `if (condition)`, which runs it only when the condition holds, or with `else`, which runs it only when no sibling's condition held; a branch with neither always runs.
+A branch may open with `if (condition)`, which runs it only when the condition holds, or with `else`, which runs it only when no sibling's condition held.
+A branch with neither always runs.
 
 ```bpmnscript
 process expense-approval {
@@ -696,13 +706,46 @@ process expense-approval {
 
 With no condition anywhere, the statement compiles to a parallel gateway pair.
 A condition on any branch turns both the fork and the join into inclusive gateways, and every unconditioned branch still runs beside whichever conditioned ones matched ([ADR-0031](../../docs/decisions/0031-inclusive-and-event-based-gateways.md)).
-When every branch is conditioned and none matches, the run continues past the join, through the `else` branch if there is one; a closing `else fail` stops the run instead.
+When every branch is conditioned and none matches, the run continues past the join, through the `else` branch if there is one.
+A closing `else fail` stops the run instead.
 
 These combinations are errors:
 
 - an `else` branch beside a branch with no condition, since that branch always runs and the `else` never would,
 - a second `else` branch, or an `else` on a statement with no conditioned branch,
 - `else fail` on a statement with no conditioned branch, beside an unconditioned branch, or beside an `else` branch.
+
+### Conditions that run a script
+
+Where a condition stands, a fenced script can take the place of the expression, and the engine runs it in the script engine of its tag.
+That holds for `if`, `else if`, `while`, `do ... while`, a `parallel` branch's `if`, and the payload of `condition(...)` after `await`, `on` and `start`.
+A one-line script sits inline after its tag, and a longer one is a block fence:
+
+````bpmnscript
+process order-routing {
+  var amount: number
+
+  if (```groovy amount > 100```) {
+    user Review
+  } else {
+    user Approve
+  }
+  while (```groovy
+  def open = execution.getVariable("open")
+  open > 0
+  ```) {
+    service Close(topic: "close")
+  }
+  await condition(```groovy ready == true```)
+}
+````
+
+The engine trims the code and fails the run when the script returns anything but a boolean, so an empty script is an error.
+The tags, the aliases and the unknown-tag warning are those of [script tasks](#script-tasks), and the loaded form works here too: `if (```groovy``` from "deployment://route.groovy")`.
+A fence takes no operator, so a script is always the whole condition, and the boolean and variable checks of an expression skip it.
+Two conditional starts with the same script code collide whatever their languages, as two with the same expression do.
+`until (...)` and an error mapping's `when` take an expression alone, since Operaton reads both as UEL, and a fence there is a parse error.
+A fence in any other parentheses, such as a step's settings or a message payload, is an error ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 
 ### What `goto` can reach
 
@@ -721,8 +764,7 @@ A `goto` target or a hosted handler's host across a boundary fails to resolve, a
 'X' is inside subprocess 'Y'
   note: a goto cannot cross a subprocess boundary
 'X' is inside the 'on error(PAYMENT_FAILED)' handler
-  note: a goto cannot cross an event handler boundary
-  note: an event handler's steps run only when its event fires
+  note: a goto cannot cross an event handler boundary, since an event handler's steps run only when its event fires
 'X' is outside subprocess 'Y'
   note: a boundary event attaches to an activity in its own scope
 ```
@@ -1223,21 +1265,21 @@ Most rules mirror a check Operaton makes when it deploys or runs a process, so t
 
 Each rule is described with the construct it governs:
 
-| Area                                       | Where                                                           |
-| ------------------------------------------ | --------------------------------------------------------------- |
-| names and labels                           | [Names and labels](#names-and-labels)                           |
-| variables, JUEL words, and condition types | [Variables](#variables), [Expressions](#expressions)            |
-| empty bodies, unreachable steps            | [Statements](#statements)                                       |
-| header values                              | [The process header](#the-process-header)                       |
-| tasks, bindings, and forms                 | [Tasks](#tasks)                                                 |
-| keys, engine settings, and unkeyed values  | [Engine settings](#engine-settings)                             |
-| parameters, fields, properties, listeners  | [What an element carries](#what-an-element-carries)             |
-| `else fail`, parallel branches, `goto`     | [Control flow](#control-flow)                                   |
-| gateway settings                           | [Job settings on a gateway](#job-settings-on-a-gateway)         |
-| calls and repetition                       | [Call activities](#call-activities), [Repetition](#repetition)  |
-| names, links, and starts across processes  | [Several processes in one file](#several-processes-in-one-file) |
-| triggers, handlers, timers, starts, links  | [Events](#events)                                               |
-| reserved words                             | [Reserved words](#reserved-words)                               |
+| Area                                                      | Where                                                           |
+| --------------------------------------------------------- | --------------------------------------------------------------- |
+| names and labels                                          | [Names and labels](#names-and-labels)                           |
+| variables, JUEL words, and condition types                | [Variables](#variables), [Expressions](#expressions)            |
+| empty bodies, unreachable steps                           | [Statements](#statements)                                       |
+| header values                                             | [The process header](#the-process-header)                       |
+| tasks, bindings, and forms                                | [Tasks](#tasks)                                                 |
+| keys, engine settings, and unkeyed values                 | [Engine settings](#engine-settings)                             |
+| parameters, fields, properties, listeners                 | [What an element carries](#what-an-element-carries)             |
+| `else fail`, parallel branches, script conditions, `goto` | [Control flow](#control-flow)                                   |
+| gateway settings                                          | [Job settings on a gateway](#job-settings-on-a-gateway)         |
+| calls and repetition                                      | [Call activities](#call-activities), [Repetition](#repetition)  |
+| names, links, and starts across processes                 | [Several processes in one file](#several-processes-in-one-file) |
+| triggers, handlers, timers, starts, links                 | [Events](#events)                                               |
+| reserved words                                            | [Reserved words](#reserved-words)                               |
 
 A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error naming the legal choices.
 

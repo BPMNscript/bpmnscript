@@ -2734,6 +2734,111 @@ describe('irToXml: scripts loaded from a file', () => {
   });
 });
 
+describe('irToXml: script conditions', () => {
+  const conditionsOf = (xml: string): string[] =>
+    xml.match(
+      /<bpmn:(conditionExpression|condition)\b[^>]*?(?:\/>|>[\s\S]*?<\/bpmn:\1>)/g,
+    ) ?? [];
+  const flowNamesOf = (xml: string): string[] =>
+    [...xml.matchAll(/<bpmn:sequenceFlow [^>]*?name="([^"]*)"/g)].map(
+      (m) => m[1]!,
+    );
+  const written = async (statements: string) => {
+    const xml = await irToXml([await parseIr(`process P { ${statements} }`)]);
+    return { conditions: conditionsOf(xml), names: flowNamesOf(xml) };
+  };
+
+  // Dropping the language attribute, the resource attribute or the script
+  // label in irToXml turns the matching rows red.
+  it.each<
+    [title: string, statements: string, conditions: string[], names: string[]]
+  >([
+    [
+      'a flow condition writes its language as written and trimmed code, and the code labels the flow',
+      'if (```Groovy  amount > 100 ```) { user A }',
+      [
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="Groovy">amount &gt; 100</bpmn:conditionExpression>',
+      ],
+      ['amount &#62; 100'],
+    ],
+    [
+      'a conditional boundary writes its language and code on the condition',
+      'user Check on Check: condition(```groovy ready```) { user B }',
+      [
+        '<bpmn:condition xsi:type="bpmn:tFormalExpression" language="groovy">ready</bpmn:condition>',
+      ],
+      [],
+    ],
+    [
+      'a juel fence is a juel script, not a UEL condition',
+      'if (```juel ${a}```) { user A }',
+      [
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="juel">${a}</bpmn:conditionExpression>',
+      ],
+      ['${a}'],
+    ],
+    [
+      'a documented multi-line script stays flush around its documentation',
+      'if (```groovy\n  a &&\n  b\n```, conditionDocumentation: "why") { user A }',
+      [
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy"><bpmn:documentation>why</bpmn:documentation>a &amp;&amp;\n  b</bpmn:conditionExpression>',
+      ],
+      ['a &#38;&#38;&#10;  b'],
+    ],
+    [
+      'a loaded flow condition writes the language and the path Operaton reads, and no body',
+      'if (```groovy``` from "deployment://c.groovy") { user A }',
+      [
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy" operaton:resource="deployment://c.groovy" />',
+      ],
+      ['deployment://c.groovy'],
+    ],
+    [
+      'a loaded conditional boundary writes the same attributes on the condition',
+      'user Check on Check: condition(```groovy``` from "deployment://c.groovy") { user B }',
+      [
+        '<bpmn:condition xsi:type="bpmn:tFormalExpression" language="groovy" operaton:resource="deployment://c.groovy" />',
+      ],
+      [],
+    ],
+    [
+      'a body carried beside the path is written with it',
+      'if (```groovy\nx\n``` from "c.groovy") { user A }',
+      [
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy" operaton:resource="c.groovy">x</bpmn:conditionExpression>',
+      ],
+      ['x'],
+    ],
+  ])('%s', async (_title, statements, conditions, names) => {
+    expect(await written(statements)).toEqual({ conditions, names });
+  });
+
+  it('the inline and the block fence of one script write byte-identical XML', async () => {
+    const inline = await irToXml([
+      await parseIr('process P { if (```groovy a < 1```) { user A } }'),
+    ]);
+    const block = await irToXml([
+      await parseIr('process P { if (```groovy\n  a < 1\n```) { user A } }'),
+    ]);
+    expect(block).toBe(inline);
+  });
+
+  it('code with markup characters and a line break reads back as the same text', async () => {
+    const code = 'if (a < b && c) {\n  true\n}';
+    const xml = await irToXml([
+      await parseIr(
+        `process P { if (\`\`\`groovy\n${code}\n\`\`\`) { user A } }`,
+      ),
+    ]);
+    const { rootElement } = await createModdle().fromXML(xml);
+    const flow = rootElement.rootElements[0].flowElements.find(
+      (fe: { $type: string; conditionExpression?: unknown }) =>
+        fe.$type === 'bpmn:SequenceFlow' && fe.conditionExpression,
+    );
+    expect([flow.name, flow.conditionExpression.body]).toEqual([code, code]);
+  });
+});
+
 function classBindingExpression(expression: string) {
   return { kind: 'expression', expression };
 }

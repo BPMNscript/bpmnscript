@@ -104,9 +104,8 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 
 const dropped = (condition: string, step: string): string =>
   `Warning: condition '\${${condition}}' on the route out of '${step}' was dropped\n` +
-  `  note: it is the only route out of '${step}', and BPMNscript writes conditions only on the branches of a split\n` +
-  '  note: when the condition is false, Operaton stops the original process with an error\n' +
-  '  note: the rebuilt process always continues';
+  `  note: it is the only route out of '${step}', and BPMNscript writes conditions only on the branches of a split, ` +
+  'so where Operaton stops the original process with an error when the condition is false, the rebuilt process always continues';
 
 // A second incoming route into a branch of a parallel block, from outside it:
 // the decompiler prints it as a jump, which the validator refuses.
@@ -168,14 +167,11 @@ describe('bpmns parse', () => {
       { text: UNSTRUCTURED_FORK_BPMN },
       [
         "Warning: gateway 'Fork' was printed as jumps and its split was lost\n" +
-          '  note: the branches leaving it have no form in the script, so a branch leaves as a jump, or as a marker where it opens on something the script cannot name\n' +
-          '  note: a condition weighing a branch is written on its jump\n' +
-          '  note: whether the split opened one branch, every branch whose condition held, or the first to resolve is written nowhere\n' +
-          '  note: a jump ends the path it sits on, so at most one branch is left running\n' +
-          '  note: the marker line above the jumps is where hand-repair starts',
+          '  note: the branches leaving it have no form in the script, so a branch leaves as a jump carrying its condition, or as a marker where it opens on something the script cannot name, a jump ends the path it sits on, so at most one branch is left running, and whether the split opened one branch, every branch whose condition held, or the first to resolve is written nowhere\n' +
+          '  help: start hand-repair at the marker line above the jumps',
         "Warning: a route into 'Fork' was left out of the script\n" +
           '  note: the route has no form in the script, so this part of the script is unstructured\n' +
-          "  note: the marker comment where it belonged names 'Fork' and is where hand-repair starts",
+          "  help: start hand-repair at the marker comment where it belonged, which refers to 'Fork'",
       ],
       `process unstructured {
   start S
@@ -212,8 +208,7 @@ describe('bpmns parse', () => {
       { text: JUMP_INTO_BRANCH_BPMN },
       [
         "Warning: the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
-          '  note: the printed script draws an error there when it is read back\n' +
-          '  note: the steps of a branch run only when the whole block is reached\n' +
+          '  note: the steps of a branch run only when the whole block is reached, so the printed script draws an error there when it is read back\n' +
           '  help: redraw the route in the model, or move the step out of the branch',
         'Warning: the printed script draws 1 error(s) when built and needs hand-repair:',
         "  line 7: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch [A]\n" +
@@ -634,8 +629,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       2,
       (inputPath) =>
         `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<html>'\n" +
-        "  note: BPMN expects '<bpmn:definitions>' in the namespace " +
+        "  note: the root element is '<html>', where BPMN expects '<bpmn:definitions>' in the namespace " +
         "'http://www.omg.org/spec/BPMN/20100524/MODEL'",
     ),
     refusedFile(
@@ -660,10 +654,8 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       2,
       (inputPath) =>
         `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<bpmn:definitions>'\n" +
-        "  note: BPMN expects '<bpmn:definitions>' in the namespace " +
-        "'http://www.omg.org/spec/BPMN/20100524/MODEL'\n" +
-        "  note: the file declares 'xmlns:bpmn=http://example.com/wrong'",
+        "  note: the root element is '<bpmn:definitions>', and the file declares 'xmlns:bpmn=http://example.com/wrong', " +
+        "where BPMN expects '<bpmn:definitions>' in the namespace 'http://www.omg.org/spec/BPMN/20100524/MODEL'",
     ),
     refusedFile(
       'parse: an unclosed tag with no closing bracket anywhere is cut to its first line, capped at 200 characters, with any control byte stripped',

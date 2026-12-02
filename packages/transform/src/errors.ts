@@ -16,9 +16,10 @@ import {
 } from '@bpmn-script/language';
 
 /**
- * A message is a headline naming what is wrong and where, then one
- * `note: ...` or `help: ...` line per further fact. `detail` fields hold only
- * the short cause the headline quotes, so they stay stable keys to group by.
+ * A message is a headline naming what is wrong and where, then at most one
+ * `note: ...` line and at most one `help: ...` line, which state the engine
+ * behaviour in plain words. `detail` fields hold only the short cause the
+ * headline quotes, so they stay stable keys to group by.
  *
  * Subclasses `declare` their fields so class field initializers cannot
  * overwrite what `Object.assign` wrote after `super()`.
@@ -63,10 +64,7 @@ function quotedList(words: readonly string[], conjunction: 'and' | 'or') {
 }
 
 const SERVICE_TASK_FORMS = [
-  [
-    'a Java class',
-    "'operaton:class' (or the deprecated 'camunda:class' alias)",
-  ],
+  ['a Java class', "'operaton:class', or its deprecated alias 'camunda:class'"],
   ['an expression', "'operaton:expression'"],
   ['a delegate expression', "'operaton:delegateExpression'"],
   [
@@ -90,10 +88,8 @@ function formLines(
   forms: readonly (readonly [prose: string, attributes: string])[],
 ): readonly string[] {
   return [
-    `note: the supported forms are ${formatPlainWordList(forms.map(([prose]) => prose))}`,
-    `note: their attributes are ${formatPlainWordList(
-      forms.map(([, attributes]) => attributes),
-      'and',
+    `help: the supported forms are ${formatPlainWordList(
+      forms.map(([prose, attributes]) => `${prose} (${attributes})`),
     )}`,
   ];
 }
@@ -152,8 +148,7 @@ const REGISTERED_VALIDATOR_NAMES = quotedList(
 
 /** Closes a refusal of the constraint's name, not of its config or count. */
 export const FORM_CONSTRAINT_NAME_LINES: readonly string[] = [
-  `note: Operaton registers ${REGISTERED_VALIDATOR_NAMES}, and reads a custom validator class or expression off 'validator'`,
-  "note: 'FormValidators.createValidator' fails the deployment on any other name",
+  `note: Operaton registers ${REGISTERED_VALIDATOR_NAMES}, reads a custom validator class or expression off 'validator', and fails the deployment on any other name`,
 ];
 
 export class UnsupportedFormFieldConstraintError extends UnsupportedConstructError {
@@ -198,8 +193,8 @@ export class UnsupportedElementError extends UnsupportedConstructError {
   }
 }
 
-export const PLAIN_NAME_NOTE =
-  "note: a plain name is letters, digits and '_', with '-' between them, and no keyword";
+export const PLAIN_NAME_RULE =
+  "BPMNscript writes a variable as a plain name, which is letters, digits and '_', with '-' between them, and no keyword";
 
 /**
  * The engine reads and writes a variable under its exact name, and the script
@@ -215,10 +210,7 @@ export class UnsupportedVariableNameError extends UnsupportedConstructError {
     const detail = `${attribute} names the variable '${oneLine(variableName)}', which BPMNscript cannot write back unchanged`;
     super(
       `element '${elementId}' cannot be imported: ${detail}`,
-      [
-        'note: BPMNscript writes a variable as a plain name, and this name is not one',
-        PLAIN_NAME_NOTE,
-      ],
+      [`note: ${PLAIN_NAME_RULE}`],
       { elementId, attribute, variableName, detail },
     );
   }
@@ -233,7 +225,7 @@ export class UnsupportedCallActivityError extends UnsupportedConstructError {
       `call activity '${elementId}' cannot be imported: ${detail}`,
       [
         ...notes,
-        "note: a supported call activity names a 'calledElement', an optional " +
+        "help: a supported call activity names a 'calledElement', an optional " +
           "'latest', 'deployment' or 'version' binding, a 'businessKey', a " +
           "'variableMappingClass' or 'variableMappingDelegateExpression', and " +
           "in and out mappings using 'source' with 'target', " +
@@ -280,8 +272,8 @@ const END_EVENT_TRIGGERS = [
 
 export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${quotedList(HANDLER_START_TRIGGERS, 'or')} trigger on its single start event`;
 
-export const THROW_CODE_NOTE =
-  'note: throws and emits carry the code or name their kind requires, and compensation at most the step it undoes';
+export const THROW_CODE_HELP =
+  'help: give a throw or emit the code or name its kind requires, and a compensation at most the step it undoes';
 
 export class UnsupportedEventFeatureError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -373,9 +365,7 @@ export class UnsupportedGatewayShapeError extends UnsupportedConstructError {
     super(
       `exclusive gateway '${elementId}' cannot be imported`,
       [
-        "note: Operaton's 'BpmnParse.validateExclusiveGateway' fails the " +
-          `deployment with "${detail}"`,
-        'note: no running process exists to write back',
+        `note: Operaton fails the deployment with "${detail}", so no running process exists to write back`,
         'help: give every route but the fallback a condition, and name the ' +
           "fallback in the gateway's 'default'",
       ],
@@ -418,9 +408,8 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
   switch (eventKind) {
     case 'start':
       return [
-        'note: a plain start event carries no definition',
-        `note: a process's start supports ${quotedList(START_TRIGGERS, 'or')}`,
-        `note: an event handler's start supports ${quotedList(HANDLER_START_TRIGGERS, 'or')}`,
+        `note: a plain start event carries no definition, a process's start supports ${quotedList(START_TRIGGERS, 'or')}, ` +
+          `and an event handler's start supports ${quotedList(HANDLER_START_TRIGGERS, 'or')}`,
       ];
     case 'end':
       return [

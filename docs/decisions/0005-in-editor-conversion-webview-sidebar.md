@@ -19,7 +19,7 @@ And how should the `operaton-moddle.json` lookup be resolved for the bundled ext
 ## Decision Drivers
 
 - Conversion must produce the same result whether invoked from the sidebar or the command palette, and a single execution path is preferable to separate implementations
-- The conversion pipeline logic must be unit-testable without a VS Code host; the extension host's `vscode` module is not importable under vitest
+- The conversion pipeline logic must be unit-testable without a VS Code host, since the extension host's `vscode` module is not importable under vitest
 - `operaton-moddle.json` resolution must be verified against the bundled extension, not just against source, because a successful `npm run build` does not guarantee activation if the asset path is wrong at runtime
 - The sidebar should track the VS Code theme automatically, with no external UI toolkit
 

@@ -41,7 +41,8 @@ Its build also writes the Monarch grammar that Langium generates and the languag
 - Good, because `language-configuration.json` moves to `packages/language`, where every editor front-end reads it, and the extension copies it in at `build:prepare` as it already does for the TextMate grammar.
 - Good, because `packages/extension`, its CI paths, launch configuration and docs stay where they are.
 - Neutral, because the worker builds its own language services beside the conversion package's, so it holds the grammar twice in memory.
-- Neutral, because the CLI keeps its own compile path, which formats diagnostics for a terminal; folding it into `conversion` is a possible follow-up.
+- Neutral, because the CLI keeps its own compile path, which formats diagnostics for a terminal.
+  Folding it into `conversion` is a possible follow-up.
 - Bad, because the workspace grows to five packages plus the test workspace, each with its own `package.json` and build step.
 
 ## Pros and Cons of the Options

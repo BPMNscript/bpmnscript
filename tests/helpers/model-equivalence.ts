@@ -22,13 +22,14 @@ import type {
 } from '@bpmn-script/transform';
 import {
   NORMALIZATIONS,
+  conditionKey,
   hasOnly,
   isPlainFlow,
   normalizeIr,
   type NormalizationName,
 } from './normalize-ir.ts';
 
-export { NORMALIZATIONS, normalizeIr, type NormalizationName };
+export { NORMALIZATIONS, conditionKey, normalizeIr, type NormalizationName };
 
 export type ModelComparison = 'same' | 'canonical' | 'restructured' | 'changed';
 
@@ -613,7 +614,7 @@ function containerSignature(container: BpmnProcess): string[] {
         const route = [...labels];
         const rank = ranked.includes(f) ? `#${ranked.indexOf(f)} ` : '';
         if (f.conditionExpression !== undefined) {
-          route.push(`if ${rank}${f.conditionExpression}`);
+          route.push(`if ${rank}${conditionKey(f.conditionExpression)}`);
         } else if (
           source !== undefined &&
           'defaultFlowId' in source &&

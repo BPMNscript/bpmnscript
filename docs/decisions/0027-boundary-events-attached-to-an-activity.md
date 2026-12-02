@@ -11,13 +11,16 @@ decision-makers: Marlon Kranz
 A host-less `on` handler compiles to an event sub-process that guards its whole enclosing process or subprocess body, as the decision outcome below records.
 BPMN has a second, narrower attachment for the same catch vocabulary: a `bpmn:boundaryEvent` docked directly on one activity, which only catches while that activity is running and, depending on `cancelActivity`, either cancels it the moment the trigger fires or lets it keep running alongside the catch.
 Giving `on` an optional host turns it into this second attachment form without introducing a competing keyword or a second handler construct.
-Four questions settle together: how a host is spelled without colliding with the handler shape `on timer("PT2H")` that already parses; which of the language's catchable triggers may attach; what a hosted body compiles to, given that the host-less form's meaning must not move; and how a token that appears directly at a boundary event, without ever traversing the main flow, is represented in the dominator-based restructuring analysis (ADR-0014).
+The design settles how a host is spelled without colliding with the handler shape `on timer("PT2H")` that already parses, and which of the language's catchable triggers may attach.
+It settles what a hosted body compiles to, given that the host-less form's meaning must not move.
+It also settles how a token that appears directly at a boundary event, without ever traversing the main flow, is represented in the dominator-based restructuring analysis (ADR-0014).
 
 ## Decision Drivers
 
 - Every trigger word is a soft identifier (ADR-0023), so a new syntax slot cannot recover disambiguation from the trigger word's token type, only from structure the grammar contributes at parse time.
 - The host-less handler's meaning is exercised by existing golden fixtures: a hosted handler is a new attachment form layered next to it, not a replacement.
-- Operaton's own parser (`BpmnParse.parseBoundaryEvents`) is the authority on which triggers, and which host shapes, a boundary event may legally carry; a surface stricter than the engine owes a reason.
+- Operaton's own parser (`BpmnParse.parseBoundaryEvents`) is the authority on which triggers, and which host shapes, a boundary event may legally carry.
+  A surface stricter than the engine owes a reason.
 - The restructuring analysis (ADR-0014) is total over every valid IR, and a boundary event is the IR's first flow-element shape with outgoing edges but no incoming ones.
 - The honest import contract (ADR-0012) forbids silent mangling on import, and a compensation boundary pairs with its handler through an association, which the import has to keep (ADR-0028).
 
@@ -58,10 +61,10 @@ Because a hosted handler's body is not its own container, the scope provider's f
 That is what makes `goto` legal in both directions across a hosted handler's body, since both a `goto` inside the body reaching the main flow and a main-flow `goto` reaching into the body resolve against the one container the lowering actually places their statements in.
 
 The restructuring analysis wires every boundary event to its container's virtual entry, unconditionally, the same way it already wires every start event.
-This is the honest model: at runtime a token genuinely appears at a boundary event the moment its trigger fires while its host is running, without ever traversing a sequence flow into it.
+This is the honest model: at runtime a token appears at a boundary event the moment its trigger fires while its host is running, without ever traversing a sequence flow into it.
 Without this wiring, an escape chain has no immediate dominator at all, and the restructurer can recognize an `if`, a `while`, or a clean join only relative to a dominance relationship, so the chain could never print as anything but unstructured `goto`s.
 The accepted trade-off is that a node reachable from both the main flow and an escape chain loses a tight immediate dominator, since neither the main flow's split nor the escape chain alone reaches it unconditionally.
-The dominance result is correct: a region two independent entry points can both reach is genuinely not dominated by either one's split.
+The dominance result is correct: a region two independent entry points can both reach is not dominated by either one's split.
 
 A boundary event's id is `Boundary_<hostId>_<trigger>`, collision-resolved against the same document-wide `taken` set the implicit start and end ids already share.
 The one case this scheme does not fully disambiguate is two boundary handlers sharing a host and a trigger but differing in code: `on Pack: error(A)` and `on Pack: error(B)` are legal, non-duplicate handlers under the validator's `(host, trigger, code)` key, yet both base to the identical `Boundary_Pack_error`, so which one receives the `_2` suffix is positional.

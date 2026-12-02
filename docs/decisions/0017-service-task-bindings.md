@@ -60,7 +60,7 @@ A task prints its injected fields, then its properties, then its mappings, then 
 
 `resultVariable` is refused beside `class` or `delegate` because `parseServiceTaskLike` fails the deployment there, with the message `'resultVariableName' not supported for <element> elements using '<attribute>'`.
 The validator quotes that refusal under the element name the engine uses and names the fix, and the importer refuses the same document with the same text.
-Like the built-in field checks, these checks ask only once exactly one binding is written; a task with two bindings has that conflict to fix first.
+Like the built-in field checks, these checks ask only once exactly one binding is written, since a task with two bindings has that conflict to fix first.
 
 ### Consequences
 
@@ -77,7 +77,8 @@ Like the built-in field checks, these checks ask only once exactly one binding i
 
 ### Confirmation
 
-The `external-task` golden pair under `tests/golden` compiles to the shape `parseExternalServiceTask` reads, imports back with no warning, and prints to source that re-desugars to the same IR; its suite asserts the complete binding of all three tasks at every hop and the frozen `extensionElements` text.
+The `external-task` golden pair under `tests/golden` compiles to the shape `parseExternalServiceTask` reads, imports back with no warning, and prints to source that re-desugars to the same IR.
+Its suite asserts the complete binding of all three tasks at every hop and the frozen `extensionElements` text.
 The `mail-and-shell` golden pair carries a mail `service` task and a shell `send` task and round-trips byte for byte, and the `engine-attributes` pair binds its `AssessBodywork` task with an expression beside its `resultVariable`.
 The binding tables in `packages/language/test/validating.test.ts` pin the exactly-one-binding message, the required-field, undeclared-field, and shell-value-shape refusals, each external-extra diagnostic, and `resultVariable` beside each of the five bindings, and the import tables in `packages/transform/test/xml-to-ir.test.ts` pin each refusal and warning.
 `tests/e2e/forms-and-external-tasks.test.ts` fetches the charge from a real engine and fails it with a matching and a non-matching message, and the mail end-to-end case asserts the engine refuses a mail task with no body, citing the same message `validateFieldDeclarationsForEmail` throws.

@@ -3,11 +3,13 @@ import { astToIr, HISTORY_TIME_TO_LIVE } from '@bpmn-script/transform';
 import type {
   BpmnDocument,
   BpmnProcess,
+  ConditionValue,
   FlowElement,
 } from '@bpmn-script/transform';
 import {
   compareDocuments,
   compareModels,
+  conditionKey,
   type ModelComparison,
   type ModelReport,
   type NormalizationName,
@@ -1529,5 +1531,103 @@ describe('compareDocuments', () => {
     ];
     for (const [a, b] of pairs)
       expect(compareDocuments(doc(a), doc(b))).toEqual(compareModels(a, b));
+  });
+});
+
+describe('script conditions', () => {
+  const script = (
+    format: string,
+    code: string,
+    resource?: string,
+  ): ConditionValue => ({
+    kind: 'script',
+    format,
+    code,
+    ...(resource === undefined ? {} : { resource }),
+  });
+
+  it.each<[title: string, condition: ConditionValue, key: string]>([
+    ['a UEL body keys as written', '${x > 1}', '${x > 1}'],
+    [
+      'a script keys as its fence with the language lowercased',
+      script('Groovy', 'x > 1'),
+      '```groovy x > 1```',
+    ],
+    [
+      'a loaded script keys with its path',
+      script('JavaScript', '', 'deployment://d.js'),
+      '```javascript ``` from deployment://d.js',
+    ],
+  ])('%s', (_title, condition, key) => {
+    expect(conditionKey(condition)).toBe(key);
+  });
+
+  // An exclusive split whose route into A carries `first`, beside a UEL route.
+  const routed = (
+    first: ConditionValue,
+    routes = ['G -> A', 'G -> B ? ${y}'],
+  ): BpmnProcess => {
+    const ir = split(routes);
+    return {
+      ...ir,
+      sequenceFlows: ir.sequenceFlows.map((f) =>
+        f.targetRef === 'A' ? { ...f, conditionExpression: first } : f,
+      ),
+    };
+  };
+  const groovy = script('groovy', 'x > 1');
+  const gateway = 'Gateway_exclusiveGateway_[in:T]_[out:A,B]';
+  const routeA = 'A ```groovy x > 1```';
+  const routeB = 'B ${"accessors":[],"kind":"varRef","name":"y"}';
+  const routeOrder = (a: string[], b: string[]) => ({
+    container: 'p',
+    element: gateway,
+    fields: [{ path: 'routeOrder', a, b }],
+  });
+
+  it.each<[title: string, a: BpmnProcess, b: BpmnProcess, want: ModelReport]>([
+    [
+      'an equal script condition is the same',
+      routed(groovy),
+      routed(script('groovy', 'x > 1')),
+      { level: 'same', normalizations: [], differences: [] },
+    ],
+    [
+      'a language differing in case only is canonical',
+      routed(script('Groovy', 'x > 1')),
+      routed(groovy),
+      { level: 'canonical', normalizations: [], differences: [] },
+    ],
+    [
+      'changed script code is changed in the route order and in the code',
+      routed(groovy),
+      routed(script('groovy', 'x > 2')),
+      {
+        level: 'changed',
+        normalizations: [],
+        differences: [
+          routeOrder([routeA, routeB], ['A ```groovy x > 2```', routeB]),
+          {
+            container: 'p',
+            element: `Flow_${gateway}_A`,
+            fields: [
+              { path: 'conditionExpression.code', a: 'x > 1', b: 'x > 2' },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      'a swapped route order is changed',
+      routed(groovy),
+      routed(groovy, ['G -> B ? ${y}', 'G -> A']),
+      {
+        level: 'changed',
+        normalizations: [],
+        differences: [routeOrder([routeA, routeB], [routeB, routeA])],
+      },
+    ],
+  ])('%s', (_title, a, b, want) => {
+    expect(compareModels(a, b)).toEqual(want);
   });
 });

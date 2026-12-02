@@ -51,20 +51,17 @@ const ROWS: Row[] = [
         category: 'rewritten',
         message:
           "the file's 'camunda' namespace was read as the 'operaton' namespace\n" +
-          "note: 'BpmnParse.OPERATON_BPMN_EXTENSIONS_NS' falls back to the 'camunda' URI wherever the 'operaton' spelling is absent\n" +
-          "note: the rebuilt document carries 'operaton:' alone",
+          "note: Operaton falls back to the 'camunda' URI wherever the 'operaton' spelling is absent, and the rebuilt document carries 'operaton:' alone",
       },
       unmapped(
         'Participant_Billing',
         "pool 'Accounting' (Participant_Billing) was not imported\n" +
-          "note: it names the imported process 'billing'\n" +
-          "note: 'BpmnParse.parseCollaboration' records it for the diagram alone\n" +
-          'note: the rebuilt pool is named after the process',
+          "note: Operaton reads a pool for the diagram alone, and the rebuilt pool around process 'billing' is named after the process",
       ),
       unmapped(
         'Flow_Confirmed',
         "message flow 'Flow_Confirmed' from 'Announce' to 'OrderConfirmed' was not imported\n" +
-          "note: 'BpmnParse' reads no message flow, so the process runs the same without it",
+          'note: Operaton reads no message flow, so the process runs the same without it',
       ),
     ],
     compiled: { collaborations: 1, processes: 2 },
@@ -105,7 +102,7 @@ process billing {
       unmapped(
         'sketch',
         "process 'sketch' is not marked executable and was not imported\n" +
-          "note: 'BpmnParse.parseProcessDefinitions' does not deploy it either",
+          'note: Operaton does not deploy it either',
       ),
     ],
     compiled: { collaborations: 1, processes: 3 },

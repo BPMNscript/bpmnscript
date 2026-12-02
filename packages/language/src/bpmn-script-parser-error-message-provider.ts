@@ -22,12 +22,14 @@ import {
 } from './vocabulary.js';
 
 const ID_TOKEN_NAME = 'ID';
+const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
 const EOF_TOKEN_NAME = 'EOF';
 const ELSE_KEYWORD = 'else';
 
-const STEP_KEYWORD_NOTE =
-  'note: every step starts with a keyword such as ' +
+const STEP_KEYWORDS =
   "'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+
+const STEP_KEYWORD_NOTE = `note: every step starts with a keyword such as ${STEP_KEYWORDS}`;
 
 /** What each terminal means to an author; a keyword token is named after its text. */
 const TERMINAL_NOUNS: Readonly<Record<string, string>> = {
@@ -43,6 +45,7 @@ const TERMINAL_NOUNS: Readonly<Record<string, string>> = {
 
 /** These three starting the alternatives mean any value fits. */
 const VALUE_START_TOKENS = ['ID', 'INT', 'STRING'];
+const ANY_VALUE = 'a value';
 
 /** More choices than this read as noise, so the message names the found token instead. */
 const MAX_LISTED_CHOICES = 4;
@@ -98,7 +101,7 @@ function choiceNouns(paths: readonly (readonly TokenType[])[]): string[] {
     ...new Set(paths.flatMap((path) => (path[0] ? [path[0].name] : []))),
   ];
   if (VALUE_START_TOKENS.every((name) => names.includes(name))) {
-    return ['a value'];
+    return [ANY_VALUE];
   }
   return [...new Set(names.map(tokenNoun))];
 }
@@ -109,6 +112,15 @@ function expectedOrUnexpected(
   previous: Token | undefined,
 ): string {
   const nouns = choiceNouns(paths);
+  // Where a fence fails but any value fits, an expression is expected, as in
+  // `until (...)` or `error X when ...`, which Operaton reads as UEL alone.
+  if (
+    actual?.tokenType.name === FENCED_SCRIPT_TOKEN_NAME &&
+    nouns.length === 1 &&
+    nouns[0] === ANY_VALUE
+  ) {
+    return SCRIPT_OUT_OF_PLACE_MESSAGE;
+  }
   if (nouns.length > 0 && nouns.length <= MAX_LISTED_CHOICES) {
     return `expected ${formatPlainWordList(nouns)}${afterPhrase(previous)}`;
   }
@@ -138,8 +150,7 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     if (expected.name === '=' && rule === 'IoParameter') {
       return diagnosticText(
         `expected '=' after '${options.previous.image}'`,
-        "note: inside a block, two plain words start a parameter such as 'input name = value'",
-        STEP_KEYWORD_NOTE,
+        `note: inside a block, two plain words start a parameter such as 'input name = value', and every step starts with a keyword such as ${STEP_KEYWORDS}`,
       );
     }
     // A misplaced `var` or `for`, or a plain word after the first step, ends the
@@ -265,6 +276,11 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
   }
 }
 
+const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
+  'a script cannot stand here',
+  "note: only a flow condition and 'condition(...)' take a script in place of an expression",
+);
+
 const VAR_PLACEMENT_MESSAGE = diagnosticText(
   "a variable declaration ('var ...') comes after the first step",
   'note: declarations come before the first step of the process',
@@ -296,8 +312,7 @@ function stepKeywordMessage(word: string): string {
 function declarationOrStepMessage(word: string): string {
   return diagnosticText(
     `'${word}' is neither a known declaration nor a step keyword`,
-    `note: a declaration starting with a plain word is ${formatWordList([...DECLARED_CODE_TRIGGERS])} followed by the name it declares`,
-    STEP_KEYWORD_NOTE,
+    `note: a declaration starting with a plain word is ${formatWordList([...DECLARED_CODE_TRIGGERS])} followed by the name it declares, and every step starts with a keyword such as ${STEP_KEYWORDS}`,
   );
 }
 

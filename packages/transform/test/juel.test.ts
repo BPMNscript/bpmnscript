@@ -52,7 +52,9 @@ describe('parseJuel: structured classification', () => {
     ['${total % 2}', 'total % 2'],
     ['${ready ? a : b}', 'ready ? a : b'],
     ['${order.items[0].price}', 'order.items[0].price'],
-    ['${flag-name}', 'flag-name'],
+    ['${a-b}', 'a - b'],
+    ['${a-1}', 'a - 1'],
+    ['${productValue-clientCredit<10}', 'productValue - clientCredit < 10'],
     ['${region == "a\\\\b"}', 'region == "a\\\\b"'],
     ['${map["a\\\\b"]}', 'map["a\\\\b"]'],
     ['${greeting == "say \\"hi\\""}', 'greeting == "say \\"hi\\""'],
@@ -72,6 +74,7 @@ describe('parseJuel: structured classification', () => {
 describe('parseJuel: raw classification keeps the verbatim body and its opener', () => {
   it.each([
     ['${execution.getVariable("x")}', 'execution.getVariable("x")', '$'],
+    ["${execution.getVariable('a-b')}", "execution.getVariable('a-b')", '$'],
     ['${obj.method().chained()}', 'obj.method().chained()', '$'],
     ['${a.b.c()}', 'a.b.c()', '$'],
     ['${size(list)}', 'size(list)', '$'],

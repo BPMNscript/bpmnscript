@@ -366,15 +366,14 @@ describe('astToIr: source the validator rejects still lowers', () => {
 });
 
 describe('astToIr: normalizations that print back unchanged', () => {
-  it('lowers a fenced script to its canonical format, and a builtin type to its lower-case discriminator', async () => {
-    // Operaton lowercases the script language and compares the builtin type
-    // case-insensitively.
+  it('keeps a fenced script language exactly as written, and lowers a builtin type to its lower-case discriminator', async () => {
+    // Operaton compares the builtin type case-insensitively.
     const result = await ir(
       'process P { script A ```JS\nx = 1;\n``` script B ```js\r\nx = 1;\n``` service M(type: "Mail") }',
     );
     expect(result.flowElements.slice(1, -1)).toEqual([
-      scriptTask('A', 'javascript', 'x = 1;\n'),
-      scriptTask('B', 'javascript', 'x = 1;\n'),
+      scriptTask('A', 'JS', 'x = 1;\n'),
+      scriptTask('B', 'js', 'x = 1;\n'),
       { kind: 'serviceTask', id: 'M', binding: builtinBinding('mail') },
     ]);
   });
@@ -855,7 +854,7 @@ describe('astToIr: scripts loaded from a file', () => {
     );
     const [sc, both, dyn, svc] = result.flowElements.slice(1, -1);
     expect(sc).toEqual({
-      ...scriptTask('Sc', 'javascript', ''),
+      ...scriptTask('Sc', 'JS', ''),
       resource: 'deployment://calc.js',
       resultVariable: 'out',
     });
@@ -903,5 +902,60 @@ describe('astToIr: scripts loaded from a file', () => {
         },
       ],
     });
+  });
+});
+
+describe('astToIr: script conditions', () => {
+  const groovy = (code: string, resource?: string) => ({
+    kind: 'script',
+    format: 'groovy',
+    code,
+    ...(resource === undefined ? {} : { resource }),
+  });
+  const flowConditions = (container: FlowContainer): unknown[] =>
+    container.sequenceFlows
+      .map((flow) => flow.conditionExpression)
+      .filter((c) => c !== undefined);
+  const conditionalDefs = (container: FlowContainer): unknown[] =>
+    container.flowElements.flatMap((fe) =>
+      'eventDefinition' in fe && fe.eventDefinition?.kind === 'conditional'
+        ? [fe.eventDefinition.condition]
+        : [],
+    );
+
+  it('a script condition compiles to the script Operaton runs, code trimmed and language as written', async () => {
+    await expectLowering(
+      [
+        ['if (```groovy amount > 100```) { user A }', [groovy('amount > 100')]],
+        [
+          'if (x) { user A } else if (```JS  a < b ```) { user B }',
+          ['${x}', { kind: 'script', format: 'JS', code: 'a < b' }],
+        ],
+        ['while (```groovy\n  n < 3\n```) { user A }', [groovy('n < 3')]],
+        ['do { user A } while (```groovy ok```)', [groovy('ok')]],
+        [
+          'parallel { if (```groovy a```) { user A } else { user B } }',
+          [groovy('a')],
+        ],
+        [
+          'if (```juel ${a}```) { user A }',
+          [{ kind: 'script', format: 'juel', code: '${a}' }],
+        ],
+        [
+          'if (```groovy``` from "deployment://c.groovy") { user A }',
+          [groovy('', 'deployment://c.groovy')],
+        ],
+        [
+          'user Check on Check: condition(```groovy ready```) { user B }',
+          [groovy('ready')],
+        ],
+        [
+          'await condition(```groovy\n  ready\n``` from "deployment://c.groovy")',
+          [groovy('ready', 'deployment://c.groovy')],
+        ],
+      ],
+      inProcess,
+      (process) => [...flowConditions(process), ...conditionalDefs(process)],
+    );
   });
 });

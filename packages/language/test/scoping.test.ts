@@ -131,8 +131,7 @@ async function checkCodeRow(
 const BOUNDARY_RULE = {
   subprocess: 'note: a goto cannot cross a subprocess boundary',
   handler:
-    'note: a goto cannot cross an event handler boundary\n' +
-    "note: an event handler's steps run only when its event fires",
+    "note: a goto cannot cross an event handler boundary, since an event handler's steps run only when its event fires",
   host: 'note: a boundary event attaches to an activity in its own scope',
 } as const;
 

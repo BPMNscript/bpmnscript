@@ -20,6 +20,7 @@ import {
   isVarRef,
   isFlag,
   isParenValue,
+  isScriptLiteral,
   isSetting,
   isThrowStatement,
   type CodeDecl,
@@ -28,6 +29,7 @@ import {
   type Flag,
   type ParenItem,
   type ParenValue,
+  type ScriptLiteral,
   type Setting,
 } from './generated/ast.js';
 
@@ -42,6 +44,15 @@ export function flagsOf(items: ParenItem[]): Flag[] {
 /** A second one is a duplicate the validator reports. */
 export function payloadItemOf(items: ParenItem[]): ParenValue | undefined {
   return items.find(isParenValue);
+}
+
+/** The script or expression of `condition(...)`, which sits first. */
+export function conditionPayloadOf(
+  items: ParenItem[],
+): Expr | ScriptLiteral | undefined {
+  const head = items[0];
+  if (isScriptLiteral(head)) return head;
+  return isParenValue(head) ? head.value : undefined;
 }
 
 /** Only a bare name declares a variable; `code: "LITERAL"` reads rather than binds. */
@@ -217,12 +228,6 @@ export function payloadTextOf(items: ParenItem[]): string | undefined {
   if (isVarRef(value)) return value.ref.$refText;
   if (isRawExpr(value)) return value.raw;
   return undefined;
-}
-
-/** A word names a declaration and a `${...}` is an expression, so only quoted text counts. */
-export function hasQuotedPayload(items: ParenItem[]): boolean {
-  const value = payloadItemOf(items)?.value;
-  return value !== undefined && isLiteralString(value);
 }
 
 export interface TimerPayload {

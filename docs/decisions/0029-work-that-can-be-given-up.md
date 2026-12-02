@@ -63,8 +63,10 @@ A handler on a block whose body holds no cancel end warns for the same reason, s
 ### Confirmation
 
 `packages/language/test/` and `packages/transform/test/` pin both heads, both cancel positions, the placement rules, the two pairing warnings, the lowering, and the printed line.
-Every import refusal is pinned by its error class, each one carrying wording of its own compared against the whole message rather than a substring of it; the exception is the cancel definition on a handler's start event, pinned by the event kind and the definition type the error records.
-The frozen pair `tests/golden/transactions.{bpmnscript,bpmn}` nests the two heads inside each other each way round, hangs a cancel handler and an error handler on one block, and holds an ordinary block with an undo block of its own so a run that gives it up has finished work to undo; `tests/transactions.round-trip.test.ts` compares the compiled XML byte for byte and requires an import with no warning at all.
+Every import refusal is pinned by its error class, each one carrying wording of its own compared against the whole message rather than a substring of it.
+The exception is the cancel definition on a handler's start event, pinned by the event kind and the definition type the error records.
+The frozen pair `tests/golden/transactions.{bpmnscript,bpmn}` nests the two heads inside each other each way round, hangs a cancel handler and an error handler on one block, and holds an ordinary block with an undo block of its own so a run that gives it up has finished work to undo.
+`tests/transactions.round-trip.test.ts` compares the compiled XML byte for byte and requires an import with no warning at all.
 `tests/e2e/booking-attempt.test.ts` deploys to a real Operaton and drives it over REST: the declined run leaves through the handler and the seat held earlier goes back on sale, only the run that gave the block up records it as canceled, and the run that paid carries the booking past the block untouched.
 
 ## More Information

@@ -39,6 +39,7 @@ const FIXTURE = bpmnDoc(
   '    <bpmn:startEvent id="S" />\n' +
     '    <bpmn:exclusiveGateway id="Decide" default="Flow_Decide_Review" />\n' +
     '    <bpmn:manualTask id="SignOff" />\n' +
+    '    <bpmn:userTask id="Escalate" operaton:assignee="demo" />\n' +
     '    <bpmn:userTask id="Review" operaton:assignee="demo">\n' +
     '      <bpmn:standardLoopCharacteristics />\n' +
     '    </bpmn:userTask>\n' +
@@ -51,8 +52,13 @@ const FIXTURE = bpmnDoc(
     // A free variable here would draw an unrelated "not declared" diagnostic.
     '      <bpmn:conditionExpression operaton:resource="deployment://check.groovy">${1 &lt; 2}</bpmn:conditionExpression>\n' +
     '    </bpmn:sequenceFlow>\n' +
+    // The same path beside a language is a loaded script and draws no warning.
+    '    <bpmn:sequenceFlow id="Flow_Decide_Escalate" sourceRef="Decide" targetRef="Escalate">\n' +
+    '      <bpmn:conditionExpression language="groovy" operaton:resource="deployment://check.groovy" />\n' +
+    '    </bpmn:sequenceFlow>\n' +
     '    <bpmn:sequenceFlow id="Flow_Decide_Review" sourceRef="Decide" targetRef="Review" />\n' +
     '    <bpmn:sequenceFlow id="Flow_SignOff_E" sourceRef="SignOff" targetRef="E" />\n' +
+    '    <bpmn:sequenceFlow id="Flow_Escalate_E" sourceRef="Escalate" targetRef="E" />\n' +
     '    <bpmn:sequenceFlow id="Flow_Review_E" sourceRef="Review" targetRef="E" />',
   GLOBAL_SCRIPT_TASK_ROOT,
 );
@@ -95,8 +101,7 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
     category: 'extensionAttribute',
     message:
       "setting 'operaton:resource' on 'Flow_Decide_SignOff' was not imported\n" +
-      "note: it only takes effect alongside a 'language' attribute\n" +
-      'note: on its own the condition runs as the expression written in the body',
+      "note: it only takes effect alongside a 'language' attribute, and on its own the condition runs as the expression written in the body",
   },
   {
     elementId: 'G3',
@@ -206,22 +211,20 @@ const SUPPORTED_ELEMENTS_NOTE =
 describe('every construct the import refuses names itself in its own message', () => {
   it.each([
     [
-      'a scripted condition expression names the language it would run in',
+      'a scripted condition with an empty language states that Operaton refuses to deploy it',
       bpmnDoc(
         '    <bpmn:startEvent id="S" />\n' +
           '    <bpmn:userTask id="T" />\n' +
           '    <bpmn:endEvent id="E" />\n' +
           '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T">\n' +
-          '      <bpmn:conditionExpression language="groovy">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
+          '      <bpmn:conditionExpression language="">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
           '    </bpmn:sequenceFlow>\n' +
           '    <bpmn:sequenceFlow id="Flow_T_E" sourceRef="T" targetRef="E" />',
       ),
       UnsupportedConditionExpressionError,
       [
-        "condition on 'Flow_S_T' cannot be imported: it declares 'language=\"groovy\"'",
-        'note: Operaton runs it in a script engine rather than evaluating it as UEL',
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
-        'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
+        "condition on 'Flow_S_T' cannot be imported: it declares an empty 'language'",
+        'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
     [
@@ -258,7 +261,7 @@ describe('every construct the import refuses names itself in its own message', (
       UnsupportedServiceTaskFormError,
       [
         "service task 'NotifyBeta' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
-        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\" ('BpmnParse.parseServiceTaskLike')",
+        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\"",
       ].join('\n'),
     ],
     [

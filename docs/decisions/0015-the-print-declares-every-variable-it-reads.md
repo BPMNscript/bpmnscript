@@ -33,7 +33,8 @@ Chosen option: declare on print every variable the body reads bare, typed `any`,
 
 The header gets one `var <name>: any` line per name the body reads in a position the script writes bare and nothing types, sorted by name.
 The positions are the ones the validator reads a variable at: a flow's condition, a loop's count and completion condition, a conditional trigger, an error mapping's condition, an `in` mapping's source, and a bare collection.
-A body prints bare only when it fits the expression subset, so only those bodies contribute names; a raw `"${...}"` body is opaque to the validator and to the print alike.
+A body prints bare only when it fits the expression subset, so only those bodies contribute names.
+A raw `"${...}"` body is opaque to the validator and to the print alike.
 The typed set is the validator's symbol table, `DefaultVariableSymbolProvider.collect`.
 It holds every form field, every catch binding, every input and output parameter name, every loop element variable, and the four counters `MultiInstanceActivityBehavior` sets once anything repeats.
 `externalTask` inside a mapping and the source of an `out` mapping are left out for the reasons the validator leaves them out: the one is resolved on the external task's execution, the other in the called process.

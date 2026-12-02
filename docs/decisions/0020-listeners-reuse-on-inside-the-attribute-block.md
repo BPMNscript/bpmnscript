@@ -82,7 +82,8 @@ The timer job's own settings, `jobPriority`, `retryCycle` and `exclusive`, go on
   Highlighting, completion, and the binding diagnostic extend to listeners for free.
 - Good, because every program the validator accepts deploys, and a Modeler-authored file with an assignment listener or an id-carrying timeout listener imports without a refusal or a warning.
 - Good, because a listener's binding is a list of its own rather than the members every other element carries.
-  A listener's block nests no form, no input or output parameter, and no other listener; the one member it holds beside its bindings is an injected field (ADR-0018).
+  A listener's block nests no form, no input or output parameter, and no other listener.
+  The one member it holds beside its bindings is an injected field (ADR-0018).
 - Good, because a process's start and end listeners read as a step's do, and a Modeler-drawn process carrying one imports and prints without a warning.
 - Bad, because a reader must check the enclosing context to know which `on` they are looking at: inside a task's braces it is a callback, at statement position it is a catch, and at the top of a process body it is a process listener.
 - Bad, because a timeout listener's authored id is replaced by the minted one on a round trip, so a document that names its timeout listeners rebuilds under the tool's names.

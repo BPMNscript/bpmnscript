@@ -19,9 +19,9 @@ flowchart LR
     XML -- xmlToIr --> IR
 ```
 
-The four solid arrows are this package; the dotted one is the parser from `@bpmn-script/language`.
+The four solid arrows are this package, and the dotted one is the parser from `@bpmn-script/language`.
 `astToIr` turns the parsed DSL into IR, `irToXml` writes deployable BPMN XML and runs auto-layout for the diagram coordinates, `xmlToIr` reads an existing BPMN file back into IR, and `irToDsl` prints IR as `.bpmnscript` text.
-Compiling is `astToIr` then `irToXml`; decompiling is `xmlToIr` then `irToDsl`.
+Compiling is `astToIr` then `irToXml`, and decompiling is `xmlToIr` then `irToDsl`.
 
 The IR names the engine settings it carries without a vendor prefix, and the `operaton:` prefix itself is applied inside `irToXml` alone.
 Details the IR does not model at all, such as the process's `targetNamespace`, are attached there too.
@@ -74,14 +74,15 @@ interface SequenceFlow {
   id: string;
   sourceRef: string; // id of source FlowElement
   targetRef: string; // id of target FlowElement
-  conditionExpression?: string; // e.g. "${amount > 1000}"
+  conditionExpression?: ConditionValue; // "${amount > 1000}", or a ScriptValue
   conditionDocumentation?: string; // the bpmn:documentation inside the condition
 }
 ```
 
 Every event and activity kind above also carries the flat engine settings Operaton reads off a flow node: `asyncBefore`, `asyncAfter`, `exclusive`, `jobPriority`, and `retryCycle` (the `operaton:failedJobRetryTimeCycle` element body), plus `executionListeners`.
 Only non-default values are stored, so `asyncBefore` and `asyncAfter` are `true` or absent and `exclusive` is `false` or absent.
-On a node that carries a timer, `exclusive` is written on the `bpmn:timerEventDefinition` as well as on the event tag, since `BpmnParse.parseTimer` locks the timer job from the definition and the tag's copy reaches only the async continuation job; the importer takes the definition's value, falls back to the tag's, and warns once when the two are written apart ([ADR-0021](../../docs/decisions/0021-operaton-engine-attributes-as-named-ir-fields.md)).
+On a node that carries a timer, `exclusive` is written on the `bpmn:timerEventDefinition` as well as on the event tag, since `BpmnParse.parseTimer` locks the timer job from the definition and the tag's copy reaches only the async continuation job.
+The importer takes the definition's value, falls back to the tag's, and warns once when the two are written apart ([ADR-0021](../../docs/decisions/0021-operaton-engine-attributes-as-named-ir-fields.md)).
 Every gateway kind carries the five settings too, written on the statement head that synthesizes it, but no listeners: the four gateway types extend `JobSettings` rather than the wider `EngineAttributes`, since a listener needs a textual identity a synthesized gateway lacks.
 A `StartEvent` and a `UserTask` share the form reference, `formKey` or `formRef` with its binding, so a start carries it on every start of the process scope and the import refuses an invalid pair only on the default start, whose form the engine parses.
 They also carry `formFields`, the `operaton:formData` block: a `FormField` has a type (`string`, `number`, `boolean`, `date`, or `enum`), a label, a default, the `datePattern` a date is parsed with, an enum's `values`, its `constraints` in the order the engine validates them, each a name from the closed `FormConstraintName` union and a `config`, and its `properties`, the `operaton:property` entries.
@@ -93,7 +94,9 @@ An `IoParameter` is a name and one `IoValue`, tagged `text`, `script`, `list`, o
 The same seven carry an optional `loop`, a `LoopCharacteristics` holding the `cardinality`, the `collection` and the `elementVariable` each run binds from it, a `completionCondition`, and `sequential`, which is `true` or absent because the engine runs the instances at once by default.
 The count, the element variable and the completion condition each carry an optional `...Documentation` beside them, as a timer definition does for its `expression` and a conditional one for its `condition`: the `bpmn:documentation` inside that value's own element, with a documented element variable written as a named `bpmn:inputDataItem`.
 `LoopCharacteristics` also extends `JobSettings` minus `jobPriority`: the four settings a repeated statement writes onto the `multiInstanceLoopCharacteristics` element itself, read by the engine onto each run rather than around the whole repetition ([ADR-0022](../../docs/decisions/0022-repetition-the-for-clause-and-its-per-run-job-settings.md)).
-A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle; `timeout` is the one that carries a timer.
+A flow's `conditionExpression` and a conditional definition's `condition` are a `ConditionValue`: the UEL body with its wrapper, or, for a condition with a `language`, the `ScriptValue` a listener or a parameter carries, its code trimmed as the engine trims it and its `format` as the source spells it ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
+`conditionSource` returns the text either form holds.
+A `UserTask` also carries `taskListeners`, whose events are the six points of a task's human lifecycle, and `timeout` is the one that carries a timer.
 An `ExecutionListener` and a `TaskListener` carry exactly one binding, tagged `class`, `expression`, `delegateExpression`, or `script`, the first three being three of the forms a service task binds by and the fourth an inline script, which no service task takes.
 
 A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning and `mapDecisionResult`, legal only when `element` is `businessRule`), `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it), or `connector` (an `operaton:connector` extension element, written `service X(connector: "<id>")`).
@@ -139,10 +142,12 @@ const { source, warnings: printWarnings } = irToDsl(processes); // sync; warns f
 ```
 
 `exporterVersion` is written on `bpmn:definitions` and defaults to `0.0.0`.
-`irToXml` of one process lays it out as before and writes no pool.
+`irToXml` of one process lays it out alone and writes no pool.
 Two or more processes get a `bpmn:collaboration` with one participant per process, laid out one pool at a time and stacked top to bottom in one diagram (`src/pool-layout.ts`, [ADR-0009](../../docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 `irToDsl` prints each process as a block and joins the blocks with one blank line.
-`src/index.ts` also exports the IR types, `isGateway` and `gatewayDefaultFlowId` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
+It writes a one-line script condition inline after its tag.
+Import, print, compile and export keep every script language exactly as written, so `py` and `JavaScript` reach the engine unchanged, since Operaton may resolve an alias and its full name to different script engines ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
+`src/index.ts` also exports the IR types, `isGateway`, `gatewayDefaultFlowId` and `conditionSource` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
 
 ## The import contract
 
@@ -150,14 +155,14 @@ Apart from the diagram interchange data ([ADR-0009](../../docs/decisions/0009-au
 What it cannot represent falls into two buckets, split where the engine's own parse splits them ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
 
 Content the IR cannot express at all is refused: `xmlToIr` throws a subclass of `UnsupportedConstructError` before producing any IR, so there is no partial output.
-Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message names the engine method that fails the deployment.
+Content Operaton refuses to deploy is refused the same way, since there is nothing that runs to write back, and the message says in plain words that the engine fails the deployment.
 A shape the engine deploys and then fails on whenever it is evaluated is refused when the printed script would draw an error.
 A form constraint or default the engine cannot use is in that group, since the engine fails whenever the form is rendered or submitted.
 Where the printed script would draw a warning, the shape is carried with a `carriedAsWritten` warning instead.
 A document that is malformed rather than unsupported, such as one moddle cannot read, one whose root is not `bpmn:definitions`, or one with a sequence flow whose `sourceRef` or `targetRef` resolves to nothing, throws a `MalformedDocumentError`, which the CLI reports as a parse failure and exits `2`.
 Any other exception from `xmlToIr` is a bug, and the CLI exits `3`.
 Content the IR does not carry (an extra Operaton extension attribute, a lane, a text annotation) comes back through the `warnings` array instead.
-Every drop of a setting the engine reads names the method that reads it and says the document written back runs without it, so a reader can tell a cosmetic drop from one that changes what runs.
+Every drop of a setting the engine reads says in plain words what the engine does with it and that the document written back runs without it, so a reader can tell a cosmetic drop from one that changes what runs.
 
 Every BPMN element and every extension element `xmlToIr` cannot carry is reported, named by the tag the document spells and by its own id, and attributed to the element it sat on.
 A construct is reported whole, so a dropped `bpmn:ioSpecification` names itself rather than each data input inside it.
@@ -175,7 +180,7 @@ One is an attribute in a foreign namespace written directly on a mapped BPMN ele
 The same attribute on an Operaton extension element the IR reads is reported, a whole foreign-namespace extension element is reported too, and an attribute written in no namespace at all that BPMN does not declare is reported as well, since no editor writes there.
 The other is a BPMN attribute neither Operaton nor this surface reads, such as a process's `processType` or `isClosed`, or a send task's `messageRef`.
 Each of those is content left out.
-A lone `operaton:resource` on a sequence flow's condition expression or a conditional event definition's condition is the one exception that is reported rather than dropped: Operaton reads it only alongside a `language`, so on its own it reaches nothing, and the condition still imports as the expression its body writes.
+A lone `operaton:resource` on a sequence flow's condition expression or a conditional event definition's condition is the one exception that is reported rather than dropped: Operaton reads it only alongside a `language`, so on its own it reaches nothing, and the condition imports as the expression its body writes.
 
 ### Several processes
 
@@ -199,7 +204,8 @@ It is an `isSequential` or `triggeredByEvent` value outside `true` and `false`, 
 It is an id written on two elements, which the same validation refuses as a duplicate `xs:ID`, and an id outside the ASCII letters, digits, `_`, `-`, and `.` this tool reads, where the schema admits any letter.
 It is a `bpmn:import`, which `BpmnParse.parseImports` fails on for every type but WSDL.
 It is a process without an id, and a start event, a timer event, an event-based gateway, or a message or signal boundary event without one, which Operaton fails the deployment on.
-It is also an error, escalation, cancel or conditional boundary event without an id, which Operaton deploys and then fails the run on, and the message names the method that fails it; an id minted for it would make the rebuilt document run where the source does not.
+It is also an error, escalation, cancel or conditional boundary event without an id, which Operaton deploys and then fails the run on, and the message says when the run fails.
+An id minted for it would make the rebuilt document run where the source does not.
 Any other flow element without an id imports under a minted one ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 A refusal names such an element by its tag and container, as in `(a 'bpmn:userTask' without an id in 'p')`, since the minted id appears nowhere in the file.
 And it is no `bpmn:process` at all, or several processes of which none is marked `isExecutable="true"`, which `parseProcessDefinitions` deploys none of.
@@ -234,7 +240,7 @@ And it covers an `operaton:in`/`out` carrying a `variables` other than `all`, a 
 `UnsupportedEventDefinitionError` covers an event definition of the wrong kind for its position.
 
 `UnsupportedEventFeatureError` covers an event of the right kind in a shape the surface cannot express or the engine refuses to deploy.
-The conditions below are the ones a reader meets most; `src/xml-to-ir.ts` holds the full list.
+The conditions below are the ones a reader meets most, and `src/xml-to-ir.ts` holds the full list.
 Among them, on the surface's side, is a process start carrying an error, escalation, or compensation trigger, which Operaton ignores, a message start whose name is an expression, a sub-process start carrying a trigger, and a second start event in a sub-process or transaction.
 A thrown message refuses when it carries a connector, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
 A link definition naming no link refuses, and so does a sequence flow leaving a link throw or entering a link catch.
@@ -270,9 +276,11 @@ A `bpmn:loopCardinality` template with a space or a line break before or after i
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's, a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
 It is a form field `id` or an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
-It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body containing three consecutive backticks, which no fence this language has can enclose.
+It is a script language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `my lang` or `${day<3}`, which no known script engine has, so the engine deploys it and fails whenever the script runs.
+It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body containing three consecutive backticks or ending in a backtick, which no fence this language has can enclose.
 On the engine's side, each naming the method: an `operaton:inputOutput` on a start event or a boundary event (`ensureNoIoMappingDefined`), on any gateway or on an event handler (`checkActivityInputOutputSupported`), and an `operaton:outputParameter` on an end event (`checkActivityOutputParameterSupported`).
-A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it; the retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
+A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it.
+The retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
@@ -289,10 +297,13 @@ A padded body or one nesting a second template is refused, since the printer wou
 
 `UnsupportedAssignmentError` covers a user task carrying a `bpmn:humanPerformer` beside `operaton:assignee`, which `parseUserTaskCustomExtensions` refuses as a duplicate assignee, and more than one `bpmn:humanPerformer`, which `parseHumanPerformer` refuses.
 
-`UnsupportedConditionExpressionError` covers a sequence flow's condition or a conditional event definition's condition carrying a `language`, which Operaton evaluates in a script engine rather than as the UEL expression this tool writes, and one typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
+`UnsupportedConditionExpressionError` covers a sequence flow's condition typed through `xsi:type` as anything but `tFormalExpression`, which `parseConditionExpression` fails the deployment on.
+A condition with a `language` imports as a script condition ([ADR-0038](../../docs/decisions/0038-script-conditions.md)), and the error covers the shapes of it the engine cannot run.
+That is an empty `language`, which `ScriptUtil.getScript` refuses to deploy, and an empty script without an `operaton:resource`, which `ScriptCondition.evaluate` fails on whenever it evaluates the condition.
+A language outside the shape of a fence tag, a script path with a scheme the engine cannot load, and a body containing three consecutive backticks or ending in a backtick refuse as in every other script slot.
 It also covers a condition the engine evaluates to text, which `UelExpressionCondition.evaluate` refuses with "condition expression returns non-Boolean" whenever the flow is reached: a body with text around a template (`${a} == "true"`, `${a}&&${b}`, `LastAction=${x}`), and a body with no opener that cannot be wrapped as one template (`{a < 4}`).
 A conditional event's condition (`UnsupportedEventFeatureError`) and a repetition's `bpmn:completionCondition` (`UnsupportedLoopCharacteristicsError`, which refuses a padded body too, since `MultiInstanceActivityBehavior.completionConditionSatisfied` reads it untrimmed) refuse on the same grounds.
-The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it.
+The body of a flow or a conditional event is trimmed first, as `BpmnParse` trims it, and a script condition keeps its code trimmed.
 A composite loop count prints quoted and is carried.
 
 ### Import warnings
@@ -324,7 +335,7 @@ A caller can pick out the drops that change what runs without parsing the messag
 
 `extensionAttribute` covers an Operaton extension the IR does not read off the element carrying it: an `operaton:` element the moddle extension does not declare, a foreign vendor namespace, and an attribute with no IR field at all such as `operaton:formHandlerClass`.
 The question is asked per owner kind, so an `operaton:formData` on a service task is reported: no IR node reads it there.
-Where the owner is one the engine does read the setting on, the warning names the reader and says the document written back runs without it.
+Where the owner is one the engine does read the setting on, the warning says what the engine does with it and that the document written back runs without it.
 The importer carries a process's execution listeners, its `jobPriority` and `taskPriority`, `formKey` and `formRef` on a start, a form field's `businessKey`, and `operaton:inputOutput` on an end, throw or catch event.
 The drops that remain are an execution listener on a sequence flow (`parseExecutionListenersOnTransition`) or on any gateway kind (`parseExecutionListenersOnScope`), `formHandlerClass` on the process's own start (`parseStartFormHandlers`), and `async` or an `operaton:in` payload on a thrown signal (`parseSignalEventDefinition`).
 A mapping on a link catch is dropped with the note that Operaton runs it, since an `await link` has no block to hold one, and a mapping on a link throw is dropped with the note that the engine creates no activity for it.
@@ -338,15 +349,21 @@ An `operaton:initiator` or an `operaton:formData` on a start nested in a sub-pro
 It is asked again of every extension child the IR does read, so an unread attribute there is reported rather than leaving with the element that imports: an undeclared `operaton:` or foreign-namespace attribute on a listener or an input/output parameter, and the `id`/`name` decoration on an `operaton:value` list item.
 An `operaton:taskListener`'s `id` is consumed without a word: on a `timeout` listener it is the key `BpmnParse.parseTimeoutTaskListener` requires and the export mints one per timeout listener from the task id, and on every other event `parseTaskListener` never reads it.
 The same `operaton:value` tag on a form field is an enum value the IR reads, `id` and `name` included.
-An injected field drops in three shapes: one riding a binding other than `class`, `delegate`, or a built-in `type`, since Operaton hands no field list to any other; one whose stored value disagrees with the `${` or `#{` opening that decides whether it is written back as a literal or as an expression; and one whose `operaton:expression` child opens with whitespace before the `${`, as a pretty-printer indents it, since a raw template opens directly after its quote and a quoted literal opening with an expression is refused.
+An injected field drops in three shapes.
+The first rides a binding other than `class`, `delegate`, or a built-in `type`, since Operaton hands no field list to any other.
+The second has a stored value that disagrees with the `${` or `#{` opening that decides whether it is written back as a literal or as an expression.
+The third has an `operaton:expression` child that opens with whitespace before the `${`, as a pretty-printer indents it, since a raw template opens directly after its quote and a quoted literal opening with an expression is refused.
 A form field drops three things the engine never reads, each warning naming the method that ignores it: a `datePattern` off a `date` field, `operaton:value` children off an `enum` field, and a `config` on a `required` or `readonly` constraint.
 An external task's `operaton:taskPriority`, `operaton:properties`, or `operaton:errorEventDefinition` on a service, send, or business rule task bound by class, expression, delegate expression, decision, or a built-in mail or shell type is reported here too, one warning per item, since `parseExternalServiceTask` alone reads them and the step runs without them either way.
-On a thrown message the same three, and an injected field, are reported by their reader: with `operaton:type="external"` the sentence says `parseExternalServiceTask` reads it off the message definition (or off the event, for `operaton:properties`) and this surface's throw has no position for it, so the document written back runs without it; with any other binding, that the engine never reads it there.
+On a thrown message the same three, and an injected field, are reported by their reader: with `operaton:type="external"` the sentence says `parseExternalServiceTask` reads it off the message definition (or off the event, for `operaton:properties`) and this surface's throw has no position for it, so the document written back runs without it.
+With any other binding, the sentence says the engine never reads it there.
 A thrown message is a service task to the engine: `parseIntermediateThrowEvent` and `parseEndEvents` hand its message definition to `parseServiceTaskLike`, so every binding word, the injected fields, the result variable, the priority, and the error mappings are read off it, and a throw carrying the binding alone drops or refuses each of the rest.
 A `resultVariable` beside `external` or no binding on a thrown message is dropped with a warning that `parseServiceTaskLike` hands it to an expression binding alone.
 The `errorCodeVariable` and `errorMessageVariable` on such a definition warn as they do on a thrown error: the engine stores them and reads them off the catching definition alone.
-A task's `operaton:property` is keyed by `name`, as `BpmnParseUtil.parseOperatonExtensionProperties` reads it, and a form field's by `id`, as `DefaultFormHandler.parseProperties` reads it, so each side reports the other attribute as unread; an entry missing its key or its value is skipped with a warning.
-A repetition naming its collection in both the BPMN and the `operaton:` spelling keeps the one `MultiInstanceActivityBehavior.resolveNrOfInstances` reads and reports the other: when exactly one of the two is an expression (a value containing `{`), that one, since `parseMultiInstanceLoopCharacteristics` stores an expression and a variable name in two fields and the expression field is read first; otherwise the `bpmn:loopDataInputRef`, which the engine writes into the one field second.
+A task's `operaton:property` is keyed by `name`, as `BpmnParseUtil.parseOperatonExtensionProperties` reads it, and a form field's by `id`, as `DefaultFormHandler.parseProperties` reads it, so each side reports the other attribute as unread.
+An entry missing its key or its value is skipped with a warning.
+A repetition naming its collection in both the BPMN and the `operaton:` spelling keeps the one `MultiInstanceActivityBehavior.resolveNrOfInstances` reads and reports the other: when exactly one of the two is an expression (a value containing `{`), that one, since `parseMultiInstanceLoopCharacteristics` stores an expression and a variable name in two fields and the expression field is read first.
+Otherwise it keeps the `bpmn:loopDataInputRef`, which the engine writes into the one field second.
 An element variable named in both spellings keeps the `bpmn:inputDataItem`, written second into the engine's one field.
 A connector on a service, send, or business rule task is read as the binding, since the Connect plugin replaces whatever behaviour the step's other attributes built.
 The plugin trims the id, so the importer does too.
@@ -355,14 +372,17 @@ The refusals `parseServiceTaskLike` raises for that attribute still apply.
 The connector's `operaton:inputOutput` becomes `request` and `response` parameters: input names are keys of the request and output names are variables.
 A connector on an element the plugin never reads, such as a user task or an end event element, is dropped with the other extension content the engine ignores.
 An implementation attribute that a higher-ranked one shadows is reported here too, on a service, send, or business rule task, on a thrown message, and on a call activity naming both of its variable-mapping attributes, since Operaton never reads past the binding it resolves.
-An `operaton:in`/`out` on a call activity naming more than one shape keeps the one `parseCallableElementProvider` reads first and reports the rest: `variables="all"` ahead of a `source`, `sourceExpression`, or `target`, a `source` ahead of a `sourceExpression`, and a `businessKey` ahead of them all, which `parseInputParameter` takes while reading nothing else off that element; a second `businessKey` keeps the last, as `setBusinessKeyValueProvider` overwrites.
+An `operaton:in`/`out` on a call activity naming more than one shape keeps the one `parseCallableElementProvider` reads first and reports the rest: `variables="all"` ahead of a `source`, `sourceExpression`, or `target`, a `source` ahead of a `sourceExpression`, and a `businessKey` ahead of them all, which `parseInputParameter` takes while reading nothing else off that element.
+A second `businessKey` keeps the last, as `setBusinessKeyValueProvider` overwrites.
 Listeners repeat freely: several on one event import in document order, which is the order `CoreModelElement.addListenerToMap` and `TaskDefinition.addTaskListener` run them in.
 A listener naming two or more bindings keeps the first in the order `parseExecutionListener` and `parseTaskListener` read them (`class`, `expression`, `delegateExpression`, then an `operaton:script` child) and reports each loser.
-An empty `name`, `label`, `defaultValue`, or `operaton:assignee` is read as the empty text in the same way and carried as `""`, so the document written back spells the attribute as the source did; every other reader folds an empty attribute into an absent one.
+An empty `name`, `label`, `defaultValue`, or `operaton:assignee` is read as the empty text in the same way and carried as `""`, so the document written back spells the attribute as the source did.
+Every other reader folds an empty attribute into an absent one.
 A timer under a task listener that is not a `timeout` is dropped with a warning, since `parseTaskListener` reads no event definition there.
 An input/output parameter carrying body text beside one nested value keeps the nested value and reports the text, as `BpmnParseUtil.parseNestedParamValueProvider` reads it.
 An engine setting or a listener on a link throw is reported here as well, one warning per item: Operaton creates no activity for a link throw and so never reads them, and the re-exported document runs the same without them.
-Attribution is exact wherever moddle ties the content to its owning element; the few undeclared `operaton:` elements it cannot pin down are reported once against the process id instead, coarser but still reported.
+Attribution is exact wherever moddle ties the content to its owning element.
+The few undeclared `operaton:` elements it cannot pin down are reported once against the process id instead, coarser but still reported.
 A call activity's `variableMappingClass` and `variableMappingDelegateExpression` import into the IR's `mapper` field, since Operaton runs a mapping delegate after the declared `in` and `out` mappings rather than in place of them ([ADR-0019](../../docs/decisions/0019-a-call-activitys-variable-mapping.md)).
 
 `lane` covers a `bpmn:Lane`, one warning per lane, a lane nested in a `bpmn:childLaneSet` included.
@@ -371,12 +391,15 @@ The flat IR has no lane concept, so every step lands in one process and the assi
 `label` covers a `name` on an event handler, a throw end event, an intermediate throw, an intermediate catch, or a boundary event.
 Those read from their trigger and code, so a label has nowhere to render.
 A link event's `name` is written from its link name on export, so a `name` equal to the link name is derived and a differing one alone is reported.
-A sequence flow's `name` is reported here when it differs from the label the rebuilt document derives, which is the condition's body inside its `${...}` on a conditioned flow and nothing on a plain one; `name=""`, which the Modeler writes on every unconditioned flow, is not a label.
-It also covers a label on a start whose id is the one the compiler mints for its container (`StartEvent_<container>`), since a script cannot spell that id back and the statement that would have carried the label is left out whole; a label on an end under such an id (`EndEvent_<container>`, or `EndEvent_<boundary>` for a boundary escape) makes the end print under its reserved id, and the print reports it.
+A sequence flow's `name` is reported here when it differs from the label the rebuilt document derives, which is the condition's body inside its `${...}` on a UEL condition, the trimmed code on a script condition (or its path, for a loaded one), and nothing on a plain flow.
+`name=""`, which the Modeler writes on every unconditioned flow, counts as no label.
+It also covers a label on a start whose id is the one the compiler mints for its container (`StartEvent_<container>`), since a script cannot spell that id back and the statement that would have carried the label is left out whole.
+A label on an end under such an id (`EndEvent_<container>`, or `EndEvent_<boundary>` for a boundary escape) makes the end print under its reserved id, and the print reports it.
 Any other id prints as written, in backticks where the `ID` terminal cannot spell it ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 `unreferencedRoot` covers a `bpmn:Message` or `bpmn:Signal` root that nothing in the file references, a receive task's `messageRef` included.
-It also covers an error or escalation root carrying no code, which nothing can key it by, unless it is an error root carrying an `operaton:errorMessage`, which refuses; one carrying a code imports as a declaration whether or not anything raises it.
+It also covers an error or escalation root carrying no code, which nothing can key it by, unless it is an error root carrying an `operaton:errorMessage`, which refuses.
+One carrying a code imports as a declaration whether or not anything raises it.
 
 `documentation` covers `bpmn:documentation` at every position where `label` above is warned, for the same reason: an event handler, a throw end event, an intermediate throw, an intermediate catch, a boundary event, and a start or an end whose id is the one the compiler mints for its container.
 It also covers a `bpmn:documentation` on a position that reads no `name` at all: the definitions root, an event definition, an external task's `operaton:errorEventDefinition`, an Error/Escalation/Message/Signal root, a multi-instance loop characteristics element, a `bpmn:inputDataItem` without a name, and a sequence flow.
@@ -385,21 +408,27 @@ Everywhere else the text is carried onto the IR node alongside its `name` ([ADR-
 
 `unmappedConstruct` covers BPMN content no reader on this transform reads, one warning per construct.
 It includes the `messageRef` of a thrown message that leads to no root, which the engine never reads.
-Beside the process: a `bpmn:collaboration`'s participants and message flows, which `BpmnParse.parseCollaboration` records for the diagram alone, one warning per pool naming the process it wraps and one per message flow naming its ends, where a pool the rebuild of several processes draws again (it wraps an imported process and is unnamed, named like the process, or named after the humanized id of a nameless one) draws none; a process not marked `isExecutable="true"` beside an executable one, which `parseProcessDefinitions` does not deploy either; and a root element other than the error, escalation, message, and signal roots the events resolve against, such as a `bpmn:category`, a `bpmn:dataStore`, a `bpmn:itemDefinition`, or a `bpmn:interface`.
+Beside the process, it covers a `bpmn:collaboration`'s participants and message flows, which `BpmnParse.parseCollaboration` records for the diagram alone, with one warning per pool naming the process it wraps and one per message flow naming its ends.
+A pool the rebuild of several processes draws again (it wraps an imported process and is unnamed, named like the process, or named after the humanized id of a nameless one) draws none.
+It also covers a process not marked `isExecutable="true"` beside an executable one, which `parseProcessDefinitions` does not deploy either, and a root element other than the error, escalation, message, and signal roots the events resolve against, such as a `bpmn:category`, a `bpmn:dataStore`, a `bpmn:itemDefinition`, or a `bpmn:interface`.
 On an element it touches: an artifact on a process or sub-process (a `bpmn:textAnnotation`, its `bpmn:association`, a `bpmn:group`), a `bpmn:ioSpecification`, a `bpmn:property`, a data association, a `bpmn:auditing` or `bpmn:monitoring` block, and a resource role the engine reads nothing of.
 On a user task a `bpmn:humanPerformer` and a `bpmn:potentialOwner` are read instead, the way `BpmnParse.parseTaskDefinition` reads them: the performer's formal expression is the assignee, each owner's is split as `parseCommaSeparatedList` splits it into `user(x)` candidate users and `group(x)` or bare candidate groups, and the role-derived entries come before the `operaton:` attribute's own, in the engine's order.
 That split runs on the commas outside an expression alone, so a list written as one `${...}` or `#{...}` body stays a single entry.
-One `rewritten` warning per role names the rewrite, since the script writes `assignee`, `candidateUsers`, and `candidateGroups` and the exported document carries the Operaton attributes alone; the engine builds the same identity links from either spelling ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
-An `operaton:potentialStarter` on the process is read the same way, as `parseStartAuthorization` reads it: its formal expression is split onto `candidateStarterUsers` and `candidateStarterGroups` after the attributes' own, with one `rewritten` warning per element naming the rewrite; one carrying no formal expression is dropped, since the engine reads nothing else off it.
+One `rewritten` warning per role names the rewrite, since the script writes `assignee`, `candidateUsers`, and `candidateGroups` and the exported document carries the Operaton attributes alone.
+The engine builds the same identity links from either spelling ([ADR-0012](../../docs/decisions/0012-honest-bpmn-import.md)).
+An `operaton:potentialStarter` on the process is read the same way, as `parseStartAuthorization` reads it: its formal expression is split onto `candidateStarterUsers` and `candidateStarterGroups` after the attributes' own, with one `rewritten` warning per element naming the rewrite.
+One carrying no formal expression is dropped, since the engine reads nothing else off it.
 What the engine reads nothing of stays a drop: a `bpmn:performer` or a bare `bpmn:resourceRole`, a role with no `bpmn:formalExpression` child (a `bpmn:expression` typed `tFormalExpression` through `xsi:type` included, since the engine fetches the child by tag), a role's `resourceRef` or parameter binding, and any role on an activity other than a user task.
 A `startQuantity` or `completionQuantity` other than `1` on an activity is reported here too: BPMN declares both with a default of `1` and `BpmnParse` never reads either, so the step runs as if it read `1`, which is what the source document runs.
 On a repetition: the `bpmn:loopDataOutputRef`, `bpmn:oneBehaviorEventRef`, and `bpmn:noneBehaviorEventRef` references and a `behavior` other than `All`, all of which Operaton parses and then never reads, and a `language` on a `bpmn:completionCondition`, which `parseMultiInstanceLoopCharacteristics` hands to `createExpression` as bare text.
 An `operaton:jobPriority` there joins them, since Operaton reads a job priority off the step and never off the repetition element.
 A `bpmn:standardLoopCharacteristics`, with its `bpmn:loopCondition` child, drops whole rather than importing as a repetition: Operaton's own parser looks only for a multi-instance child there, so the activity deploys through its ordinary path and runs once regardless of what the source declared.
-As a flow element in its own right: a `bpmn:dataObject` (with anything nested under it, such as a `bpmn:dataState`), a `bpmn:dataObjectReference`, or a `bpmn:dataStoreReference`, at process level and inside a sub-process alike; none of the three is something a `bpmn:sequenceFlow` can point at, so dropping it leaves no hole in the graph, and Operaton keeps process variables in its own store regardless.
+As a flow element in its own right: a `bpmn:dataObject` (with anything nested under it, such as a `bpmn:dataState`), a `bpmn:dataObjectReference`, or a `bpmn:dataStoreReference`, at process level and inside a sub-process alike.
+None of the three is something a `bpmn:sequenceFlow` can point at, so dropping it leaves no hole in the graph, and Operaton keeps process variables in its own store regardless.
 On a `bpmn:transaction`: the `method` and `protocol` attributes, which Operaton never reads, and `triggeredByEvent="true"`, which it ignores on that tag and runs the block as an ordinary step of the surrounding flow.
 On a wait with several branches: an `instantiate="true"`, and an `eventGatewayType` other than `Exclusive`, neither of which Operaton's own parser ever reads.
-On any step: a `default` naming one of the step's own outgoing flows is carried, since `BpmnActivityBehavior.handleNoTransitions` takes it when no other route holds, and the printed script writes it as the fallback of the block the step's routes print as; a `default` naming any other flow is dropped with a warning, since `handleNoTransitions` finds no flow to take and fails the step.
+On any step: a `default` naming one of the step's own outgoing flows is carried, since `BpmnActivityBehavior.handleNoTransitions` takes it when no other route holds, and the printed script writes it as the fallback of the block the step's routes print as.
+A `default` naming any other flow is dropped with a warning, since `handleNoTransitions` finds no flow to take and fails the step.
 An `operaton:errorEventDefinition` on an external task written with no `errorRef` is skipped with a warning, as `parseOperatonErrorEventDefinitions` skips it.
 The category also covers an attribute written without a namespace that BPMN does not declare, attributed to the element carrying it.
 
@@ -434,14 +463,15 @@ A shape that fails whenever it is evaluated and that the printed script draws an
 On a form field, it covers a `boolean` default outside `true`/`false`, which `BooleanFormType.convertValue` reads as false, and a literal default on an `enum` field with no values.
 A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case but lowercase, such as `wait="TRUE"`, deploys, and `ShellActivityBehavior.readFields` compares it with `"true"` case-sensitively, so the engine reads it as false.
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.
-A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag, and the printed script warns that the engine resolves the language when the script first runs.
+A script whose language lies outside the fence tags this surface knows imports under that tag, in a script task, a listener, a parameter value and a condition alike, and the printed script warns that the engine resolves the language when the script first runs.
 An execution listener or a task listener with `expression=""` carries the empty text: `ExpressionExecutionListener` and `ExpressionTaskListener` evaluate it to the empty string.
 A script body beside a path to load it from is carried, since `ScriptUtil.getScript` runs the file and ignores the body, and the printed script warns that the body never runs.
 A `${...}` or `#{...}` path in a `juel` script is carried as well, since `ScriptUtil.getScript` evaluates a path as an expression in other languages alone and the engine loads a file named exactly that text.
 A cancel end and the cancel boundary event that catches it are wired together when Operaton parses the boundary, and nothing but such an end ever reaches such a boundary, so either half alone deploys and then goes wrong at run time.
 A block holding a cancel end with no cancel boundary attached imports whole, and the warning names the error the engine stops with the first time that end is reached.
 A cancel boundary on a block nothing inside gives up imports whole too, and the warning names the path that can never run.
-Refusing either would reject a file the engine deploys although the rebuilt document fails the same way the source does; a boundary event without an id is refused even where it deploys, because the id minted for it would change what runs.
+Refusing either would reject a file the engine deploys although the rebuilt document fails the same way the source does.
+A boundary event without an id is refused even where it deploys, because the id minted for it would change what runs.
 
 A `bpmn:script` or `operaton:script` with an empty body imports empty and without a warning, since `ScriptUtil.getScript` checks the source for null and not for emptiness, and the printed script draws the validator's empty-body warning when it is built.
 
@@ -480,7 +510,8 @@ The edge is left out, and the `// unstructured region: hand-repair required` mar
 
 `defaultFlow` covers a fallback the script cannot write as the model has it.
 It is a fallback carrying a condition, which a fork or a step skips while weighing, so the run is the same without it, and which the engine refuses to deploy on a choice, so the script without it runs where the model as drawn does not.
-And it is a fallback on an inclusive split beside an unconditioned branch, which nothing is ever left over for; the script writes it as an `else` all the same, which draws an error when the source is read back.
+And it is a fallback on an inclusive split beside an unconditioned branch, which nothing is ever left over for.
+The script writes it as an `else` all the same, which draws an error when the source is read back.
 
 `degradedSplit` covers a split whose branches reach no merge the block form can close, so each branch leaves as a jump under a marker line and the split's own kind is written nowhere, and a wait with several branches of which one opens on something other than a wait the block can hold: a step of another kind, a wait already printed, or one that splits.
 It also covers a gateway with no route out, which the script leaves out where the engine ends the run, stops it with an error, waits forever, or refuses to deploy, depending on the gateway's kind.
@@ -522,23 +553,24 @@ npm test
 
 ## Source layout
 
-| Path                       | Purpose                                                                                                                                                                          |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/ir/types.ts`          | IR type definitions (`BpmnDocument`, `BpmnProcess`, `FlowElement`, ...)                                                                                                          |
-| `src/synthesize-ids.ts`    | Deterministic structural id generators; the contract is frozen ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md))                                          |
-| `src/ast-to-ir.ts`         | `astToIr`: desugar the structured AST into flat IR (gateway synthesis, implicit start and end)                                                                                   |
-| `src/ir-to-xml.ts`         | `irToXml`: IR to BPMN 2.0 XML with Operaton extensions and auto-layout                                                                                                           |
-| `src/xml-to-ir.ts`         | `xmlToIr`: BPMN 2.0 XML to `{ processes, warnings }`                                                                                                                             |
-| `src/pool-layout.ts`       | `composePools`: stacks the laid-out processes of a file as the pools of one collaboration                                                                                        |
-| `src/cfg-analysis.ts`      | `analyzeCfg`: dominator, post-dominator, and back-edge analysis for `irToDsl`                                                                                                    |
-| `src/ir-to-dsl.ts`         | `irToDsl`: restructure flat IR into `{ source, warnings }`, degrading to `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)) |
-| `src/juel.ts`              | `parseJuel`, `renderRawFallback`: the JUEL-subset parser and serializer for the import path                                                                                      |
-| `src/errors.ts`            | `UnsupportedConstructError` and its refusal subclasses, and `MalformedDocumentError`                                                                                             |
-| `src/humanize.ts`          | `humanize`: the label the export derives from a task or sub-process id                                                                                                           |
-| `src/host-messages.ts`     | Messages for files that cannot be converted, shared by the CLI and the extension                                                                                                 |
-| `src/bpmn-moddle.d.ts`     | Type declarations for `bpmn-moddle`, `bpmn-auto-layout` and `saxen`, which ship none                                                                                             |
-| `src/index.ts`             | Package barrel export                                                                                                                                                            |
-| `src/operaton-moddle.json` | Trimmed Operaton moddle extension descriptor ([ADR-0008](../../docs/decisions/0008-fork-camunda-moddle-extension.md))                                                            |
+| Path                         | Purpose                                                                                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/ir/types.ts`            | IR type definitions (`BpmnDocument`, `BpmnProcess`, `FlowElement`, ...)                                                                                                          |
+| `src/synthesize-ids.ts`      | Deterministic structural id generators, under a frozen contract ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md))                                         |
+| `src/ast-to-ir.ts`           | `astToIr`: desugar the structured AST into flat IR (gateway synthesis, implicit start and end)                                                                                   |
+| `src/ir-to-xml.ts`           | `irToXml`: IR to BPMN 2.0 XML with Operaton extensions and auto-layout                                                                                                           |
+| `src/xml-to-ir.ts`           | `xmlToIr`: BPMN 2.0 XML to `{ processes, warnings }`                                                                                                                             |
+| `src/pool-layout.ts`         | `composePools`: stacks the laid-out processes of a file as the pools of one collaboration                                                                                        |
+| `src/compensation-layout.ts` | Lays out the association from each compensation boundary to its handler, which `bpmn-auto-layout` does not draw                                                                  |
+| `src/cfg-analysis.ts`        | `analyzeCfg`: dominator, post-dominator, and back-edge analysis for `irToDsl`                                                                                                    |
+| `src/ir-to-dsl.ts`           | `irToDsl`: restructure flat IR into `{ source, warnings }`, degrading to `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)) |
+| `src/juel.ts`                | `parseJuel`, `renderRawFallback`: the JUEL-subset parser and serializer for the import path                                                                                      |
+| `src/errors.ts`              | `UnsupportedConstructError` and its refusal subclasses, and `MalformedDocumentError`                                                                                             |
+| `src/humanize.ts`            | `humanize`: the label the export derives from a task or sub-process id                                                                                                           |
+| `src/host-messages.ts`       | Messages for files that cannot be converted, shared by the CLI and the extension                                                                                                 |
+| `src/bpmn-moddle.d.ts`       | Type declarations for `bpmn-moddle`, `bpmn-auto-layout` and `saxen`, which ship none                                                                                             |
+| `src/index.ts`               | Package barrel export                                                                                                                                                            |
+| `src/operaton-moddle.json`   | Trimmed Operaton moddle extension descriptor ([ADR-0008](../../docs/decisions/0008-fork-camunda-moddle-extension.md))                                                            |
 
 ## Implementation notes
 
@@ -547,20 +579,21 @@ The layout library injects the `<bpmndi:BPMNDiagram>` data, so the IR needs no c
 When `bpmn-auto-layout` throws on a validator-clean shape (a `goto` restructuring among them), `irToXml` raises `LayoutError` rather than an `Unsupported*Error`, and its `xml` field carries the document with no `bpmndi:` element, for any process.
 Operaton deploys it the same, since `BpmnParse.parseDiagramInterchangeElements` reads a diagram only when one is present.
 The CLI and the extension write that document either way and report the layout failure as a warning.
-Version 1.x exposes `layoutProcess(xml)` as a flat named export; the `new BpmnAutoLayout()` constructor belongs to the 0.x series and is not used here.
+Version 1.x exposes `layoutProcess(xml)` as a flat named export, and the `new BpmnAutoLayout()` constructor belongs to the 0.x series and is not used here.
 The Operaton namespace comes from `src/operaton-moddle.json`, a trimmed fork of the MIT-licensed camunda-bpmn-moddle descriptor ([ADR-0008](../../docs/decisions/0008-fork-camunda-moddle-extension.md)), whose license notice ships beside it in `src/operaton-moddle.LICENSE`.
 
 `irToDsl` recognizes structured patterns through the dominator analysis in `cfg-analysis.ts`, and edges that match nothing become `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)).
 
 Every synthesized gateway, flow, and boundary-event id comes from `synthesize-ids.ts`.
 Gateway and flow ids are positional, derived from the element's structural coordinate.
-An unnamed throw or catch is minted a positional id the same way (`Throw_<coord>`, `Catch_<coord>`); compiling the same unnamed statement again after the printer reordered it (a multi-start chain, a hoisted branch) renumbers the id, which is cosmetic and does not change what the process runs.
+An unnamed throw or catch is minted a positional id the same way (`Throw_<coord>`, `Catch_<coord>`).
+Compiling the same unnamed statement again after the printer reordered it (a multi-start chain, a hoisted branch) renumbers the id, which is cosmetic and does not change what the process runs.
 A boundary event's id is host-derived instead (`Boundary_<hostId>_<trigger>`), so it survives a round trip unmoved no matter where the decompiler places the handler.
 The templates are frozen: changing one means updating the round-trip normalizer and regenerating `tests/golden/invoice-approval-generated.bpmn` ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md), [ADR-0027](../../docs/decisions/0027-boundary-events-attached-to-an-activity.md)).
 
 `juel.ts` is a hand-rolled recursive-descent parser mirroring the Langium expression sub-grammar in `bpmn-script.langium`.
 It runs on the import path: `xmlToIr` reads raw `${...}` bodies, and `irToDsl` decides between native syntax and the quoted fallback.
-A JUEL string literal always prints double-quoted, whichever quote character the source used; the two are equivalent to the engine (`Scanner.nextString` accepts either).
+A JUEL string literal always prints double-quoted, whichever quote character the source used, and the two are equivalent to the engine (`Scanner.nextString` accepts either).
 
 ## Dependencies on other packages
 

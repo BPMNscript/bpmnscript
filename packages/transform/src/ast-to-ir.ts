@@ -45,7 +45,6 @@ import {
   integerLiteralText,
   renderExpression,
   formatPlainWordList,
-  scriptFormatOf,
   splitFencedScript,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
@@ -78,6 +77,7 @@ import {
   hasFlag,
   payloadTextOf,
   timerPayloadOf,
+  conditionPayloadOf,
   payloadItemOf,
   joinSettingKey,
   runSettingKey,
@@ -96,6 +96,7 @@ import type {
   Statement,
   Block,
   Expr,
+  ConditionValue as AstConditionValue,
   StartEvent as AstStartEvent,
   EndEvent as AstEndEvent,
   UserTask as AstUserTask,
@@ -138,6 +139,7 @@ import type {
   ConnectorBinding,
   EmitEventDefinition,
   EndEventDefinition,
+  ConditionValue,
   EngineAttributes,
   ErrorMapping as IrErrorMapping,
   EventDefinition,
@@ -894,7 +896,7 @@ function scriptSourceOf(
 ): ScriptSource {
   const { tag, code } = splitFencedScript(node.body);
   return {
-    format: scriptFormatOf(tag) ?? tag,
+    format: tag,
     code,
     ...defined({ resource: node.resource }),
   };
@@ -1505,10 +1507,13 @@ function namedTriggerDefinition(
       return timerDefinition(timer?.particle, timer?.time, stmt.items);
     }
     case 'condition': {
-      const expr = payloadItemOf(stmt.items)?.value;
+      const head = conditionPayloadOf(stmt.items);
+      const expr = isScriptLiteral(head)
+        ? head
+        : payloadItemOf(stmt.items)?.value;
       return {
         kind: 'conditional',
-        condition: expr !== undefined ? renderExpression(expr) : ALWAYS_TRUE,
+        condition: expr !== undefined ? conditionValueOf(expr) : ALWAYS_TRUE,
         ...defined({
           conditionDocumentation: valueDocumentation(stmt.items, 'condition'),
         }),
@@ -1985,17 +1990,24 @@ function reserveDefaultFlowId(builder: Builder, gatewayId: string): string {
   return claimId(makeDefaultFlowId(gatewayId), builder.taken);
 }
 
+/** `BpmnParse` trims a condition's text before the script factory sees it. */
+function conditionValueOf(condition: AstConditionValue): ConditionValue {
+  if (!isScriptLiteral(condition)) return renderExpression(condition);
+  const source = scriptSourceOf(condition);
+  return { kind: 'script', ...source, code: source.code.trim() };
+}
+
 type FlowCondition = Pick<
   IrSequenceFlow,
   'conditionExpression' | 'conditionDocumentation'
 >;
 
 function flowCondition(head: {
-  condition: Expr;
+  condition: AstConditionValue;
   conditionItems: ParenItem[];
 }): FlowCondition {
   return {
-    conditionExpression: renderExpression(head.condition),
+    conditionExpression: conditionValueOf(head.condition),
     ...defined({
       conditionDocumentation: valueDocumentation(
         head.conditionItems,

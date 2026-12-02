@@ -11,6 +11,7 @@ import {
   isGateway,
   repeats,
   type BpmnProcess,
+  type ConditionValue,
   type EventDefinition,
   type FlowContainer,
   type FlowElement,
@@ -34,6 +35,21 @@ export const NORMALIZATIONS = [
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
+
+/**
+ * A condition as one comparable string: a UEL body as written, a script as
+ * its fence with the language lowercased, since the engine looks the script
+ * engine up that way. An imported UEL body never has the fence shape, so the
+ * two forms cannot collide.
+ */
+export function conditionKey(condition: ConditionValue): string {
+  if (typeof condition === 'string') return condition;
+  const fence =
+    '```' + condition.format.toLowerCase() + ' ' + condition.code + '```';
+  return condition.resource === undefined
+    ? fence
+    : `${fence} from ${condition.resource}`;
+}
 
 /**
  * `off` switches normalizations off. `expression-parse-trees`,
@@ -144,7 +160,7 @@ function normalizeContainer<T extends FlowContainer>(
       .filter((sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId)
       .map(
         (sf) =>
-          `${canonicalId(sf.targetRef)} ${sf.conditionExpression ?? '<none>'}`,
+          `${canonicalId(sf.targetRef)} ${flowConditionKey(sf, '<none>')}`,
       );
     return routes.length > 1 ? { routeOrder: routes } : {};
   }
@@ -168,9 +184,7 @@ function normalizeContainer<T extends FlowContainer>(
     sequenceFlows.sort(
       (a, b) =>
         a.id.localeCompare(b.id) ||
-        (a.conditionExpression ?? '').localeCompare(
-          b.conditionExpression ?? '',
-        ),
+        flowConditionKey(a, '').localeCompare(flowConditionKey(b, '')),
     );
 
   return {
@@ -567,6 +581,12 @@ function boundarySignature(fe: FlowElement): string | undefined {
   return `Boundary_[host:${fe.attachedToRef}]_[trigger:${fe.eventDefinition.kind}]_[code:${code}]_[${interrupting}]`;
 }
 
+function flowConditionKey(flow: SequenceFlow, absent: string): string {
+  return flow.conditionExpression === undefined
+    ? absent
+    : conditionKey(flow.conditionExpression);
+}
+
 function definitionPayloadKey(def: EventDefinition | undefined): string {
   if (def === undefined) return '<none>';
   switch (def.kind) {
@@ -583,7 +603,7 @@ function definitionPayloadKey(def: EventDefinition | undefined): string {
     case 'timer':
       return `${def.timerKind} ${def.expression}`;
     case 'conditional':
-      return def.condition;
+      return conditionKey(def.condition);
     // Constants cannot collide: one undo block per container, one cancel
     // handler per block, and terminate is never a trigger.
     case 'compensation':

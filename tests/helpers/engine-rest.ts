@@ -463,6 +463,23 @@ export async function startWithBusinessKey(
   return ((await response.json()) as { id: string }).id;
 }
 
+// Setting a variable on a running instance is what wakes a conditional event
+// that waits on it.
+export async function setProcessVariable(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  await engineSend(
+    fixture,
+    `/engine-rest/process-instance/${encodeURIComponent(processInstanceId)}/variables/${encodeURIComponent(name)}`,
+    { value },
+    `setProcessVariable(${processInstanceId}, ${name})`,
+    'PUT',
+  );
+}
+
 // The one worker id every lock, completion and failure below names: the engine
 // hands a locked task back only to the worker holding its lock.
 const WORKER_ID = 'e2e-worker';

@@ -46,7 +46,8 @@ A variant of the Operaton invoice example whose approval split names no default 
 - For the race, a distinct keyword such as `race`, which could not be confused with anything, but it costs the language a name authors may want.
 - For the race's join, a synthesized exclusive join the block falls through, which reuses `if`'s join and cannot duplicate a token, at the cost of a join that sees one.
 - For the race's join, self-contained branches that rejoin by `goto`, which would match a hosted `on` handler, but would force a `goto` for the common timeout case.
-- For a join that exactly one flow reaches, keep it written, which is what lets the printer structure a terminating branch and a guard clause; eliding it and retargeting the flow to the join's successor would satisfy bpmnlint and lose both.
+- For a join that exactly one flow reaches, keep it written, which is what lets the printer structure a terminating branch and a guard clause.
+  Eliding it and retargeting the flow to the join's successor would satisfy bpmnlint and lose both.
 - For the gateway label, no slot, with the print-side drop reported through a warnings channel out of `irToDsl`, which keeps every gateway elided and puts the label on the same channel as the print hop's other reports, at the cost of a signature change.
 - For the gateway label, a slot on `if`, `while`, `parallel`, and the two new forms, which is the only way a label survives a full BPMN to DSL to BPMN round trip, but a labeled gateway is an authored gateway.
 - For the gateway label, no slot and a silent drop, which costs nothing, and is the one thing ADR-0012's contract exists to prevent.
@@ -109,7 +110,7 @@ Neither that shape nor the one Operaton refuses is authorable, so the extra widt
 ### Consequences
 
 - Good, because both gateways stay synthesized and elided, so idempotence, the id scheme, and the control-flow analysis need no new rule and no new IR flag.
-- Good, because neither construct spends a reserved word; reserving `race` would take `var race: string` and `user race` out of the language.
+- Good, because neither construct spends a reserved word: reserving `race` would take `var race: string` and `user race` out of the language.
 - Good, because a compiled inclusive fork beside an unconditioned branch prints back without a warning and re-parses without an error.
 - Good, because a `while` whose body ends in a loop compiles.
 - Good, because an imported split whose routes are all conditioned and that names no default rebuilds unchanged when it prints structured, the invoice variant included.
