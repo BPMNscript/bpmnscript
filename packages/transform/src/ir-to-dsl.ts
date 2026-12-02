@@ -2871,8 +2871,12 @@ class Emitter {
         return renderThrow(
           definition,
           this.terminalNameSuffix(el),
-          [...throwBindingSettings(el), ...jobSettingItems(el)],
-          members,
+          [
+            ...signalPayloadSettings(definition),
+            ...throwBindingSettings(el),
+            ...jobSettingItems(el),
+          ],
+          [...members, ...thrownPayloadMembers(el, definition)],
           this.names,
         );
       }
@@ -2882,10 +2886,14 @@ class Emitter {
           `emit ${trigger.head}${this.terminalNameSuffix(el)}`,
           [
             ...trigger.items,
+            ...signalPayloadSettings(el.eventDefinition),
             ...throwBindingSettings(el),
             ...jobSettingItems(el),
           ],
-          structuredMembers(el),
+          [
+            ...structuredMembers(el),
+            ...thrownPayloadMembers(el, el.eventDefinition),
+          ],
         );
       }
       case 'intermediateCatchEvent': {
@@ -3590,9 +3598,12 @@ function documentationSetting(key: string, text: string | undefined): string[] {
 /** Fields hang off the binding, so `structuredMembers` cannot place them. */
 function fieldMembers(binding: ServiceTaskBinding | ListenerBinding): Lines[] {
   const fields = carriesFields(binding) ? (binding.fields ?? []) : [];
-  return fields.map((field) => [
-    `${FIELD_DIRECTION} ${printName(field.name)} = ${quote(field.value)}`,
-  ]);
+  return fields.map((field) => {
+    const value = field.literal === true ? quoteLiteral : quote;
+    return [
+      `${FIELD_DIRECTION} ${printName(field.name)} = ${value(field.value)}`,
+    ];
+  });
 }
 
 function ioParameters(el: IoMapped): Lines[] {
@@ -4246,6 +4257,29 @@ function throwBindingSettings(el: { binding?: ServiceTaskBinding }): string[] {
   return el.binding === undefined ? [] : bindingSettings(el.binding);
 }
 
+/** A thrown signal's `async` and business key, in the call step's spelling. */
+function signalPayloadSettings(def: EventDefinition): string[] {
+  if (def.kind !== 'signal') return [];
+  return [
+    ...(def.async === true ? [setting('async', 'true')] : []),
+    ...(def.businessKey === undefined
+      ? []
+      : [setting('businessKey', quote(def.businessKey))]),
+  ];
+}
+
+/** A thrown signal's `in` mappings or a thrown message's injected fields. */
+function thrownPayloadMembers(
+  el: { binding?: ServiceTaskBinding },
+  def: EventDefinition,
+): Lines[] {
+  const mappings = def.kind === 'signal' ? (def.inMappings ?? []) : [];
+  return [
+    ...mappings.map((mapping) => [renderCallMapping('in', mapping)]),
+    ...(el.binding === undefined ? [] : fieldMembers(el.binding)),
+  ];
+}
+
 function versionBindingSetting(binding: VersionBinding): string {
   switch (binding.kind) {
     case 'latest':
@@ -4490,6 +4524,20 @@ function variableDecls(process: BpmnProcess): string[] {
     }
   };
 
+  const readMappingSources = (
+    mappings: readonly CallVariableMapping[] | undefined,
+  ): void => {
+    for (const mapping of mappings ?? []) {
+      if (
+        mapping.kind === 'variable' &&
+        mapping.source !== mapping.target &&
+        ID_TEXT.test(mapping.source)
+      ) {
+        reads.add(mapping.source);
+      }
+    }
+  };
+
   const walk = (container: FlowContainer): void => {
     for (const el of container.flowElements) {
       if ('formFields' in el) {
@@ -4528,17 +4576,8 @@ function variableDecls(process: BpmnProcess): string[] {
           read(mapping.condition, EXTERNAL_TASK_EL_NAME);
         }
       }
-      if (el.kind === 'callActivity') {
-        for (const mapping of el.inMappings ?? []) {
-          if (
-            mapping.kind === 'variable' &&
-            mapping.source !== mapping.target &&
-            ID_TEXT.test(mapping.source)
-          ) {
-            reads.add(mapping.source);
-          }
-        }
-      }
+      if (el.kind === 'callActivity') readMappingSources(el.inMappings);
+      if (def?.kind === 'signal') readMappingSources(def.inMappings);
       if (el.kind === 'subProcess') walk(el);
     }
     for (const flow of container.sequenceFlows) read(flow.conditionExpression);
