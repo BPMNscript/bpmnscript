@@ -89,7 +89,7 @@ describe('round trip: BPMN -> IR -> DSL -> IR -> XML -> IR', () => {
         '  var amount: any',
         '  start ReviewStart',
         '  user ReviewInvoice(label: "Review invoice", assignee: "demo")',
-        '  if (amount > 1000) {',
+        '  if (amount > 1000) (label: "Amount > 1000?") {',
         '    user SeniorApproval(label: "Senior approval", assignee: "manager")',
         '  } else {',
         '    service AutoApprove(label: "Auto-approve", class: "com.example.invoice.AutoApproveDelegate")',

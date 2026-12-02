@@ -82,15 +82,9 @@ describe('comparison report through the real pipeline', () => {
 
   it.each<[string, () => Promise<Pair>, ModelReport]>([
     [
-      'XML without a history time to live gains the default, reported as the default-history-time-to-live normalization',
+      'XML without a history time to live keeps it absent with nothing reported',
       () => fromXml(),
-      {
-        level: 'same',
-        normalizations: [
-          { names: ['default-history-time-to-live'], elements: ['p'] },
-        ],
-        differences: [],
-      },
+      unchanged,
     ],
     [
       'XML with the default history time to live keeps it with nothing reported',

@@ -33,7 +33,7 @@ const PRINTED = [
   '      on assignment ```javascript',
   "task.setVariable('approver', task.getAssignee());```",
   '    }',
-  '    if (approved) {',
+  '    if (approved) (label: "Invoice\\napproved?") {',
   '      goto prepareBankTransfer',
   '    } else if (!approved) {',
   '      call reviewInvoice(process: "ReviewInvoice") {',
@@ -45,7 +45,7 @@ const PRINTED = [
   '        out clarified',
   '      }',
   '    } else fail',
-  '  } while (clarified)',
+  '  } while (clarified) (label: "Review\\nsuccessful?")',
   '  end invoiceNotProcessed(label: "Invoice not\\nprocessed")',
   '  user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}")',
   '  service ServiceTask_1(label: "Archive Invoice", class: "org.operaton.bpm.example.invoice.service.ArchiveInvoiceService", asyncBefore: true)',
@@ -68,7 +68,7 @@ const PRINTED_NO_FALLBACK = [
   '    on assignment ```javascript',
   "task.setVariable('approver', task.getAssignee());```",
   '  }',
-  '  if (approved) {',
+  '  if (approved) (label: "Invoice\\napproved?") {',
   '    service ServiceTask_06mdb3v(label: "Notify Creditor", class: "org.operaton.bpm.example.invoice.service.NotifyCreditorService")',
   '    user prepareBankTransfer(label: "Prepare\\nBank\\nTransfer", documentation: "Prepare the bank transfer.", formKey: "embedded:app:forms/prepare-bank-transfer.html", candidateGroups: "accounting", dueDate: "${dateTime().plusWeeks(1).toDate()}")',
   '    service ServiceTask_1(label: "Archive Invoice", class: "org.operaton.bpm.example.invoice.service.ArchiveInvoiceService", asyncBefore: true)',
@@ -83,7 +83,7 @@ const PRINTED_NO_FALLBACK = [
   '    in invoiceNumber',
   '    out clarified',
   '  }',
-  '  if (!clarified) {',
+  '  if (!clarified) (label: "Review\\nsuccessful?") {',
   '    end invoiceNotProcessed(label: "Invoice not\\nprocessed")',
   '  } else if (clarified) {',
   '  } else fail',
@@ -121,8 +121,6 @@ describe('the Operaton invoice example', () => {
     const { source: dsl, warnings: printWarnings } = irToDsl([imported]);
     expect(dsl).toEqual(PRINTED);
     expect(categories(printWarnings)).toEqual([
-      { elementId: 'invoice_approved', category: 'label' },
-      { elementId: 'reviewSuccessful_gw', category: 'label' },
       { elementId: 'reviewSuccessful_gw', category: 'droppedCondition' },
     ]);
     expect((await validate(dsl)).diagnostics).toEqual([]);
@@ -144,10 +142,7 @@ describe('the Operaton invoice example', () => {
     // The approve route is a back edge: its reach runs on through the printed
     // `if (approved)` chain, whose end is no merge for this split.
     expect(dsl).toEqual(PRINTED_NO_FALLBACK);
-    expect(categories(warnings)).toEqual([
-      { elementId: 'invoice_approved', category: 'label' },
-      { elementId: 'reviewSuccessful_gw', category: 'label' },
-    ]);
+    expect(warnings).toEqual([]);
     expect((await validate(dsl)).diagnostics).toEqual([]);
 
     const rebuilt = await xmlToIr(
