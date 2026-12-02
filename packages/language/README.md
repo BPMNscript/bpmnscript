@@ -431,7 +431,7 @@ A thrown message takes no connector.
 
 ### Script tasks
 
-A `script` task's body is a fenced block after the settings, whose opening tag names the language:
+A `script` task's body is a fenced block after the settings, tagged with the language:
 
 ````bpmnscript
 process tally {
@@ -888,7 +888,7 @@ A code that isn't name-shaped goes on the declaration as `code: "..."`, so every
 | -------------- | ------------------------------------------------------------- | ------------------------------ | -------------------------- | ------------------------------------ |
 | `error`        | a declared code, optional `code: c` and `message: m` bindings | no, an error always interrupts | `throw error(CODE)`        | none                                 |
 | `escalation`   | a declared code, optional `code: c` binding                   | yes                            | `throw escalation(CODE)`   | `emit escalation(CODE)`              |
-| `message`      | a name                                                        | yes                            | `throw message("Name")`    | `emit message("Name")`               |
+| `message`      | a name, optional on `throw` and `emit`                        | yes                            | `throw message("Name")`    | `emit message("Name")`               |
 | `signal`       | a name                                                        | yes                            | `throw signal("Name")`     | `emit signal("Name")`                |
 | `timer`        | a duration, or an `at` or `every` key and a time              | yes                            | none                       | none                                 |
 | `condition`    | a condition                                                   | yes                            | none                       | none                                 |
@@ -902,6 +902,9 @@ What each trigger means:
   An escalation only travels up within its own guarded scope.
 - `message` is received by correlation on its name, by a handler, a message start, an `await`, or a `receive` task.
   `throw message` and `emit message` send one only when they carry a `class`, `expression`, `delegate`, or `topic` binding; without one the event only shows in the diagram, which draws a warning.
+  Their name is optional, as in `throw message Done(class: "com.example.Send")`, because the engine reads only the implementation of a thrown message.
+  An empty name `""` is an error, so a missing name has one spelling.
+  Every position that catches a message needs its name: a handler, a message start, an `await`, and a boundary.
   More than one binding is an error, and so is a binding on any other trigger.
 - `signal` is a broadcast: `emit signal("Name")` notifies every catch anywhere waiting on that name.
 - `timer` reads its form from the parens: `"PT1H"` is a duration, `at: "2026-08-01T09:00:00"` a fixed moment, `every: "R/PT10M"` a cycle, see [Timers](#timers).

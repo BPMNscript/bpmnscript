@@ -65,6 +65,9 @@ Because the name is both the only data and the natural key, the root is fully de
 This differs from the error and escalation declarations ADR-0023 settles: a code is declared in the process header and named at each of its sites, which gives it a cross-reference and gives its thrown message one place to live, since two throw sites sharing a code might disagree on wording.
 A message or signal name has neither need, so no declaration form is introduced for one, and ADR-0023's tooling argument would apply to a message and a signal name too, which is a decision of its own and is not taken here.
 
+A throw of a message may leave the name out, since the engine never reads the reference of a thrown message, and a throw without a name derives no root.
+On import, the reference of a thrown message to a nameless root or to no root is not carried and is reported with a warning.
+
 ### Consequences
 
 - Good, because none of the four decisions spends a new reserved word: message, signal, timer, and conditional slot into the existing soft-word and paren machinery at zero reservation cost, the same guarantee the error/escalation design already made for the trigger set as a whole.
