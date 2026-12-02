@@ -975,6 +975,7 @@ Without a target, `throw compensation` undoes the enclosing scope's completed wo
 `throw compensation(BookCar)` and `emit compensation(BookCar)` undo that one step.
 A named emit writes the name first: `emit compensation Undo(BookCar)`.
 The target is a step of the block holding the throw, or, for a throw inside a host-less undo block, also of the block around it, and resolves like a `goto` target.
+The undo step of a repeated step can't be a target, since Operaton parses it inside the repetition.
 
 A step or sub-process has one undo block.
 An empty hosted block on a sub-process with its own undo block is allowed beside it, since Operaton deploys it and runs only the sub-process's block.

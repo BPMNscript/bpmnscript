@@ -2307,8 +2307,7 @@ function checkCompensationTargets(
         el.id,
         `its compensation target '${target}' sits in another block`,
         COMPENSATION_REACH_NOTE,
-        'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
-          `'activityRef': no activity with id '${target}' in scope '${scopes.at(-1)!.id}'")`,
+        activityRefRefusalNote(target, scopes.at(-1)!),
       );
     }
     const targetEl = scope.flowElements.find((child) => child.id === target)!;
@@ -2325,7 +2324,74 @@ function checkCompensationTargets(
         'note: the script writes no statement under that name',
       );
     }
+    const refused = (detail: string, note: string): never => {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        detail,
+        note,
+        activityRefRefusalNote(target, scope),
+      );
+    };
+    const host = repeatedHostOf(targetEl, scope);
+    if (host !== undefined) {
+      refused(
+        `its compensation target '${target}' is the undo step of the repeated step '${host}'`,
+        'note: Operaton parses it inside the repetition',
+      );
+    }
+    // A repeated step creates only its multi-instance body in the block, so a
+    // lookup queued before it never resolves. End events are parsed after the
+    // activities of their own block.
+    const reader = scope === container ? el : container;
+    const order = scope.flowElements;
+    if (
+      isRepeatedElement(targetEl) &&
+      (reader !== el || el.kind === 'intermediateThrowEvent') &&
+      order.findIndex((child) => child.id === reader.id) <
+        order.indexOf(targetEl)
+    ) {
+      refused(
+        `its compensation target '${target}' is a repeated step written after it`,
+        `note: Operaton reads the throw first and then finds only the repetition of '${target}'`,
+      );
+    }
   }
+}
+
+/**
+ * The engine assigns a process definition its id only at deployment, so its
+ * message reports a process-level scope as 'null'.
+ */
+function activityRefRefusalNote(target: string, scope: PrintContainer): string {
+  const scopeId = 'kind' in scope ? scope.id : 'null';
+  return (
+    'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
+    `'activityRef': no activity with id '${target}' in scope '${scopeId}'")`
+  );
+}
+
+function isRepeatedElement(el: FlowElement): boolean {
+  return 'loop' in el && el.loop !== undefined;
+}
+
+/** The repeated step whose undo step `el` is, if any. */
+function repeatedHostOf(
+  el: FlowElement,
+  container: PrintContainer,
+): string | undefined {
+  for (const boundary of container.flowElements) {
+    if (
+      boundary.kind !== 'boundaryEvent' ||
+      boundary.compensationHandler !== el.id
+    ) {
+      continue;
+    }
+    const host = container.flowElements.find(
+      (child) => child.id === boundary.attachedToRef,
+    );
+    if (host !== undefined && isRepeatedElement(host)) return host.id;
+  }
+  return undefined;
 }
 
 function refuseSecondCompensationBoundary(processEl: ModdleElement): void {

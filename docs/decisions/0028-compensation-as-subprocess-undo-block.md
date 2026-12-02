@@ -72,6 +72,7 @@ The validator mirrors the engine rules the two forms share:
 - A step or sub-process has one undo block, because Operaton allows one per step.
   An empty hosted block on a sub-process that holds its own undo block is the exception, since it lowers to a boundary without an association, which Operaton deploys beside the sub-process's block.
 - A compensation target is a step of the block the engine searches.
+- The undo step of a repeated step is no compensation target, because the engine parses it inside the repetition.
 
 On import, a compensation boundary pairs with its handler through the associations of its own block or of any block around it, since the engine resolves both ends of an association with a search through nested scopes.
 The pairing has one exception.
@@ -97,8 +98,13 @@ The import refuses the shapes with no faithful form in the script, each with a d
 - a throw whose `activityRef` refers to no activity
 - a throw whose `activityRef` refers to an activity outside the block the engine searches
 - a throw whose `activityRef` refers to an element the script writes no step for, such as a gateway
+- a throw whose `activityRef` refers to the undo step of a repeated step
+- an intermediate throw, or an event sub-process holding a throw, written before the repeated step it targets
 - two compensation boundaries on one step
 
+The export writes a repeated step before every intermediate throw and event sub-process that targets it.
+`BpmnParse` reads those in document order and queues a target it has not met yet.
+A repeated step then creates only its multi-instance body in the block, which never clears the queued target.
 The export lays the handler out below and right of its host and draws the association as an edge.
 `bpmn-auto-layout` draws no association and puts a node without flows into the start column, so the layout runs with each association written as a sequence flow of the same id and binds the resulting edge back as the association's.
 The `isForCompensation` mark is derived from the boundaries that refer to a handler, so the IR holds it once, as `compensationHandler` on the boundary event.

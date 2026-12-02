@@ -1254,6 +1254,63 @@ describe('irToXml: compensation handlers', () => {
     [edge('Begin', 'Done')],
   );
 
+  const book = (loop?: { cardinality: string }): FlowElement => ({
+    kind: 'userTask',
+    id: 'Book',
+    ...(loop === undefined ? {} : { loop }),
+  });
+  const throwBook = typedEvent('intermediateThrowEvent', 'Undo', {
+    kind: 'compensation',
+    activityRef: 'Book',
+  });
+  const lateUndo = triggeredSub('OnLate', [
+    {
+      kind: 'startEvent',
+      id: 'LateStart',
+      eventDefinition: messageDef('Late'),
+    },
+    typedEvent('endEvent', 'LateUndo', {
+      kind: 'compensation',
+      activityRef: 'Book',
+    }),
+  ]);
+  const START = { kind: 'startEvent', id: 'PStart' } as const;
+  const END = { kind: 'endEvent', id: 'PEnd' } as const;
+
+  // `BpmnParse` reads intermediate throws and event sub-processes in document
+  // order, and a repeated step queued for later creates only its
+  // multi-instance body in the block, so the target has to come first.
+  it.each<[string, BpmnProcess, string[]]>([
+    [
+      'an intermediate throw is written after the repeated step it targets',
+      chained([START, throwBook, book({ cardinality: '3' }), END]),
+      ['PStart', 'Book', 'Undo', 'PEnd'],
+    ],
+    [
+      'an event sub-process whose throw targets a repeated step around it is written after that step',
+      {
+        ...chained([START, book({ cardinality: '3' }), END]),
+        flowElements: [START, lateUndo, book({ cardinality: '3' }), END],
+      },
+      ['PStart', 'Book', 'OnLate', 'PEnd'],
+    ],
+    [
+      'a throw keeps its place before a plain target',
+      chained([START, throwBook, book(), END]),
+      ['PStart', 'Undo', 'Book', 'PEnd'],
+    ],
+  ])('%s', async (_title, ir, order) => {
+    const [process] = rootsOfType(
+      await parseDefs(await irToXml([ir])),
+      'bpmn:Process',
+    );
+    expect(
+      (process!.flowElements ?? [])
+        .filter((el) => el.$type !== 'bpmn:SequenceFlow')
+        .map((el) => el.id),
+    ).toEqual(order);
+  });
+
   it('a process after one with a targeted throw resolves only its own targets', async () => {
     const xml = await irToXml([
       withThrowTarget(sagaIr, 'UndoAll', 'BookCar'),

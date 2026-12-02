@@ -157,6 +157,7 @@ import {
   twoUndoBlocksMessage,
   UNDO_BLOCK_ONE_STEP_MESSAGE,
   UNDO_STEP_HOST_MESSAGE,
+  REPEATED_UNDO_TARGET_MESSAGE,
   TYPE_VALUE_MESSAGE,
   unknownBuiltinFieldMessage,
   unknownDeclarationKindMessage,
@@ -3465,6 +3466,19 @@ checks('Validation - an undo block refuses what Operaton refuses', [
     'two undo blocks on one step collide even when one is empty',
     `process p { user A on A: compensation { } on A: compensation { user U } }`,
     [twoUndoBlocksMessage('A')],
+  ],
+  [
+    'the undo step of a repeated step cannot be a target, that of a plain step can',
+    `process p {
+  var items: json
+  user Book for each item in items
+  user Rent
+  emit compensation(UndoBook)
+  throw compensation(UndoRent)
+  on Book: compensation { user UndoBook }
+  on Rent: compensation { user UndoRent }
+}`,
+    [REPEATED_UNDO_TARGET_MESSAGE],
   ],
   [
     'a step takes one undo block, repeated or not',

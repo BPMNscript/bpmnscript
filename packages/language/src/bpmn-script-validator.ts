@@ -118,6 +118,7 @@ import {
   isScriptLiteral,
   isServiceTask,
   isStartEvent,
+  isStatement,
   isSubProcess,
   isTernary,
   isThrowStatement,
@@ -1732,6 +1733,14 @@ export const UNDO_STEP_HOST_MESSAGE = diagnosticText(
 export const COMPENSATION_TARGET_MESSAGE = diagnosticText(
   'compensation target must be a step name',
   "help: write 'compensation(BookCar)'",
+);
+
+// The engine parses a repeated step's handler inside the multi-instance body,
+// one level below the throw's lookup.
+export const REPEATED_UNDO_TARGET_MESSAGE = diagnosticText(
+  'the undo step of a repeated step cannot be a target',
+  'note: Operaton parses it inside the repetition',
+  'help: target the repeated step, which runs its undo step for every repetition',
 );
 
 export const LINK_CATCH_FLOW_MESSAGE = diagnosticText(
@@ -5835,6 +5844,16 @@ export function isUndoStep(stmt: Statement): boolean {
   );
 }
 
+function isRepeatedUndoStep(stmt: Statement): boolean {
+  const handler = stmt.$container?.$container;
+  return (
+    isUndoStep(stmt) &&
+    isOnHandler(handler) &&
+    handler.host?.ref !== undefined &&
+    isRepeated(handler.host.ref)
+  );
+}
+
 /**
  * Operaton allows an `escalation` boundary on a subprocess scope, a call
  * activity or a user task.
@@ -6383,6 +6402,13 @@ function checkThrowEmitCode(
     ) {
       accept('error', COMPENSATION_TARGET_MESSAGE, {
         node: target,
+        property: 'value',
+      });
+    }
+    const step = isVarRef(target?.value) ? target.value.ref.ref : undefined;
+    if (step !== undefined && isStatement(step) && isRepeatedUndoStep(step)) {
+      accept('error', REPEATED_UNDO_TARGET_MESSAGE, {
+        node: target!,
         property: 'value',
       });
     }

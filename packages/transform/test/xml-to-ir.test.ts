@@ -4052,6 +4052,17 @@ describe('xmlToIr: compensation import', () => {
       [],
     ],
     [
+      'an end event written before the repeated step it targets imports, since Operaton parses end events after the activities',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:endEvent>
+    ${REPEATED_CAR}
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="Undo" />`,
+      'Undo',
+      { kind: 'compensation', activityRef: 'BookCar' },
+      [],
+    ],
+    [
       'a throw with \'waitForCompletion="false"\' imports as the waiting throw Operaton runs',
       oneNodeDoc('intermediateThrowEvent', {
         id: 'Undo',
@@ -4292,7 +4303,7 @@ describe('xmlToIr: compensation import', () => {
       "its compensation target 'BookCar' sits in another block",
       [
         'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it',
-        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'p'\")",
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
       ],
     ],
     [
@@ -4314,6 +4325,56 @@ describe('xmlToIr: compensation import', () => {
       'Undo',
       "its compensation target 'Split' is no step the script can refer to",
       ['note: the script writes no statement under that name'],
+    ],
+    [
+      'a throw whose target is the undo step of a repeated step',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${REPEATED_CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar')}
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="CancelCar" /></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F3" sourceRef="Undo" targetRef="E" />
+    ${handles('UndoCar', 'CancelCar')}`,
+      'Undo',
+      "its compensation target 'CancelCar' is the undo step of the repeated step 'BookCar'",
+      [
+        'note: Operaton parses it inside the repetition',
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
+      ],
+    ],
+    [
+      'a throw written before the repeated step it targets',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:intermediateThrowEvent>
+    ${REPEATED_CAR}
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Undo" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Undo" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F3" sourceRef="BookCar" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'BookCar' is a repeated step written after it",
+      [
+        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar'",
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+      ],
+    ],
+    [
+      'an event sub-process written before the repeated step its throw targets',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${errorHandler(
+      '<bpmn:endEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:endEvent>',
+    )}
+    ${REPEATED_CAR}
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'BookCar' is a repeated step written after it",
+      [
+        "note: Operaton reads the throw first and then finds only the repetition of 'BookCar'",
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+      ],
     ],
     [
       'two compensation boundaries on one step',
