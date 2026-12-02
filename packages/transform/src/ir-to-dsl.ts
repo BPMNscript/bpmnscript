@@ -39,6 +39,7 @@ import {
   RESPONSE_DIRECTION,
   runSettingKey,
   SCRIPT_RESOURCE_WORD,
+  scriptFormatOf,
   singleTemplateBody,
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
@@ -3726,16 +3727,26 @@ function renderCodeBinding(binding: CodeBinding): string {
 }
 
 /**
- * No newline before the closing fence: the parser would absorb it into the
- * body. A loaded script with no body is an empty fence on one line, and its
- * path is quoted like the other raw slots so `${...}` re-lexes as a template.
+ * The tag is the language the compiler writes for it, so the source shows what
+ * the rebuild runs. No newline before the closing fence: the parser would
+ * absorb it into the body. A loaded script with no body is an empty fence on
+ * one line, and its path is quoted like the other raw slots so `${...}`
+ * re-lexes as a template. Only a condition may put one line of code inline
+ * after the tag: the engine trims a condition's text, while every other script
+ * runs as written and would gain the leading space.
  */
-function renderScript(source: ScriptSource): string {
+function renderScript(source: ScriptSource, inline = false): string {
   const { format, code, resource } = source;
-  if (resource === undefined) return `\`\`\`${format}\n${code}\`\`\``;
+  const tag = scriptFormatOf(format) ?? format;
   const fence =
-    code === '' ? `\`\`\`${format}\`\`\`` : `\`\`\`${format}\n${code}\`\`\``;
-  return `${fence} ${SCRIPT_RESOURCE_WORD} ${quote(resource)}`;
+    code === '' && resource !== undefined
+      ? `\`\`\`${tag}\`\`\``
+      : inline && !/[\r\n]/.test(code)
+        ? `\`\`\`${tag} ${code}\`\`\``
+        : `\`\`\`${tag}\n${code}\`\`\``;
+  return resource === undefined
+    ? fence
+    : `${fence} ${SCRIPT_RESOURCE_WORD} ${quote(resource)}`;
 }
 
 /**
@@ -3882,13 +3893,10 @@ function renderTrigger(
     case 'timer':
       return renderTimerTrigger(def);
     case 'conditional':
-      if (typeof def.condition !== 'string') {
-        throw new Error('renderTrigger: script condition');
-      }
       return {
         head: 'condition',
         items: [
-          renderRawCondition(def.condition),
+          renderConditionValue(def.condition),
           ...documentationSetting(
             VALUE_DOCUMENTATION_KEYS.condition,
             def.conditionDocumentation,
@@ -4637,9 +4645,6 @@ function cardinalityValue(body: string): string {
 
 /** The text inside a condition head's parentheses. */
 function renderCondition(flow: SequenceFlow): string {
-  if (typeof flow.conditionExpression === 'object') {
-    throw new Error('renderCondition: script condition');
-  }
   return documentedCondition(
     flow.conditionExpression ?? '',
     flow.conditionDocumentation,
@@ -4647,13 +4652,19 @@ function renderCondition(flow: SequenceFlow): string {
 }
 
 function documentedCondition(
-  body: string,
+  condition: ConditionValue,
   documentation: string | undefined,
 ): string {
   return [
-    renderRawCondition(body),
+    renderConditionValue(condition),
     ...documentationSetting(VALUE_DOCUMENTATION_KEYS.condition, documentation),
   ].join(', ');
+}
+
+function renderConditionValue(condition: ConditionValue): string {
+  return typeof condition === 'string'
+    ? renderRawCondition(condition)
+    : renderScript(condition, true);
 }
 
 /**
