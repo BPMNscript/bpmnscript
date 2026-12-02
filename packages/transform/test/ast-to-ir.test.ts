@@ -366,15 +366,14 @@ describe('astToIr: source the validator rejects still lowers', () => {
 });
 
 describe('astToIr: normalizations that print back unchanged', () => {
-  it('lowers a fenced script to its canonical format, and a builtin type to its lower-case discriminator', async () => {
-    // Operaton lowercases the script language and compares the builtin type
-    // case-insensitively.
+  it('keeps a fenced script language exactly as written, and lowers a builtin type to its lower-case discriminator', async () => {
+    // Operaton compares the builtin type case-insensitively.
     const result = await ir(
       'process P { script A ```JS\nx = 1;\n``` script B ```js\r\nx = 1;\n``` service M(type: "Mail") }',
     );
     expect(result.flowElements.slice(1, -1)).toEqual([
-      scriptTask('A', 'javascript', 'x = 1;\n'),
-      scriptTask('B', 'javascript', 'x = 1;\n'),
+      scriptTask('A', 'JS', 'x = 1;\n'),
+      scriptTask('B', 'js', 'x = 1;\n'),
       { kind: 'serviceTask', id: 'M', binding: builtinBinding('mail') },
     ]);
   });
@@ -855,7 +854,7 @@ describe('astToIr: scripts loaded from a file', () => {
     );
     const [sc, both, dyn, svc] = result.flowElements.slice(1, -1);
     expect(sc).toEqual({
-      ...scriptTask('Sc', 'javascript', ''),
+      ...scriptTask('Sc', 'JS', ''),
       resource: 'deployment://calc.js',
       resultVariable: 'out',
     });
@@ -924,13 +923,13 @@ describe('astToIr: script conditions', () => {
         : [],
     );
 
-  it('a script condition compiles to the script Operaton runs, code trimmed and format canonical', async () => {
+  it('a script condition compiles to the script Operaton runs, code trimmed and language as written', async () => {
     await expectLowering(
       [
         ['if (```groovy amount > 100```) { user A }', [groovy('amount > 100')]],
         [
           'if (x) { user A } else if (```JS  a < b ```) { user B }',
-          ['${x}', { kind: 'script', format: 'javascript', code: 'a < b' }],
+          ['${x}', { kind: 'script', format: 'JS', code: 'a < b' }],
         ],
         ['while (```groovy\n  n < 3\n```) { user A }', [groovy('n < 3')]],
         ['do { user A } while (```groovy ok```)', [groovy('ok')]],

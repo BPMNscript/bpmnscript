@@ -5349,12 +5349,12 @@ describe('irToDsl: script conditions', () => {
   });
 
   it.each([
-    ['a mixed-case name prints lowercased', 'JavaScript', 'javascript'],
-    ['an alias prints as the language it stands for', 'py', 'python'],
-    ['an unknown language prints as written', 'lxs', 'lxs'],
+    ['a mixed-case name keeps its case', 'JavaScript'],
+    ['an alias keeps its short name', 'py'],
+    ['an unknown language', 'lxs'],
   ])(
-    'every fence prints the tag the compiler writes: %s',
-    async (_title, format, tag) => {
+    'every fence prints the language exactly as written and compiles back to it: %s',
+    async (_title, format) => {
       const script = scriptValue(format, 'x');
       const process = minimalProcess(
         [
@@ -5376,8 +5376,16 @@ describe('irToDsl: script conditions', () => {
 
       expect(
         [...dsl.matchAll(/```(\S+)[\s\S]*?```/g)].map((m) => m[1]),
-      ).toEqual([tag, tag, tag, tag]);
+      ).toEqual([format, format, format, format]);
       expect((await parse(dsl)).parseResult.parserErrors).toEqual([]);
+      expect(
+        (
+          byId(await ir(dsl), 'Sc') as Extract<
+            FlowElement,
+            { kind: 'scriptTask' }
+          >
+        ).format,
+      ).toBe(format);
     },
   );
 

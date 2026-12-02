@@ -444,7 +444,7 @@ process tally {
 
 The tags are `juel`, `freemarker`, `javascript`, `js` or `ecmascript`, `groovy`, `python` or `py`, `ruby` or `rb`, and `feel`, in any case.
 The tag runs to the first whitespace, so on a one-line fence a space separates it from the code.
-A decompiled script prints its tag as the language the compiler writes for it, so `JavaScript` prints as `javascript` and `py` as `python`.
+A tag is compiled and decompiled exactly as written, so `JavaScript` stays `JavaScript` and `py` stays `py`, since Operaton may resolve an alias and its full name to different script engines.
 `juel` ships inside the engine.
 Every other tag needs a JSR-223 script engine on the engine's classpath, which is looked up the first time the script runs and not at deployment.
 For `freemarker` that engine is Operaton's template-engine module, which the Tomcat and WildFly distributions bundle and Operaton Run leaves out.

@@ -152,6 +152,17 @@ const CONNECTOR_ONLY: ServiceTaskBinding = {
   connectorId: 'http-connector',
 };
 
+const JAVASCRIPT_RESPONSE: ServiceTaskBinding = {
+  kind: 'connector',
+  connectorId: 'http-connector',
+  outputParameters: [
+    {
+      name: 'b',
+      value: { kind: 'script', format: 'JavaScript', code: 'response.id' },
+    },
+  ],
+};
+
 const diagnosticLines = async (dsl: string) =>
   (await validate(dsl)).diagnostics.map((d) => [
     d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
@@ -161,7 +172,7 @@ const diagnosticLines = async (dsl: string) =>
 describe('a connector in a hand-written document round-trips with nothing dropped that Operaton reads', () => {
   it.each([
     [
-      'a camunda-prefixed connector with a JavaScript script response imports the spelling as written and compiles it lowercase, so it compares canonical',
+      'a camunda-prefixed connector with a JavaScript script response keeps the spelling exactly as written',
       oneStep(
         withConnector(
           'camunda',
@@ -172,37 +183,8 @@ describe('a connector in a hand-written document round-trips with nothing droppe
       ),
       [camundaAliasWarning('p')],
       [],
-      'canonical',
-      [
-        {
-          kind: 'connector',
-          connectorId: 'http-connector',
-          outputParameters: [
-            {
-              name: 'b',
-              value: {
-                kind: 'script',
-                format: 'JavaScript',
-                code: 'response.id',
-              },
-            },
-          ],
-        },
-        {
-          kind: 'connector',
-          connectorId: 'http-connector',
-          outputParameters: [
-            {
-              name: 'b',
-              value: {
-                kind: 'script',
-                format: 'javascript',
-                code: 'response.id',
-              },
-            },
-          ],
-        },
-      ],
+      'same',
+      [JAVASCRIPT_RESPONSE, JAVASCRIPT_RESPONSE],
     ],
     [
       'a class beside a connector is dropped with one warning',
@@ -279,10 +261,7 @@ describe('a connector in a hand-written document round-trips with nothing droppe
       expect(bindingOf(reimported, 'T')).toEqual(rebuilt);
       expect(comparison.differences).toEqual([]);
       expect(comparison.level).toBe(level);
-      // The compiler folds a script format to lowercase, the one canonical step.
-      expect(printDsl(reimported)).toBe(
-        dsl.replace('```JavaScript', '```javascript'),
-      );
+      expect(printDsl(reimported)).toBe(dsl);
     },
   );
 });

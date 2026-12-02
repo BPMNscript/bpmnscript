@@ -2754,10 +2754,10 @@ describe('irToXml: script conditions', () => {
     [title: string, statements: string, conditions: string[], names: string[]]
   >([
     [
-      'a flow condition writes its canonical language and trimmed code, and the code labels the flow',
+      'a flow condition writes its language as written and trimmed code, and the code labels the flow',
       'if (```Groovy  amount > 100 ```) { user A }',
       [
-        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="groovy">amount &gt; 100</bpmn:conditionExpression>',
+        '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="Groovy">amount &gt; 100</bpmn:conditionExpression>',
       ],
       ['amount &#62; 100'],
     ],

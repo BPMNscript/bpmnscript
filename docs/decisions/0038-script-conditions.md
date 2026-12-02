@@ -24,7 +24,7 @@ How should a condition that runs a script be written, how does the IR hold it, a
 - A condition head stays on one line wherever its script is one line.
 - Type checks, variable declarations, hover and the printer's bare form all read the JUEL expression tree, and a script body is foreign text to each of them.
 - A document that deploys must import, and a shape the engine fails on whenever it is evaluated is refused (ADR-0012).
-- The printed source states the language the rebuild runs.
+- The rebuild hands the engine the language exactly as the source does.
 
 ## Considered Options
 
@@ -61,20 +61,20 @@ A script loaded from a file uses the form of ADR-0037, an empty fence followed b
 
 `SequenceFlow.conditionExpression` and a conditional definition's `condition` hold a `ConditionValue`, which is a UEL string or the `ScriptValue` a listener or a parameter carries (`packages/transform/src/ir/types.ts`).
 The code is stored trimmed, as the engine trims it, so the comparison needs no whitespace rule.
-The import keeps the language as the source spells it, and the printer and the compiler write the canonical tag.
+The import, the printer and the compiler keep the language exactly as the source spells it, in every script slot.
+Operaton sends only `javascript` and `ecmascript`, in any case, to its configured JavaScript engine, and looks every other lowercased name up with `ScriptEngineManager.getEngineByName`.
+Jython and JRuby register `python` and `ruby` as names and `py` and `rb` as file extensions only, so writing `py` back as `python` would turn a script that always fails into one that runs, and writing `js` as `javascript` may switch engines.
+The engine lowercases the name before the lookup, so case changes nothing there, and the tag keeps its case as written as well.
 A one-line script prints inline after its tag, and a multi-line one as a block fence.
 Only a condition prints inline, since the engine trims its text, and a listener's or a parameter's script runs as written and would gain the leading space.
-The printer writes every fence tag, in every script slot, as the language the compiler writes for it (`scriptFormatOf`), so `JavaScript` prints as `javascript` and `py` as `python`.
 Export writes `language` and the code on the `bpmn:conditionExpression` or `bpmn:condition`, plus `operaton:resource` for a loaded script.
 A scripted flow takes its trimmed code, or the path of a loaded script, as its `name`, as a UEL flow takes its body, and the importer compares a flow's `name` with the same label.
 
 The importer refuses an empty `language`, which `ScriptUtil.getScript` refuses to deploy.
 It refuses a language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `${day<3}`, since no script engine registers such a name.
 It refuses an empty script without a path, since `ScriptCondition.evaluate` fails on the null it returns.
-A body holding three backticks and a path with a scheme the engine cannot load are refused as in every script slot (ADR-0037).
-A language whose canonical tag changes its lowercased spelling (`py`, `rb`, `js`, `ecmascript`) draws a `rewritten` warning in every script slot, the condition, the script task, the listener and the parameter: `language 'py' on 'F1' is written back as 'python'`.
-Operaton looks the script engine up by the exact lowercased name.
-Jython and JRuby register `py` and `rb` as file extensions only, which means the rebuild may resolve another engine than the source.
+A body holding three backticks is refused in every script slot, since a fence ends at the first three backticks and so cannot enclose it.
+A path with a scheme the engine cannot load is refused as in every script slot.
 A language outside the known tags is carried with the `carriedAsWritten` warning in every script slot, and the printed fence draws the unsupported-tag warning.
 A body that opens with `${` is carried verbatim inside the fence, since the engine evaluates it to the script source in both documents alike.
 A `language` on a completion condition drops with a warning, since the engine evaluates that text as an expression alone.
@@ -89,8 +89,7 @@ The editor highlights the code of an inline fence in its language and matches th
 - Good, because a model that routes by groovy or JavaScript conditions imports, rebuilds and deploys, in a flow and in every conditional event.
 - Good, because a script condition shares the fence and the loaded form of every other script, so the tags, the aliases, the case rule and the unknown-tag warning apply unchanged.
 - Good, because the expression tree holds JUEL alone, so its checks, its hover and its printer stay as they are.
-- Good, because the printed tag in every script slot is the language the rebuild runs.
-- Neutral, because the import keeps an alias as written, so the comparison sees `py` against `python` as a difference, which the `rewritten` warning reports.
+- Good, because the rebuild resolves the same script engine as the source in every script slot.
 - Bad, because a script is always the whole condition, so a test that mixes a script with an expression is written inside the script.
 - Bad, because the editor and the validator check a script for emptiness alone.
   A script error or a missing script engine shows up when the engine first evaluates the condition.

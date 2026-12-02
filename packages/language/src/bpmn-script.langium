@@ -167,10 +167,10 @@ EnumValue:
 // A payload sits first and unkeyed, a setting carries `key: value`, and a flag
 // is a bare word; `:` makes a setting, a flag word is a keyword no expression
 // can start with, and anything else is a plain value. A payload may also be a
-// fence, which the validator admits only as the script of `condition(...)`. At least one item: an
-// element with no settings carries no parens, and requiring one keeps a stray
-// word inside them a no-viable-alternative error, which reads as the
-// reserved-word explanation rather than a missing `)`.
+// fence, which the validator admits only as the script of `condition(...)`.
+// At least one item: an element with no settings carries no parens, and
+// requiring one keeps a stray word inside them a no-viable-alternative error,
+// which reads as the reserved-word explanation rather than a missing `)`.
 fragment SettingsParens:
     '(' items+=ParenItem (',' items+=ParenItem)* ')';
 

@@ -2127,7 +2127,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     <bpmn:sequenceFlow id="F2" sourceRef="Review" targetRef="PEnd" />`;
 
   const TEXPRESSION =
-    'note: \'BpmnParse.parseConditionExpression\' fails the deployment on it ("Invalid type, only tFormalExpression is currently supported")';
+    'note: Operaton fails the deployment on it ("Invalid type, only tFormalExpression is currently supported")';
 
   it.each([
     [
@@ -2467,9 +2467,8 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
 
   const DEPLOY_REFUSES = 'note: Operaton refuses to deploy it';
   const NO_ENGINE =
-    'note: no script engine has that name, so the condition fails whenever it is evaluated';
-  const FAILS_EMPTY =
-    'note: Operaton fails the condition whenever it evaluates it';
+    'note: no known script engine has that name, so the condition fails whenever it is evaluated';
+  const FAILS_EMPTY = 'note: Operaton fails the run whenever it evaluates it';
 
   it.each<[string, ScriptSlot, string, string, string, string]>([
     [
@@ -2584,7 +2583,7 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
   });
 });
 
-describe('xmlToIr: a script language the rebuild writes under another name', () => {
+describe('xmlToIr: a script language in every slot', () => {
   const SLOT_DOCS = {
     condition: [
       'F2',
@@ -2650,60 +2649,46 @@ describe('xmlToIr: a script language the rebuild writes under another name', () 
     ],
   } as const;
 
-  /** The language, what the compiler writes for it, and the warning it draws. */
-  const LANGUAGES: [string, string, 'rewritten' | 'carried' | 'none'][] = [
-    ['py', 'python', 'rewritten'],
-    ['js', 'javascript', 'rewritten'],
-    ['JavaScript', 'javascript', 'none'],
-    ['lxs', 'lxs', 'carried'],
+  /** The language and whether BPMNscript recognises it as a fence tag. */
+  const LANGUAGES: [string, 'recognised' | 'unknown'][] = [
+    ['py', 'recognised'],
+    ['js', 'recognised'],
+    ['JavaScript', 'recognised'],
+    ['lxs', 'unknown'],
   ];
 
-  const WARNINGS = {
-    rewritten: (language: string, written: string, owner: string) => [
-      {
-        elementId: owner,
-        category: 'rewritten',
-        message:
-          `language '${language}' on '${owner}' is written back as '${written}'\n` +
-          'note: Operaton looks the script engine up by this exact name',
-      },
-    ],
-    carried: (language: string, _written: string, owner: string) => [
-      {
-        elementId: owner,
-        category: 'carriedAsWritten',
-        message:
-          `script on '${owner}' names the language '${language}', which BPMNscript has no fence alias for\n` +
-          'note: it was imported as written, and the printed script draws a warning there',
-      },
-    ],
-    none: () => [],
-  } as const;
+  const carried = (language: string, owner: string) => [
+    {
+      elementId: owner,
+      category: 'carriedAsWritten',
+      message:
+        `script on '${owner}' names the language '${language}', which BPMNscript has no fence alias for\n` +
+        'note: it was imported as written, and the printed script draws a warning there',
+    },
+  ];
 
   it.each(
     Object.entries(SLOT_DOCS).flatMap(([slot, [owner, doc, formatOf]]) =>
       LANGUAGES.map(
-        ([language, written, warning]) =>
+        ([language, known]) =>
           [
             `${slot} in '${language}'`,
             owner,
             doc,
             formatOf,
             language,
-            // Script tasks store the canonical language, every other slot the language as written.
-            slot === 'script task' ? written : language,
-            WARNINGS[warning](language, written, owner),
+            known === 'recognised' ? [] : carried(language, owner),
           ] as const,
       ),
     ),
   )(
-    'a script language the rebuild writes under another name is warned in every script slot: %s',
-    async (_title, _owner, doc, formatOf, language, stored, expected) => {
+    'every script slot imports its language exactly as written, warning only for an unknown name: %s',
+    async (_title, _owner, doc, formatOf, language, expected) => {
       const {
         processes: [ir],
         warnings,
       } = await xmlToIr(doc(language));
-      expect([formatOf(ir), warnings]).toEqual([stored, expected]);
+      expect([formatOf(ir), warnings]).toEqual([language, expected]);
     },
   );
 });

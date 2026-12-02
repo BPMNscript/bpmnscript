@@ -919,11 +919,14 @@ export function namesACode(trigger: string): boolean {
 }
 
 /**
- * Fence tag -> canonical `scriptFormat`. Only `juel` ships inside the engine.
+ * Fence tag -> the language it stands for, which picks the highlighting and
+ * the completion entry. The compiler writes the tag itself as `scriptFormat`,
+ * since Operaton may resolve an alias and the full name to different script
+ * engines. Only `juel` ships inside the engine.
  * Every other tag resolves a JSR-223 engine on the classpath when the script
  * first runs; for `freemarker` that is Operaton's template-engine module,
  * which the Tomcat and WildFly distributions bundle and Operaton Run leaves
- * out. Any other tag is still carried as written.
+ * out. A tag outside this table compiles too, with a warning.
  */
 export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   juel: 'juel',
@@ -939,7 +942,10 @@ export const SCRIPT_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   freemarker: 'freemarker',
 };
 
-/** Case-insensitive, as Operaton lowercases the language before the engine lookup. */
+/**
+ * Recognises a fence tag, case-insensitively, as Operaton lowercases the
+ * language before the engine lookup.
+ */
 export function scriptFormatOf(tag: string): string | undefined {
   return SCRIPT_FORMAT_ALIASES[tag.toLowerCase()];
 }

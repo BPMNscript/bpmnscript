@@ -39,7 +39,6 @@ import {
   RESPONSE_DIRECTION,
   runSettingKey,
   SCRIPT_RESOURCE_WORD,
-  scriptFormatOf,
   singleTemplateBody,
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
@@ -3727,17 +3726,16 @@ function renderCodeBinding(binding: CodeBinding): string {
 }
 
 /**
- * The tag is the language the compiler writes for it, so the source shows what
- * the rebuild runs. No newline before the closing fence: the parser would
- * absorb it into the body. A loaded script with no body is an empty fence on
- * one line, and its path is quoted like the other raw slots so `${...}`
- * re-lexes as a template. Only a condition may put one line of code inline
+ * The tag is the language exactly as stored, since Operaton may resolve an
+ * alias and its full name to different script engines. No newline before the
+ * closing fence: the parser would absorb it into the body. A loaded script
+ * with no body is an empty fence on one line, and its path is quoted like the
+ * other raw slots so `${...}` re-lexes as a template. Only a condition may put one line of code inline
  * after the tag: the engine trims a condition's text, while every other script
  * runs as written and would gain the leading space.
  */
 function renderScript(source: ScriptSource, inline = false): string {
-  const { format, code, resource } = source;
-  const tag = scriptFormatOf(format) ?? format;
+  const { format: tag, code, resource } = source;
   const fence =
     code === '' && resource !== undefined
       ? `\`\`\`${tag}\`\`\``

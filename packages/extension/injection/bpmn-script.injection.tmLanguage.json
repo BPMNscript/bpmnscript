@@ -63,7 +63,7 @@
       "patterns": [{ "include": "source.groovy" }]
     },
     "plain-block": {
-      "begin": "(`{3})([A-Za-z][\\w+-]*)(?=\\s|$)",
+      "begin": "(`{3})([A-Za-z][^\\s`]*)(?=\\s|$)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.script.begin.bpmn-script" },
         "2": { "name": "fenced_code.block.language.bpmn-script" }

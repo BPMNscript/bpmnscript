@@ -45,7 +45,6 @@ import {
   integerLiteralText,
   renderExpression,
   formatPlainWordList,
-  scriptFormatOf,
   splitFencedScript,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
@@ -897,7 +896,7 @@ function scriptSourceOf(
 ): ScriptSource {
   const { tag, code } = splitFencedScript(node.body);
   return {
-    format: scriptFormatOf(tag) ?? tag,
+    format: tag,
     code,
     ...defined({ resource: node.resource }),
   };

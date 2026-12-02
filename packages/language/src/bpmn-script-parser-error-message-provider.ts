@@ -278,7 +278,7 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
 
 const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
   'a script cannot stand here',
-  "note: only a flow condition and 'condition(...)' run a script",
+  "note: only a flow condition and 'condition(...)' take a script in place of an expression",
 );
 
 const VAR_PLACEMENT_MESSAGE = diagnosticText(

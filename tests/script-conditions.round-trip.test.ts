@@ -178,6 +178,20 @@ const ROWS: Row[] = [
     ],
     rebuilt: ['language="javascript"'],
   },
+  // Operaton resolves `py` and `python`, or `JavaScript` and `javascript`, to
+  // possibly different script engines, so the language is kept exactly as written.
+  {
+    title: 'a py alias and a mixed-case JavaScript are kept exactly as written',
+    xml: split([
+      ['Heavy', condition('py', 'weight > 30')],
+      ['Approved', condition('JavaScript', 'approved == true')],
+    ]),
+    heads: [
+      'if (```py weight > 30```) {',
+      '} else if (```JavaScript approved == true```) {',
+    ],
+    rebuilt: ['language="py"', 'language="JavaScript"'],
+  },
 ];
 
 describe('a process routed by script conditions round-trips equivalent', () => {

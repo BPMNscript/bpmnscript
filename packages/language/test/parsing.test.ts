@@ -1597,7 +1597,7 @@ describe('Parsing - a script loaded from a file', () => {
 
 const SCRIPT_HERE =
   'a script cannot stand here\n' +
-  "note: only a flow condition and 'condition(...)' run a script";
+  "note: only a flow condition and 'condition(...)' take a script in place of an expression";
 
 describe('Parsing - a condition is an expression or a fenced script', () => {
   type Locate = (process: Model['processes'][number]) => unknown;

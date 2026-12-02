@@ -1678,6 +1678,11 @@ checks('Validation - a script condition', [
     ],
   ],
   [
+    'two conditional starts loading different files collide, as Operaton keys both by their empty text',
+    `process p { start A condition(${FENCE}groovy${FENCE} from "deployment://a.groovy") start B condition(${FENCE}groovy${FENCE} from "deployment://b.groovy") user T }`,
+    [warn(noDefaultStartMessage('p')), duplicateConditionStartMessage('')],
+  ],
+  [
     'conditional starts with different script codes coexist',
     `process p { start A condition(${FENCE}groovy a${FENCE}) start B condition(${FENCE}groovy b${FENCE}) user T }`,
     [warn(noDefaultStartMessage('p'))],

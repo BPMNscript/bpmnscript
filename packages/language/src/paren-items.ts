@@ -230,12 +230,6 @@ export function payloadTextOf(items: ParenItem[]): string | undefined {
   return undefined;
 }
 
-/** A word names a declaration and a `${...}` is an expression, so only quoted text counts. */
-export function hasQuotedPayload(items: ParenItem[]): boolean {
-  const value = payloadItemOf(items)?.value;
-  return value !== undefined && isLiteralString(value);
-}
-
 export interface TimerPayload {
   readonly particle: TimerParticle;
   readonly time: string;

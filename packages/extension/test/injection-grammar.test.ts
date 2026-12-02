@@ -1,6 +1,8 @@
 // The begin/end patterns run through JS RegExp instead of a TextMate engine,
 // which holds only while they stick to constructs JS and Oniguruma agree on
-// (literal backticks, alternation, \s, $, character classes).
+// (literal backticks, alternation, \s, $, character classes, the lookahead
+// (?=...) and the inline case-insensitive group (?i:...)). JS RegExp accepts
+// (?i:...) from Node 23 on, so this file needs Node 23 or later.
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -100,7 +102,7 @@ describe('fenced-script injection grammar', () => {
     });
   });
 
-  it('each language block lists exactly the alias tags that normalize to its format', () => {
+  it('each language block lists exactly the tags highlighted as its language', () => {
     const tagsByBlock = Object.fromEntries(
       orderedBlocks()
         .filter(({ rule }) => rule.contentName)
@@ -143,6 +145,7 @@ describe('fenced-script injection grammar', () => {
       ...Object.keys(SCRIPT_FORMAT_ALIASES),
       'kotlin',
       'sql',
+      'http://www.java.com/java',
     ]) {
       const match = matchFence('script demo ```' + tag);
       expect(match, tag).toBeDefined();
@@ -157,7 +160,7 @@ describe('fenced-script injection grammar', () => {
       const embedded = EMBEDDED_SCOPE_BY_FORMAT[format];
       expect(
         embedded,
-        `tag '${tag}' normalizes to '${format}': give it an injection block and an EMBEDDED_SCOPE_BY_FORMAT entry, or add the tag to NO_INSTALLED_GRAMMAR`,
+        `tag '${tag}' is highlighted as '${format}': give it an injection block and an EMBEDDED_SCOPE_BY_FORMAT entry, or add the tag to NO_INSTALLED_GRAMMAR`,
       ).toBeDefined();
       expect(match!.rule.contentName, tag).toBe(
         `meta.embedded.block.${format}`,

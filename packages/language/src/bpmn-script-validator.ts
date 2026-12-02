@@ -1558,7 +1558,9 @@ export function duplicateNamedStartMessage(
 
 export function duplicateConditionStartMessage(text: string): string {
   return diagnosticText(
-    `another start already carries the condition '${text}'`,
+    text === ''
+      ? 'another start already loads a condition script with no body'
+      : `another start already carries the condition '${text}'`,
     'note: Operaton keeps one conditional start per condition text and process, so the deployment fails',
   );
 }
@@ -5687,10 +5689,14 @@ function isConditionScript(node: ScriptLiteral): boolean {
   );
 }
 
-/** Operaton keys a script condition by its trimmed text, as it does an expression. */
+/**
+ * Operaton keys a script condition by its trimmed text, as it does an
+ * expression, so every loaded script with no body shares the empty key
+ * whatever file it loads. An empty inline script is refused on its own.
+ */
 function conditionScriptText(node: ScriptLiteral): string | undefined {
   const code = splitFencedScript(node.body ?? '').code.trim();
-  return code.length > 0 ? code : undefined;
+  return code.length > 0 || node.resource !== undefined ? code : undefined;
 }
 
 type ScriptDiagnostic = readonly [

@@ -7391,9 +7391,7 @@ function mapScriptTask(
       "note: 'ScriptUtil.getScript' refuses to deploy it with neither",
     );
   }
-  let format: string;
   if (rawFormat === undefined) {
-    format = 'juel';
     warnings.push({
       elementId: id,
       category: 'rewritten',
@@ -7403,8 +7401,9 @@ function mapScriptTask(
         "'ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE', which is 'juel'",
     });
   } else {
-    format = checkScriptLanguage(rawFormat, id, warnings);
+    checkScriptLanguage(rawFormat, id, warnings);
   }
+  const format = rawFormat ?? 'juel';
   const source = readScriptSource(
     format,
     typeof body === 'string' ? body : '',
@@ -7745,7 +7744,7 @@ function conditionTypeRefusal(
   return new UnsupportedConditionExpressionError(
     id,
     `it is typed 'xsi:type="${xsiType}"'`,
-    "note: 'BpmnParse.parseConditionExpression' fails the deployment on it " +
+    'note: Operaton fails the deployment on it ' +
       '("Invalid type, only tFormalExpression is currently supported")',
   );
 }
@@ -7788,7 +7787,7 @@ function readScriptCondition(
   if (!FENCE_TAG.test(language)) {
     throw refuse(
       `its language '${language}' is no script language name`,
-      'note: no script engine has that name, so the condition fails whenever it is evaluated',
+      'note: no known script engine has that name, so the condition fails whenever it is evaluated',
     );
   }
   const code = body.trim();
@@ -7796,7 +7795,7 @@ function readScriptCondition(
   if (code === '' && resource === undefined) {
     throw refuse(
       'its script is empty',
-      'note: Operaton fails the condition whenever it evaluates it',
+      'note: Operaton fails the run whenever it evaluates it',
     );
   }
   checkScriptLanguage(language, ownerId, warnings);
@@ -8935,37 +8934,25 @@ function checkScriptBody(code: string, where: string, refuse: Refusal): void {
 }
 
 /**
- * Returns the language the compiler writes for `language`. Operaton looks a
- * script engine up by its lowercased name (`ScriptingEngines.getScriptEngineForLanguage`),
- * and Jython and JRuby register `py` and `rb` as file extensions only, so a
- * rewritten alias may resolve another engine or none.
+ * Every slot keeps the language exactly as written. Operaton sends only
+ * `javascript` and `ecmascript` to its configured JavaScript engine and looks
+ * any other lowercased name up with `ScriptEngineManager.getEngineByName`, and
+ * Jython and JRuby register `py` and `rb` as file extensions only, so writing
+ * an alias back under another name could change which engine runs it.
  */
 function checkScriptLanguage(
   language: string,
   ownerId: string,
   warnings: ImportWarning[],
-): string {
-  const canonical = scriptFormatOf(language);
-  if (canonical === undefined) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'carriedAsWritten',
-      message:
-        `script on '${ownerId}' names the language '${language}', which BPMNscript has no fence alias for\n` +
-        'note: it was imported as written, and the printed script draws a warning there',
-    });
-    return language;
-  }
-  if (canonical !== language.toLowerCase()) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'rewritten',
-      message:
-        `language '${language}' on '${ownerId}' is written back as '${canonical}'\n` +
-        'note: Operaton looks the script engine up by this exact name',
-    });
-  }
-  return canonical;
+): void {
+  if (scriptFormatOf(language) !== undefined) return;
+  warnings.push({
+    elementId: ownerId,
+    category: 'carriedAsWritten',
+    message:
+      `script on '${ownerId}' names the language '${language}', which BPMNscript has no fence alias for\n` +
+      'note: it was imported as written, and the printed script draws a warning there',
+  });
 }
 
 interface ListenerSpec<E extends string> {

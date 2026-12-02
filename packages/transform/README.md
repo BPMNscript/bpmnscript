@@ -144,7 +144,8 @@ const { source, warnings: printWarnings } = irToDsl(processes); // sync; warns f
 `irToXml` of one process lays it out as before and writes no pool.
 Two or more processes get a `bpmn:collaboration` with one participant per process, laid out one pool at a time and stacked top to bottom in one diagram (`src/pool-layout.ts`, [ADR-0009](../../docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 `irToDsl` prints each process as a block and joins the blocks with one blank line.
-It writes every fence tag as the language the compiler writes for it (`JavaScript` as `javascript`, `py` as `python`), and a one-line script condition inline after its tag.
+It writes a one-line script condition inline after its tag.
+Import, print, compile and export keep every script language exactly as written, so `py` and `JavaScript` reach the engine unchanged, since Operaton may resolve an alias and its full name to different script engines ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 `src/index.ts` also exports the IR types, `isGateway`, `gatewayDefaultFlowId` and `conditionSource` for reading them at runtime, the deterministic id helpers, the JUEL parser (`parseJuel`, `renderRawFallback`), the `Unsupported*Error` classes, `LayoutError`, `MalformedDocumentError`, the `ImportWarning` and `PrintWarning` types, and the input checks the CLI and the extension share (`xmlInputProblem`, `readableParseError`).
 
 ## The import contract
@@ -413,9 +414,6 @@ The category also covers an attribute written without a namespace that BPMN does
 `rewritten` covers content imported in a changed form that the engine reads as the source, where nothing is dropped.
 A `#{...}` body in a flow condition, a conditional event, a completion condition, a cardinality or an error mapping that prints as DSL is written back as `${...}`, with one warning per body (`'#{' on 'Flow_1' is written back as '${'`, with the note that Operaton evaluates both openers the same way).
 A raw-template slot keeps either opener verbatim, and a body that does not print as DSL stays a quoted raw template with its opener ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
-A script language in any slot (a condition, a script task, a listener, a parameter value) whose canonical tag is another lowercased name, `py` as `python`, `rb` as `ruby`, `js` and `ecmascript` as `javascript`, is written back under that tag, with one warning per script (`language 'py' on 'F1' is written back as 'python'`, with the note that Operaton looks the script engine up by this exact name).
-Jython and JRuby register `py` and `rb` as file extensions only, so the rebuild may resolve another engine than the source.
-A difference in case alone draws no warning, since Operaton lowercases the language before the lookup ([ADR-0038](../../docs/decisions/0038-script-conditions.md)).
 The `camunda` namespace, when the document declares it, is reported once against the process: it was read as the `operaton` namespace and the document written back carries `operaton:` alone.
 A `bpmn:manualTask` is imported through the same mapper as `bpmn:task`: `ManualTaskActivityBehavior` and `TaskActivityBehavior` differ in nothing Operaton reads, so token flow, waiting, listeners, async, and job configuration are unchanged, but `HistoricActivityInstance.getActivityType()` reports `task` where the source wrote `manualTask`, and the warning names that rewrite.
 A `bpmn:intermediateThrowEvent` carrying no event definition, the Modeler's milestone marker, imports as a plain step the same way: `parseIntermediateThrowEvent` gives it `IntermediateThrowNoneEventActivityBehavior`, which only leaves, and history reports `task` where the source reports `intermediateNoneThrowEvent`.
