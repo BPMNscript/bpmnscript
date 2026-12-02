@@ -53,6 +53,7 @@ export type {
   ServiceTaskBinding,
 } from './ir/types.js';
 export type { BuiltinTaskType } from '@bpmn-script/language';
+export { javaTrim } from '@bpmn-script/language';
 
 export {
   isGateway,

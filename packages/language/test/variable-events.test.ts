@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { variableEventEntries } from '@bpmn-script/language';
+import { javaTrim, variableEventEntries } from '@bpmn-script/language';
 
 describe('variableEventEntries', () => {
   // U+00A0 sits above U+0020, so the engine's trim keeps it; JavaScript's
@@ -32,5 +32,17 @@ describe('variableEventEntries', () => {
     ['duplicates are kept', 'create, create', ['create', 'create']],
   ])('%s', (_title, text, entries) => {
     expect(variableEventEntries(text)).toEqual(entries);
+  });
+});
+
+describe('javaTrim', () => {
+  test.each<[string, string, string]>([
+    ['spaces and control characters are stripped', ' \t\r\n\u0001x ', 'x'],
+    ['the inside is kept', ' a  b ', 'a  b'],
+    ['a no-break space is kept', ' x ', ' x '],
+    ['a byte order mark is kept', '﻿x', '﻿x'],
+    ['an all-blank text is empty', ' \n ', ''],
+  ])('%s', (_title, text, trimmed) => {
+    expect(javaTrim(text)).toBe(trimmed);
   });
 });

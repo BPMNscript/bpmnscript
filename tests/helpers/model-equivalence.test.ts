@@ -2010,3 +2010,220 @@ describe('take listeners through the splicing normalizations', () => {
     }).toEqual({ level, names });
   });
 });
+
+describe('spellings Operaton reads identically', () => {
+  const flow = (condition: ConditionValue): BpmnProcess => {
+    const ir = model({ A: 'userTask', B: 'userTask' }, ['A -> B']);
+    return {
+      ...ir,
+      sequenceFlows: ir.sequenceFlows.map((f) => ({
+        ...f,
+        conditionExpression: condition,
+      })),
+    };
+  };
+  const onElement = (
+    kind: string,
+    extra: Record<string, unknown>,
+  ): BpmnProcess => ({
+    ...model({}, []),
+    flowElements: [{ kind, id: 'A', ...extra } as unknown as FlowElement],
+  });
+  const conditional = (condition: ConditionValue): BpmnProcess =>
+    onElement('intermediateCatchEvent', {
+      eventDefinition: { kind: 'conditional', condition },
+    });
+  const completion = (completionCondition: string): BpmnProcess =>
+    onElement('userTask', { loop: { collection: 'xs', completionCondition } });
+  const cardinality = (value: string): BpmnProcess =>
+    onElement('userTask', { loop: { cardinality: value } });
+  const scriptTask = (code: string): BpmnProcess =>
+    onElement('scriptTask', { format: 'groovy', code });
+  const documented = (documentation?: string): BpmnProcess => ({
+    ...onElement('userTask', {
+      ...(documentation === undefined ? {} : { documentation }),
+    }),
+    ...(documentation === undefined ? {} : { documentation }),
+  });
+  const groovy = (code: string): ConditionValue => ({
+    kind: 'script',
+    format: 'groovy',
+    code,
+  });
+  const NBSP = ' ';
+
+  // How a compared text reads after canonicalization: its JUEL parse tree.
+  const tree = (node: object) => '$' + JSON.stringify(node);
+  const x = tree({ accessors: [], kind: 'varRef', name: 'x' });
+  const int = (value: string) => tree({ kind: 'int', value });
+
+  const same = (names: string[][]) => ({ level: 'canonical', names });
+  const parsed = [['expression-parse-trees']];
+
+  it.each<
+    [
+      title: string,
+      a: BpmnProcess,
+      b: BpmnProcess,
+      want: { level: string; names: string[][] },
+      changes: [path: string, a: unknown, b: unknown][],
+    ]
+  >([
+    [
+      'a flow condition with surrounding newlines equals the bare one',
+      flow('\n  ${x == 1}\n'),
+      flow('${x == 1}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a raw flow condition with a trailing space equals the bare one',
+      flow('#{not weatherOk} '),
+      flow('#{not weatherOk}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a no-break space around a flow condition is kept',
+      flow(`\${x}${NBSP}`),
+      flow('${x}'),
+      { level: 'changed', names: [] },
+      [['conditionExpression', `\${x}${NBSP}`, x]],
+    ],
+    [
+      'a bare number is not a template',
+      flow('111'),
+      flow('${111}'),
+      { level: 'changed', names: [] },
+      [['conditionExpression', '111', int('111')]],
+    ],
+    [
+      'a conditional event condition is trimmed',
+      conditional(' ${ready} '),
+      conditional('${ready}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a script condition is trimmed',
+      flow(groovy('\n  x > 1\n')),
+      flow(groovy('x > 1')),
+      same(parsed),
+      [],
+    ],
+    [
+      'script task code is not trimmed',
+      scriptTask('\nx = 1\n'),
+      scriptTask('x = 1'),
+      { level: 'changed', names: [] },
+      [['code', '\nx = 1\n', 'x = 1']],
+    ],
+    [
+      'a completion condition is not trimmed',
+      completion(' ${done}'),
+      completion('${done}'),
+      { level: 'changed', names: [] },
+      [
+        [
+          'loop.completionCondition',
+          ' ${done}',
+          tree({ accessors: [], kind: 'varRef', name: 'done' }),
+        ],
+      ],
+    ],
+    [
+      'an integer cardinality equals the template of that integer',
+      cardinality('4'),
+      cardinality('${4}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a negative integer cardinality equals its template',
+      cardinality('-4'),
+      cardinality('${-4}'),
+      same(parsed),
+      [],
+    ],
+    [
+      'a cardinality with a leading space is refused by the engine and stays different',
+      cardinality(' 4'),
+      cardinality('${4}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', ' 4', int('4')]],
+    ],
+    [
+      'a cardinality beyond the int range stays different',
+      cardinality('2147483648'),
+      cardinality('${2147483648}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', '2147483648', int('2147483648')]],
+    ],
+    [
+      'documentation with surrounding whitespace equals the trimmed text',
+      documented('\n  why\n'),
+      documented('why'),
+      same([]),
+      [],
+    ],
+    [
+      'whitespace-only documentation equals the empty text',
+      documented('\n'),
+      documented(''),
+      same([]),
+      [],
+    ],
+    [
+      'whitespace-only documentation differs from none',
+      documented('\n'),
+      documented(),
+      { level: 'changed', names: [] },
+      [
+        ['documentation', '', undefined],
+        ['documentation', '', undefined],
+      ],
+    ],
+  ])('%s', (_title, a, b, want, changes) => {
+    const report = compareModels(a, b);
+    expect({
+      level: report.level,
+      names: report.normalizations.map((n) => n.names),
+      changes: report.differences.flatMap((d) =>
+        d.fields.map((f) => [f.path, f.a, f.b]),
+      ),
+    }).toEqual({ ...want, changes });
+  });
+
+  it.each<[title: string, condition: string, kept: boolean]>([
+    ['${true} is no condition', '${true}', false],
+    ['#{ true } is no condition', '#{ true }', false],
+    ['a parenthesised true is no condition', '${(true)}', false],
+    ["the string 'true' is a condition", "${'true'}", true],
+    ['false is a condition', '${false}', true],
+  ])('%s', (_title, condition, kept) => {
+    const routes = (kind: string, c?: string): BpmnProcess =>
+      model({ T: 'userTask', G: kind, A: 'userTask', B: 'userTask' }, [
+        'T -> G',
+        `G -> A${c === undefined ? '' : ` ? ${c}`}`,
+        'G -> B ? ${y}',
+      ]);
+    const step = (c?: string): BpmnProcess =>
+      model({ A: 'userTask', B: 'userTask' }, [
+        `A -> B${c === undefined ? '' : ` ? ${c}`}`,
+      ]);
+    const levels = [
+      compareModels(
+        routes('exclusiveGateway', condition),
+        routes('exclusiveGateway'),
+      ),
+      compareModels(
+        routes('inclusiveGateway', condition),
+        routes('inclusiveGateway'),
+      ),
+      compareModels(step(condition), step()),
+    ].map((r) => r.level);
+    expect(levels).toEqual(
+      kept ? Array(3).fill('changed') : Array(3).fill('canonical'),
+    );
+  });
+});
