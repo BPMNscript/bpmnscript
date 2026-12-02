@@ -4729,3 +4729,37 @@ it('a form reference on a start whose form Operaton never parses prints back as 
     source,
   );
 });
+
+it('a document of several processes prints as consecutive blocks one blank line apart, that compile back to the same document', async () => {
+  const doc = await parse(`
+    process First {
+      error PF
+      user a_b
+      user c
+      throw error(PF)
+    }
+    process Second {
+      user a
+      if (ok) { user b_c } else { user d }
+    }
+  `);
+  expect(doc.parseResult.parserErrors).toEqual([]);
+  const document = astToIr(doc.parseResult.value);
+  const [first, second] = document;
+
+  const { source, warnings } = printDsl(document);
+  expect(warnings).toEqual([]);
+  expect(source).toBe(
+    printDsl([first]).source + '\n' + printDsl([second!]).source,
+  );
+  expect(source.split('\n\n')).toHaveLength(2);
+
+  const reparsed = await parse(source);
+  expect(reparsed.parseResult.parserErrors).toEqual([]);
+  expect(
+    (await validate(source)).diagnostics.filter((d) => d.severity === 1),
+  ).toEqual([]);
+  const rebuilt = astToIr(reparsed.parseResult.value);
+  expect(rebuilt).toEqual(document);
+  expect(printDsl(rebuilt).source).toBe(source);
+});

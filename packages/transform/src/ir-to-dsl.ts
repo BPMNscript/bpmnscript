@@ -143,17 +143,24 @@ export interface PrintWarning {
 }
 
 /**
- * The validator refuses a second process in a file, so a document of several
- * reaching this function is an internal error.
+ * Prints each process as a block of its own, one blank line apart, with the
+ * warnings in process order.
  */
 export function irToDsl(document: BpmnDocument): {
   source: string;
   warnings: PrintWarning[];
 } {
-  const [model] = document;
-  if (document.length > 1) {
-    throw new Error(`irToDsl: expected one process, got ${document.length}.`);
-  }
+  const printed = document.map(printProcess);
+  return {
+    source: printed.map((block) => block.source).join('\n'),
+    warnings: printed.flatMap((block) => block.warnings),
+  };
+}
+
+function printProcess(model: BpmnProcess): {
+  source: string;
+  warnings: PrintWarning[];
+} {
   const warnings: PrintWarning[] = [];
   const process = withNestedForks(
     withoutUnreachable(model, warnings),

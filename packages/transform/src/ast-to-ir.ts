@@ -222,27 +222,28 @@ function nestedBuilder(parent: Builder): Builder {
 }
 
 /**
- * Lowers the file's `process` block. The validator refuses a second block, so
- * one reaching this function is an internal error.
+ * Lowers every `process` block in order. Ids claimed beside the authored
+ * names (flows, implicit starts and ends, boundaries) share one set across
+ * the file, since `Flow_a_b_c` can join `a_b` to `c` in one process and `a`
+ * to `b_c` in another.
  */
 export function astToIr(model: Model): BpmnDocument {
-  const [process, ...others] = model.processes;
-  if (!process) {
+  const [first, ...rest] = model.processes;
+  if (!first) {
     throw new Error('astToIr: the model contains no process definitions.');
   }
-  if (others.length > 0) {
-    throw new Error(
-      `astToIr: expected one process, got ${model.processes.length}.`,
-    );
-  }
-  return [lowerProcess(process)];
+  const taken = new Set(model.processes.flatMap(collectNamedIds));
+  return [
+    lowerProcess(first, taken),
+    ...rest.map((process) => lowerProcess(process, taken)),
+  ];
 }
 
-function lowerProcess(process: Process): BpmnProcess {
+function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
   const builder: Builder = {
     flowElements: [],
     sequenceFlows: [],
-    taken: collectNamedIds(process),
+    taken,
   };
 
   lowerContainerBody(builder, process.body, process.name, process.name);
@@ -2002,12 +2003,11 @@ function pruneUnreachableJoin(builder: Builder, joinId: string): string | null {
   return null;
 }
 
-function collectNamedIds(process: Process): Set<string> {
-  return new Set(
-    AstUtils.streamAst(process)
-      .filter(isNamedStatement)
-      .map((stmt) => stmt.name),
-  );
+function collectNamedIds(process: Process): string[] {
+  return AstUtils.streamAst(process)
+    .filter(isNamedStatement)
+    .map((stmt) => stmt.name)
+    .toArray();
 }
 
 type KeyValueAttr = { key: string; value: Expr };
