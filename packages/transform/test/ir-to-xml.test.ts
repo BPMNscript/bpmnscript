@@ -1500,7 +1500,7 @@ describe('irToXml: compensation handlers', () => {
 });
 
 describe('irToXml: engine settings', () => {
-  it('writes the whole set of Operaton attributes the process IR carries, and the exported history default when it carries none', async () => {
+  it('writes the whole set of Operaton attributes the process IR carries', async () => {
     const proc = await parseProc(
       await irToXml([
         {
@@ -1528,11 +1528,6 @@ describe('irToXml: engine settings', () => {
     // The projection covers every process property the descriptor declares,
     // so an empty `$attrs` closes the undeclared case.
     expect(proc.$attrs).toEqual({});
-
-    const bare = await parseProc(
-      await irToXml([minimalProcess([{ kind: 'startEvent', id: 'S' }])]),
-    );
-    expect(bare.historyTimeToLive).toBe(HISTORY_TIME_TO_LIVE);
   });
 
   it("writes each node's settings as its own operaton: attributes and extension children, the retry cycle as a child, and nothing on a node carrying none", async () => {
@@ -1615,9 +1610,9 @@ describe('irToXml: engine settings', () => {
     ['parallelGateway', 'bpmn:parallelGateway'],
     ['eventBasedGateway', 'bpmn:eventBasedGateway'],
   ])(
-    'a %s serializes its job settings like an activity, and none of its listeners',
+    'a %s serializes its job settings and listeners like an activity',
     async (kind, tag) => {
-      const settingsXml = await irToXml([
+      const xml = await irToXml([
         around({
           kind,
           id: 'G',
@@ -1626,31 +1621,20 @@ describe('irToXml: engine settings', () => {
           exclusive: false,
           jobPriority: '30',
           retryCycle: 'R3/PT1M',
-        } as Gateway),
-      ]);
-      // The type forbids a listener on a gateway, so the cast supplies the
-      // shape to see the guard.
-      const listenerXml = await irToXml([
-        around({
-          kind,
-          id: 'G',
           executionListeners: [
             { event: 'start', binding: classBinding('x.L') },
           ],
-        } as unknown as Gateway),
+        }),
       ]);
       expect([
-        openingTag(settingsXml, 'G'),
-        childBlock(settingsXml, 'G', 'bpmn:extensionElements'),
-        openingTag(listenerXml, 'G'),
-        childBlock(listenerXml, 'G', 'bpmn:extensionElements'),
+        openingTag(xml, 'G'),
+        childBlock(xml, 'G', 'bpmn:extensionElements'),
       ]).toEqual([
         `<${tag} id="G" operaton:asyncBefore="true" operaton:asyncAfter="true" operaton:exclusive="false" operaton:jobPriority="30">`,
         '<bpmn:extensionElements>\n' +
+          '        <operaton:executionListener event="start" class="x.L" />\n' +
           '        <operaton:failedJobRetryTimeCycle>R3/PT1M</operaton:failedJobRetryTimeCycle>\n' +
           '      </bpmn:extensionElements>',
-        `<${tag} id="G">`,
-        undefined,
       ]);
     },
   );
@@ -2394,6 +2378,86 @@ describe('irToXml: settings compiled from a script', () => {
       expectedXml: unknown,
     ]
   >([
+    ...[
+      [
+        'a process without the setting gets the default history time to live',
+        '',
+        HISTORY_TIME_TO_LIVE,
+        [`operaton:historyTimeToLive="${HISTORY_TIME_TO_LIVE}"`],
+      ] as const,
+      [
+        'a process stating none sets no history time to live',
+        '(historyTimeToLive: none)',
+        undefined,
+        null,
+      ] as const,
+      [
+        'a process stating its history time to live keeps it',
+        '(historyTimeToLive: "P7D")',
+        'P7D',
+        ['operaton:historyTimeToLive="P7D"'],
+      ] as const,
+    ].map(
+      ([title, header, expectedIr, expectedXml]) =>
+        [
+          title,
+          `process P${header} { start S end E }`,
+          (p: BpmnProcess) => p.historyTimeToLive,
+          expectedIr,
+          (xml: string) =>
+            /<bpmn:process [^>]*>/
+              .exec(xml)![0]
+              .match(/operaton:historyTimeToLive="[^"]*"/g),
+          expectedXml,
+        ] as const,
+    ),
+    [
+      'a gateway statement writes its labels and listeners onto the split and join it creates',
+      `process P {
+  var amount: number
+  start S
+  if (amount > 100) (label: "Large amount?", joinLabel: "Merged", retryCycle: "R3/PT1M", joinAsyncBefore: true) {
+    on start(class: "com.acme.Audit") { field level = "high" }
+    on joinEnd(expression: "\${audit.done()}")
+  } { user Approve } else { user AutoApprove }
+  end E
+}`,
+      (p) =>
+        p.flowElements
+          .filter((fe) => fe.kind === 'exclusiveGateway')
+          .map((fe) => [fe.name, fe.executionListeners]),
+      [
+        [
+          'Large amount?',
+          [
+            {
+              event: 'start',
+              binding: {
+                ...classBinding('com.acme.Audit'),
+                fields: [{ name: 'level', value: 'high' }],
+              },
+            },
+          ],
+        ],
+        [
+          'Merged',
+          [
+            {
+              event: 'end',
+              binding: classBindingExpression('${audit.done()}'),
+            },
+          ],
+        ],
+      ],
+      (xml) =>
+        ['Gateway_P_1_split', 'Gateway_P_1_join'].map((id) =>
+          extractNodeBlock(xml, id).replace(/>\s+</g, '><'),
+        ),
+      [
+        '<bpmn:exclusiveGateway id="Gateway_P_1_split" name="Large amount?" default="Flow_Gateway_P_1_split_default"><bpmn:extensionElements><operaton:executionListener event="start" class="com.acme.Audit"><operaton:field name="level" stringValue="high" /></operaton:executionListener><operaton:failedJobRetryTimeCycle>R3/PT1M</operaton:failedJobRetryTimeCycle></bpmn:extensionElements><bpmn:incoming>Flow_S_Gateway_P_1_split</bpmn:incoming><bpmn:outgoing>Flow_Gateway_P_1_split_Approve</bpmn:outgoing><bpmn:outgoing>Flow_Gateway_P_1_split_default</bpmn:outgoing></bpmn:exclusiveGateway>',
+        '<bpmn:exclusiveGateway id="Gateway_P_1_join" name="Merged" operaton:asyncBefore="true"><bpmn:extensionElements><operaton:executionListener event="end" expression="${audit.done()}" /></bpmn:extensionElements><bpmn:incoming>Flow_Approve_Gateway_P_1_join</bpmn:incoming><bpmn:incoming>Flow_AutoApprove_Gateway_P_1_join</bpmn:incoming><bpmn:outgoing>Flow_Gateway_P_1_join_E</bpmn:outgoing></bpmn:exclusiveGateway>',
+      ],
+    ],
     [
       'process priorities become attributes of the process, verbatim',
       'process P(jobPriority: 5, taskPriority: "${prio}") { start S end E }',

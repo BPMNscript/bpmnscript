@@ -2783,17 +2783,18 @@ describe('xmlToIr: warns for dropped extension attributes', () => {
       HISTORY_TIME_TO_LIVE,
       [],
     ],
+    ['an absent history time to live stays absent', undefined, undefined, []],
     [
-      'an absent history time to live warns that the rebuilt process deploys',
-      undefined,
+      'an empty history time to live imports absent, since only the configured default tells the two apart',
+      '',
       undefined,
       [
         {
           elementId: 'p',
-          category: 'behaviourChanged',
+          category: 'rewritten',
           message:
-            "process 'p' sets no 'historyTimeToLive' and is written back with 'P30D'\n" +
-            "note: Operaton refuses a process without it under the engine's default 'enforceHistoryTimeToLive', so the rebuilt process deploys where the original did not",
+            "setting 'historyTimeToLive' on process 'p' is empty and is written back absent\n" +
+            'note: Operaton falls back to its configured default only for an absent one, so the two differ only on an engine that sets a default',
         },
       ],
     ],
@@ -6334,10 +6335,12 @@ describe('xmlToIr: input/output parameters', () => {
 });
 
 describe('xmlToIr: execution listeners', () => {
-  it('a listener on a flow or a gateway is dropped naming the parser that runs it, and one on the process is carried', async () => {
-    const listener = (event: string): string =>
+  it('a gateway carries its start and end listeners like an activity, a flow listener is dropped naming the parser that runs it, and the process carries its own', async () => {
+    const listener = (event: string, body = ''): string =>
       extensionElements(
-        `        <operaton:executionListener event="${event}" class="com.example.L" />`,
+        body === ''
+          ? `        <operaton:executionListener event="${event}" class="com.example.L" />`
+          : `        <operaton:executionListener event="${event}" class="com.example.L">${body}</operaton:executionListener>`,
       );
     const {
       processes: [ir],
@@ -6345,25 +6348,41 @@ describe('xmlToIr: execution listeners', () => {
     } = await xmlToIr(
       operatonDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>${listener('start')}
     <bpmn:startEvent id="S" />
-    <bpmn:exclusiveGateway id="G">${listener('end')}</bpmn:exclusiveGateway>
+    <bpmn:parallelGateway id="Fork">${listener('start')}</bpmn:parallelGateway>
+    <bpmn:exclusiveGateway id="G">${listener('end', '<operaton:field name="level" stringValue="high" />')}</bpmn:exclusiveGateway>
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />
-    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="E">${listener('take')}</bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Fork" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fork" targetRef="G" />
+    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="E">${listener('take')}</bpmn:sequenceFlow>
   </bpmn:process>`,
     );
-    expect(ir.executionListeners).toEqual([
-      { event: 'start', binding: classBinding('com.example.L') },
+    expect([ir.executionListeners, byId(ir, 'Fork'), byId(ir, 'G')]).toEqual([
+      [{ event: 'start', binding: classBinding('com.example.L') }],
+      {
+        kind: 'parallelGateway',
+        id: 'Fork',
+        executionListeners: [
+          { event: 'start', binding: classBinding('com.example.L') },
+        ],
+      },
+      {
+        kind: 'exclusiveGateway',
+        id: 'G',
+        executionListeners: [
+          {
+            event: 'end',
+            binding: {
+              ...classBinding('com.example.L'),
+              fields: [{ name: 'level', value: 'high' }],
+            },
+          },
+        ],
+      },
     ]);
     expect(warnings).toEqual([
       unread(
-        "'operaton:executionListener' named 'end'",
-        'G',
-        "a 'bpmn:exclusiveGateway'",
-        'runs it',
-      ),
-      unread(
         "'operaton:executionListener' named 'take'",
-        'F2',
+        'F3',
         "a 'bpmn:sequenceFlow'",
         'runs it when the flow is taken, whatever its event says',
       ),
@@ -10021,11 +10040,6 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
     <bpmn:endEvent id="E" />
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E">${listener}</bpmn:sequenceFlow>`,
       [['F1', 'extensionAttribute', READ]],
-    ],
-    [
-      'a gateway listener',
-      oneNodeDoc('parallelGateway', { children: listener }),
-      [['T', 'extensionAttribute', READ]],
     ],
     [
       'a mapping on a link throw, which Operaton never runs',

@@ -90,6 +90,8 @@ import {
   DOCUMENTATION_KEY,
   VALUE_DOCUMENTATION_KEYS,
   EXPRESSION_ANYWHERE,
+  HISTORY_TIME_TO_LIVE_NONE,
+  LABEL_KEY,
 } from '@bpmn-script/language';
 import type {
   Model,
@@ -275,9 +277,8 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     ...namedAttrs(process),
     isExecutable: true,
     ...defined({ versionTag: attrValue(settings, 'versionTag') }),
-    historyTimeToLive:
-      attrValue(settings, 'historyTimeToLive') ?? HISTORY_TIME_TO_LIVE,
     ...defined({
+      historyTimeToLive: historyTimeToLive(settings),
       candidateStarterUsers: attrValue(settings, 'candidateStarterUsers'),
       candidateStarterGroups: attrValue(settings, 'candidateStarterGroups'),
       isStartableInTasklist: boolAttrValue(settings, STARTABLE_KEY),
@@ -290,6 +291,15 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     ...(errorDecls.length > 0 ? { errorDecls } : {}),
     ...(escalationDecls.length > 0 ? { escalationDecls } : {}),
   };
+}
+
+/** Only the bareword `none` sets none; the quoted text is a value the validator refuses. */
+function historyTimeToLive(settings: Setting[]): string | undefined {
+  const attr = settings.find((a) => a.key === 'historyTimeToLive');
+  if (attr === undefined) return HISTORY_TIME_TO_LIVE;
+  return bareWord(attr.value) === HISTORY_TIME_TO_LIVE_NONE
+    ? undefined
+    : exprText(attr.value);
 }
 
 type CodeDecls = Required<Pick<BpmnProcess, 'errorDecls' | 'escalationDecls'>>;
@@ -929,7 +939,6 @@ function lowerScriptTask(builder: Builder, stmt: AstScriptTask): Frontier {
 function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
   const splitId = makeGatewaySplitId(x);
   const joinId = makeGatewayJoinId(x);
-  const settings = settingsOf(stmt.items);
   const defaultFlowId =
     stmt.fail === undefined
       ? reserveDefaultFlowId(builder, splitId)
@@ -939,12 +948,12 @@ function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
     kind: 'exclusiveGateway',
     id: splitId,
     ...defined({ defaultFlowId }),
-    ...readJobSettings(settings),
+    ...readGatewayAttributes(stmt),
   });
   builder.flowElements.push({
     kind: 'exclusiveGateway',
     id: joinId,
-    ...readJobSettings(settings, joinSettingKey),
+    ...readGatewayAttributes(stmt, joinSettingKey),
   });
 
   lowerForkBranches(
@@ -1023,7 +1032,7 @@ function lowerWhile(
     kind: 'exclusiveGateway',
     id: loopId,
     defaultFlowId,
-    ...readJobSettings(settingsOf(stmt.items)),
+    ...readGatewayAttributes(stmt),
   });
 
   const condition = flowCondition(stmt);
@@ -1054,7 +1063,7 @@ function lowerDoWhile(
     kind: 'exclusiveGateway',
     id: loopId,
     defaultFlowId,
-    ...readJobSettings(settingsOf(stmt.items)),
+    ...readGatewayAttributes(stmt),
   });
 
   if (body.exit !== null) {
@@ -1088,9 +1097,8 @@ function lowerParallel(
   const forkId = makeGatewayForkId(x);
   const joinId = makeGatewayJoinId(x);
   const inclusive = stmt.branches.some((b) => b.condition !== undefined);
-  const settings = settingsOf(stmt.items);
-  const fork = readJobSettings(settings);
-  const join = readJobSettings(settings, joinSettingKey);
+  const fork = readGatewayAttributes(stmt);
+  const join = readGatewayAttributes(stmt, joinSettingKey);
 
   const fallback =
     inclusive &&
@@ -1147,17 +1155,16 @@ function lowerParallel(
 function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
   const raceId = makeGatewayRaceId(x);
   const joinId = makeGatewayJoinId(x);
-  const settings = settingsOf(stmt.items);
 
   builder.flowElements.push({
     kind: 'eventBasedGateway',
     id: raceId,
-    ...readJobSettings(settings),
+    ...readGatewayAttributes(stmt),
   });
   builder.flowElements.push({
     kind: 'exclusiveGateway',
     id: joinId,
-    ...readJobSettings(settings, joinSettingKey),
+    ...readGatewayAttributes(stmt, joinSettingKey),
   });
 
   stmt.branches.forEach((branch, i) => {
@@ -1601,16 +1608,16 @@ function bindingMode(
   attrs: KeyValueAttr[],
 ): { kind: (typeof CALL_BINDING_VALUES)[number] } | undefined {
   const bindingAttr = attrs.find((a) => a.key === 'binding');
-  if (
-    bindingAttr !== undefined &&
-    isVarRef(bindingAttr.value) &&
-    bindingAttr.value.accessors.length === 0
-  ) {
-    const word = bindingAttr.value.ref.$refText;
-    const kind = CALL_BINDING_VALUES.find((value) => value === word);
-    if (kind !== undefined) return { kind };
-  }
-  return undefined;
+  const word = bindingAttr && bareWord(bindingAttr.value);
+  const kind = CALL_BINDING_VALUES.find((value) => value === word);
+  return kind === undefined ? undefined : { kind };
+}
+
+/** A keyword value such as `latest` or `none` parses as a plain variable reference. */
+function bareWord(value: Expr): string | undefined {
+  return isVarRef(value) && value.accessors.length === 0
+    ? value.ref.$refText
+    : undefined;
 }
 
 function numericOrElValue(expr: Expr): string {
@@ -1777,6 +1784,24 @@ function readEngineAttributes(owner: EngineAttributeOwner): EngineAttributes {
 }
 
 /**
+ * A gateway statement's head parens and listeners carry the split (or loop or
+ * event-based gateway) and, respelled by `keyOf`, the join.
+ */
+function readGatewayAttributes(
+  owner: EngineAttributeOwner,
+  keyOf: (key: string) => string = (key) => key,
+): EngineAttributes & Named {
+  const settings = settingsOf(owner.items);
+  return {
+    ...defined({ name: attrValue(settings, keyOf(LABEL_KEY)) }),
+    ...readJobSettings(settings, keyOf),
+    ...defined({
+      executionListeners: readExecutionListeners(owner.listeners, keyOf),
+    }),
+  };
+}
+
+/**
  * `keyOf` respells the keys for a second carrier sharing the parens (join, loop
  * run).
  */
@@ -1795,17 +1820,21 @@ function readJobSettings(
 
 /**
  * A task event on an element without a task lifecycle is dropped; the validator
- * reports it.
+ * reports it. `keyOf` gives the spelling of each event in the source, so a
+ * join's `joinStart` lowers to `start`.
  */
 function readExecutionListeners(
   listeners: AstListener[],
+  keyOf: (event: string) => string = (event) => event,
 ): ExecutionListener[] | undefined {
-  const lowered = listenersFor(listeners, EXECUTION_LISTENER_EVENTS).map(
-    (listener) => ({
-      event: listener.event,
-      binding: listenerBinding(listener),
-    }),
-  );
+  const lowered = listeners.flatMap((listener) => {
+    const event = EXECUTION_LISTENER_EVENTS.find(
+      (candidate) => keyOf(candidate) === listener.event,
+    );
+    return event === undefined
+      ? []
+      : [{ event, binding: listenerBinding(listener) }];
+  });
   return lowered.length > 0 ? lowered : undefined;
 }
 
@@ -2107,7 +2136,7 @@ function defined<T extends Record<string, unknown>>(
 function namedAttrs(stmt: { items: ParenItem[] }): Named {
   const attrs = settingsOf(stmt.items);
   return defined({
-    name: attrValue(attrs, 'label'),
+    name: attrValue(attrs, LABEL_KEY),
     documentation: attrValue(attrs, DOCUMENTATION_KEY),
   });
 }

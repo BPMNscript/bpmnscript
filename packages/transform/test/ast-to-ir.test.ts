@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import { astToIr } from '../src/ast-to-ir.js';
-import { HISTORY_TIME_TO_LIVE } from '../src/ir-to-xml.js';
 import {
   makeDefaultFlowId,
   makeEventSubProcessId,
   makeGatewayLoopId,
   makeThrowEventId,
 } from '../src/synthesize-ids.js';
-import type {
-  BpmnProcess,
-  CallActivity,
-  FlowContainer,
-  Repeatable,
+import {
+  isGateway,
+  type BpmnProcess,
+  type CallActivity,
+  type FlowContainer,
+  type Repeatable,
 } from '../src/ir/types.js';
 import { byId, only, subProcess } from './helpers/ir-query.js';
 import {
@@ -28,7 +28,7 @@ import {
   mapEntry,
   mapValue,
   messageDef,
-  processIr as bareProcessIr,
+  processIr,
   scriptTask,
   scriptValue,
   signalDef,
@@ -36,12 +36,6 @@ import {
   timerDef,
 } from './helpers/ir-fixtures.js';
 import { ir, parse } from './helpers/parse.js';
-
-// A script that sets no historyTimeToLive lowers to the exporter's default.
-const processIr = (...args: Parameters<typeof bareProcessIr>): BpmnProcess => ({
-  ...bareProcessIr(...args),
-  historyTimeToLive: HISTORY_TIME_TO_LIVE,
-});
 
 // Round trips pin valid lowering; this file keeps synthesized ids, fallbacks on rejected source and silent normalizations.
 
@@ -560,6 +554,97 @@ describe('astToIr: valid source no other test in this package lowers', () => {
         const node = byId(process, 'Sent');
         return 'eventDefinition' in node ? node.eventDefinition : undefined;
       },
+    );
+  });
+});
+
+describe('astToIr: gateway labels and listeners', () => {
+  const listener = (event: 'start' | 'end', className: string) => ({
+    event,
+    binding: classBinding(className),
+  });
+
+  // Each row goes red when its statement's lowering stops reading `label`,
+  // `joinLabel`, the split listeners or the join listeners.
+  it('names and wires the split and join a gateway statement creates', async () => {
+    await expectLowering(
+      [
+        [
+          'if (x) (label: "Large?", joinLabel: "Merged", asyncBefore: true) { on start(class: "a.S")  on joinEnd(class: "a.J") } { user A } else { user B }',
+          {
+            Gateway_P_0_split: {
+              name: 'Large?',
+              executionListeners: [listener('start', 'a.S')],
+            },
+            Gateway_P_0_join: {
+              name: 'Merged',
+              executionListeners: [listener('end', 'a.J')],
+            },
+          },
+        ],
+        [
+          'while (x) (label: "Again?") { on end(class: "a.E") } { user A }',
+          {
+            Gateway_P_0_loop: {
+              name: 'Again?',
+              executionListeners: [listener('end', 'a.E')],
+            },
+          },
+        ],
+        [
+          'do { on start(class: "a.S") } { user A } while (x) (label: "Again?")',
+          {
+            Gateway_P_0_loop: {
+              name: 'Again?',
+              executionListeners: [listener('start', 'a.S')],
+            },
+          },
+        ],
+        [
+          'parallel (label: "Fork", joinLabel: "Join") { on start(class: "a.S")  on joinStart(class: "a.J") { user A } { user B } }',
+          {
+            Gateway_P_0_fork: {
+              name: 'Fork',
+              executionListeners: [listener('start', 'a.S')],
+            },
+            Gateway_P_0_join: {
+              name: 'Join',
+              executionListeners: [listener('start', 'a.J')],
+            },
+          },
+        ],
+        [
+          'await (label: "First?", joinLabel: "Done") { on end(class: "a.E")  on joinEnd(class: "a.J")  timer("PT1H") { user A }  message("M") { user B } }',
+          {
+            Gateway_P_0_race: {
+              name: 'First?',
+              executionListeners: [listener('end', 'a.E')],
+            },
+            Gateway_P_0_join: {
+              name: 'Done',
+              executionListeners: [listener('end', 'a.J')],
+            },
+          },
+        ],
+        // Every branch ends, so the join is pruned and takes both with it.
+        [
+          'if (x) (joinLabel: "J") { on joinEnd(class: "a.J") } { end E1 } else { end E2 }',
+          { Gateway_P_0_split: {} },
+        ],
+      ],
+      inProcess,
+      (process) =>
+        Object.fromEntries(
+          process.flowElements
+            .filter(isGateway)
+            .map(({ id, name, executionListeners }) => [
+              id,
+              {
+                ...(name && { name }),
+                ...(executionListeners && { executionListeners }),
+              },
+            ]),
+        ),
     );
   });
 });

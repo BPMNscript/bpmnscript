@@ -144,7 +144,6 @@ import {
   createModdle,
   EVENT_DEFINITION_TAG,
   FORM_FIELD_TYPE_TO_OPERATON,
-  HISTORY_TIME_TO_LIVE,
   IMPLEMENTATION_ATTRS,
   OPERATON_NS,
   SERVICE_TASK_LIKE_TAG,
@@ -201,16 +200,6 @@ const ACTIVITY_TAGS: readonly string[] = [
   'bpmn:CallActivity',
 ];
 
-/** A gateway takes the job settings but no listeners. */
-const ENGINE_ATTRIBUTE_OWNERS: readonly string[] = [
-  'bpmn:StartEvent',
-  'bpmn:EndEvent',
-  'bpmn:IntermediateThrowEvent',
-  'bpmn:IntermediateCatchEvent',
-  'bpmn:BoundaryEvent',
-  ...ACTIVITY_TAGS,
-];
-
 const GATEWAY_TAGS: readonly string[] = [
   'bpmn:ExclusiveGateway',
   'bpmn:InclusiveGateway',
@@ -218,12 +207,26 @@ const GATEWAY_TAGS: readonly string[] = [
   'bpmn:EventBasedGateway',
 ];
 
+/**
+ * Every flow node takes the job settings and `start`/`end` execution
+ * listeners; `BpmnParse.parseExecutionListenersOnScope` reads them on gateways
+ * too.
+ */
+const ENGINE_ATTRIBUTE_OWNERS: readonly string[] = [
+  'bpmn:StartEvent',
+  'bpmn:EndEvent',
+  'bpmn:IntermediateThrowEvent',
+  'bpmn:IntermediateCatchEvent',
+  'bpmn:BoundaryEvent',
+  ...ACTIVITY_TAGS,
+  ...GATEWAY_TAGS,
+];
+
 const MULTI_INSTANCE = 'bpmn:MultiInstanceLoopCharacteristics';
 
 /** No engine method reads a priority off the repetition element. */
 const JOB_SETTING_OWNERS: readonly string[] = [
   ...ENGINE_ATTRIBUTE_OWNERS,
-  ...GATEWAY_TAGS,
   MULTI_INSTANCE,
 ];
 
@@ -510,10 +513,6 @@ const ENGINE_READS_ELSEWHERE: ReadonlyMap<string, string> = new Map<
     'bpmn:SequenceFlow/operaton:ExecutionListener',
     'runs it when the flow is taken, whatever its event says',
   ],
-  ...GATEWAY_TAGS.map((tag): [string, string] => [
-    `${tag}/operaton:ExecutionListener`,
-    'runs it',
-  ]),
   [
     'initial:bpmn:StartEvent/operaton:FormProperty',
     'reads it as a field of the start form',
@@ -1830,13 +1829,13 @@ function mapProcess(
   checkCompensationTargets({ id, flowElements });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
-  if (historyTimeToLive === undefined) {
+  if (readNamespacedText(processEl, 'historyTimeToLive') === '') {
     warnings.push({
       elementId: id,
-      category: 'behaviourChanged',
+      category: 'rewritten',
       message:
-        `process '${id}' sets no 'historyTimeToLive' and is written back with '${HISTORY_TIME_TO_LIVE}'\n` +
-        "note: Operaton refuses a process without it under the engine's default 'enforceHistoryTimeToLive', so the rebuilt process deploys where the original did not",
+        `setting 'historyTimeToLive' on process '${id}' is empty and is written back absent\n` +
+        'note: Operaton falls back to its configured default only for an absent one, so the two differ only on an engine that sets a default',
     });
   }
   // `BpmnParse.isStartable` compares ignoring case, and anything else is false.
@@ -7437,7 +7436,7 @@ function mapGateway(
     id,
     ...named,
     ...defined({ defaultFlowId }),
-    ...readJobSettings(el, id, warnings),
+    ...readEngineAttributes(el, id, warnings),
   };
 }
 
@@ -7461,7 +7460,7 @@ function mapEventBasedGateway(
     kind: 'eventBasedGateway',
     id,
     ...named,
-    ...readJobSettings(el, id, warnings),
+    ...readEngineAttributes(el, id, warnings),
   };
 }
 

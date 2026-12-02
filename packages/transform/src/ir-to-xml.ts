@@ -47,7 +47,6 @@ import type {
   FormReference,
   FormFieldConstraint,
   FormFieldType,
-  Gateway,
   IoParameter,
   IoValue,
   JobSettings,
@@ -74,7 +73,10 @@ import {
  */
 const TARGET_NAMESPACE = 'http://bpmnscript.io/processes';
 
-/** Written when a process authors none; the printer omits exactly this value. */
+/**
+ * The compiler writes it for a script without the setting, and the printer
+ * omits exactly this value.
+ */
 export const HISTORY_TIME_TO_LIVE = 'P30D';
 
 // Imported statically so the transform has no Node-only code and bundles for
@@ -242,10 +244,9 @@ function buildProcess(
     name: process.name ?? derivedName(process),
     ...documentationChild(moddle, process.documentation),
     isExecutable: process.isExecutable,
-    // Suppressing the default belongs on import: round-trip comparison spreads the
-    // whole container, so suppressing it here would mismatch source and reimport.
-    'operaton:historyTimeToLive':
-      process.historyTimeToLive ?? HISTORY_TIME_TO_LIVE,
+    ...(process.historyTimeToLive !== undefined
+      ? { 'operaton:historyTimeToLive': process.historyTimeToLive }
+      : {}),
     ...(process.versionTag !== undefined
       ? { 'operaton:versionTag': process.versionTag }
       : {}),
@@ -1261,7 +1262,7 @@ function retryCycleElement(
       });
 }
 
-/** For carriers with no other extension group (gateways, ADR 0021; loop elements). */
+/** For a loop element, which carries no other extension group. */
 function bareJobSettingAttrs(
   moddle: BpmnModdleInstance,
   node: JobSettings,
@@ -1281,9 +1282,6 @@ function engineSettingAttrs(
   node: FlowElement,
   roots: RootElementIndex,
 ): Record<string, unknown> {
-  if (isGateway(node)) {
-    return bareJobSettingAttrs(moddle, node);
-  }
   const attrs = jobSettingAttrs(node);
   const extensionElements = buildExtensionElements(moddle, node, roots);
   if (extensionElements !== undefined) {
@@ -1292,8 +1290,6 @@ function engineSettingAttrs(
   return attrs;
 }
 
-type EngineNode = Exclude<FlowElement, Gateway>;
-
 /**
  * One assembler, so a node with two groups cannot have one overwrite the
  * other. Fixed order keeps output byte-stable; nothing contributed writes no
@@ -1301,7 +1297,7 @@ type EngineNode = Exclude<FlowElement, Gateway>;
  */
 function buildExtensionElements(
   moddle: BpmnModdleInstance,
-  node: EngineNode,
+  node: FlowElement,
   roots: RootElementIndex,
 ): ModdleElement | undefined {
   const values: ModdleElement[] = [];
@@ -1384,7 +1380,7 @@ function buildConnector(
 /** An empty direction still writes its list; only both absent drops the block. */
 function buildInputOutput(
   moddle: BpmnModdleInstance,
-  node: EngineNode | ConnectorBinding,
+  node: FlowElement | ConnectorBinding,
 ): ModdleElement | undefined {
   const inputs = 'inputParameters' in node ? node.inputParameters : undefined;
   const outputs =
