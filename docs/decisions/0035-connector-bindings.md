@@ -52,7 +52,7 @@ Chosen option: a sixth binding key `connector: "<id>"` with `request` and `respo
 A step's settings carry exactly one of six binding keys: `class`, `expression`, `delegate`, `topic`, `type` and `connector`.
 The key sits last in `SERVICE_TASK_BINDING_KEYS` in `packages/language/src/vocabulary.ts`, and the validator's zero-binding and more-than-one-binding messages list all six.
 `THROW_BINDING_KEYS` and `LISTENER_BINDING_KEYS` leave it out.
-A thrown message opens no member block for the request and response lines, the reason ADR-0017 gives for leaving out `type`, and the plug-in reads a connector on activities and thrown messages alone.
+The block of a thrown message carries fields and parameters but no request or response lines, and the plug-in reads a connector on activities and thrown messages alone.
 The importer therefore keeps refusing a connector on a thrown message, with the three corpus rows that carry one.
 
 `request <name> = <value>` and `response <name> = <value>` are member lines of the step, written in the same value forms as `input` and `output`.

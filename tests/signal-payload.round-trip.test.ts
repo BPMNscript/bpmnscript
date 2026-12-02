@@ -72,7 +72,7 @@ const rewrittenExpression = (field: string, where: string): ImportWarning => ({
   elementId: 'Ev',
   category: 'rewritten',
   message:
-    `injected field '${field}' on ${where} is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n` +
+    `injected field '${field}' on ${where} is rewritten from an 'expression' attribute or child to a 'stringValue' attribute\n` +
     'note: its text holds no expression, so the delegate reads the same value',
 });
 

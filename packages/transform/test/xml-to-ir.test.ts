@@ -1731,7 +1731,7 @@ ${content}
         fields: [{ name: 'to', value: 'ops' }],
       },
       warnings: [
-        "injected field 'to' on the message definition of 'Typed' is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n" +
+        "injected field 'to' on the message definition of 'Typed' is rewritten from an 'expression' attribute or child to a 'stringValue' attribute\n" +
           'note: its text holds no expression, so the delegate reads the same value',
       ],
     },
@@ -6633,16 +6633,32 @@ describe('xmlToIr: a thrown signal carries its async flag and payload in the for
     },
   );
 
-  it('a payload mapping the call step refuses is refused at the throw', async () => {
-    await expectEventRefusal(
-      signalThrowDoc('end', '', '<operaton:in variables="some" />'),
-      'Ev',
+  it.each([
+    [
+      'a variables value other than all',
+      '<operaton:in variables="some" />',
       "an 'operaton:in' carries a variables value other than all ('variables=\"some\"')",
+      [],
+    ],
+    [
+      'an empty source',
+      '<operaton:in source="" target="b" />',
+      "an 'operaton:in' carries an empty source ('source=\"\"')",
       [
-        "help: map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'",
+        'note: Operaton refuses to deploy it ("Empty attribute \'source\' when passing variables")',
       ],
-    );
-  });
+    ],
+  ])(
+    'a payload mapping with %s is refused at the throw as the call step refuses it',
+    async (_title, child, detail, notes) => {
+      await expectEventRefusal(
+        signalThrowDoc('end', '', child),
+        'Ev',
+        detail,
+        notes,
+      );
+    },
+  );
 });
 
 const field = (attrs: string, body = ''): string =>
@@ -6746,7 +6762,20 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       withFields({ name: 'greeting', value: 'hello\n          world' }),
       [
         rewrote(
-          "injected field 'greeting' on 'Svc' is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n" +
+          "injected field 'greeting' on 'Svc' is rewritten from an 'expression' attribute or child to a 'stringValue' attribute\n" +
+            'note: its text holds no expression, so the delegate reads the same value',
+        ),
+      ],
+    ],
+    [
+      'an expression attribute of plain text carries as a stringValue, read by the engine like the child',
+      'serviceTask',
+      CLASS,
+      field('name="greeting" expression="hello"'),
+      withFields({ name: 'greeting', value: 'hello' }),
+      [
+        rewrote(
+          "injected field 'greeting' on 'Svc' is rewritten from an 'expression' attribute or child to a 'stringValue' attribute\n" +
             'note: its text holds no expression, so the delegate reads the same value',
         ),
       ],
@@ -6762,7 +6791,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       SVC,
       [
         respelled(
-          "an 'operaton:expression' child holding 'Hello ${who}' would be " +
+          "an 'expression' attribute or child holding 'Hello ${who}' would be " +
             "written back as a 'stringValue' attribute, and the engine would " +
             'inject that text rather than evaluate it',
         ),
@@ -6779,7 +6808,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       SVC,
       [
         respelled(
-          "an 'operaton:expression' child holding 'a\\b' would be written " +
+          "an 'expression' attribute or child holding 'a\\b' would be written " +
             "back as a 'stringValue' attribute, and the engine would inject " +
             'that text rather than evaluate it',
         ),
@@ -6806,7 +6835,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       builtinBinding('shell', [{ name: 'command', value: 'echo' }]),
       [
         respelled(
-          "an 'operaton:expression' child holding 'true' would be written " +
+          "an 'expression' attribute or child holding 'true' would be written " +
             "back as a 'stringValue' attribute, and the engine would inject " +
             'that text rather than evaluate it',
           "'wait'",
@@ -6824,10 +6853,10 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       SVC,
       [
         respelled(
-          "an 'operaton:expression' child holding " +
+          "an 'expression' attribute or child holding " +
             "'\\n            ${who}\\n          ' would be written back as a " +
-            'quoted literal the compiler refuses, since a raw template opens ' +
-            'directly after its quote',
+            'quoted literal, since a raw template opens directly after its ' +
+            'quote, and the engine would inject that text rather than evaluate it',
         ),
       ],
     ],
@@ -6842,7 +6871,7 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       SVC_INJECTED,
       [
         warned(
-          "'operaton:expression' child of the injected field 'greeting' on 'Svc' was not imported\n" +
+          "'expression' attribute or child of the injected field 'greeting' on 'Svc' was not imported\n" +
             "note: it has no effect alongside a 'stringValue' attribute",
         ),
       ],
@@ -7155,6 +7184,29 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       'no execution discriminator',
       SUPPORTED_FORMS,
     ],
+    ...(
+      [
+        ['an intermediate', 'intermediateThrowEvent', '  '],
+        ['an end', 'endEvent', ''],
+      ] as const
+    ).map(
+      ([where, tag, blank]) =>
+        [
+          `a blank class alone on ${where} thrown message, which Operaton refuses to deploy`,
+          operatonDefs`  <bpmn:message id="Message_1" name="OrderReceived" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:${tag} id="Blank">
+      <bpmn:messageEventDefinition id="md" messageRef="Message_1" operaton:class="${blank}" />
+    </bpmn:${tag}>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Blank" />
+  </bpmn:process>`,
+          'Thrown message',
+          'Blank',
+          'no execution discriminator',
+          THROWN_MESSAGE_FORMS,
+        ] as const,
+    ),
     [
       'a send task with no binding, named as a send task',
       oneNodeDoc('sendTask'),

@@ -60,6 +60,7 @@ A warning is returned in a `warnings: ImportWarning[]` array alongside the IR, e
 The run-time clause follows the validator's severity for the printed script: an error refuses and a warning carries.
 A code binding refuses when its class name holds an expression, since the engine loads the class by the literal name, or when its delegate expression is not exactly one template, since the engine evaluates it to text.
 A blank class name on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty, so the next binding wins and a warning without `engineReads` reports the class.
+With no other binding, the task or thrown message refuses as one without a binding, since Operaton treats any class attribute as a binding and refuses to deploy the element once the blank one is skipped.
 An empty class on a listener refuses, since the engine refuses to deploy it on an execution listener and fails on it whenever a task listener fires.
 A form field default the engine cannot convert, a bound on a type its validator refuses and a bound whose config is not an integer refuse because the engine fails whenever the form is rendered or submitted.
 A due date outside a period, an ISO date-time or an expression refuses in the same way, since the engine fails when the task is created.

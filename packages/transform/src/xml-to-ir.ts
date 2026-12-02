@@ -3788,13 +3788,10 @@ function readThrownMessage(
   return { kind: 'message', ...defined({ messageName }) };
 }
 
-const MAPPING_HELP =
-  "help: map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'";
-
 /**
  * `parseSignalEventDefinition` reads the payload with the call activity's own
- * `operaton:in` reader, and `async` only as the exact text `true`. It reads
- * neither off a catch.
+ * `operaton:in` reader, and `async` only as the exact text `true`. Only a
+ * throw uses either.
  */
 function readThrownSignal(
   defEl: ModdleElement,
@@ -3806,7 +3803,7 @@ function readThrownSignal(
     extensionsOf(defEl, 'operaton:In'),
     ownerId,
     (detail, ...notes) =>
-      new UnsupportedEventFeatureError(ownerId, detail, ...notes, MAPPING_HELP),
+      new UnsupportedEventFeatureError(ownerId, detail, ...notes),
     warnings,
   );
   return {
@@ -5612,9 +5609,9 @@ function hasConnector(el: ModdleElement): boolean {
 
 /**
  * A thrown message without an implementation records and continues. The
- * Connect plugin runs a connector on a thrown message too, but a throw opens
- * no member block for its parameters, so it refuses rather than become a
- * no-op.
+ * Connect plugin runs a connector on a thrown message too, but the block of a
+ * throw takes no request or response lines, so it refuses rather than become
+ * a no-op.
  */
 function readThrownMessageBinding(
   defEl: ModdleElement,
@@ -5634,9 +5631,13 @@ function readThrownMessageBinding(
   }
 
   let binding = readCodeOrExternalBinding(defEl, id, warnings, 'thrownMessage');
+  // `isServiceTaskLike` makes the definition a service task once any class
+  // attribute is present, even a blank one `parseServiceTaskLike` then skips,
+  // and the validator refuses to deploy one left without a binding.
   if (
     binding === undefined &&
-    readNamespacedAttr(defEl, 'type') !== undefined
+    (readNamespacedAttr(defEl, 'type') !== undefined ||
+      readNamespacedText(defEl, 'class') !== undefined)
   ) {
     const [construct, ...notes] = detectUnsupportedServiceTaskForm(
       defEl,
@@ -9284,7 +9285,9 @@ const RAW_TEMPLATE_OPEN = /^[$#]\{/;
 
 /**
  * The IR picks the slot from its leading `${`/`#{`, so a slot disagreeing with
- * its text is reported.
+ * its text is reported. The engine reads an `expression` attribute and an
+ * `operaton:expression` child alike, and moddle stores both in one property,
+ * so the subject covers both forms.
  */
 const FIELD_VALUE_SLOTS = [
   {
@@ -9299,7 +9302,7 @@ const FIELD_VALUE_SLOTS = [
   },
   {
     property: 'expression',
-    subject: "an 'operaton:expression' child",
+    subject: "an 'expression' attribute or child",
     evaluated: true,
   },
 ] as const;
@@ -9366,7 +9369,7 @@ function readField(
       elementId: ownerId,
       category: 'rewritten',
       message:
-        `injected field '${name}' on ${where} is rewritten from an 'operaton:expression' child to a 'stringValue' attribute\n` +
+        `injected field '${name}' on ${where} is rewritten from ${chosen.slot.subject} to a 'stringValue' attribute\n` +
         'note: its text holds no expression, so the delegate reads the same value',
     });
     return { name, value: chosen.value };
@@ -9378,8 +9381,8 @@ function readField(
       'rather than evaluate it';
   } else if (chosen.slot.evaluated && !RAW_TEMPLATE_OPEN.test(chosen.value)) {
     writtenBack =
-      'a quoted literal the compiler refuses, since a raw template opens ' +
-      'directly after its quote';
+      'a quoted literal, since a raw template opens directly after its ' +
+      'quote, and the engine would inject that text rather than evaluate it';
   }
   if (writtenBack !== undefined) {
     return drop(
@@ -9404,7 +9407,7 @@ function readField(
       elementId: ownerId,
       category: 'extensionAttribute',
       message:
-        `'operaton:expression' child of the injected field '${name}' on ${where} was not imported\n` +
+        `'expression' attribute or child of the injected field '${name}' on ${where} was not imported\n` +
         `note: it has no effect alongside ${chosen.slot.subject}`,
     });
   }

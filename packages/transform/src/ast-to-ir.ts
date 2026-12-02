@@ -770,8 +770,8 @@ function codeBinding(attrs: KeyValueAttr[]): CodeBinding | undefined {
 const NO_BINDING: CodeBinding = { kind: 'class', className: '' };
 
 /**
- * A thrown message reads {@link writtenBinding} alone: it has no member block
- * for a connector's parameters.
+ * A thrown message reads {@link writtenBinding} alone: its block takes no
+ * request or response lines for a connector.
  */
 function serviceTaskBinding(
   attrs: KeyValueAttr[],

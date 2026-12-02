@@ -224,7 +224,7 @@ A service, send, or business rule task without a decision reference refuses when
 A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, empty included, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
 An empty `operaton:decisionRef` refuses as well: the engine still takes the decision path and fails to find a decision with the empty key whenever the step runs.
 An empty `operaton:type` is a type outside the three, and an empty `operaton:delegateExpression` is not one template.
-A blank `operaton:class` on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty: the next binding wins, the class is reported with an `extensionAttribute` warning, and a task with a blank class and no other binding refuses as one with no binding.
+A blank `operaton:class` on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty: the next binding wins, the class is reported with an `extensionAttribute` warning, and a task or a thrown message with a blank class and no other binding refuses as one with no binding, since Operaton refuses to deploy either.
 
 `UnsupportedFormFieldTypeError` covers a form field typed outside `string`/`long`/`boolean`/`date`/`enum`.
 

@@ -18,7 +18,6 @@ import {
   formatPlainWordList,
   formatWordList,
   IO_DIRECTIONS,
-  MAPPING_DIRECTIONS,
   reservedWordsOf,
 } from './vocabulary.js';
 
@@ -324,7 +323,7 @@ const SETTING_SEPARATORS: ReadonlySet<string> = new Set(['=', ':']);
 function blockMemberMessage(word: string, looksLikeSetting: boolean): string {
   return diagnosticText(
     `'${word}' does not open a block member`,
-    `note: a block holds parameters such as 'input name = value', ${formatWordList(MAPPING_DIRECTIONS)} mappings, listeners, and forms`,
+    'note: a block holds parameters, fields, mappings, listeners and forms',
     looksLikeSetting &&
       `help: write a setting in the parens, as '(${word}: ...)'`,
   );

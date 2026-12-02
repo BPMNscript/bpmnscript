@@ -889,23 +889,27 @@ describe('irToDsl: a field prints in the slot it was injected from', () => {
         '  }\n',
     ],
     [
-      'a field on a thrown message end prints as a member of the throw',
+      'a field on a thrown message end prints as a member of the throw, ahead of its parameters as on a step',
       thrownEnd({
         ...typedEvent('endEvent', 'Sent', messageDef('Ack')),
         binding,
+        inputParameters: [ioParam('to', textValue('ops'))],
       }),
       '  throw message Sent("Ack", class: "com.example.Send") {\n' +
         '    field channel = "mail"\n' +
+        '    input to = "ops"\n' +
         '  }\n',
     ],
     [
-      'a field on an emitted message prints as a member of the emit',
+      'a field on an emitted message prints as a member of the emit, ahead of its parameters as on a step',
       around({
         ...typedEvent('intermediateThrowEvent', 'Sent', messageDef('Ack')),
         binding,
+        inputParameters: [ioParam('to', textValue('ops'))],
       }),
       '  emit message Sent("Ack", class: "com.example.Send") {\n' +
         '    field channel = "mail"\n' +
+        '    input to = "ops"\n' +
         '  }\n',
     ],
   ])('%s', async (_title, process, statement, ...refused) => {

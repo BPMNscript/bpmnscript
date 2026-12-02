@@ -2876,7 +2876,7 @@ class Emitter {
             ...throwBindingSettings(el),
             ...jobSettingItems(el),
           ],
-          [...members, ...thrownPayloadMembers(el, definition)],
+          throwMembers(el, definition, members),
           this.names,
         );
       }
@@ -2890,10 +2890,7 @@ class Emitter {
             ...throwBindingSettings(el),
             ...jobSettingItems(el),
           ],
-          [
-            ...structuredMembers(el),
-            ...thrownPayloadMembers(el, el.eventDefinition),
-          ],
+          throwMembers(el, el.eventDefinition, structuredMembers(el)),
         );
       }
       case 'intermediateCatchEvent': {
@@ -4268,15 +4265,21 @@ function signalPayloadSettings(def: EventDefinition): string[] {
   ];
 }
 
-/** A thrown signal's `in` mappings or a thrown message's injected fields. */
-function thrownPayloadMembers(
+/**
+ * A throw's block in the order of the steps it borrows from: injected fields
+ * ahead of the parameters as on a service step, `in` mappings after them as on
+ * a call step.
+ */
+function throwMembers(
   el: { binding?: ServiceTaskBinding },
   def: EventDefinition,
+  members: Lines[],
 ): Lines[] {
   const mappings = def.kind === 'signal' ? (def.inMappings ?? []) : [];
   return [
-    ...mappings.map((mapping) => [renderCallMapping('in', mapping)]),
     ...(el.binding === undefined ? [] : fieldMembers(el.binding)),
+    ...members,
+    ...mappings.map((mapping) => [renderCallMapping('in', mapping)]),
   ];
 }
 

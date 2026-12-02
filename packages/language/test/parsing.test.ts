@@ -1042,7 +1042,7 @@ describe('Parsing - sources the parser rejects', () => {
       `process p { user U { assignee } }`,
       [
         "'assignee' does not open a block member\n" +
-          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms",
+          'note: a block holds parameters, fields, mappings, listeners and forms',
         "unexpected '}' outside any process",
       ],
     ],
@@ -1240,7 +1240,7 @@ describe('Parsing - a slot has one spelling', () => {
       `process p { user U(assignee: "demo") }`,
       [
         "'assignee' does not open a block member\n" +
-          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms\n" +
+          'note: a block holds parameters, fields, mappings, listeners and forms\n' +
           "help: write a setting in the parens, as '(assignee: ...)'",
         "unexpected '}' outside any process",
       ],
