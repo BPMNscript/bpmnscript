@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-08-27
+date: 2026-12-02
 decision-makers: Marlon Kranz
 ---
 
@@ -25,6 +25,11 @@ Three more are settled by the engine rather than by taste, because a shape the s
 A host-less handler also lowers to two BPMN elements, so a further question follows: which of the two carries the engine attributes written on the statement?
 The last is where a process registers its own execution listeners, since the engine runs them on the process's start and end as it runs a step's, and the process has a settings parens in its header and a body that holds declarations and statements.
 
+A sequence flow runs listeners as well.
+`BpmnParse.parseExecutionListenersOnTransition` reads every `operaton:executionListener` on a flow with the activity listener parser and registers it for the flow's one event, `take`, without reading its `event` attribute.
+`BpmnParse.isValidEventNameForScope` refuses `take` on an activity, so the event exists on flows alone.
+The script writes no sequence flow, so a flow's listeners need a place on something the script does write.
+
 ## Decision Drivers
 
 - Every reserved keyword is a name an author permanently loses for a variable or a step, and `listener` is a name a real process might want.
@@ -44,12 +49,18 @@ The last is where a process registers its own execution listeners, since the eng
 - A process's listeners in the header parens: the header would hold every process setting, but a listener is a structured member that ADR-0011 keeps out of the scalar bracket.
 - A process's listeners anywhere among the body's statements: a listener could sit next to the step it concerns, but it would read as a handler statement of the same word, and an `on start` between two steps would not run when that step starts.
 - Give the timeout listener an `id` key, keep the parameter grant, and move the mapping onto the trigger start event: an authored id would survive a round trip, but `BpmnParse.parseStartEvents` calls `ensureNoIoMappingDefined` on every start event, so the nested start cannot take the mapping either, and the key would be the only listener setting the engine derives rather than reads.
+- Write a flow's listeners as `on take` lines where the flow starts, in the member block of the element it leaves and first in the branch block a gateway's flow enters, and carry the listeners of every other flow in the IR with a print warning: each listener reads beside the element or branch it belongs to, at the price of four positions with no slot.
+- A take line before the flow's target: a target with several incoming flows would leave the line unclear about which flow it observes.
+- A take line in a gateway's member block that refers to its branch by index: the gateway's listeners would stay together, but the line would depend on the order of the branches.
+- A `joinTake` event on the statement that creates a join, for the join's out-flow: one more position covered, at the price of an event word the engine does not have.
+- Refuse a document whose flow listener has no slot: the printed script would lose nothing, but files the engine deploys would refuse.
+- `take` as a reserved word in a head rule of its own: the parser would need no preference among a block's members, at the price of a reserved word.
 
 ## Decision Outcome
 
-Chosen: reuse `on` inside the attribute block, spell every event as the engine does, mint the timeout listener's id on export, refuse an io mapping on a handler, and register a process's listeners as `on` lines at the top of its body.
-`on` already reads as "when this happens, run that" everywhere it appears, and a keyword buys its clarity with a permanently reserved word.
-Each of the other three rules follows from one engine method and adds nothing to the surface.
+Chosen: reuse `on` inside the attribute block, spell every event as the engine does, mint the timeout listener's id on export, refuse an io mapping on a handler, register a process's listeners as `on` lines at the top of its body, and write a flow's listeners as `on take` lines where the flow starts.
+`on` reads as "when this happens, run that" everywhere it appears, and a keyword buys its clarity with a permanently reserved word.
+The id, the io mapping and the flow listener rules each follow from one engine method and add nothing to the surface beyond the engine's own event word.
 
 The event word is a soft word, like a trigger word: every task listener event lexes as an identifier, and the validator checks each against the element kind it was written on.
 `start` and `end` lex as statement keywords instead, so the grammar names those two as the listener event position's exceptions.
@@ -65,7 +76,23 @@ A process registers its execution listeners with `on start` and `on end` lines a
 Only those two events exist there, so the grammar names them as keywords in that position, and a handler such as `on error { }` opening the body still parses as a handler.
 The listener takes the same bindings, script block and fields as a step's, and the process's execution listeners lower to the `extensionElements` of the `bpmn:process`.
 A gateway takes its listeners on the statement that creates it, as `on start` and `on end` lines for the split and `on joinStart` and `on joinEnd` for the join, inside the braces of `parallel` and `await { }` before the first branch and in a member block between head and body on `if`, `while` and `do` ([ADR-0040](0040-what-a-synthesized-gateway-carries.md)).
-A sequence flow has no statement of its own in the script, so there is no block to hold a listener on it, and the importer drops one with a warning.
+
+A sequence flow has no statement of its own, so its listeners are `on take` lines in the block of the element the flow starts at.
+A step, a `start`, an `await`, an `emit`, a sub-process, a call, a handler and a race branch's catch each draw one flow out, and a take line in the member block lands on that flow.
+For a handler that is the flow leaving its boundary event or its event sub-process start, and the line goes in the member block between the handler's head and its body: `on A: timer("PT1H") { on take(class: "com.example.Late") } { user Escalate }`.
+A flow out of a gateway starts at no element the script writes, so its take lines open the branch block it enters.
+That is the block of an `if`, `else if` or `else`, a `parallel` branch, and the body of `while` and `do`, where the line observes the flow the loop's test takes into the body (for `do`, the back edge).
+The validator refuses a take line on `end`, `throw` and an undo block or step, which no flow leaves, in a gateway's member block and in the braces of `parallel` and `await { }`, after a statement, and at the head of a sub-process, handler or race branch body.
+A branch holding take lines and no step still draws the empty-branch warning, and `else { on take(...) }` is how the printer writes a listener on a default route that runs straight to the join.
+
+The grammar reads a block's leading listener lines before its statements, so `on take(class: "x") { field f = "v" }` at a branch head is a listener with a field.
+The same text after a statement parses as a host-less handler, as it does at every other statement position.
+
+The IR holds a flow's listeners as an ordered list of bindings, `SequenceFlow.takeListeners`, with no event, since the engine reads none.
+The export writes each with `event="take"`, and the importer reads one with any or no `event` and reports a `rewritten` warning for each flow whose listeners state anything but `take`.
+Four positions have no take slot: a join's out-flow, a loop's exit, an event-based gateway's flow to a catch, and a flow of a step with several outgoing flows.
+Their listeners stay in the IR, where the comparison of the two documents still sees them, and the printer leaves them out of the script with one `droppedSetting` warning per flow.
+Where the printer elides a merge that lets each arriving token through on its own, the merge's out-flow listeners print after the take lines of each route into it, since a token on that route runs the two lists in that order.
 
 An `on` handler takes no `input` or `output` line in either form, since the engine refuses a mapping on a boundary event and on an event sub-process alike.
 The attribute block rule for a handler therefore grants no parameters, and the validator's existing parameter-host message names the kinds that take one.
@@ -86,7 +113,10 @@ The timer job's own settings, `jobPriority`, `retryCycle` and `exclusive`, go on
   A listener's block nests no form, no input or output parameter, and no other listener.
   The one member it holds beside its bindings is an injected field (ADR-0018).
 - Good, because a process's start and end listeners read as a step's do, and a Modeler-drawn process carrying one imports and prints without a warning.
-- Bad, because a reader must check the enclosing context to know which `on` they are looking at: inside a task's braces it is a callback, at statement position it is a catch, and at the top of a process body it is a process listener.
+- Good, because a flow listener on the flow out of a step, an event, a handler or into a branch imports, prints beside that element or branch, and rebuilds onto the same flow.
+  `take` is the engine's own event word and stays a soft word, so flow listeners reserve nothing.
+- Bad, because a reader must check the enclosing context to know which `on` they are looking at: inside a task's braces it is a callback, at statement position it is a catch, at the top of a process body it is a process listener, and at the head of a branch block it is a flow listener.
+- Bad, because a listener on a join's out-flow, a loop's exit, an event-based gateway's flow to a catch or a flow of a step with several outgoing flows is left out of the printed script, and the rebuilt process runs without it.
 - Bad, because a timeout listener's authored id is replaced by the minted one on a round trip, so a document that names its timeout listeners rebuilds under the tool's names.
 - Bad, because a value a host-less handler's body needs has to be mapped on a step inside the body rather than on the handler.
 
@@ -97,10 +127,13 @@ The timer job's own settings, `jobPriority`, `retryCycle` and `exclusive`, go on
 `packages/transform/test/xml-to-ir.test.ts` pins `event="assignment"` imported and an event a listener's position does not accept refused, and the listeners golden pins a listener id consumed without a warning.
 The frozen pairs `tests/golden/listeners.{bpmnscript,bpmn}` and `tests/golden/input-output.{bpmnscript,bpmn}` carry the three shapes and import without a warning.
 The process listener tests in `packages/language/test/validating.test.ts` pin `on start` and `on end` accepted at the top of a body and a take or task event refused there.
+The take listener table in the same file pins every slot accepted and every refused position with its message.
+`packages/transform/test/ir-to-dsl.test.ts` prints each slot, the lines an elided merge hands on, and the warning for a flow with no slot, and `packages/transform/test/xml-to-ir.test.ts`, `ast-to-ir.test.ts` and `ir-to-xml.test.ts` pin the import with its `rewritten` warning, the flow each slot compiles onto, and the written `event="take"`.
+`tests/flow-listeners.round-trip.test.ts` takes each slot through every hop, and `tests/e2e/flow-listeners-and-forms.test.ts` deploys originals and rebuilds to a real engine and compares the listeners that run.
 
 ## More Information
 
 The intermediate representation carries a listener as an event plus a four-way tagged binding mirroring `ServiceTaskBinding`, and a `timeout` task listener also carries the timer the event layer already models.
-Operaton behaviour was read from `BpmnParse.parseTaskListeners`, `BpmnParse.parseTaskListener`, `BpmnParse.parseTimeoutTaskListener`, `BpmnParse.checkActivityInputOutputSupported`, `BpmnParse.ensureNoIoMappingDefined` and `TaskListener`.
+Operaton behaviour was read from `BpmnParse.parseTaskListeners`, `BpmnParse.parseTaskListener`, `BpmnParse.parseTimeoutTaskListener`, `BpmnParse.checkActivityInputOutputSupported`, `BpmnParse.ensureNoIoMappingDefined`, `BpmnParse.parseExecutionListenersOnTransition`, `BpmnParse.isValidEventNameForScope` and `TaskListener`.
 
 Related decisions: ADR-0010 (deterministic structural ids), ADR-0012 (the import contract this surface honors), ADR-0018 (the field a listener's block holds), ADR-0021 (engine attributes as named IR fields).

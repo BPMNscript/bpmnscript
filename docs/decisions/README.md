@@ -48,3 +48,4 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0038](0038-script-conditions.md)                                      | Conditions that run a script                                                           | accepted |
 | [0039](0039-a-process-without-a-history-time-to-live.md)               | A process without a history time to live                                               | accepted |
 | [0040](0040-what-a-synthesized-gateway-carries.md)                     | What a synthesized gateway carries                                                     | accepted |
+| [0041](0041-property-declarations-on-a-user-task.md)                   | Property declarations on a user task                                                   | accepted |

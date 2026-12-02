@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-09-10
+date: 2026-12-02
 decision-makers: Marlon Kranz
 ---
 
@@ -22,6 +22,19 @@ A field also has two XML slots for the same runtime value, `stringValue` as an a
 
 What is open for a form reference is which elements get it and what has to go with it: the parser refuses to deploy a form reference with no binding or one beside a form key, and it reads a start form off the process's default start alone.
 What is open for a form field is where its four parts and the business key mark go, and what the import does with a shape the engine deploys but this surface cannot check.
+
+The form of a user task and of the process's initial start reads a second shape beside `operaton:formData`: `DefaultFormHandler.parseFormProperties` parses each `operaton:formProperty` into a list of its own.
+A form property has a required `id`, a `name` read as plain text, and an optional type, since `FormTypes.parseFormPropertyType` allows a form property without one.
+It carries the flags `required`, `readable` and `writable`, a `variable` read as text, and an `expression` and a `default` read as expressions.
+An `enum` property lists its values as `operaton:value` children, and a `date` property takes a `datePattern`.
+`FormPropertyHandler` leaves an unreadable property out of the form data, refuses a submitted value for an unwritable one, and refuses a submission without a required one that has no default.
+On a submission that leaves a property out, it writes the property's default to its variable, even when the property is not writable.
+It reads and writes the value through the variable `variable` refers to, or the one its id refers to, unless only `expression` is set, and then through that expression.
+`BpmnParse.parseBooleanAttribute` reads a flag as one of `true`, `enabled`, `on`, `active`, `yes`, `false`, `disabled`, `off`, `inactive` and `no`, case-sensitively, and fails the deployment on any other text.
+What is open for a form property is how the script writes it beside a form field, and what the import does with the engine's other flag spellings.
+
+An `operaton:property` on a form field or an external task may also carry no `value`.
+`DefaultFormHandler` and `BpmnParseUtil.parseOperatonExtensionProperties` store that entry with a `null` value, which differs from an entry holding the empty text.
 
 ## Decision Drivers
 
@@ -49,11 +62,17 @@ What is open for a form field is where its four parts and the business key mark 
 - `enum` and `property` as soft words rather than keywords: `var enum: string`, a step named `property`, and every existing file stay legal, and an enum value cannot be named by a reserved word, the limit a field id and a parameter name already have.
 - Constraints in the IR as an ordered list rather than flat named fields: the engine's validation order survives the round trip with one map per direction, where flat fields lose the XML order and need a plumbing site per name per direction.
 - A fixed `validator:` key rather than an open key set: an unknown name is a diagnostic here instead of a failed deployment there, and a validator registered under its own engine name is written `validator: "<class>"` instead.
+- Form properties in a `form properties { }` block beside `form { }`, each written in the form field shape with the engine's keys in its parens: a reader who knows a form field reads a form property, at the price of a second form block on one element.
+- Convert each `operaton:formProperty` to an `operaton:formField` on import: one form shape would remain, but the rebuilt form would run differently, since form data has no `readable`, `writable`, `variable` or `expression` and a field reads and writes the variable its id refers to.
+- Carry a flag's spelling as written: the engine reads the ten spellings as two values, so a carried spelling would be a second form for one value.
+- `datePattern:` as a form property's key: `pattern` is the key a form field uses for the same attribute.
+- `property k = ""` for an entry without a value: the engine stores the empty text as a different entry.
 
 ## Decision Outcome
 
 The three rest on the same kind of evidence: what Operaton's own parser reads off an element, not what its schema merely permits to be written there.
 Field injection reuses `IoParameter` as a direction, `formKey` and `formRef` sit on a user task and on every start of the process body with a binding required for a reference, and a form field takes constraints and the business key mark in its parens and members in its braces with every word soft, an ordered constraint list, and a closed key set.
+Form properties take a `form properties` block of their own in the form field shape, and a `property` line takes `null` for an entry without a value.
 On the process's other starts the binding and single-form rules give way to the warning that the form is never shown, and the compiler writes the reference as authored, since Operaton parses a form on the initial start alone.
 
 `field greeting = "hello"` sits beside `input` and `output` inside the same member block a service task, a send task, and a business rule task open, and inside a listener's own block too.
@@ -102,10 +121,29 @@ The grammar's type rule is `VarType | ID`, so `enum` costs no keyword, and the v
 Constraints are written in the order the engine validates them, and the IR keeps that order as a list keyed by a closed name union rather than as flat named fields.
 That key set stays closed even though `customFormTypes` and `customFormFieldValidators` can register more: engine configuration is something this surface cannot see, so a name registered there is indistinguishable from a typo, and `validator` with a class name reaches a custom validator anyway.
 
+A `property` line takes `null` as its value, on a form field and on an external task alike, for an entry the document writes without a `value`.
+The IR's `ExtensionProperty.value` is absent for it, the export writes no `value`, and an entry without a key drops with a warning that the engine reads it.
+
+Form properties go in a `form properties { }` block, which a user task and a start take beside or instead of a `form { }` block, one of each at most.
+`properties` is a soft word after `form`, and any other word there is an error.
+The block takes the hosts and the start rules of a `form` block, so it draws the never-shown warning on a start other than the default one.
+A form property reads as a form field does, `id: type "name" = default (settings) { values }`, where the label is the property's `name` and the default its `default` expression.
+The type is a form field type or `any`, which writes no `type`, since `any` is the script's word for a value of no fixed type.
+The parens take `required`, `readable` and `writable` as `true` or `false`, `variable` as a quoted name or a bare word, `expression` as a quoted string or a template, and `pattern` on a `date` property.
+The braces take value lines on an `enum` property and nothing else, and form property ids are unique within the block.
+The validator checks each block on its own, so a form field and a form property may share an id.
+
+The IR carries the list as `formProperties` on a `UserTask` and a `StartEvent`, each a `FormProperty` whose absent fields are the attributes the document leaves out.
+The importer reads `operaton:formProperty` on a user task and on the process's initial start, where the engine parses it, and drops it with a warning on any other element.
+It refuses an id the script cannot spell, since the id keys the value in the form data, a type the engine does not register, and a flag outside the ten spellings, which the engine refuses to deploy.
+A flag in one of the other eight spellings, such as `yes` or `off`, imports as `true` or `false` with a `rewritten` warning per attribute.
+A `datePattern` on a property of another type than `date`, and values on a property of another type than `enum`, drop with a warning, since the engine reads neither there.
+The export writes the form properties after the `operaton:formData` block, each flag as `true` or `false`.
+
 ### Consequences
 
 - Good, because no word is reserved by any of the three.
-  `field`, `property`, `enum` and the form-field setting keys stay ordinary identifiers, and `formRef` is one more setting key rather than a keyword.
+  `field`, `property`, `properties`, `enum` and the form-field setting keys stay ordinary identifiers, and `formRef` is one more setting key rather than a keyword.
   A start event takes the keys a user task takes, so one list and one set of checks serve both.
 - Good, because a field and a property reuse the io-parameter machinery already built for `input` and `output`: the duplicate-key check, the highlighting, and the completion all extend to them for free.
 - Good, because the illegal states are unrepresentable rather than merely checked.
@@ -117,13 +155,20 @@ That key set stays closed even though `customFormTypes` and `customFormFieldVali
 - Bad, because the field-placement rule and the default-start rule are facts about what Operaton's parser reads, so they have to be documented rather than discovered from the moddle alone.
 - Bad, because a start form reference on a start other than the default is legal and has no effect, so the validator warns instead of refusing it, and a form reference of such a start that fails the engine's pair rule is dropped on import.
 - Bad, because a constraint the engine deploys on the wrong type is carried on import with a warning, so the printed script does not compile until the author moves it.
+- Good, because a form built from form properties imports, prints and rebuilds to the same `operaton:formProperty` list, so the rebuilt form reads, refuses, requires and defaults the same values.
+- Bad, because one element can carry two form blocks, and a reader has to check the word after `form` to know which element a field compiles to.
 
 ### Confirmation
 
 The `forms` golden pair under `tests/golden` compiles to the exact `operaton:formField` shape, imports back with no warning, and prints to source that re-desugars to the same IR, and its suite asserts the complete `FormField[]` of both forms at every hop.
 The validator table in `packages/language/test/validating.test.ts` pins each diagnostic, including the start form reference rules and the one-business-key-per-form rule, and the import tables in `packages/transform/test/xml-to-ir.test.ts` pin each refusal, drop, carry, and rewrite, including the start form reference on the initial and on a later start and the `businessKey` flag.
+The form properties table in `packages/language/test/validating.test.ts` pins each setting rule, the host and block-count rules and the unknown form word, and its `null` rows pin the value on a form field and an external task.
+`packages/transform/test/xml-to-ir.test.ts`, `ast-to-ir.test.ts`, `ir-to-xml.test.ts` and `ir-to-dsl.test.ts` pin the import with its flag rewrites, the compiled list, the written `operaton:formProperty` after the form data, and the printed block.
+`tests/form-properties.round-trip.test.ts` takes form properties on a user task and on the initial start through every hop, and `tests/e2e/flow-listeners-and-forms.test.ts` submits the original's and the rebuild's forms on a real engine and compares the writable, required, default, enum and variable rules.
 
 ## More Information
+
+Operaton behaviour for form properties was read from `DefaultFormHandler.parseFormProperties`, `FormTypes.parseFormPropertyType`, `FormPropertyHandler` and `BpmnParse.parseBooleanAttribute`.
 
 Related decisions: ADR-0008 (the Operaton moddle extension fork, which carries the `Properties`, `Property`, `Validation`, and `Constraint` types).
 ADR-0012 (the honest import contract behind every refusal and warning here).

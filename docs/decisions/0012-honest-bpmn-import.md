@@ -31,7 +31,7 @@ Document shapes the engine rejects before `BpmnParse` sees an element pass throu
 ## Considered Options
 
 - Two tiers drawn where `BpmnParse` draws them: refuse what the engine fails the deployment on, warn on what it deploys and this surface cannot spell.
-- Refuse everything the IR cannot express, with no warning tier: nothing the engine runs is ever dropped and a listener on a sequence flow could not slip through, but it refuses every file a real modeler exports over content that costs the reader a warning rather than a run.
+- Refuse everything the IR cannot express, with no warning tier: nothing the engine runs is ever dropped and a start's `formHandlerClass` could not slip through, but it refuses every file a real modeler exports over content that costs the reader a warning rather than a run.
 - Drop what the IR cannot carry in silence and document that the importer does so.
 - Draw the tiers from the surface's own reading of the IR and correct the wording of the drops alone.
 - Refuse every setting the engine reads that this surface cannot spell.
