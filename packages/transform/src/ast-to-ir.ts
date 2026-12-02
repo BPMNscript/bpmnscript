@@ -1448,11 +1448,9 @@ function catchEventDefinition(
  */
 function raisedCodeOf(items: ParenItem[]): string | undefined {
   const payload = payloadItemOf(items)?.value;
-  const declaration =
+  const target =
     payload !== undefined && isVarRef(payload) ? payload.ref.ref : undefined;
-  return declaration !== undefined
-    ? declaredCodeOf(declaration)
-    : payloadTextOf(items);
+  return isCodeDecl(target) ? declaredCodeOf(target) : payloadTextOf(items);
 }
 
 type NamedTrigger = (typeof CATCH_TRIGGERS)[number];
