@@ -91,6 +91,7 @@ A `start` and an `end` show a name only when they carry a `label`, and `on`, `th
 A value inside an element is documented by a key named for the word that introduces it:
 
 - `conditionDocumentation` on any condition: `if (amount > 1000, conditionDocumentation: "Large amounts need a second look.")`, and the same after `else if`, `while`, `do ... while`, a `parallel` branch's `if`, an `until (...)`, and `start S condition(...)`.
+  A condition trigger also takes `variableName` and `variableEvents` ([Narrowing a condition](#narrowing-a-condition)).
 - `timerDocumentation` on a timer: `await timer("PT1H", timerDocumentation: "...")`, `on timeout after "PT8H"(class: "a.B", timerDocumentation: "...")`.
 - `countDocumentation` and `eachDocumentation` on a repetition: `user R for 3 each line in lines(countDocumentation: "...", eachDocumentation: "...")`.
 
@@ -123,7 +124,7 @@ Conditions are parsed into a real expression tree over a subset of JUEL, the eng
 Anything outside that subset is written as a quoted raw template, `"${...}"` or `"#{...}"`, passed to the engine as written.
 A raw template uses the escapes of a string literal, so `"${fn(\"a\")}"` is the expression `${fn("a")}` ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A condition whose static type is not boolean is an error, and so is a template with two `${...}` parts, such as `"${a} ${b}"`, used as an operand.
-`on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`.
+`on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`, and take the settings `variableName` and `variableEvents` ([Narrowing a condition](#narrowing-a-condition)).
 A condition can also be a fenced script ([Conditions that run a script](#conditions-that-run-a-script)).
 
 ## Statements
@@ -1010,6 +1011,36 @@ A timer value has to fit its particle:
 A value that doesn't fit is an error on a timer start, which the engine parses at deployment, and a warning everywhere else, since the engine reads it only once the scope is entered.
 An unknown particle is an error.
 A timer job setting written both on an `on timer` head and on its body's `start` is an error.
+
+### Narrowing a condition
+
+A condition trigger takes two settings in its parens, after the condition, that limit which variable changes make the engine evaluate it ([ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
+
+```bpmnscript
+process approval {
+  var amount: number
+  var ready: boolean
+
+  user Approve
+
+  await condition(ready, variableName: "ready")
+
+  on Approve: condition(amount > 100, variableName: "amount", variableEvents: "create, update") {
+    end Escalated
+  }
+}
+```
+
+- `variableName` is a variable's name, and the condition is evaluated only when that variable changes.
+  Without it, any variable's change evaluates the condition.
+- `variableEvents` is a comma-separated string of `create`, `update` and `delete`, and the condition is evaluated only on those kinds of change.
+  Without it, every kind does.
+- Both values are text, quoted or a bare word, and neither is a variable use, so they need no `var`.
+- Both stand on every condition trigger: a handler, an `on Host:` boundary, an `await`, a race branch and `start S condition(...)`.
+- An evaluation without a variable change ignores both, as an `await condition(...)` does on arrival.
+- A process start evaluates its condition only when the evaluation's variables contain `variableName`, and `variableEvents` has no effect there, which is a warning.
+- An empty `variableName` or `variableEvents`, a `"${...}"` template as the name, an entry outside `create`, `update` and `delete`, an empty entry from a stray comma, and either key on another trigger are errors.
+  The entries are split the way the engine splits them, so `"create, update,"` is valid and `"Create"` is not.
 
 ### Attaching a handler to one step
 
