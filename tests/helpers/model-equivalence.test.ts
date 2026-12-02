@@ -1367,10 +1367,10 @@ const builtTable: [
     'changed',
   ],
   [
-    'a fork with a conditioned route behind a fork against one flat fork is changed',
+    'a condition on a route out of a fork is never read, so the forks merge',
     innerFork(' ? ${c}'),
     flatFork(' ? ${c}'),
-    'changed',
+    'same',
   ],
   [
     'a fork behind a fork that continues after its job against one flat fork is changed',
@@ -1418,7 +1418,7 @@ const builtTable: [
     'changed',
   ],
   [
-    'a fork behind a fork on a conditioned flow against one flat fork is changed',
+    'a condition on the flow from a fork into a second fork is never read, so the forks merge',
     model(
       {
         S: 'startEvent',
@@ -1431,7 +1431,7 @@ const builtTable: [
       ['S -> F', 'F -> A', 'F -> G ? ${c}', 'G -> B', 'G -> C'],
     ),
     flatFork(),
-    'changed',
+    'same',
   ],
   [
     'a fork with no route out behind a fork against the outer fork alone is restructured',
