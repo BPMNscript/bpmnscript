@@ -814,3 +814,26 @@ export async function taskScope(
     ),
   };
 }
+
+// A start the engine may refuse: the adapter's `startProcess` throws before
+// the status can be read, and a run that fails before its first wait state
+// answers the start call with an error and leaves no instance behind.
+export async function attemptStart(
+  fixture: FixtureAdapter,
+  processDefinitionKey: string,
+  variables: Record<string, unknown>,
+): Promise<{ status: number; body: string }> {
+  const response = await fetch(
+    `${fixture.restBaseUrl()}/engine-rest/process-definition/key/${encodeURIComponent(processDefinitionKey)}/start`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        variables: Object.fromEntries(
+          Object.entries(variables).map(([name, value]) => [name, { value }]),
+        ),
+      }),
+    },
+  );
+  return { status: response.status, body: await response.text() };
+}
