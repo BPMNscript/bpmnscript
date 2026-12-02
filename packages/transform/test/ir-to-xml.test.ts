@@ -645,7 +645,7 @@ describe('irToXml: event layer', () => {
 
 describe('irToXml: several processes', () => {
   const order = `process order {
-    error DECLINED
+    error DECLINED(message: "declined")
     escalation LATE
     start Placed
     emit message("Shipped", class: "com.example.Send")
@@ -723,18 +723,23 @@ describe('irToXml: several processes', () => {
     ]);
   });
 
-  it('refuses one error code declared with two messages', async () => {
-    const other = billing.replace('"declined"', '"refused"');
-    const withMessage = order.replace(
-      'error DECLINED',
-      'error DECLINED(message: "declined")',
-    );
-    await expect(
-      irToXml([await parseIr(withMessage), await parseIr(other)]),
-    ).rejects.toThrow(
-      'Error code "DECLINED" is declared with two messages: "declined" and "refused".',
-    );
-  });
+  it.each([
+    ['another message', '(message: "refused")', '"refused" and "declined"'],
+    ['no message', '', 'no message and "declined"'],
+  ])(
+    'refuses one error code declared with %s in another process',
+    async (_title, declaration, messages) => {
+      const other = order.replace(
+        'error DECLINED(message: "declined")',
+        `error DECLINED${declaration}`,
+      );
+      await expect(
+        irToXml([await parseIr(other), await parseIr(billing)]),
+      ).rejects.toThrow(
+        `Error code "DECLINED" is declared with different messages: ${messages}.`,
+      );
+    },
+  );
 });
 
 describe('irToXml: intermediate and boundary events', () => {

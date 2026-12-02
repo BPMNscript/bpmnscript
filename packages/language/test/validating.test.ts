@@ -295,11 +295,16 @@ const RESERVED_SHAPES =
   `'EventSubProcess_', 'Boundary_', 'Catch_', 'EndEvent_Boundary_', ` +
   `'StartEvent_EventSubProcess_', 'EndEvent_EventSubProcess_', '_di', ` +
   `'BPMNDiagram_', and 'BPMNPlane_'`;
-const reservedName = (name: string) =>
-  `statement name '${name}' matches a reserved id pattern\n` +
+const reservedName = (name: string, subject = 'statement') =>
+  `${subject} name '${name}' matches a reserved id pattern\n` +
   `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`;
-const mintedTerminal = (name: string, role: string, container: string) =>
-  `statement name '${name}' is the id generated for the implicit ${role} event of '${container}'\n` +
+const mintedTerminal = (
+  name: string,
+  role: string,
+  container: string,
+  subject = 'statement',
+) =>
+  `${subject} name '${name}' is the id generated for the implicit ${role} event of '${container}'\n` +
   'help: choose another name';
 const duplicateVariable = (name: string, process: string) =>
   `variable '${name}' is already declared in process '${process}'`;
@@ -1623,6 +1628,9 @@ checks('Validation - reserved synthesized-id names', [
   ],
 ]);
 
+const errorMessageClash = (other: string): string =>
+  `error code 'X' has ${other} in process 'a'\nnote: BPMNscript writes one error per code, so both processes would throw one message`;
+
 checks('Validation - several processes per file', [
   [
     'processes that share nothing validate clean, a call and a shared message name included',
@@ -1640,13 +1648,13 @@ process Billing {
     [],
   ],
   [
-    'processes named order and order_billing are not a generated-id shape',
-    `process order { start S end E }\nprocess order_billing { start S2 end E2 }`,
+    'processes named order_billing, order_t and order_e_1 are not a generated-id shape, since those start with a statement index',
+    `process order { start S end E }\nprocess order_billing { start S2 end E2 }\nprocess order_t { start S3 end E3 }\nprocess order_e_1 { start S4 end E4 }`,
     [],
   ],
   [
-    'two processes declare one error with one message, or one without',
-    `process a { error X(message: "m") start S end E }\nprocess b { error X start T end F }`,
+    'two processes declare one error with one message, or both without',
+    `process a { error X(message: "m") error Y start S end E }\nprocess b { error X(message: "m") error Y start T end F }`,
     [],
   ],
   [
@@ -1696,8 +1704,29 @@ describe('Validation - what the processes of one file share', () => {
     [
       'one error code with two messages is refused on the second message',
       `process a { error X(message: "one") start S end E }\nprocess b { error X(message: "two") start T end F }`,
+      [errorMessageClash('another message')],
+    ],
+    [
+      'one error code with a message and without one is refused on the second declaration',
+      `process a { error X(message: "one") start S end E }\nprocess b { error X start T end F }`,
+      [errorMessageClash('a message')],
+    ],
+    [
+      'one error code without a message and with one is refused on the second declaration',
+      `process a { error X start S end E }\nprocess b { error X(message: "two") start T end F }`,
+      [errorMessageClash('no message')],
+    ],
+    [
+      'a process named in a reserved id shape is refused, even alone in its file',
+      `process Flow_S_E { start S end E }`,
+      [reservedName('Flow_S_E', 'process')],
+    ],
+    [
+      'a process named like the implicit start of another is refused, in either order',
+      `process q { start S end E }\nprocess StartEvent_x { user U }\nprocess x { user V }\nprocess EndEvent_q { user W }`,
       [
-        `error code 'X' has another message in process 'a'\nnote: the compiled file holds one error per code`,
+        mintedTerminal('StartEvent_x', 'start', 'x', 'process'),
+        mintedTerminal('EndEvent_q', 'end', 'q', 'process'),
       ],
     ],
     [

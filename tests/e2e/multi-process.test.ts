@@ -110,22 +110,26 @@ describe.skipIf(SKIP)(
       return activities.map((a) => a.activityId).sort();
     }
 
-    it('every process of a file and of its rebuild deploys as its own definition under its original key', async () => {
-      const rebuilt = await rebuild(TWO_PROCESSES);
-      const keysOf = async (xml: string, name: string) =>
-        (await deploymentDefinitions(fixture, await deploy(xml, name)))
-          .map((definition) => definition.key)
-          .sort();
+    it(
+      'every process of a file and of its rebuild deploys as its own definition under its original key',
+      async () => {
+        const rebuilt = await rebuild(TWO_PROCESSES);
+        const keysOf = async (xml: string, name: string) =>
+          (await deploymentDefinitions(fixture, await deploy(xml, name)))
+            .map((definition) => definition.key)
+            .sort();
 
-      expect(await keysOf(TWO_PROCESSES, 'mp-keys-original')).toEqual([
-        'mp-intake',
-        'mp-review',
-      ]);
-      expect(await keysOf(rebuilt, 'mp-keys-rebuilt')).toEqual([
-        'mp-intake',
-        'mp-review',
-      ]);
-    }, 120_000);
+        expect(await keysOf(TWO_PROCESSES, 'mp-keys-original')).toEqual([
+          'mp-intake',
+          'mp-review',
+        ]);
+        expect(await keysOf(rebuilt, 'mp-keys-rebuilt')).toEqual([
+          'mp-intake',
+          'mp-review',
+        ]);
+      },
+      2 * DEPLOY_TIMEOUT_MS,
+    );
 
     it(
       'a call into a sibling process resolves inside the same deployment after the round trip',
@@ -176,41 +180,50 @@ describe.skipIf(SKIP)(
       2 * DEPLOY_TIMEOUT_MS,
     );
 
-    it('a process of a file starts on its message after the round trip', async () => {
-      const rebuilt = await rebuild(TWO_PROCESSES);
+    it(
+      'a process of a file starts on its message after the round trip',
+      async () => {
+        const rebuilt = await rebuild(TWO_PROCESSES);
 
-      const runs: Record<string, string[]> = {};
-      for (const [variant, xml] of [
-        ['original', TWO_PROCESSES],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        const deploymentId = await deploy(xml, `mp-message-${variant}`);
-        const review = (
-          await deploymentDefinitions(fixture, deploymentId)
-        ).find((definition) => definition.key === 'mp-review');
-        const before = (await historicInstances(fixture, 'mp-review')).length;
+        const runs: Record<string, string[]> = {};
+        for (const [variant, xml] of [
+          ['original', TWO_PROCESSES],
+          ['rebuilt', rebuilt],
+        ] as const) {
+          const deploymentId = await deploy(xml, `mp-message-${variant}`);
+          const review = (
+            await deploymentDefinitions(fixture, deploymentId)
+          ).find((definition) => definition.key === 'mp-review');
+          const before = (await historicInstances(fixture, 'mp-review')).length;
 
-        const processInstanceId = await startByMessage(fixture, START_MESSAGE);
-        expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
+          const processInstanceId = await startByMessage(
+            fixture,
+            START_MESSAGE,
+          );
+          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+            true,
+          );
 
-        // A rebuild without the second process leaves the original's
-        // subscription answering, so the instance has to sit on this
-        // deployment's definition.
-        const instances = await historicInstances(fixture, 'mp-review');
-        expect(instances.length).toBe(before + 1);
-        expect(
-          instances.find((instance) => instance.id === processInstanceId)
-            ?.processDefinitionId,
-        ).toBe(review?.id);
-        runs[variant] = await visited(processInstanceId);
-      }
+          // A rebuild without the second process leaves the original's
+          // subscription answering, so the instance has to sit on this
+          // deployment's definition.
+          const instances = await historicInstances(fixture, 'mp-review');
+          expect(instances.length).toBe(before + 1);
+          expect(
+            instances.find((instance) => instance.id === processInstanceId)
+              ?.processDefinitionId,
+          ).toBe(review?.id);
+          runs[variant] = await visited(processInstanceId);
+        }
 
-      expect(runs['original']).toEqual([
-        'Assess',
-        'ReviewDone',
-        'ReviewRequested',
-      ]);
-      expect(runs['rebuilt']).toEqual(runs['original']);
-    }, 120_000);
+        expect(runs['original']).toEqual([
+          'Assess',
+          'ReviewDone',
+          'ReviewRequested',
+        ]);
+        expect(runs['rebuilt']).toEqual(runs['original']);
+      },
+      2 * DEPLOY_TIMEOUT_MS,
+    );
   },
 );

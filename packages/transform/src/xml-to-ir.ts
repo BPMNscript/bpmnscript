@@ -94,6 +94,7 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
+  eachElement,
   eventIdentities,
   ioMapped,
   jobSettings,
@@ -899,22 +900,27 @@ async function importDocument(
 
   // An error and an escalation declaration share one name scope.
   const declaredNames = new Set<string>();
+  const thrownOrCaught = referencedErrorRoots(parsed.references);
   const errorDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Error'),
     'error',
     declaredNames,
+    thrownOrCaught,
     warnings,
   );
   const escalationDecls = readCodeDecls(
     rootElements.filter((e) => e.$type === 'bpmn:Escalation'),
     'escalation',
     declaredNames,
+    thrownOrCaught,
     warnings,
   );
   const processes = withCodeDecls(mapped, errorDecls, escalationDecls);
   warnCollaborationDrops(rootElements, processEls, warnings);
   const signalRoots = rootElements.filter((e) => e.$type === 'bpmn:Signal');
   refuseDuplicateSignalNames(signalRoots);
+  refuseSharedMessageStarts(processes);
+  refuseDuplicateLinkCatches(processes);
   warnUnreferencedRoots(
     rootElements.filter((e) => e.$type === 'bpmn:Message'),
     signalRoots,
@@ -1075,7 +1081,8 @@ function selectProcesses(
 /**
  * No engine method reads a participant or a message flow, so a collaboration is
  * diagram data. A rebuild of several processes draws one pool per process,
- * named like the process, so a pool it redraws as written needs no warning.
+ * named like the process or, for a nameless one, after its id, so a pool it
+ * redraws as written needs no warning.
  */
 function warnCollaborationDrops(
   rootElements: ModdleElement[],
@@ -1095,7 +1102,9 @@ function warnCollaborationDrops(
       if (
         pooled &&
         imported !== undefined &&
-        (poolName === undefined || poolName === readString(imported, 'name'))
+        (poolName === undefined ||
+          poolName ===
+            (readString(imported, 'name') ?? humanize(requireId(imported))))
       ) {
         continue;
       }
@@ -1156,19 +1165,88 @@ function refuseDuplicateSignalNames(signalRoots: ModdleElement[]): void {
   }
 }
 
+/**
+ * Each process deploys its message starts as subscriptions, and
+ * `BpmnDeployer.addMessageStartEventSubscription` fails on one whose name an
+ * earlier definition of the same deployment holds.
+ */
+function refuseSharedMessageStarts(processes: BpmnDocument): void {
+  const starters = new Map<string, string>();
+  for (const process of processes) {
+    const names = new Map<string, string>();
+    for (const el of process.flowElements) {
+      if (el.kind === 'startEvent' && el.eventDefinition?.kind === 'message') {
+        names.set(el.eventDefinition.messageName, el.id);
+      }
+    }
+    for (const [name, startId] of names) {
+      const prior = starters.get(name);
+      if (prior !== undefined) {
+        throw new UnsupportedEventFeatureError(
+          startId,
+          `processes '${prior}' and '${process.id}' both start on message '${name}'`,
+          "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
+        );
+      }
+    }
+    for (const name of names.keys()) starters.set(name, process.id);
+  }
+}
+
+/** `BpmnParse` keeps its link targets for the whole file, every process included. */
+function refuseDuplicateLinkCatches(processes: BpmnDocument): void {
+  const catches = new Map<string, string>();
+  for (const el of processes.flatMap((process) => [...eachElement(process)])) {
+    if (
+      el.kind !== 'intermediateCatchEvent' ||
+      el.eventDefinition.kind !== 'link'
+    ) {
+      continue;
+    }
+    const name = el.eventDefinition.linkName;
+    const prior = catches.get(name);
+    if (prior !== undefined) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `link catches '${prior}' and '${el.id}' both catch link '${name}'`,
+        "note: 'BpmnParse.parseIntermediateLinkEventCatchBehavior' fails the deployment on a second catch of one link name in a file",
+      );
+    }
+    catches.set(name, el.id);
+  }
+}
+
 type CodeDecl = NonNullable<BpmnProcess['errorDecls']>[number];
 
 /**
- * Deduped by code. Roots sharing a code but not `operaton:errorMessage` refuse:
- * usage cannot recover that text.
+ * The ids of the error roots an event or an external-task error mapping refers
+ * to, as moddle records every `errorRef` it resolves.
+ */
+function referencedErrorRoots(references: readonly unknown[]): Set<string> {
+  return new Set(
+    (references as ReadonlyArray<{ property: string; id: string }>)
+      .filter((ref) => ref.property === 'bpmn:errorRef')
+      .map((ref) => ref.id),
+  );
+}
+
+/**
+ * Deduped by code. The engine gives each referring event its own root's
+ * `operaton:errorMessage`, and one declaration holds one, so roots that
+ * disagree refuse, unless the only one without a message has no event
+ * referring to it.
  */
 function readCodeDecls(
   roots: ModdleElement[],
   label: 'error' | 'escalation',
   takenNames: Set<string>,
+  referenced: ReadonlySet<string>,
   warnings: ImportWarning[],
 ): CodeDecl[] {
-  const seen = new Map<string, { decl: CodeDecl; rootId: string }>();
+  const seen = new Map<
+    string,
+    { decl: CodeDecl; rootId: string; messageless: string[] }
+  >();
   const decls: CodeDecl[] = [];
 
   for (const root of roots) {
@@ -1197,15 +1275,21 @@ function readCodeDecls(
 
     const prior = seen.get(code);
     if (prior !== undefined) {
-      if (message === undefined) continue;
-      if (prior.decl.message === undefined) {
-        prior.decl.message = message;
-      } else if (prior.decl.message !== message) {
+      const disagree = (): never => {
         throw new UnsupportedEventFeatureError(
           rootId,
           `error roots '${prior.rootId}' and '${rootId}' both declare code ` +
             `'${code}' but disagree about the thrown message`,
         );
+      };
+      if (message === undefined) prior.messageless.push(rootId);
+      else if (prior.decl.message === undefined) prior.decl.message = message;
+      else if (prior.decl.message !== message) disagree();
+      if (
+        prior.decl.message !== undefined &&
+        prior.messageless.some((id) => referenced.has(id))
+      ) {
+        disagree();
       }
       continue;
     }
@@ -1215,7 +1299,11 @@ function readCodeDecls(
       code,
       ...(message !== undefined ? { message } : {}),
     };
-    seen.set(code, { decl, rootId });
+    seen.set(code, {
+      decl,
+      rootId,
+      messageless: message === undefined ? [rootId] : [],
+    });
     decls.push(decl);
   }
 
@@ -3904,7 +3992,7 @@ function tenantPinDetail(
 const VERSION_READ_POINT = {
   calledElement: 'the call is reached',
   decisionRef: 'the decision is evaluated',
-  formRef: 'it looks the form up',
+  formRef: 'a form is looked up',
 } as const;
 
 /**
@@ -3943,7 +4031,9 @@ function readVersionBinding(
       if (!isVersionText(version)) {
         throw refusal(
           `'${prefix}Version="${version}"' is not a version number the engine can read, or an expression`,
-          `note: the engine looks the version up each time ${VERSION_READ_POINT[prefix]}, and no deployed version matches it`,
+          isJavaInt(version)
+            ? `note: the engine looks the version up each time ${VERSION_READ_POINT[prefix]}, and no deployed version matches it, since versions start at 1`
+            : `note: the engine parses the version as an integer each time ${VERSION_READ_POINT[prefix]}, and this text fails to parse`,
         );
       }
       binding = { kind: 'version', version };
@@ -6354,8 +6444,9 @@ function warnShadowedByConnector(
 
 /**
  * `parseActivityInputOutput` makes a step with its own mapping a scope too, and
- * so does a boundary event other than compensation, except on a repeated step,
- * whose repetition takes both instead.
+ * so does a boundary event, except on a repeated step, whose repetition takes
+ * both instead. A compensation boundary would scope nothing, but the import
+ * refuses every one of them.
  */
 function decisionAloneScopesStep(el: ModdleElement): boolean {
   if (getEl(el, 'loopCharacteristics')?.$type === MULTI_INSTANCE) return true;
@@ -6363,10 +6454,7 @@ function decisionAloneScopesStep(el: ModdleElement): boolean {
   const scopedByBoundary = siblings.some(
     (sibling) =>
       sibling.$type === 'bpmn:BoundaryEvent' &&
-      getEl(sibling, 'attachedToRef') === el &&
-      !eventDefinitionsOf(sibling).some(
-        (def) => def.$type === 'bpmn:CompensateEventDefinition',
-      ),
+      getEl(sibling, 'attachedToRef') === el,
   );
   return (
     !scopedByBoundary && extensionsOf(el, 'operaton:InputOutput').length === 0

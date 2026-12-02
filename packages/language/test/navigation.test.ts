@@ -293,8 +293,8 @@ const CALL_KEYS: Row[] = [
       'process billing {\n  user Pay\n}\n',
   ],
   [
-    'a string under another key of a non-call has no link',
-    'process orders {\n  service S(topic: "bi<|>lling")\n}\n' +
+    'a process key on a step other than a call has no link',
+    'process orders {\n  service S(process: "bi<|>lling")\n}\n' +
       'process billing {\n  user Pay\n}\n',
   ],
 ];

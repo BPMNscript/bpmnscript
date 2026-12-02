@@ -1467,14 +1467,24 @@ export function stepNameEqualsProcessMessage(name: string): string {
   );
 }
 
+type NameSubject = 'statement' | 'process';
+
 export function mintedTerminalMessage(
   name: string,
   role: 'start' | 'end',
   container: string,
+  subject: NameSubject = 'statement',
 ): string {
   return diagnosticText(
-    `statement name '${name}' is the id generated for the implicit ${role} event of '${container}'`,
+    `${subject} name '${name}' is the id generated for the implicit ${role} event of '${container}'`,
     'help: choose another name',
+  );
+}
+
+function reservedNameMessage(name: string, subject: NameSubject): string {
+  return diagnosticText(
+    `${subject} name '${name}' matches a reserved id pattern`,
+    `note: the shapes ${RESERVED_ID_SHAPE_LIST} are reserved for ids the compiler generates`,
   );
 }
 
@@ -1492,13 +1502,15 @@ export function anotherProcessStartsOnMessageMessage(name: string): string {
   );
 }
 
+/** `other` is what the earlier process declares, against a message this declaration writes or leaves out. */
 export function errorCodeMessageClashMessage(
   code: string,
   process: string,
+  other: 'another message' | 'a message' | 'no message',
 ): string {
   return diagnosticText(
-    `error code '${code}' has another message in process '${process}'`,
-    'note: the compiled file holds one error per code',
+    `error code '${code}' has ${other} in process '${process}'`,
+    'note: BPMNscript writes one error per code, so both processes would throw one message',
   );
 }
 
@@ -1512,10 +1524,13 @@ export function processNameShapedLikeIdMessage(
   );
 }
 
-/** The coordinate segments the lowering appends to a process name: `_<n>`, `_t`, `_e<n>`, `_b<n>`. */
+/**
+ * The coordinates the lowering appends to a process name: a statement index
+ * `_<n>` first, then any of `_<n>`, `_t`, `_e<n>` and `_b<n>`.
+ */
 function generatedIdShape(process: string): RegExp {
   const escaped = process.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped}(?:_(?:\\d+|t|e\\d*|b\\d+))+$`);
+  return new RegExp(`^${escaped}_\\d+(?:_(?:\\d+|t|e\\d*|b\\d+))*$`);
 }
 
 export function duplicateNamedStartMessage(
@@ -2117,8 +2132,9 @@ export class BpmnScriptValidator {
   /**
    * What the processes of one file share: ids (one `xs:ID` per document), link
    * catch names and message start subscriptions (one per parse and deployment)
-   * and error roots (one per code). A clash inside one process is reported by
-   * the per-process checks, so each rule here looks only at earlier processes.
+   * and error codes (BPMNscript writes one error root per code). A clash inside
+   * one process is reported by the per-process checks, so each rule here looks
+   * only at earlier processes.
    */
   checkModel = (model: Model, accept: ValidationAcceptor): void => {
     forEachDuplicate(
@@ -2145,26 +2161,39 @@ export class BpmnScriptValidator {
     this.checkErrorMessagesAcrossProcesses(processes, accept);
   };
 
+  /** A process name becomes the process id, so it must miss every id the compiler generates. */
   private checkProcessNameShapes(
     processes: readonly Process[],
     accept: ValidationAcceptor,
   ): void {
     for (const process of processes) {
-      const root = processes.find(
-        (other) =>
-          other !== process &&
-          other.name !== process.name &&
-          generatedIdShape(other.name!).test(process.name!),
+      const name = process.name!;
+      const others = processes.filter(
+        (other) => other !== process && other.name !== name,
       );
-      if (root === undefined) continue;
-      accept(
-        'error',
-        processNameShapedLikeIdMessage(process.name!, root.name!),
-        {
-          node: process,
-          property: 'name',
-        },
+      const minted = others
+        .map((other) => ({
+          container: other.name!,
+          role: mintedTerminalRole(name, other.name!),
+        }))
+        .find((candidate) => candidate.role !== undefined);
+      const root = others.find((other) =>
+        generatedIdShape(other.name!).test(name),
       );
+      const message = isReservedName(name)
+        ? reservedNameMessage(name, 'process')
+        : minted !== undefined
+          ? mintedTerminalMessage(
+              name,
+              minted.role!,
+              minted.container,
+              'process',
+            )
+          : root !== undefined
+            ? processNameShapedLikeIdMessage(name, root.name!)
+            : undefined;
+      if (message === undefined) continue;
+      accept('error', message, { node: process, property: 'name' });
     }
   }
 
@@ -2255,29 +2284,38 @@ export class BpmnScriptValidator {
     processes: readonly Process[],
     accept: ValidationAcceptor,
   ): void {
-    const owners = new Map<string, { message: string; process: string }>();
+    const owners = new Map<
+      string,
+      { message: string | undefined; process: string }
+    >();
     for (const process of processes) {
-      const declared: Array<[string, string]> = [];
+      const declared: Array<[string, string | undefined]> = [];
       for (const decl of process.decls.filter(isCodeDecl)) {
         if (decl.kind !== 'error') continue;
         const code = declaredCodeOf(decl);
         const setting = settingsOf(decl.items).find(
           (item) => item.key === EVENT_MESSAGE_FIELD,
         );
-        if (
-          code === undefined ||
-          setting === undefined ||
-          !isLiteralString(setting.value)
-        ) {
-          continue;
+        if (code === undefined) continue;
+        let message: string | undefined;
+        if (setting !== undefined) {
+          if (!isLiteralString(setting.value)) continue;
+          message = setting.value.value;
         }
-        const message = setting.value.value;
         const owner = owners.get(code);
         if (owner !== undefined && owner.message !== message) {
-          accept('error', errorCodeMessageClashMessage(code, owner.process), {
-            node: setting,
-            property: 'value',
-          });
+          const other =
+            owner.message === undefined
+              ? 'no message'
+              : message === undefined
+                ? 'a message'
+                : 'another message';
+          const text = errorCodeMessageClashMessage(code, owner.process, other);
+          if (setting === undefined) {
+            accept('error', text, { node: decl, property: 'name' });
+          } else {
+            accept('error', text, { node: setting, property: 'value' });
+          }
         }
         declared.push([code, message]);
       }
@@ -2686,14 +2724,10 @@ export class BpmnScriptValidator {
           property: 'name',
         });
       } else if (isReservedName(node.name)) {
-        accept(
-          'error',
-          diagnosticText(
-            `statement name '${node.name}' matches a reserved id pattern`,
-            `note: the shapes ${RESERVED_ID_SHAPE_LIST} are reserved for ids the compiler generates`,
-          ),
-          { node, property: 'name' },
-        );
+        accept('error', reservedNameMessage(node.name, 'statement'), {
+          node,
+          property: 'name',
+        });
       }
     }
   }

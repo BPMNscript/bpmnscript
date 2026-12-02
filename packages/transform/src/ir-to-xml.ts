@@ -410,8 +410,8 @@ function synthesizeNamedRoots(
 }
 
 /**
- * One root per code: the first declaration names it, and a message written in
- * any declaration is kept. The validator refuses two different messages.
+ * One root per code, named by the first declaration. Its message is what every
+ * throw of the code carries, so declarations that differ in it are refused.
  */
 function mergeDeclaration(
   byCode: Map<string, CodeDeclaration>,
@@ -422,17 +422,12 @@ function mergeDeclaration(
     byCode.set(decl.code, decl);
     return;
   }
-  if (
-    decl.message !== undefined &&
-    known.message !== undefined &&
-    decl.message !== known.message
-  ) {
+  if (decl.message !== known.message) {
+    const shown = (message: string | undefined): string =>
+      message === undefined ? 'no message' : `"${message}"`;
     throw new Error(
-      `Error code "${decl.code}" is declared with two messages: "${known.message}" and "${decl.message}".`,
+      `Error code "${decl.code}" is declared with different messages: ${shown(known.message)} and ${shown(decl.message)}.`,
     );
-  }
-  if (known.message === undefined && decl.message !== undefined) {
-    byCode.set(decl.code, { ...known, message: decl.message });
   }
 }
 

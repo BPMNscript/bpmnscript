@@ -205,6 +205,38 @@ describe('astToIr: source the validator rejects still lowers', () => {
     );
   });
 
+  it('generates no id that equals a process name, even a name in a reserved shape', async () => {
+    const doc = await parse(
+      'process Flow_S_E { start S end E }\nprocess StartEvent_x { user U }\nprocess x { user V }',
+    );
+    const document = astToIr(doc.parseResult.value);
+    expect(
+      document.map((p) => [
+        p.id,
+        ...p.flowElements.map((fe) => fe.id),
+        ...p.sequenceFlows.map((f) => f.id),
+      ]),
+    ).toEqual([
+      ['Flow_S_E', 'S', 'E', 'Flow_S_E_2'],
+      [
+        'StartEvent_x',
+        'StartEvent_StartEvent_x',
+        'U',
+        'EndEvent_StartEvent_x',
+        'Flow_StartEvent_StartEvent_x_U',
+        'Flow_U_EndEvent_StartEvent_x',
+      ],
+      [
+        'x',
+        'StartEvent_x_2',
+        'V',
+        'EndEvent_x',
+        'Flow_StartEvent_x_2_V',
+        'Flow_V_EndEvent_x',
+      ],
+    ]);
+  });
+
   it('keeps the first of a duplicated header key or error code, binds nothing for an unknown service type, and stores no call binding for an unknown strategy', async () => {
     const result = await ir(
       'process p(versionTag: "1.4", versionTag: "2.0") {' +

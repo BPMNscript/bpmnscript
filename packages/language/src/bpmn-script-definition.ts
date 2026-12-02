@@ -48,7 +48,6 @@ export class BpmnScriptDefinitionProvider extends DefaultDefinitionProvider {
       !isLiteralString(literal) ||
       !isSetting(setting) ||
       setting.key !== 'process' ||
-      setting.value !== literal ||
       !isCallActivity(setting.$container)
     ) {
       return undefined;

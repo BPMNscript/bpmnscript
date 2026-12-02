@@ -52,8 +52,8 @@ process billing {
 }
 ```
 
-A `call` names its callee by key and the engine resolves it at run time, so the callee can be a process of this file or of another file of the same deployment.
-In the editor, Go to Definition on the `process` string of a `call` jumps to the `process` block of that name in the same file, and a key with no such block has no link and no diagnostic.
+A `call` refers to its callee by key and the engine resolves it at run time, so the callee can be a process of this file or of another file of the same deployment.
+[Call activities](#call-activities) describes Go to Definition on the key.
 
 Error and escalation declarations belong to the process that writes them, while the compiled file shares the roots: a code two processes use becomes one `bpmn:error`, and a message or signal name two processes use becomes one root.
 When the file holds two or more processes, the compiled diagram draws each as a pool of one collaboration, named after the process.
@@ -61,13 +61,14 @@ A file of one process has no pool.
 
 The validator refuses what the engine or the schema refuses across the file:
 
-- a process name used twice.
-- a step name used in two processes, or equal to a process name, because the compiled file holds one element per id.
-- a step named like the generated start or end of another process.
-- a process named like an id generated inside another, such as `order_2` beside `order`.
-- an `await link` name used twice anywhere in the file.
+- a process name used twice,
+- a step name used in two processes, or equal to a process name, because the compiled file holds one element per id,
+- a step or a process named like the generated start or end of another process,
+- a process named like an id generated inside another, such as `order_2` beside `order`, or in a reserved id shape, such as `Flow_S_E`,
+- an `await link` name used twice anywhere in the file,
 - two processes that start on one message name.
-- one error code declared with two messages in two processes.
+
+It also refuses one error code declared with two messages in two processes, or with a message in one and without one in another, since BPMNscript writes one error root per code.
 
 ## Names and labels
 
@@ -778,7 +779,7 @@ process order-handling {
 ```
 
 A missing `process` and an unknown `binding` value are errors.
-Go to Definition on the `process` string jumps to the `process` block of that key when the same file holds one ([Several processes in one file](#several-processes-in-one-file)).
+In the editor, Go to Definition on the `process` string jumps to the `process` block of that name in the same file ([Several processes in one file](#several-processes-in-one-file)), and a key with no such block has no link and no diagnostic.
 
 ### Repetition
 

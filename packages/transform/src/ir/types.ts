@@ -85,7 +85,8 @@ export type FlowElement =
   | IntermediateCatchEvent
   | BoundaryEvent;
 
-function* eachElement(container: FlowContainer): Generator<FlowElement> {
+/** Every element of the container, nested subprocess contents included. */
+export function* eachElement(container: FlowContainer): Generator<FlowElement> {
   for (const el of container.flowElements) {
     yield el;
     if (el.kind === 'subProcess') yield* eachElement(el);

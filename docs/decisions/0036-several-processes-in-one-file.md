@@ -11,7 +11,7 @@ decision-makers: Marlon Kranz
 `BpmnParse.parseProcessDefinitions` deploys every `bpmn:process` marked `isExecutable="true"` as a definition of its own, so one `bpmn:definitions` can hold several executable processes.
 Of the 144 corpus models that mark more than one process executable, 134 are Camunda Modeler collaborations with one pool per process.
 98 of them draw message flows between the pools, 29 start a sibling process through a call activity, and 34 share one message root between two processes.
-The importer refused all of them, and a script held one process, although the grammar (`Model: processes+=Process*`) already parsed several `process` blocks and only the validator refused a second.
+The grammar (`Model: processes+=Process*`) parses several `process` blocks.
 
 The engine treats the processes of a file as a unit in a few places and as separate in the rest.
 `parseMessages`, `parseSignals`, `parseErrors` and `parseEscalations` run once per file before any process, so the roots are shared by every process of it.
@@ -42,7 +42,7 @@ What should the unit of the IR and of a script be, how do declarations and ids b
 - The first process in the IR and a side list for the rest: a partial IR that drops content without saying so.
 - Declarations at file level, outside the process blocks: a grammar change and a second scope level for a rare case.
 - A cross-reference grammar for call targets: a bare word in that position is a variable reference in an expression, so the parser cannot tell the two apart (ADR-0023).
-- A validator error on a call key that names no process of the file: the callee may be deployed from another file, so the error would refuse scripts the engine runs.
+- A validator error on a call key without a process of that name in the file: the callee may be deployed from another file, so the error would refuse scripts the engine runs.
 - One `BPMNDiagram` per process without pools: viewers open the first diagram only.
 - Pools for single-process files too: every golden changes for a frame the engine ignores.
 - Copying the pool label into an absent process name: it changes the name of the deployed definition.
@@ -59,11 +59,14 @@ The tuple makes "at least one process" a compile-time fact, and the transforms t
 
 Import selects every process marked executable and warns once for each that is not.
 The error and escalation roots are read once, and each process receives the declarations of the codes it uses.
-Declarations no process uses go to the first process, since nothing says which process owned them.
+Unused declarations go to the first process, since nothing says which process owned them.
+Error roots of one code that disagree on their message are refused, unless no event refers to the one without a message.
+Two processes that start on one message name, and a link name caught twice in the file, are refused, since the engine fails such a deployment.
 An unreferenced message or signal root is reported against the whole document, with the first process as the fallback element.
 
 Export merges the roots of all processes.
-Errors and escalations merge by code: the first declaration names the root, a message written in any declaration is kept, and two different messages for one code throw.
+Errors and escalations merge by code, and the first declaration names the root.
+BPMNscript writes one error root per code, so declarations of one code that differ in their message throw.
 Messages and signals merge by name, so a name two processes use is one root, as it is in the engine.
 Every id, root ids included, is claimed from one set across the document.
 A document of two or more processes gets a `bpmn:collaboration` (`Collaboration_<first process id>`) with one participant (`Participant_<process id>`) per process, named after the process, or after the humanized id where the process has no name.
@@ -72,11 +75,11 @@ The library computes everything inside a pool, so the only arithmetic of this pa
 A document of one process takes the path it always took and has no pool.
 
 Pool names and message flows of an imported collaboration stay dropped with the existing warnings, and the warning says what the rebuild draws.
-A pool that names an imported process, or has no name, draws no warning when the file holds several processes, since the rebuild draws the same pool.
+A pool without a name, or with the name of its imported process (the humanized id where the process has no name), draws no warning when the file holds several processes, since the rebuild draws the same pool.
 A pool with another name warns that the rebuilt pool takes the process name, and a pool of a process that was not imported warns that the rebuild has no pool for it.
 A process name is never filled from a pool label.
 
-Lowering shares one set of taken ids across the file, seeded with every authored name of every process, so `Flow_a_b_c` between `a_b` and `c` in one process and between `a` and `b_c` in another does not collide.
+Lowering shares one set of taken ids across the file, seeded with every process name and every authored name of every process, so `Flow_a_b_c` between `a_b` and `c` in one process and between `a` and `b_c` in another does not collide.
 The printer joins the blocks of a document with one blank line and concatenates the warnings.
 
 The validator accepts several processes.
@@ -86,11 +89,13 @@ A step name is unique across the file, since the compiled file holds one `xs:ID`
 A step name that equals the generated implicit start or end of another process is refused, as it is in its own process.
 A link catch name occurs once per file.
 A message start name occurs once per file.
-One error code carries one message across processes.
+An error code carries the same message, or no message, in every process that declares it.
+This is a BPMNscript limit: the engine gives each event the message of the root it refers to, and BPMNscript writes one error root per code.
 A process name shaped like an id generated inside another process (`order_2` beside `order`, whose structural coordinates would give both processes the same gateway ids) is refused.
+A process name in a reserved id shape (`Flow_S_E`), or equal to the implicit start or end of another process, is refused, as it is for a step.
 The validator does not check a call key against the processes of the file.
 
-A call activity names its callee by key, as BPMN does.
+A call activity refers to its callee by key, as BPMN does.
 Go to Definition on the `process: "key"` string of a call jumps to the `process` block of that name in the same file (`BpmnScriptDefinitionProvider`), and a key with no such process has no link.
 
 The comparison helper gains `compareDocuments(a, b)`.
@@ -104,7 +109,7 @@ For one pair it equals `compareModels`, so the relation has one home for both re
 - Good, because a script of several processes validates against the rules the engine applies across the file, so a duplicate link catch or a second message start fails in the editor and not at deployment.
 - Good, because a viewer opens one diagram that shows every process, and a script of one process produces the output it produced before.
 - Good, because the shared roots of a file match the engine's own sharing of them.
-- Bad, because the declarations no process uses land in the first process after a round trip, whichever process held them in the original.
+- Bad, because unused declarations land in the first process after a round trip, whichever process held them in the original.
 - Bad, because pool names and message flows stay dropped, so a rebuilt collaboration has pools named after their processes and no flows between them.
 - Bad, because the rebuild of a collaboration lays out every pool afresh, so the original coordinates are gone.
 - Bad, because a call key that matches no process is silent, so a typo in a key shows up at run time.

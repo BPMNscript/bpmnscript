@@ -4745,14 +4745,26 @@ it('a document of several processes prints as consecutive blocks one blank line 
   `);
   expect(doc.parseResult.parserErrors).toEqual([]);
   const document = astToIr(doc.parseResult.value);
-  const [first, second] = document;
 
   const { source, warnings } = printDsl(document);
   expect(warnings).toEqual([]);
-  expect(source).toBe(
-    printDsl([first]).source + '\n' + printDsl([second!]).source,
-  );
-  expect(source.split('\n\n')).toHaveLength(2);
+  expect(source).toBe(`process First {
+  error PF
+  user a_b
+  user c
+  throw error(PF)
+}
+
+process Second {
+  var ok: any
+  user a
+  if (ok) {
+    user b_c
+  } else {
+    user d
+  }
+}
+`);
 
   const reparsed = await parse(source);
   expect(reparsed.parseResult.parserErrors).toEqual([]);

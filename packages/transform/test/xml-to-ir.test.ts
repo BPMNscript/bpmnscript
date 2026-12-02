@@ -1171,17 +1171,19 @@ ${middle}
 
   it.each<[string, string, string[], ImportWarning[]]>([
     [
-      'two pools named like their processes, joined by a message flow, import both and warn for the flow alone',
+      'pools named like their processes, or like the label derived from a nameless process id, joined by a message flow, import and warn for the flow alone',
       bpmnDefs`${collaboration(
         [
           participant('P1', 'order', 'Order'),
-          participant('P2', 'billing'),
+          participant('P2', 'billing', 'Billing'),
+          participant('P3', 'shipping'),
           '    <bpmn:messageFlow id="MF" sourceRef="order_A" targetRef="P2" />',
         ].join('\n'),
       )}
 ${process('order', ' name="Order"')}
-${process('billing')}`,
-      ['order', 'billing'],
+${process('billing')}
+${process('shipping')}`,
+      ['order', 'billing', 'shipping'],
       [
         warning(
           'MF',
@@ -1298,6 +1300,44 @@ ${process('third')}`;
       [],
     ]);
   });
+
+  const linked = (p: string, catchId = `${p}_C`): string =>
+    `    <bpmn:startEvent id="${p}_S" />
+    <bpmn:intermediateThrowEvent id="${p}_T"><bpmn:linkEventDefinition name="L" /></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="${catchId}"><bpmn:linkEventDefinition name="L" /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="${p}_E" />
+    <bpmn:sequenceFlow id="${p}_F1" sourceRef="${p}_S" targetRef="${p}_T" />
+    <bpmn:sequenceFlow id="${p}_F2" sourceRef="${catchId}" targetRef="${p}_E" />`;
+  const messageStart = (p: string): string =>
+    steps(p).replace(
+      `<bpmn:startEvent id="${p}_S" />`,
+      `<bpmn:startEvent id="${p}_S"><bpmn:messageEventDefinition messageRef="M_go" /></bpmn:startEvent>`,
+    );
+
+  it.each([
+    [
+      'two processes starting on one message name',
+      bpmnDefs`  <bpmn:message id="M_go" name="Go" />
+${process('a', '', messageStart('a'))}
+${process('b', '', messageStart('b'))}`,
+      'b_S',
+      "processes 'a' and 'b' both start on message 'Go'",
+      "note: 'BpmnDeployer.addMessageStartEventSubscription' fails the deployment on a second message start of one name",
+    ],
+    [
+      'one link name caught in two processes',
+      bpmnDefs`${process('a', '', linked('a'))}
+${process('b', '', linked('b'))}`,
+      'b_C',
+      "link catches 'a_C' and 'b_C' both catch link 'L'",
+      "note: 'BpmnParse.parseIntermediateLinkEventCatchBehavior' fails the deployment on a second catch of one link name in a file",
+    ],
+  ])(
+    'refuses %s, as Operaton does',
+    async (_title, xml, elementId, detail, note) => {
+      await expectEventRefusal(xml, elementId, detail, [note]);
+    },
+  );
 
   it('a message or signal root used only by a later process is not reported unreferenced', async () => {
     const xml = bpmnDefs`  <bpmn:message id="M_ping" name="Ping" />
@@ -3259,6 +3299,19 @@ describe('xmlToIr: event layer import', () => {
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Throw" />`,
       );
 
+    const thrownRoot = (
+      first: string,
+      second: string,
+      thrown: string,
+    ): string =>
+      rootedDoc(
+        `  <bpmn:error id="Error_A" errorCode="DUP" ${first} />\n` +
+          `  <bpmn:error id="Error_B" errorCode="DUP" ${second} />\n`,
+        `    <bpmn:endEvent id="E"><bpmn:errorEventDefinition errorRef="${thrown}" /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+        operatonDefs,
+      );
+
     const rootsOnly = (roots: string): string =>
       rootedDoc(
         roots,
@@ -3356,6 +3409,20 @@ describe('xmlToIr: event layer import', () => {
         'two bpmn:Error roots sharing a code but disagreeing on the message',
         rootsOnly(`  <bpmn:error id="Error_A" errorCode="DUP" operaton:errorMessage="first" />
   <bpmn:error id="Error_B" errorCode="DUP" operaton:errorMessage="second" />\n`),
+        'Error_B',
+        "error roots 'Error_A' and 'Error_B' both declare code 'DUP' but disagree about the thrown message",
+        [],
+      ],
+      [
+        'two bpmn:Error roots sharing a code, the thrown second one without the message of the first',
+        thrownRoot('operaton:errorMessage="first"', '', 'Error_B'),
+        'Error_B',
+        "error roots 'Error_A' and 'Error_B' both declare code 'DUP' but disagree about the thrown message",
+        [],
+      ],
+      [
+        'two bpmn:Error roots sharing a code, the thrown first one without the message of the second',
+        thrownRoot('', 'operaton:errorMessage="second"', 'Error_A'),
         'Error_B',
         "error roots 'Error_A' and 'Error_B' both declare code 'DUP' but disagree about the thrown message",
         [],
@@ -7687,31 +7754,40 @@ ${branches
 });
 
 describe('xmlToIr: error and message roots', () => {
-  const rootsDoc = (roots: string): string =>
+  const rootsDoc = (roots: string, thrown?: string): string =>
     rootedDoc(
       roots,
-      `    <bpmn:endEvent id="E" />
+      `    <bpmn:endEvent id="E">${thrown === undefined ? '' : `<bpmn:errorEventDefinition errorRef="${thrown}" />`}</bpmn:endEvent>
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
       operatonDefs,
     );
 
   it.each([
-    ['both messageless', '', '', { name: 'DUP', code: 'DUP' }],
+    ['both messageless', '', '', undefined, { name: 'DUP', code: 'DUP' }],
     [
       'only the second carrying a message',
       '',
       'operaton:errorMessage="Oops"',
+      undefined,
+      { name: 'DUP', code: 'DUP', message: 'Oops' },
+    ],
+    [
+      'only the thrown second carrying a message',
+      '',
+      'operaton:errorMessage="Oops"',
+      'Error_B',
       { name: 'DUP', code: 'DUP', message: 'Oops' },
     ],
     [
       'agreeing on the message',
       'operaton:errorMessage="Oops"',
       'operaton:errorMessage="Oops"',
+      'Error_A',
       { name: 'DUP', code: 'DUP', message: 'Oops' },
     ],
   ])(
     'two bpmn:Error roots sharing a code, %s, merge into one declaration',
-    async (_shape, first, second, decl) => {
+    async (_shape, first, second, thrown, decl) => {
       const {
         processes: [ir],
         warnings,
@@ -7719,6 +7795,7 @@ describe('xmlToIr: error and message roots', () => {
         rootsDoc(
           `  <bpmn:error id="Error_A" errorCode="DUP" ${first} />\n` +
             `  <bpmn:error id="Error_B" errorCode="DUP" ${second} />\n`,
+          thrown,
         ),
       );
       expect(ir.errorDecls).toEqual([decl]);
@@ -9383,7 +9460,7 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
       }),
       UnsupportedCallActivityError,
       "call activity 'T' cannot be imported: 'calledElementVersion=\"abc\"' is not a version number the engine can read, or an expression\n" +
-        'note: the engine looks the version up each time the call is reached, and no deployed version matches it',
+        'note: the engine parses the version as an integer each time the call is reached, and this text fails to parse',
     ],
     [
       'a decision pinned to zero',
@@ -9393,7 +9470,7 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
       }),
       UnsupportedServiceTaskFormError,
       "business rule task 'T' uses an unsupported execution form: 'decisionRefVersion=\"0\"' is not a version number the engine can read, or an expression\n" +
-        'note: the engine looks the version up each time the decision is evaluated, and no deployed version matches it',
+        'note: the engine looks the version up each time the decision is evaluated, and no deployed version matches it, since versions start at 1',
     ],
     [
       'a user task form pinned to a number past the integer range',
@@ -9403,7 +9480,7 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
       }),
       UnsupportedFormReferenceError,
       "form reference on 'T' cannot be imported: 'formRefVersion=\"2147483648\"' is not a version number the engine can read, or an expression\n" +
-        'note: the engine looks the version up each time it looks the form up, and no deployed version matches it',
+        'note: the engine parses the version as an integer each time a form is looked up, and this text fails to parse',
     ],
     [
       'a default start form pinned to a padded number',
@@ -9412,7 +9489,7 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
       UnsupportedFormReferenceError,
       "form reference on 'S' cannot be imported: 'formRefVersion=\" 3\"' is not a version number the engine can read, or an expression\n" +
-        'note: the engine looks the version up each time it looks the form up, and no deployed version matches it',
+        'note: the engine parses the version as an integer each time a form is looked up, and this text fails to parse',
     ],
     [
       'a default start form pinned to an expression',

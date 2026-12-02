@@ -225,14 +225,18 @@ function nestedBuilder(parent: Builder): Builder {
  * Lowers every `process` block in order. Ids claimed beside the authored
  * names (flows, implicit starts and ends, boundaries) share one set across
  * the file, since `Flow_a_b_c` can join `a_b` to `c` in one process and `a`
- * to `b_c` in another.
+ * to `b_c` in another. The process names seed it as well, so source the
+ * validator refuses for a reserved process name still lowers to unique ids.
  */
 export function astToIr(model: Model): BpmnDocument {
   const [first, ...rest] = model.processes;
   if (!first) {
     throw new Error('astToIr: the model contains no process definitions.');
   }
-  const taken = new Set(model.processes.flatMap(collectNamedIds));
+  const taken = new Set([
+    ...model.processes.flatMap((process) => process.name ?? []),
+    ...model.processes.flatMap(collectNamedIds),
+  ]);
   return [
     lowerProcess(first, taken),
     ...rest.map((process) => lowerProcess(process, taken)),
