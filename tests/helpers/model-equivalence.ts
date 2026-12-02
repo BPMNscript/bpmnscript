@@ -9,6 +9,7 @@
 import {
   eventIdentities,
   isGateway,
+  isConstantTrueBody,
   isSynthesizedTerminalId,
   javaTrim,
   parseJuel,
@@ -460,10 +461,9 @@ function canonicalExpressions<T>(value: T): T {
       }
       const text =
         k === 'cardinality' && isIntCardinality(v) ? `\${${Number(v)}}` : v;
-      const body = k === 'completionCondition' ? text : javaTrim(text);
-      if (!EXPRESSION_BODY.test(body)) return [[k, text]];
-      const parsed = parseJuel(body);
-      if (flowCondition && isConstantTrue(parsed)) return [];
+      if (!EXPRESSION_BODY.test(text)) return [[k, text]];
+      const parsed = parseJuel(text);
+      if (flowCondition && isConstantTrueBody(text)) return [];
       return [
         [k, parsed.kind === 'structured' ? '$' + stable(parsed.expr) : text],
       ];
@@ -486,12 +486,6 @@ function trimCondition(condition: unknown): unknown {
 function isIntCardinality(text: string): boolean {
   const n = Number(text);
   return INT_TEXT.test(text) && n >= -(2 ** 31) && n < 2 ** 31;
-}
-
-function isConstantTrue(parsed: ReturnType<typeof parseJuel>): boolean {
-  let node = parsed.kind === 'structured' ? parsed.expr : undefined;
-  while (node?.kind === 'paren') node = node.inner;
-  return node?.kind === 'bool' && node.value === 'true';
 }
 
 // The engine trims each documentation text, so only its trimmed form is

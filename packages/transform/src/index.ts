@@ -77,6 +77,12 @@ export {
   resolveCollision,
 } from './synthesize-ids.js';
 
+export {
+  changesAJoin,
+  isAlwaysTaken,
+  isConstantTrueBody,
+} from './route-semantics.js';
+
 export { parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
 

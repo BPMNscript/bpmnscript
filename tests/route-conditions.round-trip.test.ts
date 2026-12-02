@@ -442,7 +442,6 @@ const EXPECTED = {
       ['pass-through-gateways'],
       ['element-order'],
       ['derived-name'],
-      ['expression-parse-trees', 'uncontrolled-flow'],
       ['uncontrolled-flow', 'unconditioned-last-route'],
       ['uncontrolled-flow', 'unreachable'],
     ],

@@ -117,6 +117,7 @@ import {
 import { oneLine } from './errors.js';
 import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
+import { changesAJoin } from './route-semantics.js';
 import {
   bareExpression,
   escapeQuoted,
@@ -572,13 +573,12 @@ interface TakeSite {
 }
 
 /**
- * One per container: the parent's CFG treats a sub-process as one opaque node.
- */
-/**
  * The routes Operaton never takes out of a gateway: after an exclusive
  * gateway's first route without a condition, and the fallback of an inclusive
  * gateway that has one (a route without a condition is always taken, and the
- * fallback only when none is).
+ * fallback only when none is). A route written `${true}` is taken as often but
+ * is not listed: the script accepts routes after `if (true)`, so the print
+ * keeps them.
  */
 function neverTakenRoutes(
   gateway: Gateway,
@@ -606,7 +606,9 @@ function neverTakenRoutes(
 /**
  * Drops the routes `neverTakenRoutes` finds, with a warning per gateway, where
  * every step behind them is also reached without them: a step reached only
- * through such a route would otherwise vanish from the print.
+ * through such a route would otherwise vanish from the print. A route a
+ * parallel gateway counts on, or that is a step's only way to an inclusive
+ * one, stays (`changesAJoin`).
  */
 function withoutNeverTakenRoutes(
   container: FlowContainer,
@@ -625,6 +627,10 @@ function withoutNeverTakenRoutes(
 
   const dead = new Set<string>();
   const stripped = new Set<string>();
+  const remaining = (): FlowContainer => ({
+    ...container,
+    sequenceFlows: container.sequenceFlows.filter((f) => !dead.has(f.id)),
+  });
   for (const el of container.flowElements.filter(isGateway)) {
     const never = neverTakenRoutes(
       el,
@@ -638,6 +644,7 @@ function withoutNeverTakenRoutes(
       trial,
     );
     if (![...behind].every((id) => kept.has(id))) continue;
+    if (changesAJoin(remaining(), new Set(never.map((f) => f.id)))) continue;
     for (const f of never) dead.add(f.id);
     warnings.push(
       el.kind === 'exclusiveGateway'
@@ -700,6 +707,9 @@ function printBody(
   return lines;
 }
 
+/**
+ * One per container: the parent's CFG treats a sub-process as one opaque node.
+ */
 class Emitter {
   private readonly cfg: CfgAnalysis;
   private readonly byId = new Map<string, FlowElement>();
@@ -3271,9 +3281,8 @@ class Emitter {
     lines: string[],
     unplaced: boolean,
   ): void {
-    const reported = this.warnings.some(
-      (w) => w.category === 'droppedEdge' && w.elementId === target,
-    );
+    const headline = droppedEdgeWarning(target).message;
+    const reported = this.warnings.some((w) => w.message === headline);
     if (!unplaced || reported) return;
     lines.push(droppedEdgeMarker(target));
     this.warnings.push(droppedEdgeWarning(target));

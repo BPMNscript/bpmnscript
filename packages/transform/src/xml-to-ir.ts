@@ -66,6 +66,7 @@ import {
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
 import { bareExpression, writtenBackBody } from './juel.js';
+import { isConstantTrueBody } from './route-semantics.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
@@ -2712,15 +2713,13 @@ const CARRIES_DEFAULT: ReadonlySet<string> = new Set([
   'bpmn:InclusiveGateway',
 ]);
 
-const CONSTANT_TRUE = /^[$#]\{\s*true\s*\}$/;
-
 /** A route that is taken whenever the engine gets to it. */
 function alwaysTaken(flow: ModdleElement): boolean {
   const condition = getEl(flow, 'conditionExpression');
   if (condition === undefined) return !DROPPED_CONDITIONS.has(flow);
   return (
     readText(condition, 'language') === undefined &&
-    CONSTANT_TRUE.test(javaTrim(readText(condition, 'body') ?? ''))
+    isConstantTrueBody(readText(condition, 'body') ?? '')
   );
 }
 

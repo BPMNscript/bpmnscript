@@ -1230,6 +1230,93 @@ describe('normalizeIr routes the engine never takes', () => {
     },
   );
 
+  /** `G` routes to B unconditioned, then conditioned to `behind`; `rest` and a gateway `J` follow. */
+  const joinedAfter = (
+    join: 'parallelGateway' | 'inclusiveGateway' | 'exclusiveGateway',
+    behind: string,
+    rest: SequenceFlow[],
+  ): BpmnProcess =>
+    process(
+      [
+        ...tasks('A', 'B', 'Y'),
+        { kind: 'exclusiveGateway', id: 'G' },
+        { kind: join, id: 'J' } as FlowElement,
+      ],
+      [
+        flow('f0', 'A', 'G'),
+        flow('f1', 'G', 'B'),
+        cond(flow('f2', 'G', behind), '${c}'),
+        ...rest,
+      ],
+    );
+
+  // A parallel gateway waits for a token on every flow into it, and an
+  // inclusive one while a token elsewhere can still reach it, so a route into
+  // a parallel join, or a node's only way to an inclusive one, stays though the
+  // gateway never takes it.
+  // Revert: removing the `changesAJoin` check in `withoutShadowedRoutes`
+  // drops the route in the first and third row.
+  it.each([
+    {
+      title: 'into a parallel join',
+      ir: joinedAfter('parallelGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f1', 'f2', 'f3'],
+    },
+    {
+      title: 'to a step that is the only way to an inclusive join',
+      ir: joinedAfter('inclusiveGateway', 'Y', [flow('f4', 'Y', 'J')]),
+      flows: ['f0', 'f1', 'f2', 'f4'],
+    },
+    {
+      title: 'into an inclusive join the gateway also reaches through B',
+      ir: joinedAfter('inclusiveGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+    {
+      title: 'into an exclusive merge',
+      ir: joinedAfter('exclusiveGateway', 'J', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+    {
+      title: 'to a step an inclusive join is reached without',
+      ir: joinedAfter('inclusiveGateway', 'Y', [flow('f3', 'B', 'J')]),
+      flows: ['f0', 'f3'],
+    },
+  ])(
+    'a route behind an unconditioned one $title is kept only where a join counts on it',
+    ({ ir, flows }) => {
+      const kept = normalizeIr(ir, new Set(['synthesized-ids']));
+      expect(kept.sequenceFlows.map((sf) => sf.id)).toEqual(flows);
+    },
+  );
+
+  it.each([
+    {
+      title: 'an inclusive default beside a route that is the constant true',
+      ir: choice(
+        'inclusiveGateway',
+        [
+          cond(to('f1', 'B'), '${ true }'),
+          cond(to('f2', 'C'), '${c}'),
+          to('f3', 'D'),
+        ],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: { flows: ['A->B ${ true }', 'A->C ${c}'], defaults: [] },
+    },
+    {
+      title: 'the routes after one that is the constant true in parentheses',
+      ir: choice('exclusiveGateway', [
+        cond(to('f1', 'B'), '#{(true)}'),
+        cond(to('f2', 'C'), '${c1}'),
+        to('f3', 'D'),
+      ]),
+      expected: { flows: ['A->G', 'G->B #{(true)}'], defaults: [] },
+    },
+  ])('$title is dropped like one without a condition', ({ ir, expected }) => {
+    expect(view(normalizeIr(ir))).toEqual(expected);
+  });
+
   it.each([
     {
       title:
@@ -1555,6 +1642,9 @@ describe('normalizeIr elements nothing can activate', () => {
   });
 
   const start: FlowElement = { kind: 'startEvent', id: 'S0' };
+  // The key pattern above stops at the first `]`, which a boundary's key holds.
+  const JOIN_OF_A_AND_BOUNDARY =
+    'Gateway_parallelGateway_[in:A,Boundary@D]_[out:]';
   const link = (
     kind: 'intermediateThrowEvent' | 'intermediateCatchEvent',
     id: string,
@@ -1738,6 +1828,69 @@ describe('normalizeIr elements nothing can activate', () => {
         flows: ['S0->P'],
       },
       withoutIt: ['P(Handler(HS HT) PA PD PS)', 'S0'],
+    },
+    {
+      title: 'a step no flow reaches that flows into a parallel join',
+      ir: process(
+        [start, ...tasks('A', 'D'), { kind: 'parallelGateway', id: 'J' }],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'D', 'J')],
+      ),
+      expected: {
+        elements: ['A', 'D', 'G', 'S0'],
+        flows: ['A->G', 'D->G', 'S0->A'],
+      },
+      withoutIt: ['A', 'D', 'G', 'S0'],
+    },
+    {
+      title:
+        'a step no flow reaches that flows into an inclusive join, which only waits for tokens',
+      ir: process(
+        [start, ...tasks('A', 'D'), { kind: 'inclusiveGateway', id: 'J' }],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'D', 'J')],
+      ),
+      expected: { elements: ['A', 'G', 'S0'], flows: ['A->G', 'S0->A'] },
+      withoutIt: ['A', 'D', 'G', 'S0'],
+    },
+    {
+      title: 'a step no flow reaches that flows into an exclusive merge',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'D'),
+          { kind: 'exclusiveGateway', id: 'J' },
+          { kind: 'endEvent', id: 'E0' },
+        ],
+        [
+          flow('f1', 'S0', 'A'),
+          flow('f2', 'A', 'J'),
+          flow('f3', 'D', 'J'),
+          flow('f4', 'J', 'E0'),
+        ],
+      ),
+      expected: { elements: ['A', 'E0', 'S0'], flows: ['A->E0', 'S0->A'] },
+      withoutIt: ['A', 'D', 'E0', 'S0'],
+    },
+    {
+      title:
+        'a boundary event of a step no flow reaches that flows into a parallel join',
+      ir: process(
+        [
+          start,
+          ...tasks('A', 'D'),
+          boundary('Bt', 'D', TIMER_PT2H),
+          { kind: 'parallelGateway', id: 'J' },
+        ],
+        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'Bt', 'J')],
+      ),
+      expected: {
+        elements: ['A', 'Boundary@D', 'D', JOIN_OF_A_AND_BOUNDARY, 'S0'],
+        flows: [
+          `A->${JOIN_OF_A_AND_BOUNDARY}`,
+          `Boundary@D->${JOIN_OF_A_AND_BOUNDARY}`,
+          'S0->A',
+        ],
+      },
+      withoutIt: ['A', 'Boundary@D', 'D', JOIN_OF_A_AND_BOUNDARY, 'S0'],
     },
     {
       title:

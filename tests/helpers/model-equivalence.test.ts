@@ -2216,6 +2216,26 @@ describe('spellings Operaton reads identically', () => {
       [['loop.cardinality', ' 4', int('4')]],
     ],
     [
+      'a cardinality template with a leading space is not trimmed',
+      cardinality(' ${4}'),
+      cardinality('${4}'),
+      { level: 'changed', names: [] },
+      [['loop.cardinality', ' ${4}', int('4')]],
+    ],
+    [
+      'a collection with a trailing space is not trimmed',
+      onElement('userTask', { loop: { collection: '${xs} ' } }),
+      onElement('userTask', { loop: { collection: '${xs}' } }),
+      { level: 'changed', names: [] },
+      [
+        [
+          'loop.collection',
+          '${xs} ',
+          tree({ accessors: [], kind: 'varRef', name: 'xs' }),
+        ],
+      ],
+    ],
+    [
       'a cardinality beyond the int range stays different',
       cardinality('2147483648'),
       cardinality('${2147483648}'),
@@ -2400,4 +2420,91 @@ describe('an original with a branch nothing can activate', () => {
       differences: [],
     });
   });
+});
+
+describe('an original with a flow that nothing takes into a gateway that waits for it', () => {
+  const rebuilt = model({ S: 'startEvent', A: 'userTask', E: 'endEvent' }, [
+    'S -> A',
+    'A -> E',
+  ]);
+
+  // Revert: dropping the join check in `withoutShadowedRoutes` or
+  // `withoutUnreachable` lets a rebuild without the flow compare equal, though
+  // the original's join waits for it forever.
+  it.each([
+    {
+      title: 'a step no flow reaches that flows into a parallel join',
+      original: model(
+        {
+          S: 'startEvent',
+          A: 'userTask',
+          D: 'userTask',
+          J: 'parallelGateway',
+          E: 'endEvent',
+        },
+        ['S -> A', 'A -> J', 'D -> J', 'J -> E'],
+      ),
+      other: rebuilt,
+    },
+    {
+      title: 'a route behind an unconditioned one into a parallel join',
+      original: model(
+        {
+          S: 'startEvent',
+          G: 'exclusiveGateway',
+          A: 'userTask',
+          J: 'parallelGateway',
+          E: 'endEvent',
+        },
+        ['S -> G', 'G -> A', 'G -> J ? ${x}', 'A -> J', 'J -> E'],
+      ),
+      other: rebuilt,
+    },
+    {
+      title:
+        'a route behind an unconditioned one that keeps an inclusive join waiting',
+      original: model(
+        {
+          S: 'startEvent',
+          F: 'parallelGateway',
+          A: 'userTask',
+          X: 'userTask',
+          G: 'exclusiveGateway',
+          E2: 'endEvent',
+          J: 'inclusiveGateway',
+          T: 'userTask',
+          E: 'endEvent',
+        },
+        [
+          'S -> F',
+          'F -> A',
+          'F -> X',
+          'A -> J',
+          'X -> G',
+          'G -> E2',
+          'G -> J ? ${c}',
+          'J -> T',
+          'T -> E',
+        ],
+      ),
+      other: model(
+        {
+          S: 'startEvent',
+          F: 'parallelGateway',
+          A: 'userTask',
+          X: 'userTask',
+          E2: 'endEvent',
+          J: 'inclusiveGateway',
+          T: 'userTask',
+          E: 'endEvent',
+        },
+        ['S -> F', 'F -> A', 'F -> X', 'A -> J', 'X -> E2', 'J -> T', 'T -> E'],
+      ),
+    },
+  ])(
+    '$title does not compare equal to a rebuild without it',
+    ({ original, other }) => {
+      expect(compareModels(other, original).level).toBe('changed');
+    },
+  );
 });

@@ -204,6 +204,98 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
     ]);
   });
 
+  it.each([
+    [
+      'a route into a parallel join',
+      bpmnDoc(
+        [
+          '    <bpmn:startEvent id="S" />',
+          '    <bpmn:exclusiveGateway id="G" />',
+          '    <bpmn:userTask id="A" />',
+          '    <bpmn:parallelGateway id="J" />',
+          '    <bpmn:endEvent id="E" />',
+          flow('F1', 'S', 'G'),
+          flow('F2', 'G', 'A'),
+          flow('F3', 'G', 'J', '${x}'),
+          flow('F4', 'A', 'J'),
+          flow('F5', 'J', 'E'),
+        ].join('\n'),
+      ),
+      [],
+    ],
+    [
+      'a route that no step but an inclusive join sits behind',
+      bpmnDoc(
+        [
+          '    <bpmn:startEvent id="S" />',
+          '    <bpmn:parallelGateway id="P" />',
+          '    <bpmn:userTask id="A" />',
+          '    <bpmn:userTask id="X" />',
+          '    <bpmn:exclusiveGateway id="G" />',
+          '    <bpmn:endEvent id="E2" />',
+          '    <bpmn:inclusiveGateway id="J" />',
+          '    <bpmn:userTask id="T" />',
+          '    <bpmn:endEvent id="E" />',
+          flow('F0', 'S', 'P'),
+          flow('F1', 'P', 'A'),
+          flow('F2', 'P', 'X'),
+          flow('F3', 'A', 'J'),
+          flow('F4', 'X', 'G'),
+          flow('F5', 'G', 'E2'),
+          flow('F6', 'G', 'J', '${c}'),
+          flow('F7', 'J', 'T'),
+          flow('F8', 'T', 'E'),
+        ].join('\n'),
+      ),
+      [
+        ['degradedSplit', 'P'],
+        ['skippedJoin', 'J'],
+      ],
+    ],
+  ])(
+    '%s that a join waits on stays in the print, so the models do not compare equal',
+    async (_title, xml, warnings) => {
+      const result = await rebuild(xml);
+
+      expect(result.source).toContain('else if (');
+      expect(result.warnings).toEqual(warnings);
+      expect(result.errors).toEqual([]);
+      expect(result.level).toBe('changed');
+    },
+  );
+
+  // The condition on the second route is plain text, which the engine refuses
+  // to read as a boolean whenever it runs; behind an always-taken route it
+  // never runs.
+  it.each([
+    ['${(true)}', true],
+    ['#{ true }', true],
+    ['${c}', false],
+  ])(
+    'a text condition behind a route written %s is accepted by the import: %s',
+    async (first, accepted) => {
+      const xml = bpmnDoc(
+        [
+          '    <bpmn:startEvent id="S" />',
+          '    <bpmn:exclusiveGateway id="G" />',
+          '    <bpmn:userTask id="B" />',
+          '    <bpmn:userTask id="C" />',
+          flow('F0', 'S', 'G'),
+          flow('F1', 'G', 'B', first),
+          flow('F2', 'G', 'C', 'plain text'),
+        ].join('\n'),
+      );
+
+      const outcome = xmlToIr(xml).then(
+        () => 'accepted',
+        (error: Error) => error.constructor.name,
+      );
+      await expect(outcome).resolves.toBe(
+        accepted ? 'accepted' : 'ElementFailsEveryRunError',
+      );
+    },
+  );
+
   it('a one-branch wait prints as a plain wait and says so', async () => {
     const result = await rebuild(wait);
 

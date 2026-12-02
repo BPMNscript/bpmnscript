@@ -82,7 +82,10 @@ const DIRECT_SOURCE = `process guard-direct {
 }
 `;
 
-const STUCK = /ENGINE-0200[46]/;
+// A step with no flow to take fails in `performOutgoingBehavior`; the rebuilt
+// inclusive split with no flow to take fails in its own behaviour.
+const NO_FLOW_FROM_STEP = 'ENGINE-02006';
+const NO_FLOW_FROM_SPLIT = 'ENGINE-02004';
 
 async function rebuild(xml: string): Promise<string> {
   const {
@@ -106,7 +109,7 @@ describe.skipIf(SKIP)(
     async function both<T>(
       key: string,
       xml: string,
-      run: () => Promise<T>,
+      run: (variant: 'original' | 'rebuilt') => Promise<T>,
     ): Promise<Record<'original' | 'rebuilt', T>> {
       const rebuilt = await rebuild(xml);
       const results = {} as Record<'original' | 'rebuilt', T>;
@@ -117,22 +120,24 @@ describe.skipIf(SKIP)(
         await deployFiles(fixture, `${key}-${variant}`, {
           [`${key}.bpmn`]: source,
         });
-        results[variant] = await run();
+        results[variant] = await run(variant);
       }
       return results;
     }
 
     // Starts the key and reports where the run stopped: the open user tasks,
-    // or the engine's refusal with the instances it left behind.
+    // or the engine's refusal, which must carry `refusal`, with the instances
+    // it left behind.
     async function startAndObserve(
       key: string,
       variables: Record<string, unknown>,
+      refusal: string,
     ): Promise<{ stopped: boolean; tasks: string[]; left: number }> {
       const before = (await historicInstances(fixture, key)).length;
       const started = await attemptStart(fixture, key, variables);
       const left = (await historicInstances(fixture, key)).length - before;
       if (started.status !== 200) {
-        expect(started.body).toMatch(STUCK);
+        expect(started.body).toContain(refusal);
         return { stopped: true, tasks: [], left };
       }
       const { id } = JSON.parse(started.body) as { id: string };
@@ -146,10 +151,22 @@ describe.skipIf(SKIP)(
     it(
       'a step whose only route is conditioned stops the run when the condition is false, after the round trip',
       async () => {
-        const outcomes = await both('guard-step', STEP_GUARD, async () => ({
-          holds: await startAndObserve('guard-step', { ok: true }),
-          fails: await startAndObserve('guard-step', { ok: false }),
-        }));
+        const outcomes = await both(
+          'guard-step',
+          STEP_GUARD,
+          async (variant) => {
+            const refusal =
+              variant === 'original' ? NO_FLOW_FROM_STEP : NO_FLOW_FROM_SPLIT;
+            return {
+              holds: await startAndObserve('guard-step', { ok: true }, refusal),
+              fails: await startAndObserve(
+                'guard-step',
+                { ok: false },
+                refusal,
+              ),
+            };
+          },
+        );
         const expected = {
           holds: { stopped: false, tasks: ['Review'], left: 1 },
           fails: { stopped: true, tasks: [], left: 0 },
@@ -165,7 +182,7 @@ describe.skipIf(SKIP)(
         const run = async (key: string, n: number) => {
           const started = await attemptStart(fixture, key, { n });
           if (started.status !== 200) {
-            expect(started.body).toMatch(STUCK);
+            expect(started.body).toContain(NO_FLOW_FROM_SPLIT);
             return { stopped: true, work: [] as string[] };
           }
           const { id } = JSON.parse(started.body) as { id: string };
@@ -201,8 +218,16 @@ describe.skipIf(SKIP)(
           'guard-direct.bpmn': xml,
         });
         expect({
-          holds: await startAndObserve('guard-direct', { ok: true }),
-          fails: await startAndObserve('guard-direct', { ok: false }),
+          holds: await startAndObserve(
+            'guard-direct',
+            { ok: true },
+            NO_FLOW_FROM_SPLIT,
+          ),
+          fails: await startAndObserve(
+            'guard-direct',
+            { ok: false },
+            NO_FLOW_FROM_SPLIT,
+          ),
         }).toEqual({
           holds: { stopped: false, tasks: ['Review'], left: 1 },
           fails: { stopped: true, tasks: [], left: 0 },

@@ -8,7 +8,9 @@
 
 import { ENGINE_KEYS } from '@bpmn-script/language';
 import {
+  changesAJoin,
   derivedName,
+  isAlwaysTaken,
   isGateway,
   repeats,
   type BpmnProcess,
@@ -486,7 +488,7 @@ function mergeOneCascade(
     if (link === undefined || !isPlainFlow(link)) continue;
     const second = byId.get(link.targetRef);
     if (second === undefined || second.id === first.id) continue;
-    if (!isInlinable(second as Gateway, off)) continue;
+    if (!isGateway(second) || !isInlinable(second, off)) continue;
     if (
       ir.sequenceFlows.filter((sf) => sf.targetRef === second.id).length !== 1
     )
@@ -731,24 +733,50 @@ function withoutUnreachable(ir: FlowContainer): FlowContainer {
     }
   } while (pending.some((id) => !live.has(id)));
   if (ir.flowElements.every((fe) => live.has(fe.id))) return ir;
+  // A parallel gateway waits for a token on every flow into it, so a dead step
+  // that flows into one is a source it waits for forever and stays, with the
+  // host of a boundary. A token never sits on a dead step, so an inclusive
+  // gateway, which waits only for tokens that can reach it, is unaffected
+  // (`changesAJoin`).
+  const joins = new Set(
+    ir.flowElements
+      .filter((fe) => fe.kind === 'parallelGateway')
+      .map((fe) => fe.id),
+  );
+  const joined = ir.sequenceFlows.filter(
+    (sf) =>
+      !live.has(sf.sourceRef) &&
+      live.has(sf.targetRef) &&
+      joins.has(sf.targetRef),
+  );
+  const kept = new Set(live);
+  for (const sf of joined) {
+    kept.add(sf.sourceRef);
+    const source = ir.flowElements.find((fe) => fe.id === sf.sourceRef);
+    if (source?.kind === 'boundaryEvent') kept.add(source.attachedToRef);
+  }
   return {
     ...ir,
-    flowElements: ir.flowElements.filter((fe) => live.has(fe.id)),
+    flowElements: ir.flowElements.filter((fe) => kept.has(fe.id)),
     sequenceFlows: ir.sequenceFlows.filter(
-      (sf) => live.has(sf.sourceRef) && live.has(sf.targetRef),
+      (sf) => kept.has(sf.sourceRef) && kept.has(sf.targetRef),
     ),
   };
 }
 
 // An exclusive gateway takes the first non-default flow in document order
-// whose condition holds or that has none, so a flow behind an unconditioned
-// one, and the default, never run. A deployable gateway has at most one
-// unconditioned route and then no default, so the dropped flows only exist
-// where a rebuild wrote them differently. Their targets stay.
+// whose condition holds or that has none, so a flow behind an always-taken
+// one (no condition, or the constant `true`), and the default, never run. A
+// gateway with such a route first and conditioned routes after it, or with a
+// default beside it, deploys, so the original can hold the dropped flows too.
+// Their targets stay.
 // An inclusive gateway takes the default only when no other flow is selected
-// (`InclusiveGatewayActivityBehavior`), and a flow without a condition is
-// always selected, so beside one the default never runs; every other flow of
-// an inclusive gateway is evaluated and stays.
+// (`InclusiveGatewayActivityBehavior`), and an always-taken flow is always
+// selected, so beside one the default never runs; every other flow of an
+// inclusive gateway is evaluated and stays.
+// A flow a parallel gateway counts on, or that is a step's only way to an
+// inclusive one, stays though nothing takes it (`changesAJoin`): dropping it
+// would let the join go on.
 function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
   const dropped = new Set<string>();
   const cleared = new Set<string>();
@@ -758,18 +786,21 @@ function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
     const routes = ir.sequenceFlows.filter(
       (sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId,
     );
-    const first = routes.findIndex(
-      (sf) => sf.conditionExpression === undefined,
+    const first = routes.findIndex((sf) =>
+      isAlwaysTaken(sf.conditionExpression),
     );
     if (first < 0) continue;
     const shadowed =
       fe.kind === 'exclusiveGateway'
         ? routes.slice(first + 1).map((sf) => sf.id)
         : [];
-    if (fe.defaultFlowId !== undefined) {
-      shadowed.push(fe.defaultFlowId);
-      cleared.add(fe.id);
-    }
+    if (fe.defaultFlowId !== undefined) shadowed.push(fe.defaultFlowId);
+    const remaining = {
+      ...ir,
+      sequenceFlows: ir.sequenceFlows.filter((sf) => !dropped.has(sf.id)),
+    };
+    if (changesAJoin(remaining, new Set(shadowed))) continue;
+    if (fe.defaultFlowId !== undefined) cleared.add(fe.id);
     for (const id of shadowed) dropped.add(id);
   }
   if (dropped.size === 0) return ir;

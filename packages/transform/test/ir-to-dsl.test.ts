@@ -5172,19 +5172,62 @@ describe('where the printed flow ends', () => {
     ],
     [
       'a parallel block with every branch conditioned and an else fail',
-      ['parallel {', '  if (a) {', '    goto A', '  }', '  else fail', '}'],
+      [
+        'parallel {',
+        '  if (a) {',
+        '    goto A',
+        '  }',
+        '  if (b) {',
+        '    end E',
+        '  }',
+        '  else fail',
+        '}',
+      ],
       true,
     ],
     [
       'an await block whose branches end',
-      ['await {', '  timer T(at: "PT1H") {', '    goto A', '  }', '}'],
+      [
+        'await {',
+        '  timer("PT1H") {',
+        '    goto A',
+        '  }',
+        '  signal("go") {',
+        '    end E',
+        '  }',
+        '}',
+      ],
       true,
     ],
     ['a do-while whose body ends', ['do {', '  goto A', '} while (a)'], true],
     ['a while loop', ['while (a) {', '  goto A', '}'], false],
-  ] satisfies [string, string[], boolean][])('%s', (_title, lines, ends) => {
-    expect(endsTheFlow(lines)).toBe(ends);
-  });
+  ] satisfies [string, string[], boolean][])(
+    '%s',
+    async (_title, lines, ends) => {
+      expect(endsTheFlow(lines)).toBe(ends);
+
+      // The validator reads the same shape from the syntax tree, and reports
+      // a step after it exactly when the flow cannot reach the step.
+      const source = [
+        'process p {',
+        '  var a: any',
+        '  var b: any',
+        '  start S',
+        ...lines.map((line) => `  ${line}`),
+        '  user Z',
+        '}',
+        '',
+      ].join('\n');
+      const checked = await validate(source);
+      expect(checked.document.parseResult.parserErrors).toEqual([]);
+      const unreachable = checked.diagnostics
+        .map((d) =>
+          typeof d.message === 'string' ? d.message : d.message.value,
+        )
+        .filter((message) => message.startsWith('this step can never run'));
+      expect(unreachable.length > 0).toBe(ends);
+    },
+  );
 });
 
 describe('a condition the validator would refuse as non-boolean prints as written', () => {
