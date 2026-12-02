@@ -24,11 +24,14 @@ import {
   formatWordList,
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
+  isDynamicScriptPath,
   isPlainName,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
+  SCRIPT_RESOURCE_SCHEMES,
   scriptFormatOf,
+  scriptResourceScheme,
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
   singleTemplateBody,
@@ -82,6 +85,7 @@ import type {
   ParallelGateway,
   ReceiveTask,
   ScriptTask,
+  ScriptSource,
   ScriptValue,
   SequenceFlow,
   ServiceTask,
@@ -313,6 +317,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
+  ['resource', ['bpmn:ScriptTask']],
   ...ownedRows(
     ['decisionRef', ...DECISION_MODIFIER_ATTRS],
     ['bpmn:BusinessRuleTask'],
@@ -2332,11 +2337,18 @@ function checkCompensationTargets(
         activityRefRefusalNote(target, scope),
       );
     };
-    const host = repeatedHostOf(targetEl, scope);
-    if (host !== undefined) {
+    const undone = undoneStepOf(targetEl, scope);
+    if (undone !== undefined && isRepeatedElement(undone)) {
       refused(
-        `its compensation target '${target}' is the undo step of the repeated step '${host}'`,
+        `its compensation target '${target}' is the undo step of the repeated step '${undone.id}'`,
         'note: Operaton parses it inside the repetition',
+      );
+    }
+    // The lookup fails whatever the document order and the throw kind.
+    if (undone !== undefined && isRepeatedElement(targetEl)) {
+      refused(
+        `its compensation target '${target}' is a repeated undo step`,
+        'note: Operaton parses a repeated undo step inside its own repetition',
       );
     }
     // A repeated step creates only its multi-instance body in the block, so a
@@ -2374,11 +2386,11 @@ function isRepeatedElement(el: FlowElement): boolean {
   return 'loop' in el && el.loop !== undefined;
 }
 
-/** The repeated step whose undo step `el` is, if any. */
-function repeatedHostOf(
+/** The step whose undo step `el` is, if any. */
+function undoneStepOf(
   el: FlowElement,
   container: PrintContainer,
-): string | undefined {
+): FlowElement | undefined {
   for (const boundary of container.flowElements) {
     if (
       boundary.kind !== 'boundaryEvent' ||
@@ -2386,10 +2398,9 @@ function repeatedHostOf(
     ) {
       continue;
     }
-    const host = container.flowElements.find(
+    return container.flowElements.find(
       (child) => child.id === boundary.attachedToRef,
     );
-    if (host !== undefined && isRepeatedElement(host)) return host.id;
   }
   return undefined;
 }
@@ -3783,11 +3794,25 @@ function readTimerDefinition(
     ownerId,
     warnings,
   );
+  const timerKind = TIMER_CHILD_TO_KIND[childName];
   return {
-    timerKind: TIMER_CHILD_TO_KIND[childName],
-    expression,
+    timerKind,
+    expression: timerKind === 'cycle' ? cronCycleText(expression) : expression,
     ...defined({ expressionDocumentation }),
   };
+}
+
+/**
+ * `CycleBusinessCalendar` reads a cycle opening with `R` as a repeat and hands
+ * any other text to the cron parser, which collapses and trims whitespace. The
+ * repeat reader and the nickname match see the text as written, and a template
+ * is trimmed only after evaluation, so those keep it.
+ */
+function cronCycleText(text: string): string {
+  const trimmed = text.trim();
+  return /^[^R@]/.test(trimmed) && !EXPRESSION_ANYWHERE.test(trimmed)
+    ? trimmed
+    : text;
 }
 
 /**
@@ -7236,12 +7261,6 @@ function mapScriptTask(
 ): ScriptTask {
   const id = requireId(el);
   const resource = readNamespacedAttr(el, 'resource');
-  if (resource !== undefined) {
-    throw new UnsupportedExtensionFormError(
-      id,
-      ...externalResourceDetail(`the script on '${id}'`, resource),
-    );
-  }
   const named = readNamed(el, id, warnings);
   // The engine defaults an absent format but refuses an empty one.
   const rawFormat = el.get('scriptFormat') as string | undefined;
@@ -7253,7 +7272,7 @@ function mapScriptTask(
     );
   }
   const body = el.get('script');
-  if (typeof body !== 'string') {
+  if (typeof body !== 'string' && resource === undefined) {
     throw new UnsupportedExtensionFormError(
       id,
       `the script on '${id}' has neither a script body nor a resource`,
@@ -7286,14 +7305,21 @@ function mapScriptTask(
       format = canonical;
     }
   }
-  checkScriptBody(body, id, `the script on '${id}'`);
+  const source = readScriptSource(
+    format,
+    typeof body === 'string' ? body : '',
+    resource,
+    id,
+    `the script on '${id}'`,
+    warnings,
+  );
   const resultVariable = readResultVariable(el, id, warnings);
   return {
     kind: 'scriptTask',
     id,
     ...named,
     format,
-    code: body,
+    ...source,
     ...defined({ resultVariable }),
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
@@ -8607,7 +8633,12 @@ function readNestedValue(
         ),
       };
     case 'operaton:Script':
-      return readScriptValue(def, ownerId, `the 'operaton:script' in ${where}`);
+      return readScriptValue(
+        def,
+        ownerId,
+        `the 'operaton:script' in ${where}`,
+        warnings,
+      );
     case 'operaton:Value':
       if (position === 'item') {
         return { kind: 'text', text: readString(def, 'value') ?? '' };
@@ -8656,33 +8687,12 @@ function readMapEntry(
   };
 }
 
-/**
- * `ScriptUtil.getScript` runs the resource over an inline body, so the body
- * would never run.
- */
-function externalResourceDetail(
-  where: string,
-  resource: string,
-): [detail: string, note: string] {
-  return [
-    `${where} names an external resource ('${resource}')`,
-    "note: 'ScriptUtil.getScript' runs the resource in place of the body, " +
-      'and only an inline body can be written here',
-  ];
-}
-
 function readScriptValue(
   script: ModdleElement,
   ownerId: string,
   where: string,
+  warnings: ImportWarning[],
 ): ScriptValue {
-  const resource = readString(script, 'resource');
-  if (resource !== undefined) {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
-      ...externalResourceDetail(where, resource),
-    );
-  }
   const format = readString(script, 'scriptFormat');
   if (format === undefined) {
     throw new UnsupportedExtensionFormError(
@@ -8691,9 +8701,73 @@ function readScriptValue(
       'note: without it there is no language to evaluate its body in',
     );
   }
-  const code = readString(script, 'value') ?? '';
-  checkScriptBody(code, ownerId, where);
-  return { kind: 'script', format, code };
+  return {
+    kind: 'script',
+    format,
+    ...readScriptSource(
+      format,
+      readString(script, 'value') ?? '',
+      readString(script, 'resource'),
+      ownerId,
+      where,
+      warnings,
+    ),
+  };
+}
+
+/**
+ * Every script position goes through `ScriptUtil.getScript`, which runs the
+ * file at a non-empty path and ignores the body beside it. A static path is
+ * read the first time the script runs, never at deployment.
+ */
+function readScriptSource(
+  format: string,
+  body: string,
+  resource: string | undefined,
+  ownerId: string,
+  where: string,
+  warnings: ImportWarning[],
+): Pick<ScriptSource, 'code' | 'resource'> {
+  if (resource === undefined) {
+    checkScriptBody(body, ownerId, where);
+    return { code: body };
+  }
+  const dynamic = isDynamicScriptPath(format, resource);
+  const scheme = scriptResourceScheme(resource);
+  if (
+    !dynamic &&
+    scheme !== undefined &&
+    !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
+  ) {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${where} loads from unknown scheme '${scheme}://'`,
+      'note: Operaton loads only classpath:// and deployment:// paths',
+    );
+  }
+  // The engine never reads it, and a printed whitespace fence would only draw
+  // the body warning.
+  const code = body.trim() === '' ? '' : body;
+  if (code !== '') {
+    checkScriptBody(code, ownerId, where);
+    warnings.push({
+      elementId: ownerId,
+      category: 'carriedAsWritten',
+      message:
+        `script body on '${ownerId}' never runs\n` +
+        `note: Operaton runs the file from '${resource}' in its place`,
+    });
+  }
+  if (!dynamic && EXPRESSION_OPEN.test(resource)) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'carriedAsWritten',
+      message:
+        `script path on '${ownerId}' is never evaluated\n` +
+        `note: a juel script loads the file named exactly '${resource}'`,
+    });
+  }
+  return { code, resource };
 }
 
 /** The fence ends at the first three backticks. */
@@ -8916,6 +8990,7 @@ function resolveListenerBinding(
         script!,
         ownerId,
         `the 'operaton:script' in an ${tag}`,
+        warnings,
       );
   }
 }

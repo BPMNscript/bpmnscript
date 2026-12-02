@@ -13,6 +13,7 @@ import {
 import type { ImportWarning } from '../src/xml-to-ir.js';
 import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
 import { irToDsl } from '../src/ir-to-dsl.js';
+import { EVERY_SHAPE_MESSAGE } from '@bpmn-script/language';
 import {
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
@@ -583,6 +584,13 @@ describe('xmlToIr: script task support', () => {
       '<bpmn:script>x = 1;</bpmn:script>',
       "the script on 'ST' has an empty 'scriptFormat'",
       "note: 'ScriptUtil.getScript' refuses to deploy it",
+    ],
+    [
+      'a path Operaton can never load refuses',
+      'scriptFormat="groovy" operaton:resource="http://example.com/quote.groovy"',
+      '',
+      "the script on 'ST' loads from unknown scheme 'http://'",
+      'note: Operaton loads only classpath:// and deployment:// paths',
     ],
     [
       'no script body and no resource refuses',
@@ -4344,6 +4352,21 @@ describe('xmlToIr: compensation import', () => {
       ],
     ],
     [
+      'an end throw whose target is a repeated undo step written before it',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${CAR}${undo('UndoCar', 'BookCar')}${handler('CancelCar', 'task', '', '<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>')}
+    <bpmn:endEvent id="Undo"><bpmn:compensateEventDefinition activityRef="CancelCar" /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="BookCar" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="Undo" />
+    ${handles('UndoCar', 'CancelCar')}`,
+      'Undo',
+      "its compensation target 'CancelCar' is a repeated undo step",
+      [
+        'note: Operaton parses a repeated undo step inside its own repetition',
+        "note: Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'CancelCar' in scope 'null'\")",
+      ],
+    ],
+    [
       'a throw written before the repeated step it targets',
       operatonDoc`    <bpmn:startEvent id="S" />
     <bpmn:intermediateThrowEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:intermediateThrowEvent>
@@ -7487,16 +7510,14 @@ ${body}
       notes: ['note: without a key there is nothing to look its value up by'],
     },
     {
-      case: 'a script value naming an external resource',
+      case: 'a script value loading from a scheme Operaton matches case-sensitively',
       on: 'Svc',
       children: nested(
-        '            <operaton:script scriptFormat="groovy" resource="classpath://calc.groovy" />',
+        '            <operaton:script scriptFormat="groovy" resource="Deployment://calc.groovy" />',
       ),
       detail:
-        "the 'operaton:script' in 'operaton:inputParameter' 'x' names an external resource ('classpath://calc.groovy')",
-      notes: [
-        "note: 'ScriptUtil.getScript' runs the resource in place of the body, and only an inline body can be written here",
-      ],
+        "the 'operaton:script' in 'operaton:inputParameter' 'x' loads from unknown scheme 'Deployment://'",
+      notes: ['note: Operaton loads only classpath:// and deployment:// paths'],
     },
     {
       case: 'a script value with no scriptFormat',
@@ -10024,5 +10045,318 @@ describe('xmlToIr: a pinned version the engine cannot read as a version number i
   ])('%s', async (_title, xml, errorClass, message) => {
     const e = await expectRefusal(xmlToIr(xml), errorClass);
     expect(e.message.split('\n').slice(0, 2).join('\n')).toBe(message);
+  });
+});
+
+describe('xmlToIr: a script loaded from a file', () => {
+  const scriptTask = (attrs: string, children = '', wrapper = operatonDoc) =>
+    oneNodeDoc('scriptTask', { id: 'ST', attrs, children, doc: wrapper });
+  const script = (attrs: string, body = ''): string =>
+    `<operaton:script ${attrs}>${body}</operaton:script>`;
+  const GROOVY = script(
+    'scriptFormat="groovy" resource="deployment://calc.groovy"',
+  );
+  const LOADED = {
+    kind: 'script',
+    format: 'groovy',
+    code: '',
+    resource: 'deployment://calc.groovy',
+  } as const;
+  const input = (body: string): string =>
+    ioBlock(
+      `          <operaton:inputParameter name="x">${body}</operaton:inputParameter>`,
+    );
+  const loadedTask = (format: string, resource: string, code = '') => ({
+    kind: 'scriptTask',
+    id: 'ST',
+    format,
+    code,
+    resource,
+  });
+
+  type Row = [
+    title: string,
+    xml: string,
+    id: string,
+    pick: (node: FlowElement) => unknown,
+    expected: unknown,
+    warnings: ImportWarning[],
+  ];
+  const whole = (node: FlowElement): unknown => node;
+  const inputs = (node: FlowElement): unknown =>
+    'inputParameters' in node ? node.inputParameters : undefined;
+
+  const expectImport = async (
+    ...[, xml, id, pick, expected, warnings]: Row
+  ) => {
+    const { processes, warnings: actual } = await xmlToIr(xml);
+    expect(pick(byId(onlyProcess(processes), id))).toEqual(expected);
+    expect(actual).toEqual(warnings);
+  };
+
+  it.each<Row>([
+    [
+      'a script task loading from the deployment',
+      scriptTask(
+        'scriptFormat="groovy" operaton:resource="deployment://quote.groovy"',
+      ),
+      'ST',
+      whole,
+      loadedTask('groovy', 'deployment://quote.groovy'),
+      [],
+    ],
+    [
+      'a script task loading a plain path, which Operaton reads from the classpath',
+      scriptTask(
+        'scriptFormat="groovy" operaton:resource="scripts/quote.groovy"',
+      ),
+      'ST',
+      whole,
+      loadedTask('groovy', 'scripts/quote.groovy'),
+      [],
+    ],
+    [
+      'a script task loading from the classpath',
+      scriptTask(
+        'scriptFormat="javascript" operaton:resource="classpath://quote.js"',
+      ),
+      'ST',
+      whole,
+      loadedTask('javascript', 'classpath://quote.js'),
+      [],
+    ],
+    [
+      'a script task written with the camunda prefix',
+      scriptTask(
+        'scriptFormat="groovy" camunda:resource="deployment://quote.groovy"',
+        '',
+        camundaDoc,
+      ),
+      'ST',
+      whole,
+      loadedTask('groovy', 'deployment://quote.groovy'),
+      [CAMUNDA_ALIAS_WARNING],
+    ],
+    [
+      'a script task without a scriptFormat loads as juel',
+      scriptTask('operaton:resource="deployment://quote.juel"'),
+      'ST',
+      whole,
+      loadedTask('juel', 'deployment://quote.juel'),
+      [
+        warning(
+          'ST',
+          "script on 'ST' has no 'scriptFormat' and imports as 'juel'\n" +
+            "note: 'BpmnParse.parseScriptTaskElement' substitutes 'ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE', which is 'juel'",
+          'rewritten',
+        ),
+      ],
+    ],
+    [
+      'a task listener script',
+      userTaskWith(
+        `<operaton:taskListener event="create">${GROOVY}</operaton:taskListener>`,
+      ),
+      'Review',
+      (node) => ('taskListeners' in node ? node.taskListeners : undefined),
+      [{ event: 'create', binding: LOADED }],
+      [],
+    ],
+    [
+      'an execution listener script',
+      serviceTaskWith(
+        `<operaton:executionListener event="start">${GROOVY}</operaton:executionListener>`,
+      ),
+      'Svc',
+      (node) =>
+        'executionListeners' in node ? node.executionListeners : undefined,
+      [{ event: 'start', binding: LOADED }],
+      [],
+    ],
+    [
+      'an input value',
+      serviceTaskWith(input(GROOVY)),
+      'Svc',
+      inputs,
+      [ioParam('x', LOADED)],
+      [],
+    ],
+    [
+      'an output value',
+      serviceTaskWith(
+        ioBlock(
+          `          <operaton:outputParameter name="y">${GROOVY}</operaton:outputParameter>`,
+        ),
+      ),
+      'Svc',
+      (node) =>
+        'outputParameters' in node ? node.outputParameters : undefined,
+      [ioParam('y', LOADED)],
+      [],
+    ],
+    [
+      'a list item',
+      serviceTaskWith(input(`<operaton:list>${GROOVY}</operaton:list>`)),
+      'Svc',
+      inputs,
+      [ioParam('x', listValue([LOADED]))],
+      [],
+    ],
+    [
+      'a map value',
+      serviceTaskWith(
+        input(
+          `<operaton:map><operaton:entry key="k">${GROOVY}</operaton:entry></operaton:map>`,
+        ),
+      ),
+      'Svc',
+      inputs,
+      [ioParam('x', mapValue([mapEntry('k', LOADED)]))],
+      [],
+    ],
+    [
+      'a connector request value',
+      oneNodeDoc('serviceTask', {
+        children: extensionElements(
+          connector(
+            'http-connector',
+            `<operaton:inputOutput><operaton:inputParameter name="payload">${GROOVY}</operaton:inputParameter></operaton:inputOutput>`,
+          ),
+        ),
+      }),
+      'T',
+      (node) => ('binding' in node ? node.binding : undefined),
+      {
+        kind: 'connector',
+        connectorId: 'http-connector',
+        inputParameters: [ioParam('payload', LOADED)],
+      },
+      [],
+    ],
+    [
+      'a dynamic path in groovy, which Operaton evaluates when the script runs',
+      serviceTaskWith(
+        input(script('scriptFormat="groovy" resource="${scriptPath}"')),
+      ),
+      'Svc',
+      inputs,
+      [ioParam('x', { ...LOADED, resource: '${scriptPath}' })],
+      [],
+    ],
+  ])(
+    'a loaded script imports with its path in every position Operaton reads one: %s',
+    expectImport,
+  );
+
+  it.each<Row>([
+    [
+      'a body beside the path is carried and never runs',
+      scriptTask(
+        'scriptFormat="groovy" operaton:resource="deployment://quote.groovy"',
+        '<bpmn:script>price = 1</bpmn:script>',
+      ),
+      'ST',
+      whole,
+      loadedTask('groovy', 'deployment://quote.groovy', 'price = 1'),
+      [
+        warning(
+          'ST',
+          "script body on 'ST' never runs\n" +
+            "note: Operaton runs the file from 'deployment://quote.groovy' in its place",
+          'carriedAsWritten',
+        ),
+      ],
+    ],
+    [
+      'a blank CDATA body beside the path imports as an empty body',
+      scriptTask(
+        'scriptFormat="groovy" operaton:resource="deployment://quote.groovy"',
+        '<bpmn:script><![CDATA[\n      ]]></bpmn:script>',
+      ),
+      'ST',
+      whole,
+      loadedTask('groovy', 'deployment://quote.groovy'),
+      [],
+    ],
+    [
+      'a template path in a juel script is a file name',
+      serviceTaskWith(
+        `<operaton:executionListener event="end">${script('scriptFormat="juel" resource="#{scriptPath}"')}</operaton:executionListener>`,
+      ),
+      'Svc',
+      (node) =>
+        'executionListeners' in node ? node.executionListeners : undefined,
+      [
+        {
+          event: 'end',
+          binding: {
+            kind: 'script',
+            format: 'juel',
+            code: '',
+            resource: '#{scriptPath}',
+          },
+        },
+      ],
+      [
+        warning(
+          'Svc',
+          "script path on 'Svc' is never evaluated\n" +
+            "note: a juel script loads the file named exactly '#{scriptPath}'",
+          'carriedAsWritten',
+        ),
+      ],
+    ],
+  ])(
+    'a body beside a path and a juel template path are carried with a warning: %s',
+    expectImport,
+  );
+});
+
+describe('xmlToIr: a timer cycle Operaton hands to its cron parser', () => {
+  it.each([
+    [
+      'trailing whitespace after a cron is trimmed',
+      '0/10 0/1 * 1/1 * ? ',
+      '0/10 0/1 * 1/1 * ?',
+      [],
+    ],
+    [
+      'line breaks around a cron are trimmed',
+      '\n      0 0 9 * * MON-FRI\n    ',
+      '0 0 9 * * MON-FRI',
+      [],
+    ],
+    [
+      'a repeat behind leading whitespace stays as written',
+      ' R/PT10M',
+      ' R/PT10M',
+      [EVERY_SHAPE_MESSAGE],
+    ],
+    [
+      'a nickname with trailing whitespace stays as written',
+      '@daily ',
+      '@daily ',
+      [EVERY_SHAPE_MESSAGE],
+    ],
+    [
+      'a template, which Operaton trims only after evaluating it, stays as written',
+      ' ${cycle} ',
+      ' ${cycle} ',
+      [],
+    ],
+  ])('%s', async (_title, written, imported, messages) => {
+    const { processes } = await xmlToIr(
+      operatonDoc`    <bpmn:startEvent id="S"><bpmn:timerEventDefinition><bpmn:timeCycle>${written}</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`,
+    );
+    const start = byId(onlyProcess(processes), 'S');
+    expect(
+      start.kind === 'startEvent' && start.eventDefinition?.kind === 'timer'
+        ? start.eventDefinition.expression
+        : undefined,
+    ).toBe(imported);
+    const { diagnostics } = await validate(irToDsl(processes).source);
+    expect(diagnostics.map((d) => d.message)).toEqual(messages);
   });
 });
