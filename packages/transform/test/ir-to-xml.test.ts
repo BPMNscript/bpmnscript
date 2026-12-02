@@ -33,6 +33,7 @@ import {
   minimalProcess,
   processIr,
   scriptTask,
+  serviceTask,
   signalDef,
   textValue,
   timerDef,
@@ -48,6 +49,7 @@ import type {
   Gateway,
   IoMapped,
   LoopCharacteristics,
+  ScriptSource,
   ServiceTask,
 } from '../src/ir/types.js';
 
@@ -2541,6 +2543,73 @@ describe('irToXml: settings compiled from a script', () => {
     expect(tagBlock(xml, 'operaton:formData').split('>')[0]).toBe(
       `<operaton:formData${attribute}`,
     );
+  });
+});
+
+describe('irToXml: scripts loaded from a file', () => {
+  // Reverting the resource attribute or the empty-body omission in the
+  // task case or in buildScript turns the matching rows red.
+  it.each<
+    [title: string, source: ScriptSource, tag: string, body: string | undefined]
+  >([
+    [
+      'a script task with a path only writes operaton:resource and no body',
+      { format: 'groovy', code: '', resource: 'deployment://calc.groovy' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy" operaton:resource="deployment://calc.groovy">',
+      undefined,
+    ],
+    [
+      'a script task with a body beside the path writes both',
+      { format: 'groovy', code: 'x = 1', resource: 'calc.groovy' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy" operaton:resource="calc.groovy">',
+      '<bpmn:script>x = 1</bpmn:script>',
+    ],
+    [
+      'a script task with a body only is unchanged',
+      { format: 'groovy', code: 'x = 1' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy">',
+      '<bpmn:script>x = 1</bpmn:script>',
+    ],
+  ])('%s', async (_title, source, tag, body) => {
+    const xml = await irToXml([
+      around({ kind: 'scriptTask', id: 'Calc', ...source }),
+    ]);
+    const block = extractNodeBlock(xml, 'Calc');
+    expect(openingTag(xml, 'Calc')).toBe(tag);
+    expect(block.match(/<bpmn:script[ >][^]*<\/bpmn:script>/)?.[0]).toBe(body);
+  });
+
+  it.each([
+    [
+      'a parameter with a path only writes the resource attribute and no text',
+      { kind: 'script', format: 'groovy', code: '', resource: 'a.groovy' },
+      '<operaton:script scriptFormat="groovy" resource="a.groovy" />',
+    ],
+    [
+      'a parameter with a body beside the path writes both',
+      { kind: 'script', format: 'groovy', code: 'x', resource: 'a.groovy' },
+      '<operaton:script scriptFormat="groovy" resource="a.groovy">x</operaton:script>',
+    ],
+    [
+      'a parameter with a body only is unchanged',
+      { kind: 'script', format: 'groovy', code: 'x' },
+      '<operaton:script scriptFormat="groovy">x</operaton:script>',
+    ],
+  ] as const)('%s', async (_title, value, expected) => {
+    const xml = await irToXml([
+      around({
+        ...serviceTask('Svc', classBinding('com.example.C')),
+        inputParameters: [ioParam('p', value)],
+        executionListeners: [{ event: 'end', binding: value }],
+      }),
+    ]);
+    const block = extensionBlock(xml);
+    expect(parameterContent(block, 'p').trim()).toBe(expected);
+    expect(
+      block.match(
+        /<operaton:executionListener event="end">\s*(<operaton:script[\s\S]*?(?:\/>|<\/operaton:script>))/,
+      )?.[1],
+    ).toBe(expected);
   });
 });
 

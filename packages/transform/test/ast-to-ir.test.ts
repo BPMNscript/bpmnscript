@@ -818,3 +818,70 @@ describe('astToIr: compensation', () => {
     );
   });
 });
+
+describe('astToIr: scripts loaded from a file', () => {
+  it('a loaded script compiles to its format, empty body and path in a script task, a listener and a nested parameter value', async () => {
+    const result = await ir(
+      'process P {\n' +
+        '  script Sc(resultVariable: "out") ```JS``` from "deployment://calc.js"\n' +
+        '  script Both ```groovy\nx = 1\n``` from "scripts/both.groovy"\n' +
+        '  script Dyn {\n' +
+        '    input m = { "k": [```groovy``` from "${dir}/k.groovy"] }\n' +
+        '  } ```groovy\ny = 2\n```\n' +
+        '  service M(class: "com.example.C") {\n' +
+        '    on end ```javascript``` from "classpath://bye.js"\n' +
+        '  }\n' +
+        '}',
+    );
+    const [sc, both, dyn, svc] = result.flowElements.slice(1, -1);
+    expect(sc).toEqual({
+      ...scriptTask('Sc', 'javascript', ''),
+      resource: 'deployment://calc.js',
+      resultVariable: 'out',
+    });
+    expect(both).toEqual({
+      ...scriptTask('Both', 'groovy', 'x = 1\n'),
+      resource: 'scripts/both.groovy',
+    });
+    expect(dyn).toEqual({
+      ...scriptTask('Dyn', 'groovy', 'y = 2\n'),
+      inputParameters: [
+        {
+          name: 'm',
+          value: {
+            kind: 'map',
+            entries: [
+              {
+                key: 'k',
+                value: {
+                  kind: 'list',
+                  items: [
+                    {
+                      kind: 'script',
+                      format: 'groovy',
+                      code: '',
+                      resource: '${dir}/k.groovy',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(svc).toMatchObject({
+      executionListeners: [
+        {
+          event: 'end',
+          binding: {
+            kind: 'script',
+            format: 'javascript',
+            code: '',
+            resource: 'classpath://bye.js',
+          },
+        },
+      ],
+    });
+  });
+});

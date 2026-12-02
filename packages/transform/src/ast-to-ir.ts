@@ -100,6 +100,7 @@ import type {
   EndEvent as AstEndEvent,
   UserTask as AstUserTask,
   ServiceTask as AstServiceTask,
+  ScriptSourceNode,
   ScriptTask as AstScriptTask,
   GenericTask as AstGenericTask,
   SendTask as AstSendTask,
@@ -159,6 +160,7 @@ import type {
   SequenceFlow as IrSequenceFlow,
   ListenerBinding,
   ServiceTask as IrServiceTask,
+  ScriptSource,
   ServiceTaskBinding,
   StartEvent as IrStartEvent,
   BoundaryEvent as IrBoundaryEvent,
@@ -886,14 +888,28 @@ function toDecisionResultMapping(mapping: string) {
   return mapped;
 }
 
+/**
+ * An empty fence compiles to `''`; `resource` is the path text, present only
+ * when the script loads a file. A listener has a fence only when it is a
+ * script, so the caller checks `body` first.
+ */
+export function scriptSourceOf(
+  node: ScriptSourceNode & { body: string },
+): ScriptSource {
+  const { tag, code } = splitFencedScript(node.body);
+  return {
+    format: scriptFormatOf(tag) ?? tag,
+    code,
+    ...defined({ resource: node.resource }),
+  };
+}
+
 function lowerScriptTask(builder: Builder, stmt: AstScriptTask): Frontier {
-  const { tag, code } = splitFencedScript(stmt.body);
   builder.flowElements.push({
     kind: 'scriptTask',
     id: stmt.name,
     ...namedAttrs(stmt),
-    format: scriptFormatOf(tag) ?? tag,
-    code,
+    ...scriptSourceOf(stmt),
     ...defined({
       resultVariable: attrValue(settingsOf(stmt.items), 'resultVariable'),
     }),
@@ -1814,10 +1830,15 @@ function listenersFor<E extends string>(
   );
 }
 
+function isScriptListener(
+  listener: AstListener,
+): listener is AstListener & { body: string } {
+  return listener.body !== undefined;
+}
+
 function listenerBinding(listener: AstListener): ListenerBinding {
-  if (listener.body !== undefined) {
-    const { tag, code } = splitFencedScript(listener.body);
-    return { kind: 'script', format: scriptFormatOf(tag) ?? tag, code };
+  if (isScriptListener(listener)) {
+    return { kind: 'script', ...scriptSourceOf(listener) };
   }
   return withDeclaredFields(
     codeBinding(settingsOf(listener.items)) ?? NO_BINDING,
@@ -1944,8 +1965,7 @@ function lowerIoValue(value: AstIoValue): IoValue {
     };
   }
   if (isScriptLiteral(value)) {
-    const { tag, code } = splitFencedScript(value.body);
-    return { kind: 'script', format: scriptFormatOf(tag) ?? tag, code };
+    return { kind: 'script', ...scriptSourceOf(value) };
   }
   return { kind: 'text', text: elText(value) };
 }

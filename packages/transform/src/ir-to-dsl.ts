@@ -38,6 +38,7 @@ import {
   REQUEST_DIRECTION,
   RESPONSE_DIRECTION,
   runSettingKey,
+  SCRIPT_RESOURCE_WORD,
   singleTemplateBody,
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
@@ -70,6 +71,7 @@ import type {
   ListenerBinding,
   Named,
   Repeatable,
+  ScriptSource,
   SequenceFlow,
   ServiceTaskBinding,
   SettingsCarrier,
@@ -3650,7 +3652,7 @@ function renderIoValue(value: IoValue): string {
       return entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`;
     }
     case 'script':
-      return renderFence(value.format, value.code);
+      return renderScript(value);
     default: {
       const exhaustive: never = value;
       throw new Error(
@@ -3692,7 +3694,7 @@ function renderListener(
   );
   return binding.kind === 'script'
     ? [
-        `${head}${timerDocumentation.length > 0 ? parens(timerDocumentation) : ''} ${renderFence(binding.format, binding.code)}`,
+        `${head}${timerDocumentation.length > 0 ? parens(timerDocumentation) : ''} ${renderScript(binding)}`,
       ]
     : withMembers(
         head + parens([renderCodeBinding(binding), ...timerDocumentation]),
@@ -3719,10 +3721,15 @@ function renderCodeBinding(binding: CodeBinding): string {
 
 /**
  * No newline before the closing fence: the parser would absorb it into the
- * body.
+ * body. A loaded script with no body is an empty fence on one line, and its
+ * path is quoted like the other raw slots so `${...}` re-lexes as a template.
  */
-function renderFence(format: string, code: string): string {
-  return `\`\`\`${format}\n${code}\`\`\``;
+export function renderScript(source: ScriptSource): string {
+  const { format, code, resource } = source;
+  if (resource === undefined) return `\`\`\`${format}\n${code}\`\`\``;
+  const fence =
+    code === '' ? `\`\`\`${format}\`\`\`` : `\`\`\`${format}\n${code}\`\`\``;
+  return `${fence} ${SCRIPT_RESOURCE_WORD} ${quote(resource)}`;
 }
 
 /**
@@ -4368,7 +4375,7 @@ function renderScriptTask(
     settings,
     structuredMembers(el),
   );
-  lines[lines.length - 1] += ` ${renderFence(el.format, el.code)}`;
+  lines[lines.length - 1] += ` ${renderScript(el)}`;
   return lines;
 }
 

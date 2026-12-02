@@ -51,6 +51,7 @@ import type {
   IoValue,
   JobSettings,
   ListenerBinding,
+  ScriptSource,
   ScriptValue,
   SequenceFlow,
   ServiceTaskBinding,
@@ -948,8 +949,11 @@ function createFlowNode(
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
         scriptFormat: node.format,
-        script: node.code,
+        script: scriptBody(node),
       };
+      if (node.resource !== undefined) {
+        attrs['operaton:resource'] = node.resource;
+      }
       if (node.resultVariable !== undefined) {
         attrs['operaton:resultVariable'] = node.resultVariable;
       }
@@ -1461,8 +1465,16 @@ function buildScript(
 ): ModdleElement {
   return moddle.create('operaton:Script', {
     scriptFormat: value.format,
-    value: value.code,
+    resource: value.resource,
+    value: scriptBody(value),
   });
+}
+
+/** A path makes the engine ignore the body, so an empty one beside it is left out. */
+function scriptBody(source: ScriptSource): string | undefined {
+  return source.code === '' && source.resource !== undefined
+    ? undefined
+    : source.code;
 }
 
 export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {
