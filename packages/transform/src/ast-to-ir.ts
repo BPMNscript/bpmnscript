@@ -57,6 +57,7 @@ import {
   END_TRIGGERS,
   ERROR_MAPPING_HEAD,
   EXECUTION_LISTENER_EVENTS,
+  EXPRESSION_OPEN,
   FIELD_DIRECTION,
   FORM_FIELD_TYPES,
   INPUT_DIRECTION,
@@ -1360,7 +1361,7 @@ function lowerThrow(
     kind: 'endEvent',
     id,
     eventDefinition,
-    ...thrownMessageBinding(eventDefinition, settingsOf(stmt.items)),
+    ...thrownMessageBinding(eventDefinition, stmt),
     ...readInputParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
@@ -1369,13 +1370,15 @@ function lowerThrow(
 
 function thrownMessageBinding(
   def: EventDefinition,
-  attrs: KeyValueAttr[],
+  stmt: ThrowStatement | EmitStatement,
 ): { binding?: ServiceTaskBinding } {
   if (def.kind !== 'message') {
     return {};
   }
-  const binding = writtenBinding(attrs);
-  return binding === undefined ? {} : { binding };
+  const binding = writtenBinding(settingsOf(stmt.items));
+  return binding === undefined
+    ? {}
+    : { binding: withDeclaredFields(binding, stmt.params) };
 }
 
 /**
@@ -1390,7 +1393,7 @@ function lowerEmit(builder: Builder, stmt: EmitStatement, x: string): Frontier {
     kind: 'intermediateThrowEvent',
     id,
     eventDefinition,
-    ...thrownMessageBinding(eventDefinition, settingsOf(stmt.items)),
+    ...thrownMessageBinding(eventDefinition, stmt),
     ...(eventDefinition.kind === 'link' ? {} : readIoParameters(stmt.params)),
     ...readEngineAttributes(stmt),
   });
@@ -1410,7 +1413,7 @@ function emitEventDefinition(stmt: EmitStatement): EmitEventDefinition {
     case 'message':
       return { kind: 'message', ...defined({ messageName: code }) };
     case 'signal':
-      return { kind: 'signal', signalName: code ?? '' };
+      return { kind: 'signal', signalName: code ?? '', ...signalPayload(stmt) };
     case 'compensation':
       return compensationThrow(stmt.items);
     case 'link':
@@ -1446,13 +1449,31 @@ function throwEventDefinition(stmt: ThrowStatement): EndEventDefinition {
     case 'compensation':
       return compensationThrow(stmt.items);
     case 'signal':
-      return { kind: 'signal', signalName: code ?? '' };
+      return { kind: 'signal', signalName: code ?? '', ...signalPayload(stmt) };
     case 'message':
       return { kind: 'message', ...defined({ messageName: code }) };
     case 'error':
     case undefined:
       return { kind: 'error', errorCode: code };
   }
+}
+
+/**
+ * The call step's forms: Operaton reads a thrown signal's payload with the call
+ * activity's own reader. An `out` mapping is a validator error and is skipped.
+ */
+function signalPayload(stmt: ThrowStatement | EmitStatement): {
+  async?: true;
+  businessKey?: string;
+  inMappings?: CallVariableMapping[];
+} {
+  const settings = settingsOf(stmt.items);
+  const { inMappings } = lowerCallMappings(stmt.mappings);
+  return {
+    ...(boolAttrValue(settings, 'async') === true ? { async: true } : {}),
+    ...defined({ businessKey: elAttrValue(settings, 'businessKey') }),
+    ...(inMappings.length > 0 ? { inMappings } : {}),
+  };
 }
 
 /**
@@ -1847,9 +1868,10 @@ function listenerBinding(listener: AstListener): ListenerBinding {
   );
 }
 
-function withDeclaredFields<
-  B extends CodeBinding | Extract<ServiceTaskBinding, { kind: 'builtin' }>,
->(binding: B, params: AstIoParameter[]): B {
+function withDeclaredFields<B extends ServiceTaskBinding>(
+  binding: B,
+  params: AstIoParameter[],
+): B {
   if (!carriesFields(binding)) return binding;
   const fields = readFieldInjections(params);
   return fields.length === 0 ? binding : { ...binding, fields };
@@ -1862,21 +1884,28 @@ function withDeclaredFields<
 function textParams(
   params: AstIoParameter[],
   direction: string,
-): { name: string; text: string }[] {
+): { name: string; text: string; written: AstIoValue }[] {
   return params
     .filter((param) => param.direction === direction)
     .flatMap((param) => {
       const value = lowerIoValue(param.value);
       return value.kind === 'text'
-        ? [{ name: param.name, text: value.text }]
+        ? [{ name: param.name, text: value.text, written: param.value }]
         : [];
     });
 }
 
+/**
+ * A quoted string is text even when it opens with `${` (written `"\${x}"`);
+ * only a raw template is evaluated.
+ */
 function readFieldInjections(params: AstIoParameter[]): FieldInjection[] {
-  return textParams(params, FIELD_DIRECTION).map(({ name, text }) => ({
+  return textParams(params, FIELD_DIRECTION).map(({ name, text, written }) => ({
     name,
     value: text,
+    ...(isLiteralString(written) && EXPRESSION_OPEN.test(text)
+      ? { literal: true as const }
+      : {}),
   }));
 }
 

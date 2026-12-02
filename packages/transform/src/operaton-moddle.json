@@ -616,6 +616,19 @@
       ]
     },
     {
+      "name": "SignalEventDefinition",
+      "isAbstract": true,
+      "extends": ["bpmn:SignalEventDefinition"],
+      "properties": [
+        {
+          "name": "async",
+          "isAttr": true,
+          "type": "Boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "name": "TimerEventDefinition",
       "isAbstract": true,
       "extends": ["bpmn:TimerEventDefinition"],

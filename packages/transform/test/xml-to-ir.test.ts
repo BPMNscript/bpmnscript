@@ -2914,16 +2914,16 @@ ${children}
       xml: signalDoc('intermediateThrowEvent', 'operaton:async="true"'),
       warnings: [
         unread(
-          "setting 'operaton:async'",
-          'Ev',
-          "a 'bpmn:signalEventDefinition'",
-          'reads it on a thrown signal as its async delivery',
-        ),
-        unread(
           "'operaton:in' named 'a'",
           'Ev',
           "a 'bpmn:signalEventDefinition'",
           'reads it on a thrown signal as its payload',
+        ),
+        unread(
+          "setting 'operaton:async'",
+          'Ev',
+          "a 'bpmn:signalEventDefinition'",
+          'reads it on a thrown signal as its async delivery',
         ),
       ],
     },
