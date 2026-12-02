@@ -745,11 +745,16 @@ function withoutUnreachable(ir: FlowContainer): FlowContainer {
 // one, and the default, never run. A deployable gateway has at most one
 // unconditioned route and then no default, so the dropped flows only exist
 // where a rebuild wrote them differently. Their targets stay.
+// An inclusive gateway takes the default only when no other flow is selected
+// (`InclusiveGatewayActivityBehavior`), and a flow without a condition is
+// always selected, so beside one the default never runs; every other flow of
+// an inclusive gateway is evaluated and stays.
 function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
   const dropped = new Set<string>();
   const cleared = new Set<string>();
   for (const fe of ir.flowElements) {
-    if (fe.kind !== 'exclusiveGateway') continue;
+    if (fe.kind !== 'exclusiveGateway' && fe.kind !== 'inclusiveGateway')
+      continue;
     const routes = ir.sequenceFlows.filter(
       (sf) => sf.sourceRef === fe.id && sf.id !== fe.defaultFlowId,
     );
@@ -757,7 +762,10 @@ function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
       (sf) => sf.conditionExpression === undefined,
     );
     if (first < 0) continue;
-    const shadowed = routes.slice(first + 1).map((sf) => sf.id);
+    const shadowed =
+      fe.kind === 'exclusiveGateway'
+        ? routes.slice(first + 1).map((sf) => sf.id)
+        : [];
     if (fe.defaultFlowId !== undefined) {
       shadowed.push(fe.defaultFlowId);
       cleared.add(fe.id);

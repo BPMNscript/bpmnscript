@@ -46,6 +46,27 @@ const choice = (later: { step?: string; flow: string }) =>
     ].join('\n'),
   );
 
+// `D` is the gateway's default and also follows `B`, so it is reached without it.
+const inclusiveWithDefault = bpmnDoc(
+  [
+    '    <bpmn:startEvent id="S" />',
+    '    <bpmn:userTask id="A" />',
+    '    <bpmn:inclusiveGateway id="G" default="F4" />',
+    '    <bpmn:userTask id="B" />',
+    '    <bpmn:userTask id="C" />',
+    '    <bpmn:userTask id="D" />',
+    '    <bpmn:endEvent id="E" />',
+    flow('F0', 'S', 'A'),
+    flow('F1', 'A', 'G'),
+    flow('F2', 'G', 'B', '${c}'),
+    flow('F3', 'G', 'C'),
+    flow('F4', 'G', 'D'),
+    flow('F5', 'B', 'D'),
+    flow('F6', 'C', 'E'),
+    flow('F7', 'D', 'E'),
+  ].join('\n'),
+);
+
 const wait = bpmnDoc(
   [
     '    <bpmn:startEvent id="S" />',
@@ -131,10 +152,11 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
       [],
       [
         ['synthesized-ids'],
+        ['pass-through-gateways'],
         ['element-order'],
         ['expression-parse-trees'],
-        ['uncontrolled-flow'],
         ['unconditioned-last-route'],
+        ['uncontrolled-flow', 'unreachable'],
       ],
     ],
   ])('%s', async (_title, xml, source, warnings, names) => {
@@ -145,6 +167,41 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
     expect(result.errors).toEqual([]);
     expect(result.differences).toEqual([]);
     expect(result.names).toEqual(names);
+  });
+
+  it('an inclusive default beside a route without a condition is left out and the models compare equal', async () => {
+    const result = await rebuild(inclusiveWithDefault);
+
+    expect(result.source).toBe(
+      [
+        'process p {',
+        '  var c: any',
+        '  start S',
+        '  user A',
+        '  parallel {',
+        '    if (c) {',
+        '      user B',
+        '      user D',
+        '      goto E',
+        '    }',
+        '    {',
+        '      user C',
+        '      goto E',
+        '    }',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    expect(result.warnings).toEqual([['defaultFlow', 'G']]);
+    expect(result.errors).toEqual([]);
+    expect(result.differences).toEqual([]);
+    expect(result.names).toEqual([
+      ['synthesized-ids'],
+      ['element-order'],
+      ['unconditioned-last-route'],
+    ]);
   });
 
   it('a one-branch wait prints as a plain wait and says so', async () => {

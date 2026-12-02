@@ -1164,6 +1164,39 @@ describe('normalizeIr routes the engine never takes', () => {
       },
     },
     {
+      title: 'an inclusive default beside an unconditioned route',
+      ir: choice(
+        'inclusiveGateway',
+        [cond(to('f1', 'B'), '${c1}'), to('f2', 'C'), to('f3', 'D')],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: { flows: ['A->B ${c1}', 'A->C'], defaults: [] },
+      switchedOff: {
+        flows: ['A->B ${c1}', 'A->C', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+    },
+    {
+      title: 'an inclusive default beside only conditioned routes',
+      ir: choice(
+        'inclusiveGateway',
+        [
+          cond(to('f1', 'B'), '${c1}'),
+          cond(to('f2', 'C'), '${c2}'),
+          to('f3', 'D'),
+        ],
+        { defaultFlowId: 'f3' },
+      ),
+      expected: {
+        flows: ['A->B ${c1}', 'A->C ${c2}', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+      switchedOff: {
+        flows: ['A->B ${c1}', 'A->C ${c2}', 'A->D'],
+        defaults: ['A: Flow_A_D'],
+      },
+    },
+    {
       title: 'a sole default flow on a task',
       ir: process(
         [{ kind: 'userTask', id: 'A', defaultFlowId: 'f1' }, ...tasks('B')],
