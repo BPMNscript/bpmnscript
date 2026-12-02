@@ -3199,16 +3199,20 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const node of named) {
-      const container = enclosingContainerName(node);
+      const container = enclosingContainer(node);
       const role =
-        container === undefined
+        container?.name === undefined
           ? undefined
-          : mintedTerminalRole(node.name, container);
-      if (role !== undefined) {
-        accept('error', mintedTerminalMessage(node.name, role, container!), {
-          node,
-          property: 'name',
-        });
+          : mintedTerminalRole(node.name, container.name);
+      if (role !== undefined && mintsTerminal(container!, role)) {
+        accept(
+          'error',
+          mintedTerminalMessage(node.name, role, container!.name!),
+          {
+            node,
+            property: 'name',
+          },
+        );
       } else if (isReservedName(node.name)) {
         accept('error', reservedNameMessage(node.name, 'statement'), {
           node,
@@ -6388,12 +6392,30 @@ export function isReservedName(name: string, containerId?: string): boolean {
 }
 
 /** Its name seeds the minted start and end; a handler body's are seeded otherwise. */
-function enclosingContainerName(node: NamedStatement): string | undefined {
-  const container = AstUtils.getContainerOfType(
+function enclosingContainer(
+  node: NamedStatement,
+): Process | SubProcess | undefined {
+  return AstUtils.getContainerOfType(
     node.$container,
     (n): n is Process | SubProcess => isProcess(n) || isSubProcess(n),
   );
-  return container?.name;
+}
+
+/**
+ * Mirrors where the lowering mints a container's own terminals: a start unless
+ * the body opens with an authored one, an end unless the body's last flow
+ * statement ends the flow. An empty body, or one of only handlers, mints both.
+ */
+function mintsTerminal(
+  container: Process | SubProcess,
+  role: 'start' | 'end',
+): boolean {
+  const statements = isProcess(container)
+    ? container.body
+    : blockStatements(container.body);
+  return role === 'start'
+    ? !(statements.length > 0 && isStartEvent(statements[0]!))
+    : !blockTerminates(statements);
 }
 
 const FENCE = '`'.repeat(3);

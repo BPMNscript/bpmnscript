@@ -143,7 +143,8 @@ describe('decompile contract on the fixtures', () => {
 describe('decompile contract: the script it hands back goes through the pipeline again', () => {
   // Only the ids the compiler generates are left out; a modeller's defaults
   // are names like any other. A generated-id start drops its label with an
-  // import warning, a generated-id end prints and is refused on the name.
+  // import warning; a generated-id end prints, and the name is legal because
+  // the body ends in it and the compiler mints no end of its own.
   it.each([
     [
       "a modelling tool's default ids keep their statements and labels",
@@ -159,7 +160,7 @@ describe('decompile contract: the script it hands back goes through the pipeline
       [],
     ],
     [
-      'the start id this tool generates for the process drops its statement and label, but a like-named end keeps both and is refused on the name alone',
+      'the start id this tool generates for the process drops its statement and label, but a like-named end keeps both and compiles, since the body ends in it and mints no end',
       'StartEvent_generated-id-labels',
       'EndEvent_generated-id-labels',
       `process generated-id-labels {
@@ -172,10 +173,7 @@ describe('decompile contract: the script it hands back goes through the pipeline
           "note: 'StartEvent_generated-id-labels' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so this start is left out entirely, and its label with it\n" +
           'help: rename it in the diagram to keep the label',
       ],
-      [
-        "statement name 'EndEvent_generated-id-labels' is the id generated for the implicit end event of 'generated-id-labels'\n" +
-          'help: choose another name',
-      ],
+      [],
     ],
   ])(
     'the DSL produced from a diagram where %s',

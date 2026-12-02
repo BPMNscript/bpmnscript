@@ -1819,7 +1819,7 @@ checks('Validation - reserved synthesized-id names', [
   subprocess Gateway_x_split { user A }
   subprocess Throw_foo { user B }
   call Catch_x(process: "p")
-  user StartEvent_p  user EndEvent_p
+  user EndEvent_p
   subprocess S { user EndEvent_S }  attempt T { user StartEvent_T }
   user EndEvent_S2  subprocess S2 { user A2 }
   user S_di
@@ -1845,7 +1845,6 @@ checks('Validation - reserved synthesized-id names', [
       reservedName('Gateway_x_split'),
       reservedName('Throw_foo'),
       reservedName('Catch_x'),
-      mintedTerminal('StartEvent_p', 'start', 'p'),
       mintedTerminal('EndEvent_p', 'end', 'p'),
       mintedTerminal('EndEvent_S', 'end', 'S'),
       mintedTerminal('StartEvent_T', 'start', 'T'),
@@ -1867,7 +1866,7 @@ checks('Validation - reserved synthesized-id names', [
   user Throw_p_1
   user EventSubProcess_x
   user Catch_p_1
-  subprocess StartEvent_p { user A }
+  subprocess EndEvent_p { user A }
 }`,
     [
       reservedName('Flow_A_B'),
@@ -1875,9 +1874,55 @@ checks('Validation - reserved synthesized-id names', [
       reservedName('Throw_p_1'),
       reservedName('EventSubProcess_x'),
       reservedName('Catch_p_1'),
-      mintedTerminal('StartEvent_p', 'start', 'p'),
+      mintedTerminal('EndEvent_p', 'end', 'p'),
     ],
   ],
+  [
+    'an authored end may carry the end name, since a body that never falls off its end mints none',
+    'process P { user A end EndEvent_P }',
+    [],
+  ],
+  [
+    'a step may carry the end name once every branch of the last statement ends',
+    'process P { var x: boolean user A if (x) { end F } else { user EndEvent_P end G } }',
+    [],
+  ],
+  [
+    'a step carries the end name while the body falls off its end',
+    'process P { user EndEvent_P }',
+    [mintedTerminal('EndEvent_P', 'end', 'P')],
+  ],
+  [
+    'a step inside a handler carries the end name only where the process mints it',
+    'process P { error X user A end F on error(X) { user EndEvent_P } }',
+    [],
+  ],
+  [
+    'a handler step takes the end name the process falls off its end into',
+    'process P { error X user A on error(X) { user EndEvent_P } }',
+    [mintedTerminal('EndEvent_P', 'end', 'P')],
+  ],
+  [
+    'an authored start may carry the start name, since the body mints none',
+    'process P { start StartEvent_P user A end F }',
+    [],
+  ],
+  [
+    'a step carries the start name while the body opens with a step',
+    'process P { user StartEvent_P end F }',
+    [mintedTerminal('StartEvent_P', 'start', 'P')],
+  ],
+  [
+    'a subprocess ending in an authored end mints no end',
+    'process P { subprocess S { user A end EndEvent_S } end F }',
+    [],
+  ],
+  [
+    'a subprocess falling off its end mints one',
+    'process P { subprocess S { user EndEvent_S } end F }',
+    [mintedTerminal('EndEvent_S', 'end', 'S')],
+  ],
+
   [
     "a modelling tool's default start id is an ordinary name",
     `process p { start StartEvent_1  user EndEvent_1 }`,
