@@ -150,6 +150,7 @@ export type PrintWarningCategory =
   | 'addedJoin'
   | 'changedJoin'
   | 'nestedFork'
+  | 'foldedGateway'
   | 'unreachable';
 
 /** `message` follows the same headline-and-notes shape as an import warning. */
@@ -562,6 +563,92 @@ interface TakeSite {
 /**
  * One per container: the parent's CFG treats a sub-process as one opaque node.
  */
+/**
+ * The routes Operaton never takes out of a gateway: after an exclusive
+ * gateway's first route without a condition, and the fallback of an inclusive
+ * gateway that has one (a route without a condition is always taken, and the
+ * fallback only when none is).
+ */
+function neverTakenRoutes(
+  gateway: Gateway,
+  routes: readonly SequenceFlow[],
+): SequenceFlow[] {
+  const fallbackId = gatewayDefaultFlowId(gateway);
+  const regular = routes.filter((f) => f.id !== fallbackId);
+  const free = regular.findIndex((f) => f.conditionExpression === undefined);
+  if (free < 0) return [];
+  const fallback = routes.filter((f) => f.id === fallbackId);
+  switch (gateway.kind) {
+    case 'exclusiveGateway':
+      // Operaton refuses to deploy a weighed fallback, which the print reports.
+      return [
+        ...regular.slice(free + 1),
+        ...fallback.filter((f) => f.conditionExpression === undefined),
+      ];
+    case 'inclusiveGateway':
+      return fallback;
+    default:
+      return [];
+  }
+}
+
+/**
+ * Drops the routes `neverTakenRoutes` finds, with a warning per gateway, where
+ * every step behind them is also reached without them: a step reached only
+ * through such a route would otherwise vanish from the print.
+ */
+function withoutNeverTakenRoutes(
+  container: FlowContainer,
+  warnings: PrintWarning[],
+): FlowContainer {
+  const entered = new Set(container.sequenceFlows.map((f) => f.targetRef));
+  const entries = container.flowElements
+    .map((el) => el.id)
+    .filter((id) => !entered.has(id));
+  const reach = (seeds: readonly string[], dead: ReadonlySet<string>) =>
+    closure(seeds, (n) =>
+      container.sequenceFlows
+        .filter((f) => f.sourceRef === n && !dead.has(f.id))
+        .map((f) => f.targetRef),
+    );
+
+  const dead = new Set<string>();
+  const stripped = new Set<string>();
+  for (const el of container.flowElements.filter(isGateway)) {
+    const never = neverTakenRoutes(
+      el,
+      container.sequenceFlows.filter((f) => f.sourceRef === el.id),
+    );
+    if (never.length === 0) continue;
+    const trial = new Set([...dead, ...never.map((f) => f.id)]);
+    const kept = reach(entries, trial);
+    const behind = reach(
+      never.map((f) => f.targetRef),
+      trial,
+    );
+    if (![...behind].every((id) => kept.has(id))) continue;
+    for (const f of never) dead.add(f.id);
+    warnings.push(
+      el.kind === 'exclusiveGateway'
+        ? droppedRoutesWarning(el.id)
+        : droppedFallbackWarning(el.id),
+    );
+    if (never.some((f) => f.id === gatewayDefaultFlowId(el))) {
+      stripped.add(el.id);
+    }
+  }
+  if (dead.size === 0) return container;
+  return {
+    ...container,
+    sequenceFlows: container.sequenceFlows.filter((f) => !dead.has(f.id)),
+    flowElements: container.flowElements.map((el) => {
+      if (!stripped.has(el.id) || !('defaultFlowId' in el)) return el;
+      const { defaultFlowId: _dropped, ...rest } = el;
+      return rest;
+    }),
+  };
+}
+
 class Emitter {
   private readonly cfg: CfgAnalysis;
   private readonly byId = new Map<string, FlowElement>();
@@ -620,10 +707,13 @@ class Emitter {
         .filter((el) => undoIds.has(el.id))
         .map((el) => [el.id, el]),
     );
-    const container: FlowContainer = {
-      ...whole,
-      flowElements: whole.flowElements.filter((el) => !undoIds.has(el.id)),
-    };
+    const container = withoutNeverTakenRoutes(
+      {
+        ...whole,
+        flowElements: whole.flowElements.filter((el) => !undoIds.has(el.id)),
+      },
+      warnings,
+    );
     this.container = container;
     this.elidedTail = container.flowElements.find(
       (el) =>
@@ -2538,14 +2628,18 @@ class Emitter {
     // branches remain, the block's minimum.
     const kept = outs.filter((f) => !this.isImplicitFallback(fork, f, join));
     const branches = kept.length >= 2 ? kept : outs;
-    this.warnDeadFallback(fork, branches);
-    this.warnChangedJoin(fork, join, branches);
+    // The script refuses an `else` beside a branch with no condition, so each
+    // such branch is headed `if (true)`.
+    const trueHeads =
+      fork.kind === 'inclusiveGateway' &&
+      branches.some((f) => f.id === fork.fallbackId);
+    this.warnChangedJoin(fork, join, branches, trueHeads);
 
     const { settings, listeners } = this.blockSettings(splitId, join);
     const blocks = branches.map((f) => {
       const body = this.branchTake(f);
       this.emitBranch(f.targetRef, join, body, depth, f);
-      return { head: this.branchHead(fork, f), body };
+      return { head: this.branchHead(fork, f, trueHeads), body };
     });
     lines.push(`parallel${headSettings(settings)} {`);
     const bareEmptyFirst =
@@ -2677,25 +2771,31 @@ class Emitter {
     fork: Fork,
     join: string | undefined,
     branches: readonly SequenceFlow[],
+    trueHeads: boolean,
   ): void {
     if (join === undefined || this.byId.get(join)?.kind !== 'inclusiveGateway')
       return;
     const weighed = branches.some(
       (f) => f.id !== fork.fallbackId && f.conditionExpression !== undefined,
     );
-    if (!weighed) this.warnings.push(changedJoinWarning(join));
+    if (!weighed && !trueHeads) this.warnings.push(changedJoinWarning(join));
   }
 
   /**
    * The fork weighs no condition on its fallback, so it heads as `else`
    * regardless.
    */
-  private branchHead(fork: Fork, flow: SequenceFlow): string {
+  private branchHead(
+    fork: Fork,
+    flow: SequenceFlow,
+    trueHeads: boolean,
+  ): string {
     if (fork.kind !== 'inclusiveGateway') return '';
     if (flow.id === fork.fallbackId) return 'else ';
-    return flow.conditionExpression === undefined
-      ? ''
-      : `if (${renderCondition(flow)}) `;
+    if (flow.conditionExpression !== undefined) {
+      return `if (${renderCondition(flow)}) `;
+    }
+    return trueHeads ? 'if (true) ' : '';
   }
 
   private isImplicitFallback(
@@ -2738,21 +2838,6 @@ class Emitter {
   private splitFallbackFlow(splitId: string): SequenceFlow | undefined {
     const fallbackId = this.splitFallbackFlowId(splitId);
     return this.routesOut(splitId).find((f) => f.id === fallbackId);
-  }
-
-  /**
-   * A fallback beside an unconditioned branch is unreachable, and the validator
-   * refuses its `else`.
-   */
-  private warnDeadFallback(fork: Fork, branches: SequenceFlow[]): void {
-    if (fork.kind !== 'inclusiveGateway') return;
-    const fallback = branches.find((f) => f.id === fork.fallbackId);
-    if (fallback === undefined) return;
-    const alwaysRuns = branches.some(
-      (f) => f !== fallback && f.conditionExpression === undefined,
-    );
-    if (!alwaysRuns) return;
-    this.warnings.push(deadFallbackWarning(fork.id));
   }
 
   /**
@@ -2844,6 +2929,9 @@ class Emitter {
 
     if (outs.length === 0) return STOP;
     if (outs.length === 1) {
+      if (this.routesOut(race.id).length === 1) {
+        this.warnings.push(plainWaitWarning(race.id));
+      }
       return this.takeFallThrough(outs[0]!, stop, lines, depth);
     }
 
@@ -3432,14 +3520,37 @@ function choiceFallbackConditionWarning(
   };
 }
 
-function deadFallbackWarning(forkId: string): PrintWarning {
+function droppedRoutesWarning(gatewayId: string): PrintWarning {
   return {
-    elementId: forkId,
+    elementId: gatewayId,
+    category: 'droppedEdge',
+    message:
+      `routes after the unconditioned route of gateway '${gatewayId}' were not written\n` +
+      'note: Operaton takes the first route without a condition, so the routes after it never run',
+  };
+}
+
+function droppedFallbackWarning(gatewayId: string): PrintWarning {
+  return {
+    elementId: gatewayId,
     category: 'defaultFlow',
     message:
-      `fallback of gateway '${forkId}' can never run\n` +
-      "note: a branch beside it always runs, and the printed 'else' draws an error when the script is read back\n" +
-      'help: put a condition on the branches beside it, or drop the fallback',
+      `the fallback of gateway '${gatewayId}' was not written\n` +
+      'note: a branch without a condition always runs, so the fallback never does',
+  };
+}
+
+/**
+ * The gateway stays a wait state: Operaton leaves the execution there until
+ * an event fires, so an instance shows the gateway as its current activity.
+ */
+function plainWaitWarning(gatewayId: string): PrintWarning {
+  return {
+    elementId: gatewayId,
+    category: 'foldedGateway',
+    message:
+      `gateway '${gatewayId}' with one branch was written as a plain wait\n` +
+      'note: an instance waiting there shows the event as its current step, where the original shows the gateway',
   };
 }
 

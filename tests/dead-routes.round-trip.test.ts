@@ -1,0 +1,157 @@
+// Operaton never takes a route after an exclusive gateway's first route
+// without a condition. The print leaves such a route out when every step
+// behind it is reached another way, and the rebuilt model then compares equal
+// to the original; a step reached only through it keeps the route.
+
+import { describe, expect, it } from 'vitest';
+
+import { astToIr, irToDsl, xmlToIr } from '@bpmn-script/transform';
+
+import { bpmnDoc } from './helpers/bpmn-doc.js';
+import { compareModels } from './helpers/model-equivalence.js';
+import {
+  onlyProcess,
+  parseToAst,
+  validationErrors,
+} from './helpers/pipeline.js';
+
+const flow = (id: string, from: string, to: string, condition?: string) =>
+  condition === undefined
+    ? `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}" />`
+    : `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}">` +
+      `<bpmn:conditionExpression>${condition}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+
+// `A` runs before the gateway, so a route back to it is reached without that route.
+const choice = (later: { step?: string; flow: string }) =>
+  bpmnDoc(
+    [
+      '    <bpmn:startEvent id="S" />',
+      '    <bpmn:userTask id="A" />',
+      '    <bpmn:exclusiveGateway id="G" />',
+      '    <bpmn:userTask id="B" />',
+      '    <bpmn:userTask id="C" />',
+      ...(later.step === undefined
+        ? []
+        : [`    <bpmn:userTask id="${later.step}" />`]),
+      '    <bpmn:endEvent id="E1" />',
+      '    <bpmn:endEvent id="E2" />',
+      flow('F0', 'S', 'A'),
+      flow('F1', 'A', 'G'),
+      flow('F2', 'G', 'B', '${c}'),
+      flow('F3', 'G', 'C'),
+      later.flow,
+      ...(later.step === undefined ? [] : [flow('F7', later.step, 'E2')]),
+      flow('F5', 'B', 'E1'),
+      flow('F6', 'C', 'E2'),
+    ].join('\n'),
+  );
+
+const wait = bpmnDoc(
+  [
+    '    <bpmn:startEvent id="S" />',
+    '    <bpmn:eventBasedGateway id="R" />',
+    '    <bpmn:intermediateCatchEvent id="W"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>',
+    '    <bpmn:endEvent id="E" />',
+    flow('F0', 'S', 'R'),
+    flow('F1', 'R', 'W'),
+    flow('F2', 'W', 'E'),
+  ].join('\n'),
+);
+
+async function rebuild(xml: string) {
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(xml);
+  const printed = irToDsl([ir!]);
+  const rebuilt = onlyProcess(astToIr(await parseToAst(printed.source)));
+  const { level, differences, normalizations } = compareModels(ir!, rebuilt);
+  return {
+    source: printed.source,
+    warnings: [...warnings, ...printed.warnings].map((w) => [
+      w.category,
+      w.elementId,
+    ]),
+    errors: await validationErrors(printed.source),
+    level,
+    differences,
+    names: normalizations.map((n) => n.names),
+  };
+}
+
+describe("a route Operaton never takes after an exclusive gateway's first route without a condition", () => {
+  it.each([
+    [
+      'a loop back to a step already reached is left out and the models compare equal',
+      choice({ flow: flow('F4', 'G', 'A', '${again}') }),
+      [
+        'process p {',
+        '  var again: any',
+        '  var c: any',
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  }',
+        '  user C',
+        '  end E2',
+        '}',
+        '',
+      ],
+      [['droppedEdge', 'G']],
+      [
+        ['synthesized-ids'],
+        ['pass-through-gateways'],
+        ['element-order'],
+        ['unconditioned-last-route'],
+      ],
+    ],
+    [
+      'a step reached only through the later route keeps it, printed as before',
+      choice({ step: 'D', flow: flow('F4', 'G', 'D', '${d}') }),
+      [
+        'process p {',
+        '  var c: any',
+        '  var d: any',
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  } else if (true) {',
+        '    user C',
+        '  } else if (d) {',
+        '    user D',
+        '  }',
+        '  end E2',
+        '}',
+        '',
+      ],
+      [],
+      [
+        ['synthesized-ids'],
+        ['element-order'],
+        ['expression-parse-trees'],
+        ['uncontrolled-flow'],
+        ['unconditioned-last-route'],
+      ],
+    ],
+  ])('%s', async (_title, xml, source, warnings, names) => {
+    const result = await rebuild(xml);
+
+    expect(result.source).toBe(source.join('\n'));
+    expect(result.warnings).toEqual(warnings);
+    expect(result.errors).toEqual([]);
+    expect(result.differences).toEqual([]);
+    expect(result.names).toEqual(names);
+  });
+
+  it('a one-branch wait prints as a plain wait and says so', async () => {
+    const result = await rebuild(wait);
+
+    expect(result.source).toContain('  await timer W("PT1H")');
+    expect(result.warnings).toEqual([['foldedGateway', 'R']]);
+    expect(result.errors).toEqual([]);
+  });
+});

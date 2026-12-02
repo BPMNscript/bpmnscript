@@ -68,6 +68,7 @@ import type {
   Task,
   UserTask,
   EndEvent,
+  CatchEventDefinition,
   EventDefinition,
   ExclusiveGateway,
   ServiceTaskBinding,
@@ -1843,37 +1844,22 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
     ]
   >([
     [
-      'an exit listed before the back edge of a do-while stays tested first',
+      'an exit listed before the back edge of a do-while drops the back edge, which never runs',
       [start('S'), user('T'), gateway('L'), end('E')],
       [...chain('S', 'T', 'L', 'E'), edge('L', 'T', { condition: '${c}' })],
-      [
-        '  user T',
-        '  if (true) {',
-        '  } else if (c) {',
-        '    goto T',
-        '  }',
-        '  end E',
-      ],
-      [],
+      ['  user T', '  end E'],
+      [['droppedRoutes', 'L']],
       [{ c: true }, { c: false }],
     ],
     [
-      'an exit listed before a route back into a printed step stays tested first',
+      'an exit listed before a route back into a printed step drops that route, which never runs',
       [start('S'), user('T'), gateway('G'), user('A'), end('EA')],
       [
         ...chain('S', 'T', 'G', 'A', 'EA'),
         edge('G', 'T', { condition: '${x > 5}' }),
       ],
-      [
-        '  user T',
-        '  if (true) {',
-        '  } else if (x > 5) {',
-        '    goto T',
-        '  }',
-        '  user A',
-        '  end EA',
-      ],
-      [],
+      ['  user T', '  user A', '  end EA'],
+      [['droppedRoutes', 'G']],
       [{ x: 0 }, { x: 10 }],
     ],
     [
@@ -3260,9 +3246,17 @@ const REPORT = {
     says: ['on the fallback', 'refuses to deploy'],
     never: ['the run is the same without it'],
   },
-  deadFallback: {
+  droppedFallback: {
     category: 'defaultFlow',
-    says: ['always runs', 'draws an error'],
+    says: ['fallback of gateway', 'was not written', 'never does'],
+  },
+  droppedRoutes: {
+    category: 'droppedEdge',
+    says: ['routes after the unconditioned route', 'never run'],
+  },
+  plainWait: {
+    category: 'foldedGateway',
+    says: ['with one branch', 'plain wait', 'current step'],
   },
   droppedSetting: {
     category: 'droppedSetting',
@@ -3366,7 +3360,7 @@ describe('warnings: text the script has nowhere to write', () => {
     const plain = printDsl([gatewayTextIr(false)]);
 
     expect(carried.source).toBe(await printed(gatewayTextIr(false)));
-    expect(plain.warnings).toEqual([]);
+    expectReports(plain.warnings, ['plainWait', 'Race']);
     expectReports(
       carried.warnings,
       ['documentation', 'Choice'],
@@ -3374,6 +3368,7 @@ describe('warnings: text the script has nowhere to write', () => {
       ['documentation', 'Some'],
       ['documentation', 'Race'],
       ['documentation', 'Nested'],
+      ['plainWait', 'Race'],
       ['label', 'Choice'],
     );
   });
@@ -4110,7 +4105,13 @@ describe('warnings: a condition the script has nowhere to write', () => {
       const { source, warnings } = printDsl([ir]);
 
       expect(bodyOf(source)).not.toContain('approved');
-      expectReports(warnings, [report, node.id]);
+      expectReports(
+        warnings,
+        ...(node.kind === 'eventBasedGateway'
+          ? ([['plainWait', node.id]] as const)
+          : []),
+        [report, node.id],
+      );
       await printed(ir);
     },
   );
@@ -4521,6 +4522,221 @@ describe('a route Operaton fails on when its condition is false', () => {
   );
 });
 
+describe('a route the engine never takes', () => {
+  const droppedRoutes = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'droppedEdge',
+    message:
+      `routes after the unconditioned route of gateway '${id}' were not written\n` +
+      'note: Operaton takes the first route without a condition, so the routes after it never run',
+  });
+  const droppedFallback = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'defaultFlow',
+    message:
+      `the fallback of gateway '${id}' was not written\n` +
+      'note: a branch without a condition always runs, so the fallback never does',
+  });
+  // No branch carries a condition, so the rebuilt block joins as a parallel one.
+  const changedJoin = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'changedJoin',
+    message:
+      `inclusive gateway '${id}' was printed as the join of a 'parallel' block\n` +
+      `note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where '${id}' goes on`,
+  });
+  const plainWait = (id: string): PrintWarning => ({
+    elementId: id,
+    category: 'foldedGateway',
+    message:
+      `gateway '${id}' with one branch was written as a plain wait\n` +
+      'note: an instance waiting there shows the event as its current step, where the original shows the gateway',
+  });
+
+  // `A` runs before the gateway, so a route back to it is reached without that route.
+  const choice = (...routes: [target: string, condition?: string][]) => {
+    const targets = routes.map(([target]) => target);
+    const steps = ['B', 'C', 'D'].filter((id) => targets.includes(id));
+    return minimalProcess(
+      [
+        start('S'),
+        user('A'),
+        gateway('G'),
+        ...steps.map((id) => user(id)),
+        end('E1'),
+        end('E2'),
+      ],
+      [
+        ...chain('S', 'A', 'G'),
+        ...routes.map(([target, condition]) =>
+          edge('G', target, condition === undefined ? {} : { condition }),
+        ),
+        ...steps.map((id) => edge(id, id === 'B' ? 'E1' : 'E2')),
+      ],
+    );
+  };
+
+  const fork = (fallback: 'A' | 'D') =>
+    minimalProcess(
+      [
+        start('S'),
+        user('A'),
+        { kind: 'inclusiveGateway', id: 'G', defaultFlowId: 'Flow_default' },
+        { kind: 'inclusiveGateway', id: 'J' },
+        user('B'),
+        user('C'),
+        ...(fallback === 'D' ? [user('D')] : []),
+        end('E'),
+      ],
+      [
+        ...chain('S', 'A', 'G'),
+        edge('G', 'B'),
+        edge('G', 'C'),
+        edge('G', fallback, { id: 'Flow_default' }),
+        edge('B', 'J'),
+        edge('C', 'J'),
+        ...(fallback === 'D' ? [edge('D', 'J')] : []),
+        edge('J', 'E'),
+      ],
+    );
+
+  const wait = (definition: CatchEventDefinition) =>
+    minimalProcess(
+      [
+        start('S'),
+        { kind: 'eventBasedGateway', id: 'R' },
+        typedEvent('intermediateCatchEvent', 'W', definition),
+        end('E'),
+      ],
+      chain('S', 'R', 'W', 'E'),
+    );
+
+  type Row = [
+    title: string,
+    ir: BpmnProcess,
+    body: string[],
+    warnings: PrintWarning[],
+  ];
+
+  const rows: Row[] = [
+    [
+      'the routes after the first unconditioned route of an exclusive gateway are dropped when their steps are reached another way',
+      choice(['B', '${c}'], ['C'], ['A', '${again}']),
+      [
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  }',
+        '  user C',
+        '  end E2',
+      ],
+      [droppedRoutes('G')],
+    ],
+    [
+      'the routes after the first unconditioned route stay when a step is reached only through them',
+      choice(['B', '${c}'], ['C'], ['D', '${d}']),
+      [
+        '  start S',
+        '  user A',
+        '  if (c) {',
+        '    user B',
+        '    end E1',
+        '  } else if (true) {',
+        '    user C',
+        '  } else if (d) {',
+        '    user D',
+        '  }',
+        '  end E2',
+      ],
+      [],
+    ],
+    [
+      'the fallback of an inclusive gateway is dropped when its step is reached another way',
+      fork('A'),
+      [
+        '  start S',
+        '  user A',
+        '  parallel {',
+        '    {',
+        '      user B',
+        '    }',
+        '    {',
+        '      user C',
+        '    }',
+        '  }',
+        '  end E',
+      ],
+      [droppedFallback('G'), changedJoin('J')],
+    ],
+    [
+      'the fallback of an inclusive gateway stays, with a true condition on the branches beside it, when only it reaches a step',
+      fork('D'),
+      [
+        '  start S',
+        '  user A',
+        '  parallel {',
+        '    if (true) {',
+        '      user B',
+        '    }',
+        '    if (true) {',
+        '      user C',
+        '    }',
+        '    else {',
+        '      user D',
+        '    }',
+        '  }',
+        '  end E',
+      ],
+      [],
+    ],
+  ];
+
+  it.each(rows)('%s', async (_title, ir, body, warnings) => {
+    const { source, warnings: reported } = printDsl([ir]);
+
+    expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
+    expect(reported).toEqual(warnings);
+    await printed(ir);
+  });
+
+  it.each(rows)(
+    '%s, and the print reads back unchanged',
+    async (_title, ir) => {
+      const first = await printed(ir);
+      const compiled = await irToXml([await reDesugar(first)]);
+      const {
+        processes: [imported],
+      } = await xmlToIr(compiled);
+
+      expect(bodyOf(printDsl([imported!]).source)).toBe(bodyOf(first));
+    },
+  );
+
+  it.each<[title: string, definition: CatchEventDefinition, trigger: string]>([
+    ['a message wait', messageDef('Paid'), '  await message W("Paid")'],
+    ['a timer wait', timerDef('duration', 'PT1H'), '  await timer W("PT1H")'],
+    [
+      'a condition wait',
+      conditionDef('${x > 1}'),
+      '  await condition W(x > 1)',
+    ],
+  ])(
+    'an event-based gateway with one branch prints as a plain wait and says so: %s',
+    async (_title, definition, trigger) => {
+      const ir = wait(definition);
+      const { source, warnings } = printDsl([ir]);
+
+      expect(bodyOf(source)).toBe(
+        ['process p {', '  start S', trigger, '  end E', '}', ''].join('\n'),
+      );
+      expect(warnings).toEqual([plainWait('R')]);
+      await printed(ir);
+    },
+  );
+});
+
 const DEFAULT_FLOW_ID = 'Flow_Gateway_p_1_fork_default';
 
 // Desugared `parallel { if (amount > 10000) { user Audit } { user Record } }`, the fallback placed per `fallback`.
@@ -4590,6 +4806,15 @@ describe('irToDsl: conditioned parallel branches', () => {
     '  end E\n' +
     '}\n';
   const plainRecord = '    {\n      user Record\n    }\n';
+  const trueRecord = '    if (true) {\n      user Record\n    }\n';
+  const withTrueRecord = (ir: BpmnProcess): BpmnProcess => ({
+    ...ir,
+    sequenceFlows: ir.sequenceFlows.map((f) =>
+      f.targetRef === 'Record' && f.sourceRef === 'Gateway_p_1_fork'
+        ? { ...f, conditionExpression: '${true}' }
+        : f,
+    ),
+  });
   const elseRecord = '    else {\n      user Record\n    }\n';
   const elseTriage = '    else {\n      user Triage\n    }\n';
   const AMOUNT = '  var amount: any\n';
@@ -4605,18 +4830,18 @@ describe('irToDsl: conditioned parallel branches', () => {
     ]
   >([
     [
-      'prints the conditioned branch, the plain one and the fallback, and reports the fallback as one that can never fire',
+      'heads the unconditioned branch beside a fallback only it can reach with a true condition, so the else is one the script accepts',
       inclusiveIr('branch'),
-      block(AMOUNT, plainRecord, elseTriage),
-      [['deadFallback', 'Gateway_p_1_fork']],
-      inclusiveIr('branch'),
-      ['deadElse'],
+      block(AMOUNT, trueRecord, elseTriage),
+      [],
+      withTrueRecord(inclusiveIr('branch')),
+      [],
     ],
     [
-      'leaves out the fallback branch when it runs straight into the merge, and reports nothing',
+      'leaves out the fallback that runs straight into the merge, being one a branch without a condition keeps from ever running, and says so',
       inclusiveIr('join'),
       block(AMOUNT, plainRecord),
-      [],
+      [['droppedFallback', 'Gateway_p_1_fork']],
       inclusiveIr('none'),
       [],
     ],
@@ -4656,23 +4881,20 @@ describe('irToDsl: conditioned parallel branches', () => {
       [],
     ],
     [
-      'leaves out a weighed fallback that runs straight into the merge, and reports the condition all the same',
+      'leaves out a weighed fallback that runs straight into the merge with the condition it carries, and says the fallback was not written',
       inclusiveIr('join', '${late}'),
       block('  var amount: any\n  var late: any\n', plainRecord),
-      [['forkFallbackCondition', 'Gateway_p_1_fork']],
+      [['droppedFallback', 'Gateway_p_1_fork']],
       inclusiveIr('none'),
       [],
     ],
     [
-      'reports a weighed fallback that nothing can reach as one that can never fire, beside the condition it leaves out',
+      'heads the unconditioned branch beside a weighed fallback with a true condition and reports the condition it leaves out',
       inclusiveIr('branch', '${late}'),
-      block('  var amount: any\n  var late: any\n', plainRecord, elseTriage),
-      [
-        ['forkFallbackCondition', 'Gateway_p_1_fork'],
-        ['deadFallback', 'Gateway_p_1_fork'],
-      ],
-      inclusiveIr('branch'),
-      ['deadElse'],
+      block('  var amount: any\n  var late: any\n', trueRecord, elseTriage),
+      [['forkFallbackCondition', 'Gateway_p_1_fork']],
+      withTrueRecord(inclusiveIr('branch')),
+      [],
     ],
   ])('%s', async (_title, ir, source, reports, lowersTo, refused) => {
     const print = printDsl([ir]);

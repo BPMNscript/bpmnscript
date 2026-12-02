@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest';
 
 import {
+  astToIr,
   irToDsl,
   irToXml,
   xmlToIr,
@@ -14,7 +15,12 @@ import type {
 
 import { idsOfTag } from './helpers/xml-query.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
-import { validationErrors } from './helpers/pipeline.js';
+import { compareModels } from './helpers/model-equivalence.js';
+import {
+  onlyProcess,
+  parseToAst,
+  validationErrors,
+} from './helpers/pipeline.js';
 
 const rt = roundTripFixture('branch-and-race', {
   dslPrimeFrom: 'frozen',
@@ -228,12 +234,11 @@ function inclusiveForkIr(fallbackTarget: string): BpmnProcess {
   };
 }
 
-it('prints a fork fallback that can never fire as an else the validator refuses, and reports it; one running into the merge prints nothing', async () => {
+it('prints a fork fallback only it reaches beside an if (true) the script accepts; one running into the merge is dropped and reported', async () => {
   const {
     processes: [ir],
   } = await xmlToIr(await irToXml([inclusiveForkIr('TriageOrder')]));
   const { source, warnings } = irToDsl([ir]);
-  // Leaving the `else` out would compile to a different model.
   expect(source).toBe(
     [
       'process dead-fallback(historyTimeToLive: none) {',
@@ -243,7 +248,7 @@ it('prints a fork fallback that can never fire as an else the validator refuses,
       '    if (orderValue > 10000) {',
       '      user AuditOrder',
       '    }',
-      '    {',
+      '    if (true) {',
       '      user ReserveStock',
       '    }',
       '    else {',
@@ -255,32 +260,45 @@ it('prints a fork fallback that can never fire as an else the validator refuses,
       '',
     ].join('\n'),
   );
-  expect(warnings).toEqual([
-    {
-      elementId: 'Gateway_1_fork',
-      category: 'defaultFlow',
-      message: [
-        "fallback of gateway 'Gateway_1_fork' can never run",
-        "note: a branch beside it always runs, and the printed 'else' draws an error when the script is read back",
-        'help: put a condition on the branches beside it, or drop the fallback',
-      ].join('\n'),
-    },
-  ]);
-  expect(await validationErrors(source)).toEqual([
-    [
-      "this 'else' branch can never run",
-      "note: an 'else' runs only when no sibling branch was taken, and a branch with no condition is always taken",
-      "help: give every sibling a condition, or remove the 'else'",
-    ].join('\n'),
-  ]);
+  expect(warnings).toEqual([]);
+  expect(await validationErrors(source)).toEqual([]);
+  const { level, differences, normalizations } = compareModels(
+    ir,
+    onlyProcess(astToIr(await parseToAst(source))),
+  );
+  expect({
+    level,
+    differences,
+    names: normalizations.map((n) => n.names),
+  }).toEqual({
+    level: 'canonical',
+    differences: [],
+    names: [
+      ['synthesized-ids'],
+      ['element-order'],
+      ['expression-parse-trees'],
+      ['derived-name'],
+    ],
+  });
 
   const merged = irToDsl(
     (await xmlToIr(await irToXml([inclusiveForkIr('Gateway_1_join')])))
       .processes,
   );
   expect(merged.source).toBe(
-    source.replace('    else {\n      user TriageOrder\n    }\n', ''),
+    source
+      .replace('    else {\n      user TriageOrder\n    }\n', '')
+      .replace('if (true) ', ''),
   );
-  expect(merged.warnings).toEqual([]);
+  expect(merged.warnings).toEqual([
+    {
+      elementId: 'Gateway_1_fork',
+      category: 'defaultFlow',
+      message: [
+        "the fallback of gateway 'Gateway_1_fork' was not written",
+        'note: a branch without a condition always runs, so the fallback never does',
+      ].join('\n'),
+    },
+  ]);
   expect(await validationErrors(merged.source)).toEqual([]);
 });
