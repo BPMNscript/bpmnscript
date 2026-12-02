@@ -353,6 +353,23 @@ const rows: Row[] = [
     twin: transaction(true),
     twinStops: 'In',
   },
+  {
+    title: 'a service task whose class name is an expression',
+    shape: 'class-name-holding-expression',
+    original: step('serviceTask', 'operaton:class="${myBean}"'),
+    twin: step('serviceTask', OK_SERVICE),
+    twinStops: 'finished',
+  },
+  {
+    title: "a task listener on 'create' whose class name is an expression",
+    shape: 'class-name-holding-expression',
+    original: userTask(
+      '',
+      '<bpmn:extensionElements><operaton:taskListener event="create" class="${myBean}" /></bpmn:extensionElements>',
+    ),
+    twin: userTask(''),
+    twinStops: 'T',
+  },
 ];
 
 // The same text where the engine does not read it on every run: these start
@@ -376,6 +393,14 @@ const NEVER_READ: { title: string; model: string; stops: 'finished' | 'T' }[] =
       model: userTask(
         '',
         '<bpmn:extensionElements><operaton:taskListener event="update" class="  " /></bpmn:extensionElements>',
+      ),
+      stops: 'T',
+    },
+    {
+      title: "an expression class name on an 'update' task listener",
+      model: userTask(
+        '',
+        '<bpmn:extensionElements><operaton:taskListener event="update" class="${myBean}" /></bpmn:extensionElements>',
       ),
       stops: 'T',
     },
@@ -418,6 +443,8 @@ const ENGINE_SAYS: Record<AlwaysFailingShape, RegExp> = {
   'loop-cardinality-text-around-template':
     /NumberFormatException.*For input string: .*\d runs/,
   'transaction-without-start': /No initial activity found for subprocess T/,
+  'class-name-holding-expression':
+    /ENGINE-09017 Cannot load class '\$\{myBean\}'/,
 };
 
 // Two runs that differ in every variable a condition, a count or a copy could read.

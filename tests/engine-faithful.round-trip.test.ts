@@ -745,8 +745,8 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
     [
       'a class name holding a #{...} template',
       oneStep('T', '<bpmn:serviceTask id="T" operaton:class="#{pkg}.Svc" />'),
-      UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:class=\"#{pkg}.Svc\"', a class name holding an expression",
+      ElementFailsEveryRunError,
+      "the model deploys, but service task 'T' fails every time it runs",
     ],
     [
       'a number default that is not an integer',
@@ -774,12 +774,6 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       taskWith('operaton:dueDate="Pfoo"'),
       ElementFailsEveryRunError,
       "the model deploys, but user task 'T' fails every time it runs",
-    ],
-    [
-      'a class name holding a template',
-      oneStep('T', '<bpmn:serviceTask id="T" operaton:class="${pkg}.Svc" />'),
-      UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:class=\"${pkg}.Svc\"', a class name holding an expression",
     ],
     [
       'a task listener with an empty class',

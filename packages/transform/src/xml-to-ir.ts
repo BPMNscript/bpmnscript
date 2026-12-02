@@ -577,6 +577,7 @@ interface ModdleElement {
     readonly properties?: readonly ModdlePropertyDescriptor[];
   };
   get(name: string): unknown;
+  set(name: string, value: unknown): void;
   $instanceOf(type: string): boolean;
 }
 
@@ -613,15 +614,18 @@ const UNDECLARED_PREFIX_REFS = new WeakMap<
 function recordUnresolvedRefs(
   moddleWarnings: readonly ModdleWarning[],
   xml: string,
+  root: ModdleElement,
 ): void {
   const declared = new Set(
     Array.from(xml.matchAll(/\sxmlns:([^\s=]+)\s*=/g), (m) => m[1]),
   );
+  const resolveQname = qnameResolver(root);
   for (const warning of moddleWarnings) {
     const { message, element, property, value } = warning;
     if (message?.startsWith('unresolved reference') !== true) continue;
     if (element === undefined || property === undefined) continue;
     if (value === undefined) continue;
+    if (resolveQname(element, property, value)) continue;
     const byProperty =
       UNRESOLVED_REFS.get(element) ?? new Map<string, string>();
     byProperty.set(property, value);
@@ -635,6 +639,64 @@ function recordUnresolvedRefs(
     UNDECLARED_PREFIX_REFS.set(element, undeclared);
   }
 }
+
+/** The references the engine resolves as qualified names, and where it reads them. */
+const QNAME_REFS: ReadonlyMap<
+  string,
+  { rootType: string; owners: readonly string[] }
+> = new Map([
+  [
+    'bpmn:messageRef',
+    {
+      rootType: 'bpmn:Message',
+      owners: ['bpmn:MessageEventDefinition', 'bpmn:ReceiveTask'],
+    },
+  ],
+  [
+    'bpmn:signalRef',
+    { rootType: 'bpmn:Signal', owners: ['bpmn:SignalEventDefinition'] },
+  ],
+]);
+
+/**
+ * The engine keys each message and signal by `targetNamespace:id` and swaps
+ * the prefix of a qualified reference for the namespace the definitions
+ * element binds it to, `null` for none. moddle matches a reference by its
+ * whole text, so `tns:Msg` stays unresolved until it is pointed at the root
+ * the engine would find.
+ */
+function qnameResolver(root: ModdleElement): QnameResolver {
+  const targetNamespace = (root.get('targetNamespace') as string) ?? 'null';
+  const prefixes = new Map<string, string>();
+  for (const [attr, uri] of Object.entries(root.$attrs)) {
+    if (attr.startsWith('xmlns:') && uri !== undefined) {
+      prefixes.set(attr.slice(6), uri);
+    }
+  }
+  const byKey = new Map<string, ModdleElement>();
+  for (const rootEl of root.get('rootElements') as ModdleElement[]) {
+    byKey.set(`${rootEl.$type}|${targetNamespace}:${rootEl.id}`, rootEl);
+  }
+  return (element, property, value) => {
+    const colon = value.indexOf(':');
+    const target = QNAME_REFS.get(property);
+    if (colon < 0 || target === undefined) return false;
+    if (!target.owners.includes(element.$type)) return false;
+    const namespace = prefixes.get(value.slice(0, colon)) ?? 'null';
+    const found = byKey.get(
+      `${target.rootType}|${namespace}:${value.slice(colon + 1)}`,
+    );
+    if (found === undefined) return false;
+    element.set(property.slice(property.indexOf(':') + 1), found);
+    return true;
+  };
+}
+
+type QnameResolver = (
+  element: ModdleElement,
+  property: string,
+  value: string,
+) => boolean;
 
 function unresolvedRef(el: ModdleElement, name: string): string | undefined {
   return UNRESOLVED_REFS.get(el)?.get(`bpmn:${name}`);
@@ -933,7 +995,7 @@ async function importDocument(
   const warnings: ImportWarning[] = [];
   const processEls = selectProcesses(rootElements, warnings);
 
-  recordUnresolvedRefs(moddleWarnings, normalizedXml);
+  recordUnresolvedRefs(moddleWarnings, normalizedXml, root);
   const recoveredPositions = recordDroppedConditions(root, normalizedXml);
 
   const [firstEl, ...laterEls] = processEls;
@@ -2038,9 +2100,12 @@ function checkStartEventCount(
   }
 }
 
+/** An error start counts too: the engine types it as a plain start. */
 function isPlainOrTimerStart(start: ModdleElement): boolean {
   return eventDefinitionsOf(start).every(
-    (def) => def.$type === 'bpmn:TimerEventDefinition',
+    (def) =>
+      def.$type === 'bpmn:TimerEventDefinition' ||
+      def.$type === 'bpmn:ErrorEventDefinition',
   );
 }
 
@@ -5384,13 +5449,6 @@ const IGNORED_START_SUBJECTS: ReadonlyMap<
   { subject: string; remedy: string }
 > = new Map([
   [
-    'bpmn:ErrorEventDefinition',
-    {
-      subject: 'an error',
-      remedy: "help: catch it with 'on error' inside the scope that raises it",
-    },
-  ],
-  [
     'bpmn:EscalationEventDefinition',
     {
       subject: 'an escalation',
@@ -5447,6 +5505,18 @@ function readStartTrigger(
   );
 
   const [defEl] = defs;
+  // `parseProcessDefinitionStartEvent` reads no error trigger, so the engine
+  // runs the start as a plain one.
+  if (defEl.$type === 'bpmn:ErrorEventDefinition') {
+    warnings.push({
+      elementId: id,
+      category: 'unmappedConstruct',
+      message:
+        `the error trigger on start '${id}' was not imported\n` +
+        'note: Operaton ignores it and starts the process as if none were written',
+    });
+    return undefined;
+  }
   const ignored = IGNORED_START_SUBJECTS.get(defEl.$type);
   if (ignored !== undefined) {
     throw new UnsupportedEventFeatureError(
@@ -5776,6 +5846,7 @@ function readThrownMessageBinding(
   if (binding !== undefined) {
     refuseResultVariableBeside(binding, defEl, elementName, refusal);
     refuseTextDelegate(binding, id, `thrown message '${id}'`);
+    refuseClassHoldingExpression(binding, id, `thrown message '${id}'`);
     const unrunnable = unrunnableCodeBinding(
       binding,
       `operaton:${binding.kind}`,
@@ -6985,6 +7056,7 @@ function readServiceTaskBinding(
     refusal,
   );
   refuseTextDelegate(binding, id, `${subject.toLowerCase()} '${id}'`);
+  refuseClassHoldingExpression(binding, id, `${subject.toLowerCase()} '${id}'`);
   const unrunnable = unrunnableCodeBinding(binding, `operaton:${binding.kind}`);
   if (unrunnable !== undefined) throw refusal(...unrunnable);
 
@@ -7376,6 +7448,27 @@ function unrunnableCodeBinding(
     `'${attr}="${oneLine(name)}"', a class name holding an expression`,
     "note: Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'",
   ];
+}
+
+/**
+ * Where the engine instantiates the class each time the element runs, a name
+ * holding an expression fails every run: it is loaded as written, and no Java
+ * class name contains a brace.
+ */
+function refuseClassHoldingExpression(
+  binding: { kind: string; className?: string },
+  elementId: string,
+  subject: string,
+): void {
+  if (binding.kind !== 'class') return;
+  const name = binding.className ?? '';
+  if (!EXPRESSION_ANYWHERE.test(name)) return;
+  throw new ElementFailsEveryRunError(
+    elementId,
+    'class-name-holding-expression',
+    subject,
+    `note: its class name '${oneLine(name)}' holds an expression, and the engine loads the class by that literal name, so it finds none`,
+  );
 }
 
 /** A delegate expression that is not one template evaluates to text. */
@@ -9661,6 +9754,13 @@ function resolveListenerBinding(
       ownerId,
       `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
     );
+    if (!isExecutionListener && runsEveryTime) {
+      refuseClassHoldingExpression(
+        binding,
+        ownerId,
+        `the task listener on '${ownerId}'`,
+      );
+    }
     const unrunnable = unrunnableCodeBinding(binding, binding.kind);
     if (unrunnable === undefined) return binding;
     const [detail, note] = unrunnable;

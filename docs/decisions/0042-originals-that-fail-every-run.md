@@ -39,14 +39,14 @@ How should the import treat an original that deploys but holds an element that f
 Chosen option: a refusal class of its own.
 
 `ElementFailsEveryRunError` extends `UnsupportedConstructError`, so the CLI and the extension refuse it as they refuse every other construct and a consumer that classifies the whole family keeps one `instanceof` check.
-It carries the id of the element and a `shape` key drawn from `ALWAYS_FAILING_SHAPES`, an exported list of seventeen keys.
+It carries the id of the element and a `shape` key drawn from `ALWAYS_FAILING_SHAPES`, an exported list of eighteen keys.
 A harness tests for the class before the base class and groups on `shape`, so the category never depends on message text.
 A key keeps its meaning, and a new shape needs a refusal site that raises it.
 
 The message reads "the model deploys, but `<element>` fails every time it runs" and adds one note that names the cause.
 It says nothing about the rest of the model, which may run.
 
-The shapes are the ones where the engine source shows the failure on every run of the element: a flow condition, a conditional event's condition or a repetition's completion condition with no opener, with text around a template or empty, a delegate expression that is not one template, a task listener with a blank `class`, a task property with no `dst` or with `link` and no `src`, a user task date neither engine parser reads, a task priority that is not a number, a loop cardinality with text around a template, and a transaction without a start event.
+The shapes are the ones where the engine source shows the failure on every run of the element: a flow condition, a conditional event's condition or a repetition's completion condition with no opener, with text around a template or empty, a delegate expression that is not one template, a task listener with a blank `class`, a class name holding an expression on a task, a thrown message or such a task listener, a task property with no `dst` or with `link` and no `src`, a user task date neither engine parser reads, a task priority that is not a number, a loop cardinality with text around a template, and a transaction without a start event.
 Only a condition the engine evaluates on every run counts: a flow out of a parallel or event-based gateway, a default flow and a flow behind an unconditioned route of an exclusive gateway are never read.
 A conditional event's condition counts on an intermediate catch outside an event-based gateway, on a boundary event and on an event sub-process start, which the engine evaluates when it enters them, and not on the start of the process or on a branch of an event-based gateway, whose conditional branches are evaluated in an order the document does not fix.
 A completion condition counts on a repetition whose count is a constant whole number of two or more when sequential and of one or more when parallel, since a sequential repetition of one instance never reads it and a count from an expression or a collection may give no instance.

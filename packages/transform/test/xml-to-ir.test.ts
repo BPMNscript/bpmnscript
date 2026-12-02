@@ -1462,16 +1462,6 @@ ${content}
 
   it.each([
     [
-      'a start on an error, which Operaton ignores',
-      startTriggerXml('<bpmn:errorEventDefinition id="d" />'),
-      'TStart',
-      'a process cannot start on an error',
-      [
-        ...IGNORED,
-        "help: catch it with 'on error' inside the scope that raises it",
-      ],
-    ],
-    [
       'a start on an escalation, which Operaton ignores',
       startTriggerXml('<bpmn:escalationEventDefinition id="d" />'),
       'TStart',
@@ -1593,6 +1583,57 @@ ${content}
     ],
   ])('%s refuses', async (_title, xml, elementId, detail, notes) => {
     await expectEventRefusal(xml, elementId, detail, notes);
+  });
+
+  it.each([
+    [
+      'a start on an error imports as a plain start, with one warning',
+      startTriggerXml('<bpmn:errorEventDefinition id="d" />'),
+    ],
+    [
+      'a start on a named error imports the same, and the error root stays declared',
+      startTriggerXml(
+        '<bpmn:errorEventDefinition id="d" errorRef="Error_X" />',
+        {
+          roots: '  <bpmn:error id="Error_X" errorCode="X" />\n',
+        },
+      ),
+    ],
+  ])('%s', async (_title, xml) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    expect(byId(processes[0], 'TStart')).toEqual({
+      kind: 'startEvent',
+      id: 'TStart',
+    });
+    expect(warnings).toEqual([
+      {
+        elementId: 'TStart',
+        category: 'unmappedConstruct',
+        message:
+          "the error trigger on start 'TStart' was not imported\n" +
+          'note: Operaton ignores it and starts the process as if none were written',
+      },
+    ]);
+    const { diagnostics } = await validate(irToDsl(processes).source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
+  it('an error start beside a plain start fails the deployment like two plain starts', async () => {
+    await expectEventRefusal(
+      bpmnDefs`  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S1"><bpmn:errorEventDefinition id="d" /></bpmn:startEvent>
+    <bpmn:startEvent id="S2" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S1" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="S2" targetRef="E" />
+  </bpmn:process>`,
+      'S2',
+      "the process 'p' has 2 plain or timer starts",
+      [
+        'note: Operaton fails the deployment on it ("multiple none start events or timer start events not supported on process definition")',
+        'help: leave one plain or timer start, and give the others a message, signal or condition trigger',
+      ],
+    );
   });
 
   const EVENT_PROPERTIES = `<bpmn:extensionElements>
@@ -4173,7 +4214,7 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
 
     it.each([
       [
-        'a prefixed messageRef, which the engine resolves and this tool does not',
+        'a prefixed messageRef whose prefix no declaration binds',
         handlerDoc(
           '<bpmn:messageEventDefinition id="d" messageRef="tns:Message_1" />',
           {
@@ -9951,20 +9992,6 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
 
   it.each<RefusalRow>([
     [
-      'a class on a service task that starts with a template',
-      task('serviceTask', 'operaton:class="${pkg}.Worker"'),
-      UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: 'operaton:class=\"${pkg}.Worker\"', a class name holding an expression\n" +
-        CLASS_HOLDS_EXPRESSION,
-    ],
-    [
-      'a class on a business rule task with a template inside it',
-      task('businessRuleTask', 'operaton:class="com.#{pkg}.Rules"'),
-      UnsupportedServiceTaskFormError,
-      "business rule task 'T' uses an unsupported execution form: 'operaton:class=\"com.#{pkg}.Rules\"', a class name holding an expression\n" +
-        CLASS_HOLDS_EXPRESSION,
-    ],
-    [
       'a class on an execution listener that is a template',
       listener('task', 'executionListener', 'class="${x}"'),
       UnsupportedExtensionFormError,
@@ -10522,6 +10549,59 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       subject: "the task listener on 'T'",
       note: 'note: its class is blank, so the engine cannot load it',
     })),
+    ...[
+      [
+        'a service task',
+        task('serviceTask', 'operaton:class="${pkg}.Worker"'),
+        "service task 'T'",
+        '${pkg}.Worker',
+      ],
+      [
+        'a business rule task',
+        task('businessRuleTask', 'operaton:class="com.#{pkg}.Rules"'),
+        "business rule task 'T'",
+        'com.#{pkg}.Rules',
+      ],
+      [
+        'a thrown message',
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="T">
+      <bpmn:messageEventDefinition operaton:class="\${bean}" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />`,
+        "thrown message 'T'",
+        '${bean}',
+      ],
+      [
+        "a task listener on 'create'",
+        listenerOn('create', 'class="${bean}"'),
+        "the task listener on 'T'",
+        '${bean}',
+      ],
+      [
+        "a task listener on 'complete'",
+        listenerOn('complete', 'class="#{bean}"'),
+        "the task listener on 'T'",
+        '#{bean}',
+      ],
+      [
+        "a task listener on 'assignment' of a task with a fixed assignee",
+        listenerOn(
+          'assignment',
+          'class="${bean}"',
+          'operaton:assignee="kermit"',
+        ),
+        "the task listener on 'T'",
+        '${bean}',
+      ],
+    ].map(([title, xml, subject, className]): Row => ({
+      title: `a class name holding an expression on ${title}`,
+      xml,
+      shape: 'class-name-holding-expression',
+      elementId: 'T',
+      subject,
+      note: `note: its class name '${className}' holds an expression, and the engine loads the class by that literal name, so it finds none`,
+    })),
     {
       title:
         'a completion condition that is text on a parallel repetition of one run',
@@ -10905,6 +10985,28 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       UnsupportedExtensionFormError,
       TEXT_DELEGATE,
     ],
+    ...[
+      ["an 'update' listener", listenerOn('update', 'class="${bean}"')],
+      [
+        "an 'assignment' listener of a task with no assignee",
+        listenerOn('assignment', 'class="${bean}"'),
+      ],
+    ].map(
+      ([title, xml]): [
+        string,
+        string,
+        abstract new (...args: never[]) => UnsupportedConstructError,
+        string,
+      ] => [
+        `a class name holding an expression on ${title}`,
+        xml,
+        UnsupportedExtensionFormError,
+        unevaluatedListener(
+          `'class="\${bean}"', a class name holding an expression`,
+          "Operaton loads the class by that literal name every time it runs and fails, since no class name contains '{'",
+        ),
+      ],
+    ),
   ];
 
   it.each(ordinaryRows)(
@@ -10943,11 +11045,7 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
     ]);
   });
 
-  it('a task listener class that is a template, and an empty variable mapping class, keep their earlier classes', async () => {
-    await expectRefusal(
-      xmlToIr(listener('userTask', 'taskListener', 'class="${x}"')),
-      UnsupportedExtensionFormError,
-    );
+  it('an empty variable mapping class keeps its earlier class', async () => {
     await expectRefusal(
       xmlToIr(
         task(
@@ -12692,5 +12790,97 @@ describe('xmlToIr: form properties', () => {
       "the form field id 'p\\nq' is one the script cannot spell\n" +
         'note: the id is the variable the engine sets, so writing another would change what runs, and a line break cannot be written even in backticks',
     );
+  });
+});
+
+describe('xmlToIr: a message or signal reference written as a qualified name', () => {
+  const TARGET = 'http://test';
+  /** The process's content, with the message and signal roots it refers to. */
+  const qnameDoc = (
+    body: string,
+    declaration: string | undefined = `xmlns:tns="${TARGET}"`,
+  ): string =>
+    bpmnDefs`  <bpmn:message id="Msg" name="Ping" />
+  <bpmn:signal id="Sig" name="Go" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+${body}
+  </bpmn:process>`.replace(
+      `targetNamespace="${TARGET}"`,
+      `targetNamespace="${TARGET}" ${declaration}`,
+    );
+  const start = (definition: string): string =>
+    `    <bpmn:startEvent id="S">${definition}</bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />`;
+  const messageStart = (ref: string): string =>
+    start(`<bpmn:messageEventDefinition messageRef="${ref}" />`);
+  const signalStart = (ref: string): string =>
+    start(`<bpmn:signalEventDefinition signalRef="${ref}" />`);
+  const receive = (ref: string): string =>
+    `    <bpmn:startEvent id="S" />
+    <bpmn:receiveTask id="S2" messageRef="${ref}" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="S2" />
+    <bpmn:sequenceFlow id="F2" sourceRef="S2" targetRef="E" />`;
+
+  it.each([
+    [
+      'a message start whose prefix is bound to the target namespace',
+      messageStart('tns:Msg'),
+      'S',
+      { kind: 'message', messageName: 'Ping' },
+    ],
+    [
+      'a signal start whose prefix is bound to the target namespace',
+      signalStart('tns:Sig'),
+      'S',
+      { kind: 'signal', signalName: 'Go' },
+    ],
+    [
+      'a receive task whose prefix is bound to the target namespace',
+      receive('tns:Msg'),
+      'S2',
+      undefined,
+    ],
+  ])(
+    '%s resolves to the root, as the engine does',
+    async (_title, body, id, eventDefinition) => {
+      const { processes } = await xmlToIr(qnameDoc(body));
+      const node = byId(processes[0], id);
+      if (eventDefinition === undefined) {
+        expect(node).toMatchObject({
+          kind: 'receiveTask',
+          messageName: 'Ping',
+        });
+      } else {
+        expect(node).toMatchObject({ eventDefinition });
+      }
+      const { diagnostics } = await validate(irToDsl(processes).source);
+      expect(diagnostics.map((d) => d.message)).toEqual([]);
+    },
+  );
+
+  const NO_MESSAGE_ROOT =
+    "its message reference ('messageRef=\"tns:Msg\"') names no 'bpmn:Message' root";
+  it.each([
+    [
+      'a prefix bound to another namespace than the target',
+      qnameDoc(messageStart('tns:Msg'), 'xmlns:tns="http://other"'),
+      NO_MESSAGE_ROOT,
+    ],
+    [
+      'a prefix bound to the target namespace and an id no message carries',
+      qnameDoc(messageStart('tns:Nope')),
+      "its message reference ('messageRef=\"tns:Nope\"') names no 'bpmn:Message' root",
+    ],
+    [
+      'a signal prefix bound to another namespace than the target',
+      qnameDoc(signalStart('tns:Sig'), 'xmlns:tns="http://other"'),
+      "its signal reference ('signalRef=\"tns:Sig\"') names no 'bpmn:Signal' root",
+    ],
+  ])('%s still refuses', async (_title, xml, detail) => {
+    await expectEventRefusal(xml, 'S', detail, [
+      "note: BPMNscript matches it to a root id as written, and Operaton refuses a reference it cannot resolve through the document's namespace declarations",
+    ]);
   });
 });

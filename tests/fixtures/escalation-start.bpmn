@@ -3,20 +3,20 @@
     xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
     xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    id="Definitions_ErrorStart"
+    id="Definitions_EscalationStart"
     targetNamespace="http://bpmn.io/schema/bpmn"
     exporter="Operaton Modeler"
     exporterVersion="5.0.0">
 
-  <bpmn:process id="error-start" name="Error Start" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="escalation-start" name="Escalation Start" isExecutable="true" operaton:historyTimeToLive="P30D">
 
-    <bpmn:startEvent id="ShipmentFailed">
-      <bpmn:outgoing>Flow_ShipmentFailed_Notify</bpmn:outgoing>
-      <bpmn:errorEventDefinition id="ErrDef_1" />
+    <bpmn:startEvent id="ShipmentLate">
+      <bpmn:outgoing>Flow_ShipmentLate_Notify</bpmn:outgoing>
+      <bpmn:escalationEventDefinition id="EscDef_1" />
     </bpmn:startEvent>
 
     <bpmn:userTask id="Notify" name="Notify team">
-      <bpmn:incoming>Flow_ShipmentFailed_Notify</bpmn:incoming>
+      <bpmn:incoming>Flow_ShipmentLate_Notify</bpmn:incoming>
       <bpmn:outgoing>Flow_Notify_Done</bpmn:outgoing>
     </bpmn:userTask>
 
@@ -24,7 +24,7 @@
       <bpmn:incoming>Flow_Notify_Done</bpmn:incoming>
     </bpmn:endEvent>
 
-    <bpmn:sequenceFlow id="Flow_ShipmentFailed_Notify" sourceRef="ShipmentFailed" targetRef="Notify" />
+    <bpmn:sequenceFlow id="Flow_ShipmentLate_Notify" sourceRef="ShipmentLate" targetRef="Notify" />
     <bpmn:sequenceFlow id="Flow_Notify_Done" sourceRef="Notify" targetRef="Done" />
 
   </bpmn:process>

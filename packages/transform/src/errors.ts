@@ -377,6 +377,7 @@ export const ALWAYS_FAILING_SHAPES = [
   'task-priority-not-a-number',
   'loop-cardinality-text-around-template',
   'transaction-without-start',
+  'class-name-holding-expression',
 ] as const;
 
 export type AlwaysFailingShape = (typeof ALWAYS_FAILING_SHAPES)[number];
