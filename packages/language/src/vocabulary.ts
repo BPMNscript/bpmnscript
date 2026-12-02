@@ -334,7 +334,19 @@ export const VALUE_DOCUMENTATION_KEYS = {
   each: 'eachDocumentation',
 } as const;
 
-const LABEL_KEYS = ['label', DOCUMENTATION_KEY] as const;
+export const LABEL_KEY = 'label';
+
+const LABEL_KEYS = [LABEL_KEY, DOCUMENTATION_KEY] as const;
+
+/**
+ * The keys of a gateway statement's head parens: the split's (or the loop
+ * gateway's) label and job settings.
+ */
+export const GATEWAY_HEAD_KEYS: readonly string[] = [LABEL_KEY, ...ENGINE_KEYS];
+
+/** The same keys for the join, on the statements that synthesize one. */
+export const GATEWAY_JOIN_KEYS: readonly string[] =
+  GATEWAY_HEAD_KEYS.map(joinSettingKey);
 
 export const PROCESS_ENGINE_HEADER_KEYS = [
   'versionTag',
@@ -342,6 +354,14 @@ export const PROCESS_ENGINE_HEADER_KEYS = [
   'candidateStarterUsers',
   'candidateStarterGroups',
 ] as const;
+
+/**
+ * The unquoted `historyTimeToLive` value of a process that sets none. Operaton
+ * gives such a process the engine's configured default and, while
+ * `enforceHistoryTimeToLive` is on and no default is configured, refuses to
+ * deploy it.
+ */
+export const HISTORY_TIME_TO_LIVE_NONE = 'none';
 
 /** The one header setting that takes a boolean rather than text. */
 export const STARTABLE_KEY = 'isStartableInTasklist';
@@ -492,6 +512,17 @@ export function eventBindingFieldsFor(trigger: string): readonly string[] {
 }
 
 export const EXECUTION_LISTENER_EVENTS = ['start', 'end'] as const;
+
+/**
+ * Operaton reads execution listeners on every activity, gateways included,
+ * and refuses any other event there.
+ */
+export const GATEWAY_LISTENER_EVENTS: readonly string[] =
+  EXECUTION_LISTENER_EVENTS;
+
+/** The join's listeners, on the statements that synthesize one. */
+export const GATEWAY_JOIN_LISTENER_EVENTS: readonly string[] =
+  GATEWAY_LISTENER_EVENTS.map(joinSettingKey);
 
 /** Operaton's event for a sequence-flow listener, which BPMNscript has no position for. */
 export const FLOW_LISTENER_EVENT = 'take';

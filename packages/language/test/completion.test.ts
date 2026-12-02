@@ -704,9 +704,9 @@ describe('the completions offered at a caret', () => {
       CATCH_TRIGGERS,
     ],
     [
-      'a race branch header offers every await trigger but link',
+      'a race branch header offers every await trigger but link, and before the first branch a listener',
       'process p {\n  await { |\n}',
-      RACE_TRIGGERS,
+      [LISTENER_KEYWORD, ...RACE_TRIGGERS],
     ],
     [
       'the start trigger position offers the kinds a process can start on',

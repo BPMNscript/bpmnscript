@@ -20,6 +20,9 @@ import type {
   CallActivity,
   RaceStatement,
   VariableMapping,
+  Statement,
+  Listener,
+  Block,
 } from '@bpmn-script/language';
 import {
   attributeBlockRuleOf,
@@ -327,6 +330,127 @@ describe('Parsing - gateway settings', () => {
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);
+  });
+
+  /** Each listener as its event (with a parameter count when it has some), each body as its first statement. */
+  function gatewayMembers(statement: Statement) {
+    const node = statement as Statement & {
+      listeners?: Listener[];
+      then?: Block;
+      elseIfs?: { body: Block }[];
+      elseBlock?: Block;
+      body?: Block;
+      branches?: { body: Block }[];
+    };
+    const bodies = [
+      node.then,
+      ...(node.elseIfs ?? []).map((elseIf) => elseIf.body),
+      node.elseBlock,
+      node.body,
+      ...(node.branches ?? []).map((branch) => branch.body),
+    ].filter((body) => body !== undefined);
+    return {
+      listeners: (node.listeners ?? []).map((listener) =>
+        listener.params.length > 0
+          ? `${listener.event}{${listener.params.length}}`
+          : listener.event,
+      ),
+      bodies: bodies.map((body) => {
+        const first = body.statements[0];
+        return first ? `${first.$type} ${(first as UserTask).name}` : 'empty';
+      }),
+    };
+  }
+
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      listeners: readonly string[],
+      bodies: readonly string[],
+    ]
+  >([
+    [
+      'parallel braces hold split and join listeners before the branches',
+      'parallel { on start(class: "a.S")  on joinEnd(class: "a.J")  { user A } { user B } }',
+      ['start', 'joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if takes a member block between head and then-block',
+      'if (x) { on start(class: "a.S") } { user A } else { user B }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if without a member block keeps its then-block',
+      'if (x) { user A }',
+      [],
+      ['UserTask A'],
+    ],
+    [
+      'an if whose then-block holds only a listener is not a member block',
+      'if (x) { on end(class: "a.E") } else { user B }',
+      [],
+      ['empty', 'UserTask B'],
+    ],
+    [
+      'an if with settings takes its member block after the parens',
+      'if (x) (label: "L") { on joinEnd(class: "a.J") } { user A } else if (y) { user B }',
+      ['joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a while takes a member block between head and body',
+      'while (x) { on end(class: "a.E") } { user A }',
+      ['end'],
+      ['UserTask A'],
+    ],
+    [
+      'a do takes a member block between keyword and body',
+      'do { on start(class: "a.S") } { user A } while (x)',
+      ['start'],
+      ['UserTask A'],
+    ],
+    [
+      'race braces hold listeners before the branches',
+      'await (asyncBefore: true) { on end(class: "a.E")  timer("PT1H") { user A }  message("M") { user B } }',
+      ['end'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty block after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") {} { user A } { user B } }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a block of parameters after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") { input x = 1 } { user A } { user B } }',
+      ['start{1}'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty first branch after a parallel listener follows its written parameter block',
+      'parallel { on start(class: "a.S") {} {} { user B } }',
+      ['start'],
+      ['empty', 'UserTask B'],
+    ],
+  ])('%s', async (_title, statement, listeners, bodies) => {
+    expect(
+      gatewayMembers(
+        await statementAt<Statement>(`process p { ${statement} }`),
+      ),
+    ).toEqual({ listeners, bodies });
+  });
+
+  test('a subprocess member block keeps its listener and its body', async () => {
+    await expectBody(
+      'process p { subprocess S { on message("M") {} } { user B } }',
+      [
+        'SubProcess(name="S", listeners=[Listener(event="message", items=[ParenValue(value=LiteralString(value="M"))])], body=Block(statements=[UserTask(name="B")]))',
+      ],
+    );
   });
 });
 
@@ -951,6 +1075,14 @@ describe('Parsing - sources the parser rejects', () => {
         "unexpected '}' outside any process",
       ],
     ],
+    [
+      'an empty first branch directly after a parallel listener is read as its parameter block',
+      `process p { parallel { on start(class: "a.S") {} { user B } } }`,
+      [
+        "expected 'if', '{', or 'else' after '}'",
+        "unexpected '}' outside any process",
+      ],
+    ],
     // The `else if` row blames `if`: with the parens breaking the `else if`
     // shape, the lookahead settles on `else` taking a block or `fail`.
     [
@@ -1255,7 +1387,15 @@ describe('Parsing - a slot has one spelling', () => {
       'a listener binding is written in the parens, not in a block of its own',
       `process p { user U { on create { class = "com.acme.L" } } }`,
       `process p { user U { on create(class: "com.acme.L") } }`,
-      [stepKeywordOnly('class')],
+      // A parallel branch may follow a listener, so a block no parameter
+      // opens is read as the next branch, and the member block ends before it.
+      [
+        "expected '}' after '{'",
+        "'class' does not open a block member\n" +
+          "note: a block holds parameters such as 'input name = value', 'in' or 'out' mappings, listeners, and forms\n" +
+          "help: write a setting in the parens, as '(class: ...)'",
+        "unexpected '}' outside any process",
+      ],
     ],
     [
       'a process label is a setting on the head, not a header declaration',
