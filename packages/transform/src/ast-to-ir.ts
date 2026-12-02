@@ -161,6 +161,7 @@ import type {
   ServiceTask as IrServiceTask,
   ServiceTaskBinding,
   StartEvent as IrStartEvent,
+  BoundaryEvent as IrBoundaryEvent,
   TaskListener,
   VersionBinding,
 } from './ir/types.js';
@@ -1233,16 +1234,25 @@ function lowerBoundaryHandler(
   x: string,
 ): void {
   const id = makeBoundaryEventId(hostId, stmt.trigger, builder.taken);
-  builder.flowElements.push({
+  const eventDefinition = handlerEventDefinition(stmt);
+  const boundary: IrBoundaryEvent = {
     kind: 'boundaryEvent',
     id,
     attachedToRef: hostId,
-    eventDefinition: handlerEventDefinition(stmt),
+    eventDefinition,
     ...(hasFlag(stmt.items, 'alongside') ? { cancelActivity: false } : {}),
     ...readEngineAttributes(stmt),
-  });
+  };
+  builder.flowElements.push(boundary);
 
   const body = lowerBlock(builder, stmt.body.statements, x);
+  if (eventDefinition.kind === 'compensation') {
+    // Operaton refuses any flow into or out of a compensation handler.
+    if (body.entry !== null) {
+      boundary.compensationHandler = body.entry;
+    }
+    return;
+  }
   if (body.entry !== null) {
     addFlow(builder, id, body.entry);
   }
@@ -1388,7 +1398,7 @@ function emitEventDefinition(stmt: EmitStatement): EmitEventDefinition {
     case 'signal':
       return { kind: 'signal', signalName: code ?? '' };
     case 'compensation':
-      return { kind: 'compensation' };
+      return compensationThrow(stmt.items);
     case 'link':
       return { kind: 'link', linkName: code ?? '' };
     case 'escalation':
@@ -1420,7 +1430,7 @@ function throwEventDefinition(stmt: ThrowStatement): EndEventDefinition {
     case 'escalation':
       return { kind: 'escalation', escalationCode: code };
     case 'compensation':
-      return { kind: 'compensation' };
+      return compensationThrow(stmt.items);
     case 'signal':
       return { kind: 'signal', signalName: code ?? '' };
     case 'message':
@@ -1429,6 +1439,20 @@ function throwEventDefinition(stmt: ThrowStatement): EndEventDefinition {
     case undefined:
       return { kind: 'error', errorCode: code };
   }
+}
+
+/**
+ * The target is read from the reference text, which survives an unresolved
+ * step; a step name is its id.
+ */
+function compensationThrow(items: ParenItem[]): {
+  kind: 'compensation';
+  activityRef?: string;
+} {
+  const payload = payloadItemOf(items)?.value;
+  return payload !== undefined && isVarRef(payload)
+    ? { kind: 'compensation', activityRef: payload.ref.$refText }
+    : { kind: 'compensation' };
 }
 
 const ALWAYS_TRUE = '${true}';
