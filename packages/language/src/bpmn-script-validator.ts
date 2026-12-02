@@ -208,6 +208,10 @@ import {
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_VARIABLE_KEY,
   formatPlainWordList,
   formatWordList,
   formFieldVariableType,
@@ -357,6 +361,7 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...CONDITION_TRIGGER_KEYS,
   joinSettingKey(LABEL_KEY),
   ...VARIABLE_DECLARATION_KEYS,
+  FORM_PROPERTY_VARIABLE_KEY,
 ]);
 
 const CONDITIONAL_VARIABLE_EVENT_SET: ReadonlySet<string> = new Set(
@@ -503,6 +508,13 @@ const FORM_FIELD_TYPE_SET: ReadonlySet<string> = new Set(FORM_FIELD_TYPES);
 const FORM_FIELD_SETTING_KEY_SET: ReadonlySet<string> = new Set(
   FORM_FIELD_SETTING_KEYS,
 );
+const FORM_PROPERTY_SETTING_KEY_SET: ReadonlySet<string> = new Set(
+  FORM_PROPERTY_SETTING_KEYS,
+);
+const FORM_PROPERTY_TYPES: readonly string[] = [
+  ...FORM_FIELD_TYPES,
+  FORM_PROPERTY_UNTYPED,
+];
 const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   GATEWAY_JOIN_LISTENER_EVENTS,
 );
@@ -1153,6 +1165,79 @@ export const unknownFormFieldSettingMessage = (id: string, key: string) =>
     `help: write ${formatWordList(FORM_FIELD_SETTING_KEYS)}`,
   );
 
+/** The label a form block is written with: `form` or `form properties`. */
+const formBlockLabel = (form: FormBlock): string =>
+  form.kind === FORM_PROPERTIES_WORD ? `form ${FORM_PROPERTIES_WORD}` : 'form';
+
+export const unknownFormBlockMessage = (word: string) =>
+  diagnosticText(
+    `unknown form block '${word}'`,
+    `help: write 'form { }' or 'form ${FORM_PROPERTIES_WORD} { }'`,
+  );
+
+export const secondFormBlockMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} has a second '${label}' block`,
+    `note: it may declare one '${label}' block at most`,
+  );
+
+export const formBlockHostMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} cannot declare a '${label}' block`,
+    'note: forms belong on start events and user tasks',
+  );
+
+export const formPropertyTypeMessage = (id: string, type: string) =>
+  diagnosticText(
+    `form property '${id}' has type '${type}', which a form cannot use`,
+    `help: use ${formatPlainWordList(FORM_PROPERTY_TYPES)}`,
+  );
+
+export const formPropertySettingsOnlyMessage = (id: string, text: string) =>
+  `'${text}' in form property '${id}' is not a 'key: value' setting`;
+
+export const unknownFormPropertySettingMessage = (id: string, key: string) =>
+  diagnosticText(
+    `unknown form property setting '${key}' on '${id}'`,
+    `help: write ${formatWordList(FORM_PROPERTY_SETTING_KEYS)}`,
+  );
+
+export const formPropertyPatternMisfitMessage = (id: string, type: string) =>
+  diagnosticText(
+    `setting 'pattern' does not fit the ${type} form property '${id}'`,
+    "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type",
+  );
+
+export const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
+  "setting 'variable' is not a quoted name or a bare word",
+  'note: the engine reads it as text and never evaluates it',
+  `help: write 'variable: "name"'`,
+);
+
+/** The `key: value` text slot every quoted-string setting shares. */
+export const textValueShapeMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is not a quoted string or a "\${...}" expression`,
+    'help: put the value in quotes',
+  );
+
+export const formPropertyValuesMessage = (id: string, type: string) =>
+  diagnosticText(
+    `the ${type} form property '${id}' cannot take value lines`,
+    "note: value lines belong on an 'enum' form property",
+  );
+
+export const formPropertyMemberMessage = (id: string, direction: string) =>
+  diagnosticText(
+    `form property '${id}' cannot take '${direction}' lines`,
+    direction === PROPERTY_DIRECTION
+      ? 'note: a form property has no properties'
+      : "note: its block takes value lines on an 'enum' form property alone",
+  );
+
+export const duplicateFormPropertyMessage = (id: string) =>
+  `duplicate form property '${id}'`;
+
 export const constraintMisfitMessage = (
   name: string,
   field: FormField,
@@ -1330,6 +1415,24 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   | typeof BUSINESS_KEY_FIELD_KEY,
   ValueShapeRule
 >;
+
+/** A bare word is the variable's name, read as text. */
+const variableName: ValueShapeRule = (_key, value) =>
+  isLiteralString(value) || (isVarRef(value) && value.accessors.length === 0)
+    ? undefined
+    : FORM_PROPERTY_VARIABLE_MESSAGE;
+
+const quotedText: ValueShapeRule = (key, value) =>
+  isFieldValue(value) ? undefined : textValueShapeMessage(key);
+
+const FORM_PROPERTY_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
+  required: unquotedBoolean,
+  readable: unquotedBoolean,
+  writable: unquotedBoolean,
+  [FORM_PROPERTY_VARIABLE_KEY]: variableName,
+  expression: quotedText,
+  [DATE_PATTERN_KEY]: datePatternShape,
+};
 
 const headerLiteral: ValueShapeRule = (key, value) =>
   isLiteralString(value) ? undefined : headerLiteralMessage(key);
@@ -3050,6 +3153,7 @@ export class BpmnScriptValidator {
       }
       if (!isStartEvent(node) && !isUserTask(node)) continue;
       for (const form of node.forms) {
+        if (form.kind !== undefined) continue;
         for (const field of form.fields) {
           if (field.id === undefined || field.type === undefined) continue;
           const type = formFieldVariableType(field.type);
@@ -3802,18 +3906,24 @@ export class BpmnScriptValidator {
     ownerDescription: string,
     accept: ValidationAcceptor,
   ): void {
-    forms.slice(1).forEach((form) => {
-      accept(
-        'error',
-        diagnosticText(
-          `${ownerDescription} has a second 'form' block`,
-          "note: it may declare one 'form' block at most",
-        ),
-        { node: form },
-      );
-    });
+    for (const kind of [undefined, FORM_PROPERTIES_WORD]) {
+      forms
+        .filter((form) => form.kind === kind)
+        .slice(1)
+        .forEach((form) => {
+          accept(
+            'error',
+            secondFormBlockMessage(ownerDescription, formBlockLabel(form)),
+            { node: form },
+          );
+        });
+    }
 
     for (const form of forms) {
+      if (form.kind === FORM_PROPERTIES_WORD) {
+        this.checkFormProperties(form, accept);
+        continue;
+      }
       forEachDuplicate(
         form.fields,
         (field) => field.id,
@@ -3840,6 +3950,114 @@ export class BpmnScriptValidator {
         accept('error', SECOND_BUSINESS_KEY_FIELD_MESSAGE, {
           node: flag,
           property: 'key',
+        });
+      }
+    }
+  }
+
+  /** The grammar admits any word after `form`; only `properties` stands for a block the engine reads. */
+  private refuseUnknownFormWords(
+    forms: FormBlock[],
+    accept: ValidationAcceptor,
+  ): FormBlock[] {
+    return forms.filter((form) => {
+      if (form.kind === undefined || form.kind === FORM_PROPERTIES_WORD) {
+        return true;
+      }
+      accept('error', unknownFormBlockMessage(form.kind), {
+        node: form,
+        property: 'kind',
+      });
+      return false;
+    });
+  }
+
+  /**
+   * A form property is `operaton:formProperty`: its keys are read as
+   * attributes, a misspelt boolean fails the deployment, and no property line
+   * has a slot.
+   */
+  private checkFormProperties(
+    form: FormBlock,
+    accept: ValidationAcceptor,
+  ): void {
+    forEachDuplicate(
+      form.fields,
+      (field) => field.id,
+      (field) =>
+        accept('error', duplicateFormPropertyMessage(field.id), {
+          node: field,
+          property: 'id',
+        }),
+    );
+    for (const field of form.fields) {
+      if (field.id === undefined || field.type === undefined) continue;
+      if (!FORM_PROPERTY_TYPES.includes(field.type)) {
+        accept('error', formPropertyTypeMessage(field.id, field.type), {
+          node: field,
+          property: 'type',
+        });
+      }
+
+      for (const item of field.items) {
+        if (!isSetting(item)) {
+          accept(
+            'error',
+            formPropertySettingsOnlyMessage(
+              field.id,
+              item.$cstNode?.text ?? '',
+            ),
+            { node: item },
+          );
+        }
+      }
+      const settings = settingsOf(field.items);
+      this.checkDuplicateKeys(settings, accept);
+      for (const setting of settings) {
+        if (!FORM_PROPERTY_SETTING_KEY_SET.has(setting.key)) {
+          accept(
+            'error',
+            unknownFormPropertySettingMessage(field.id, setting.key),
+            { node: setting, property: 'key' },
+          );
+        } else if (setting.key === DATE_PATTERN_KEY && field.type !== 'date') {
+          accept(
+            'error',
+            formPropertyPatternMisfitMessage(field.id, field.type),
+            { node: setting, property: 'key' },
+          );
+        } else {
+          const shape = FORM_PROPERTY_VALUE_RULES[setting.key]?.(
+            setting.key,
+            setting.value,
+          );
+          if (shape !== undefined) {
+            accept('error', shape, { node: setting, property: 'value' });
+          }
+        }
+      }
+
+      if (field.type === 'enum') {
+        forEachDuplicate(
+          field.values,
+          (value) => value.id,
+          (value) =>
+            accept('error', duplicateValueMessage(value.id), {
+              node: value,
+              property: 'id',
+            }),
+        );
+      } else {
+        for (const value of field.values) {
+          accept('error', formPropertyValuesMessage(field.id, field.type), {
+            node: value,
+          });
+        }
+      }
+      for (const param of field.params) {
+        accept('error', formPropertyMemberMessage(field.id, param.direction), {
+          node: param,
+          property: 'direction',
         });
       }
     }
@@ -3977,14 +4195,9 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const form of forms) {
-      accept(
-        'error',
-        diagnosticText(
-          `${description} cannot declare a 'form' block`,
-          'note: forms belong on start events and user tasks',
-        ),
-        { node: form },
-      );
+      accept('error', formBlockHostMessage(description, formBlockLabel(form)), {
+        node: form,
+      });
     }
   }
 
@@ -4091,14 +4304,10 @@ export class BpmnScriptValidator {
         !isLiteralString(attr.value) &&
         !isRawExpr(attr.value)
       ) {
-        accept(
-          'error',
-          diagnosticText(
-            `setting '${attr.key}' is not a quoted string or a "\${...}" expression`,
-            'help: put the value in quotes',
-          ),
-          { node: attr, property: 'value' },
-        );
+        accept('error', textValueShapeMessage(attr.key), {
+          node: attr,
+          property: 'value',
+        });
       } else if (
         DUE_DATE_KEY_SET.has(attr.key) &&
         isLiteralString(attr.value) &&
@@ -4162,10 +4371,11 @@ export class BpmnScriptValidator {
     this.checkJobSettingPairing(owner, rule, settings, accept);
     this.checkFlags(owner.items, rule.flags, rule.description, accept);
     if ('forms' in owner) {
+      const forms = this.refuseUnknownFormWords(owner.forms, accept);
       if (rule.forms) {
-        this.checkFormBlocks(owner.forms, rule.description, accept);
+        this.checkFormBlocks(forms, rule.description, accept);
       } else {
-        this.rejectFormBlock(owner.forms, rule.description, accept);
+        this.rejectFormBlock(forms, rule.description, accept);
       }
     }
     this.checkIoParameters(owner, rule, accept);

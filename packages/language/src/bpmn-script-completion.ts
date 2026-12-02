@@ -28,6 +28,7 @@ import {
   isCodeDecl,
   isDoWhileStatement,
   isEmitStatement,
+  isFormBlock,
   isFormField,
   isIfStatement,
   isListener,
@@ -112,6 +113,9 @@ import {
   FIELD_DIRECTION,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_UNTYPED,
   gatewayStatementRuleOf,
   HANDLER_START_TRIGGERS,
   INPUT_DIRECTION,
@@ -357,6 +361,20 @@ const FORM_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [BUSINESS_KEY_FIELD_KEY]: `${BUSINESS_KEY_FIELD_KEY}: true`,
 };
 
+/** `readable` and `writable` default to true, so only `false` changes anything. */
+const FORM_PROPERTY_SNIPPETS: Readonly<Record<string, string>> = {
+  ...SETTING_SNIPPETS,
+  readable: 'readable: false',
+  writable: 'writable: false',
+  variable: 'variable: "${1:name}"',
+  expression: 'expression: "${1:#{bean.value}}"',
+};
+
+/** A form field's `property` and value lines have no slot on a form property. */
+const inFormProperties = (field: AstNode): boolean =>
+  isFormBlock(field.$container) &&
+  field.$container.kind === FORM_PROPERTIES_WORD;
+
 const DECLARATION_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_CODE_FIELD]: `${EVENT_CODE_FIELD}: "\${1:code}"`,
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: "\${1:message}"`,
@@ -534,7 +552,9 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
     ]);
   }
   if (isFormField(node)) {
-    return settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
+    return inFormProperties(node)
+      ? settingForms(FORM_PROPERTY_SETTING_KEYS, FORM_PROPERTY_SNIPPETS)
+      : settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
   }
   if (isCodeDecl(node)) {
     return settingForms(
@@ -617,7 +637,7 @@ function parameterDirectionsOf(owner: AstNode): readonly string[] {
     return bindsAField(owner) ? [FIELD_DIRECTION] : [];
   }
   if (isFormField(owner)) {
-    return [PROPERTY_DIRECTION];
+    return inFormProperties(owner) ? [] : [PROPERTY_DIRECTION];
   }
   const rule = attributeBlockRuleOf(owner);
   if (!rule) return [];
@@ -1023,18 +1043,27 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       return;
     }
     // A form field's type admits any word; offer the form types instead of the grammar's var types.
-    if (
-      next.property === 'type' &&
-      AstUtils.getContainerOfType(context.node, isFormField)
-    ) {
+    const typedField = AstUtils.getContainerOfType(context.node, isFormField);
+    if (next.property === 'type' && typedField) {
       if (!GrammarAST.isKeyword(next.feature)) {
         this.acceptWords(
           context,
           acceptor,
-          FORM_FIELD_TYPES,
+          inFormProperties(typedField)
+            ? [...FORM_FIELD_TYPES, FORM_PROPERTY_UNTYPED]
+            : FORM_FIELD_TYPES,
           'BPMNscript form type',
         );
       }
+      return;
+    }
+    if (next.property === 'kind' && isFormBlock(context.node)) {
+      this.acceptWords(
+        context,
+        acceptor,
+        [FORM_PROPERTIES_WORD],
+        'BPMNscript form kind',
+      );
       return;
     }
     if (GrammarAST.isCrossReference(next.feature)) {

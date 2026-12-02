@@ -915,6 +915,9 @@ export const FORM_FIELD_SETTING_KEYS: readonly string[] = [
  */
 export const FORM_PROPERTIES_WORD = 'properties';
 
+/** Names the process variable a form property reads and writes, as text: a bare word there is no variable use. */
+export const FORM_PROPERTY_VARIABLE_KEY = 'variable';
+
 /**
  * A form property's settings, named as `DefaultFormHandler.parseFormProperties`
  * reads them, `pattern` standing for `datePattern` as on a form field. The
@@ -924,7 +927,7 @@ export const FORM_PROPERTY_SETTING_KEYS: readonly string[] = [
   'required',
   'readable',
   'writable',
-  'variable',
+  FORM_PROPERTY_VARIABLE_KEY,
   'expression',
   DATE_PATTERN_KEY,
 ];

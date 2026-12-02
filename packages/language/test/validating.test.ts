@@ -3206,6 +3206,139 @@ checks('Validation - form fields', [
   ],
 ]);
 
+const PROPERTY_TYPES = 'string, number, boolean, date, enum, or any';
+const PROPERTY_KEYS =
+  "'required', 'readable', 'writable', 'variable', 'expression', or 'pattern'";
+const VARIABLE_SHAPE =
+  "setting 'variable' is not a quoted name or a bare word\nnote: the engine reads it as text and never evaluates it\nhelp: write 'variable: \"name\"'";
+const EXPRESSION_SHAPE = `setting 'expression' is not a quoted string or a "\${...}" expression\nhelp: put the value in quotes`;
+const formPropertiesIn = (fields: string) =>
+  `process p { user T { form properties { ${fields} } } }`;
+const unknownFormProperty = (id: string, key: string) =>
+  `unknown form property setting '${key}' on '${id}'\nhelp: write ${PROPERTY_KEYS}`;
+const propertyPatternMisfit = (id: string, type: string) =>
+  `setting 'pattern' does not fit the ${type} form property '${id}'\n` +
+  "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type";
+const propertyValueLines = (id: string, type: string) =>
+  `the ${type} form property '${id}' cannot take value lines\n` +
+  "note: value lines belong on an 'enum' form property";
+const propertyMember = (id: string, direction: string) =>
+  `form property '${id}' cannot take '${direction}' lines\n` +
+  (direction === 'property'
+    ? 'note: a form property has no properties'
+    : "note: its block takes value lines on an 'enum' form property alone");
+
+checks('Validation - form properties', [
+  [
+    'a form properties block takes every engine setting, an untyped property, enum values and a bare variable word',
+    formPropertiesIn(
+      `amount: number "Amount" = 5 (required: true, readable: false, writable: false, variable: "v", expression: "#{bean.x}")
+       plan: enum "Plan" (variable: other) { a "A" b }
+       day: date (pattern: "dd/MM/yyyy", expression: "x")
+       free: any`,
+    ),
+    [],
+  ],
+  [
+    'a form properties block stands beside a form block, and their fields never disagree on a type',
+    `process p { user T { form { a: number } form properties { a: string } } }`,
+    [],
+  ],
+  [
+    'a form properties block stands on the default start',
+    `process p { start S { form properties { a: string } } user T }`,
+    [],
+  ],
+  [
+    'a form word other than properties is refused',
+    `process p { user T { form fields { a: string } } }`,
+    [
+      "unknown form block 'fields'\nhelp: write 'form { }' or 'form properties { }'",
+    ],
+  ],
+  [
+    'a second form properties block is one error, and the form block is counted apart',
+    `process p { user T { form { a: string } form properties { b: string } form properties { c: string } } }`,
+    [
+      "a user task has a second 'form properties' block\nnote: it may declare one 'form properties' block at most",
+    ],
+  ],
+  [
+    'a form properties block on a service task is refused like a form block',
+    `process p { service S(class: "com.x.Y") { form properties { a: string } } }`,
+    [
+      "a service task cannot declare a 'form properties' block\nnote: forms belong on start events and user tasks",
+    ],
+  ],
+  [
+    'a form property type outside the form types and any is refused',
+    formPropertiesIn(`a: json (required: true)`),
+    [
+      `form property 'a' has type 'json', which a form cannot use\nhelp: use ${PROPERTY_TYPES}`,
+    ],
+  ],
+  [
+    'a form field constraint is an unknown key on a form property',
+    formPropertiesIn(
+      `a: number (minlength: 2, readonly: true, businessKey: true)`,
+    ),
+    [
+      unknownFormProperty('a', 'minlength'),
+      unknownFormProperty('a', 'readonly'),
+      unknownFormProperty('a', 'businessKey'),
+    ],
+  ],
+  [
+    'a bare word in a form property parens is not a setting',
+    formPropertiesIn(`a: string (required)`),
+    [
+      warn(undeclared('required')),
+      "'required' in form property 'a' is not a 'key: value' setting",
+    ],
+  ],
+  [
+    'a date pattern fits a date form property alone',
+    formPropertiesIn(
+      `a: string (pattern: "dd/MM/yyyy") b: any (pattern: "dd/MM/yyyy") c: date (pattern: "Q")`,
+    ),
+    [
+      propertyPatternMisfit('a', 'string'),
+      propertyPatternMisfit('b', 'any'),
+      PATTERN_LETTERS_MESSAGE,
+    ],
+  ],
+  [
+    'a flag, a variable and an expression each take their one value shape',
+    formPropertiesIn(
+      `a: string (required: "yes", variable: 1, expression: other) b: string (expression: 1, variable: "${'${x}'}")`,
+    ),
+    [
+      booleanShapeMessage('required'),
+      VARIABLE_SHAPE,
+      EXPRESSION_SHAPE,
+      EXPRESSION_SHAPE,
+      VARIABLE_SHAPE,
+    ],
+  ],
+  [
+    'value lines and member lines are refused off an enum form property',
+    formPropertiesIn(
+      `a: string { x } b: enum { y property k = "v" } c: any { z input i = "1" }`,
+    ),
+    [
+      propertyValueLines('a', 'string'),
+      propertyMember('b', 'property'),
+      propertyValueLines('c', 'any'),
+      propertyMember('c', 'input'),
+    ],
+  ],
+  [
+    'two form properties of one id are one error, whatever their types',
+    formPropertiesIn(`a: string a: number`),
+    ["duplicate form property 'a'"],
+  ],
+]);
+
 checks('Validation - form field defaults', [
   [
     'a decimal default on a number field is not an integer',

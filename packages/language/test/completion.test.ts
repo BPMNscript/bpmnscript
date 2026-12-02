@@ -395,6 +395,19 @@ const FORM_FIELD_PARENS: Item[] = [
   ['businessKey', SETTING, 'businessKey: true'],
 ];
 
+const FORM_WORD_ITEMS: Item[] = [
+  ['properties', 'BPMNscript form kind', 'properties'],
+];
+
+const FORM_PROPERTY_PARENS: Item[] = [
+  ['required', SETTING, 'required: true'],
+  ['readable', SETTING, 'readable: false'],
+  ['writable', SETTING, 'writable: false'],
+  ['variable', SETTING, 'variable: "${1:name}"'],
+  ['expression', SETTING, 'expression: "${1:#{bean.value}}"'],
+  ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
+];
+
 const PROPERTY: Item = [
   'property',
   'a value Tasklist or a worker reads off the step, never a variable',
@@ -1228,6 +1241,21 @@ describe('the completions offered at a caret', () => {
       FORM_FIELD_PARENS,
     ],
     [
+      "a form properties field's parens offer the form property keys and no constraint",
+      'process p {\n  user T {\n    form properties {\n      amount: number (required: true, |)\n    }\n  }\n}',
+      FORM_PROPERTY_PARENS,
+    ],
+    [
+      "a form properties field's block offers no property direction after a value line",
+      'process p {\n  user T {\n    form properties {\n      plan: enum {\n        basic "Basic"\n        |\n      }\n    }\n  }\n}',
+      [],
+    ],
+    [
+      'form offers the properties word beside its block',
+      'process p {\n  user T {\n    form |\n  }\n}',
+      FORM_WORD_ITEMS,
+    ],
+    [
       "a form field's block offers the property direction after a value line",
       'process p {\n  start S {\n    form {\n      plan: enum {\n        basic "Basic"\n        |\n      }\n    }\n  }\n}',
       [PROPERTY],
@@ -1473,6 +1501,12 @@ describe('a scaffold parses and validates once accepted', () => {
       FORM_FIELD_PARENS,
       (setting, label) =>
         `process p {\n  start S {\n    form {\n      f: ${fieldTypeTaking(label)} (${setting})\n    }\n  }\n}`,
+    ),
+    scaffolds(
+      'the parens of a form property',
+      FORM_PROPERTY_PARENS,
+      (setting, label) =>
+        `process p {\n  user T {\n    form properties {\n      f: ${label === 'pattern' ? 'date' : 'string'} (${setting})\n    }\n  }\n}`,
     ),
     scaffolds(
       "a form field's block",

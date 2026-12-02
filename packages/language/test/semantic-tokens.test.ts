@@ -132,6 +132,11 @@ describe('Semantic tokens - soft event words', () => {
       ],
     ],
     [
+      "'properties' after 'form' highlights as a keyword, and the field beside it as in any form",
+      `user T { form <|properties|> { <|amount|>: <|number|> "Weight" } }`,
+      [KEYWORD, PLAIN, KEYWORD],
+    ],
+    [
       "'from' after a fence highlights as a keyword in every script position",
       `script T ${FENCE}groovy${FENCE} <|from|> "a.groovy"
   user U {
