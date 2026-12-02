@@ -69,6 +69,7 @@ import {
   hasExpressionPayload,
   hasFlag,
   isCodePosition,
+  isConditionTriggerKey,
   isRefusedCode,
   isStepTarget,
   nameTriggerOf,
@@ -157,6 +158,8 @@ import {
   CALL_MAPPER_KEY_BY_KIND,
   MAPPING_DIRECTIONS,
   CATCH_TRIGGERS,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
   DATE_PATTERN_KEY,
@@ -258,6 +261,7 @@ import {
   USER_TASK_DUE_DATE_KEYS,
   USER_TASK_PRIORITY_KEY,
   USER_TASK_VERBATIM_KEYS,
+  variableEventEntries,
   VALUE_DOCUMENTATION_KEYS,
 } from './vocabulary.js';
 import {
@@ -340,8 +344,22 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   'validator',
   ...Object.values(CALL_MAPPER_KEY_BY_KIND),
   ...Object.values(VALUE_DOCUMENTATION_KEYS),
+  ...CONDITION_TRIGGER_KEYS,
   joinSettingKey(LABEL_KEY),
 ]);
+
+const CONDITIONAL_VARIABLE_EVENT_SET: ReadonlySet<string> = new Set(
+  CONDITIONAL_VARIABLE_EVENTS,
+);
+
+/** A quoted string, a bare word or a template reads as the text the engine receives. */
+function conditionSettingText(value: Expr): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  if (isVarRef(value) && value.accessors.length === 0) {
+    return value.ref.$refText;
+  }
+  return isRawExpr(value) ? value.raw : undefined;
+}
 
 const TIMER_JOB_KEYS_WITHOUT_PRIORITY: readonly string[] =
   TIMER_JOB_KEYS.filter((key) => key !== 'jobPriority');
@@ -744,6 +762,41 @@ export const headerLiteralMessage = (key: string) =>
     `setting '${key}' on a process header is not a quoted string`,
     'note: the engine stores it as written and never evaluates it',
   );
+
+const NARROWING_KEY_NOTE = 'note: only a condition trigger takes it';
+
+export const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
+  "setting 'variableName' is empty",
+  "help: leave it out to evaluate on every variable's change",
+);
+
+export const VARIABLE_NAME_TEMPLATE_MESSAGE = diagnosticText(
+  `setting 'variableName' holds a "\${...}" template, which the engine never evaluates`,
+  'note: the engine compares the name as written, so the template text itself is the name',
+  'help: write "\\${...}" for that text',
+);
+
+export const conditionSettingShapeMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is not a quoted string or a bare word`,
+    'help: put the value in quotes',
+  );
+
+export const EMPTY_VARIABLE_EVENTS_MESSAGE = diagnosticText(
+  "setting 'variableEvents' is empty",
+  'help: leave it out to evaluate on every kind of change',
+);
+
+export const variableEventMessage = (entry: string) =>
+  `variable event '${entry}' is not one of ${CONDITIONAL_VARIABLE_EVENTS.slice(0, -1).join(', ')} and ${CONDITIONAL_VARIABLE_EVENTS.at(-1)}`;
+
+export const EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE =
+  'the variable event list has an empty entry from a stray comma';
+
+export const VARIABLE_EVENTS_ON_START_MESSAGE = diagnosticText(
+  "setting 'variableEvents' has no effect on a process start",
+  "note: the start condition is evaluated without a variable change, so only 'variableName' applies",
+);
 
 export const runWithoutClauseMessage = (key: string, description: string) =>
   diagnosticText(
@@ -3726,7 +3779,10 @@ export class BpmnScriptValidator {
       if (!allowed.has(attr.key)) {
         accept(
           'error',
-          `setting '${attr.key}' is not valid on ${description}`,
+          diagnosticText(
+            `setting '${attr.key}' is not valid on ${description}`,
+            isConditionTriggerKey(attr.key) && NARROWING_KEY_NOTE,
+          ),
           { node: attr, property: 'key' },
         );
       }
@@ -3877,6 +3933,9 @@ export class BpmnScriptValidator {
       rule.description,
       accept,
     );
+    if (triggerWordOf(owner) === 'condition') {
+      this.checkConditionTriggerSettings(owner, accept);
+    }
     this.checkRunSettings(owner, rule, settings, accept);
     this.checkRepeatDocumentation(owner, settings, accept);
     this.checkJobSettingPairing(owner, rule, settings, accept);
@@ -3893,6 +3952,52 @@ export class BpmnScriptValidator {
     this.checkExternalExtras(owner, rule, accept);
     this.checkListeners(owner, rule, accept);
   };
+
+  /** The engine compares both as text, so neither is read as a variable or an expression. */
+  private checkConditionTriggerSettings(
+    owner: AttributeOwner,
+    accept: ValidationAcceptor,
+  ): void {
+    for (const setting of settingsOf(owner.items)) {
+      if (!isConditionTriggerKey(setting.key)) continue;
+      const target = { node: setting, property: 'value' } as const;
+      const text = conditionSettingText(setting.value);
+      if (text === undefined) {
+        accept('error', conditionSettingShapeMessage(setting.key), target);
+      } else if (setting.key === 'variableName') {
+        if (isRawExpr(setting.value)) {
+          accept('error', VARIABLE_NAME_TEMPLATE_MESSAGE, target);
+        } else if (text === '') {
+          accept('error', EMPTY_VARIABLE_NAME_MESSAGE, target);
+        }
+      } else {
+        this.checkVariableEvents(owner, setting, text, accept);
+      }
+    }
+  }
+
+  private checkVariableEvents(
+    owner: AttributeOwner,
+    setting: Setting,
+    text: string,
+    accept: ValidationAcceptor,
+  ): void {
+    const target = { node: setting, property: 'value' } as const;
+    if (isStartEvent(owner)) {
+      accept('warning', VARIABLE_EVENTS_ON_START_MESSAGE, target);
+    }
+    const entries = variableEventEntries(text);
+    if (entries.length === 0) {
+      accept('error', EMPTY_VARIABLE_EVENTS_MESSAGE, target);
+    }
+    for (const entry of entries) {
+      if (entry === '') {
+        accept('error', EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE, target);
+      } else if (!CONDITIONAL_VARIABLE_EVENT_SET.has(entry)) {
+        accept('error', variableEventMessage(entry), target);
+      }
+    }
+  }
 
   private checkRepeatDocumentation(
     owner: AttributeOwner,

@@ -6290,3 +6290,229 @@ describe('Validation - error mapping conditions', () => {
     },
   );
 });
+
+const NARROWING_NOTE = 'note: only a condition trigger takes it';
+
+/** Every position that takes a condition trigger, with the settings written beside the condition. */
+const conditionHosts: Array<[host: string, program: (s: string) => string]> = [
+  [
+    'an event handler',
+    (s) =>
+      `process p { var amount: number on condition(amount > 100, ${s}) { user A } }`,
+  ],
+  [
+    'an awaited condition',
+    (s) =>
+      `process p { var amount: number await condition(amount > 100, ${s}) user A }`,
+  ],
+  [
+    'a race branch',
+    (s) =>
+      `process p { var amount: number await { condition(amount > 100, ${s}) { user A } timer("PT1H") { user B } } }`,
+  ],
+  [
+    'a process start',
+    (s) =>
+      `process p { var amount: number start Go condition(amount > 100, ${s}) user A }`,
+  ],
+];
+
+const BOTH_SETTINGS =
+  'variableName: "amount", variableEvents: "create, update"';
+const NO_EFFECT_ON_START = warn(
+  "setting 'variableEvents' has no effect on a process start\n" +
+    "note: the start condition is evaluated without a variable change, so only 'variableName' applies",
+);
+
+const refusedNarrowing = (description: string): string[] =>
+  ['variableName', 'variableEvents'].map(
+    (key) =>
+      `setting '${key}' is not valid on ${description}\n${NARROWING_NOTE}`,
+  );
+
+checks(
+  'Validation - a condition trigger takes variableName and variableEvents on every position and no other trigger does',
+  [
+    ...conditionHosts.map(([host, program]): Case => [
+      `${host} with a condition trigger takes both settings`,
+      program(BOTH_SETTINGS),
+      host === 'a process start'
+        ? [NO_EFFECT_ON_START]
+        : host === 'an event handler'
+          ? [noFlowSteps('p')]
+          : [],
+    ]),
+    [
+      'a timer handler refuses both with the note',
+      `process p { on timer("PT1H", ${BOTH_SETTINGS}) { user A } }`,
+      [noFlowSteps('p'), ...refusedNarrowing('an event handler')],
+    ],
+    [
+      'an awaited timer refuses both with the note',
+      `process p { await timer("PT1H", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('an awaited event'),
+    ],
+    [
+      'a message race branch refuses both with the note',
+      `process p { await { message("M", ${BOTH_SETTINGS}) { user A } timer("PT1H") { user B } } }`,
+      refusedNarrowing('a branch of an await block'),
+    ],
+    [
+      'a message start refuses both with the note',
+      `process p { start Go message("M", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('a start event'),
+    ],
+    [
+      'a repeated key is the duplicate-setting error',
+      `process p { var amount: number await condition(amount > 100, variableName: "a", variableName: "b") user A }`,
+      ["duplicate setting 'variableName'"],
+    ],
+    [
+      'a name used only as a setting value declares nothing and warns of nothing',
+      `process p { await condition(true, variableName: amount) user A }`,
+      [],
+    ],
+    [
+      'the condition item of an if stays refused',
+      `process p { var x: boolean if (x, variableName: "x") { user A } }`,
+      [
+        "only 'conditionDocumentation' can follow a condition inside its parentheses",
+      ],
+    ],
+  ],
+);
+
+const EVENT_LIST_REFUSAL =
+  "variable event '%s' is not one of create, update and delete";
+const eventRefusal = (entry: string) => EVENT_LIST_REFUSAL.replace('%s', entry);
+const EMPTY_ENTRY =
+  'the variable event list has an empty entry from a stray comma';
+const EMPTY_EVENTS = [
+  "setting 'variableEvents' is empty",
+  'help: leave it out to evaluate on every kind of change',
+].join('\n');
+
+checks(
+  'Validation - a variable event list holds only create, update and delete',
+  [
+    ...(
+      [
+        ['two kinds with a space after the comma', '"create, update"'],
+        ['a trailing comma, which adds no entry', '"create,"'],
+        ['a repeated kind, which the engine merges', '"create, create"'],
+        ['a bare word', 'update'],
+        ['all three kinds', '"create,update,delete"'],
+      ] as const
+    ).map(([title, value]): Case => [
+      `${title} is clean`,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [],
+    ]),
+    ...(
+      [
+        [
+          'the empty string is the same as leaving it out',
+          '""',
+          [EMPTY_EVENTS],
+        ],
+        [
+          'a capitalised kind is not a kind',
+          '"Create"',
+          [eventRefusal('Create')],
+        ],
+        [
+          'an unknown kind is refused by name',
+          '"created"',
+          [eventRefusal('created')],
+        ],
+        ['a leading comma adds an empty entry', '",create"', [EMPTY_ENTRY]],
+        ['a blank list is one empty entry', '" "', [EMPTY_ENTRY]],
+        [
+          'a template entry is never a kind',
+          '"${kind}"',
+          [eventRefusal('${kind}')],
+        ],
+        [
+          'a no-break space is not trimmed by the engine',
+          '"create "',
+          [eventRefusal('create ')],
+        ],
+        [
+          'every bad entry is reported, in order',
+          '"create, Update, , remove"',
+          [eventRefusal('Update'), EMPTY_ENTRY, eventRefusal('remove')],
+        ],
+        [
+          'a value that is no text at all',
+          '5',
+          [
+            "setting 'variableEvents' is not a quoted string or a bare word\nhelp: put the value in quotes",
+          ],
+        ],
+      ] as const
+    ).map(([title, value, expected]): Case => [
+      title,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [...expected],
+    ]),
+  ],
+);
+
+checks('Validation - a variable name is text the engine compares as written', [
+  ...(
+    [
+      ['a quoted name', '"amount"'],
+      ['a bare word', 'amount'],
+      ['an escaped template, which reads back as that text', '"\\${x}"'],
+      ['a template further in', '"a${x}"'],
+    ] as const
+  ).map(([title, value]): Case => [
+    `${title} is clean`,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'the empty string would match no variable',
+        '""',
+        [
+          "setting 'variableName' is empty\nhelp: leave it out to evaluate on every variable's change",
+        ],
+      ],
+      [
+        'a raw template is never evaluated',
+        '"${x}"',
+        [
+          'setting \'variableName\' holds a "${...}" template, which the engine never evaluates\n' +
+            'note: the engine compares the name as written, so the template text itself is the name\n' +
+            'help: write "\\${...}" for that text',
+        ],
+      ],
+      [
+        'a number is no name',
+        '5',
+        [
+          "setting 'variableName' is not a quoted string or a bare word\nhelp: put the value in quotes",
+        ],
+      ],
+    ] as const
+  ).map(([title, value, expected]): Case => [
+    title,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [...expected],
+  ]),
+]);
+
+checks('Validation - variableEvents on a process start has no effect', [
+  [
+    'a start condition with both settings warns once, on variableEvents',
+    `process p { start Go condition(true, variableName: "go", variableEvents: "update") user A }`,
+    [NO_EFFECT_ON_START],
+  ],
+  [
+    'a start condition with variableName alone is clean',
+    `process p { start Go condition(true, variableName: "go") user A }`,
+    [],
+  ],
+]);

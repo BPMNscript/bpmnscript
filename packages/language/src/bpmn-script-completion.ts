@@ -95,6 +95,8 @@ import {
   EVENT_MESSAGE_FIELD,
   eventBindingFieldsFor,
   EXECUTION_LISTENER_EVENTS,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
   REQUEST_DIRECTION,
@@ -278,6 +280,8 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   label: 'label: "${1:label}"',
   [joinSettingKey(LABEL_KEY)]: `${joinSettingKey(LABEL_KEY)}: "\${1:label}"`,
   documentation: 'documentation: "${1:documentation}"',
+  variableName: 'variableName: "${1:variable}"',
+  variableEvents: `variableEvents: "\${1|${CONDITIONAL_VARIABLE_EVENTS.join(',')}|}"`,
   ...Object.fromEntries(
     Object.values(VALUE_DOCUMENTATION_KEYS).map((key) => [
       key,
@@ -558,6 +562,7 @@ function valueDocumentationKeysOf(node: AstNode): string[] {
   const clause = node as { cardinality?: unknown; element?: string };
   return [
     ...(payloadKey === undefined ? [] : [payloadKey]),
+    ...(trigger === 'condition' ? CONDITION_TRIGGER_KEYS : []),
     ...(clause.cardinality === undefined
       ? []
       : [VALUE_DOCUMENTATION_KEYS.count]),

@@ -11,6 +11,7 @@ import {
   ATTRIBUTE_BLOCK_RULES,
   type BpmnScriptServices,
   CALL_BINDING_VALUES,
+  CONDITION_TRIGGER_KEYS,
   createBpmnScriptServices,
   DECISION_RESULT_MAPPINGS,
   ENGINE_KEYS,
@@ -1463,6 +1464,12 @@ describe('an element offers exactly the settings it takes', () => {
   );
 });
 
+/** A condition trigger's own keys, in the order they are offered. */
+const CONDITION_KEYS = [
+  VALUE_DOCUMENTATION_KEYS.condition,
+  ...CONDITION_TRIGGER_KEYS,
+];
+
 const labels = (items: readonly Item[]): string[] =>
   items.map(([label]) => label);
 
@@ -1554,13 +1561,19 @@ describe('offered is a subset of accepted', () => {
       'a condition handler offers settings and the flag after its condition',
       (x) =>
         `process p {\n  var x: number\n  start S\n  on condition(x > 1, ${x}) {\n    end E\n  }\n}`,
-      [...ENGINE_KEYS, VALUE_DOCUMENTATION_KEYS.condition, ALONGSIDE[0]],
+      [...ENGINE_KEYS, ...CONDITION_KEYS, ALONGSIDE[0]],
+    ],
+    [
+      'an awaited condition offers its narrowing keys after its condition and no flag',
+      (x) =>
+        `process p {\n  var x: number\n  await condition(x > 1, ${x})\n  user A\n}`,
+      [...ENGINE_KEYS, ...CONDITION_KEYS],
     ],
     [
       'a condition handler offers settings and the flag after its script',
       (x) =>
         `process p {\n  start S\n  on condition(${FENCE}groovy ready${FENCE}, ${x}) {\n    end E\n  }\n}`,
-      [...ENGINE_KEYS, VALUE_DOCUMENTATION_KEYS.condition, ALONGSIDE[0]],
+      [...ENGINE_KEYS, ...CONDITION_KEYS, ALONGSIDE[0]],
     ],
     [
       "a scripted if condition's parentheses offer its documentation key alone",
@@ -1788,4 +1801,15 @@ describe('offered is a subset of accepted', () => {
     }
     expect(refused).toEqual([]);
   });
+});
+
+test('a condition start offers its narrowing keys after its condition', async () => {
+  const { text, line, character } = caretAt(
+    'process p {\n  var x: number\n  start S condition(x > 1, |)\n  user A\n}',
+  );
+  expect(await labelsAt(text, line, character)).toEqual([
+    ...ATTRIBUTE_BLOCK_RULES.StartEvent.own,
+    ...ENGINE_KEYS,
+    ...CONDITION_KEYS,
+  ]);
 });
