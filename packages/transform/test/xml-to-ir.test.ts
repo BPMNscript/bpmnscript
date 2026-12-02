@@ -38,6 +38,7 @@ import type {
   EventDefinition,
   FlowElement,
   FormField,
+  ScriptValue,
   ServiceTaskBinding,
 } from '../src/ir/types.js';
 import { isGateway } from '../src/ir/types.js';
@@ -2130,15 +2131,6 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
 
   it.each([
     [
-      'an unprefixed xsi:type dropped by moddle still reads language and resource, since parseConditionExpression resolves it against BPMN20_NS regardless',
-      flowDoc(
-        `xsi:type="tFormalExpression" ${XSI} language="groovy" operaton:resource="deployment://check.groovy"`,
-      ),
-      'F2',
-      'it declares \'language="groovy"\' with \'operaton:resource="deployment://check.groovy"\'',
-      'note: Operaton runs that deployed script rather than the body written here',
-    ],
-    [
       'xsi:type="bpmn:tExpression" fails the deployment',
       flowDoc(`xsi:type="bpmn:tExpression" ${XSI}`),
       'F2',
@@ -2152,13 +2144,6 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       'it is typed \'xsi:type="tExpression"\'',
       TEXPRESSION,
     ],
-    [
-      'a language on a boundary conditional event hands it to a script engine',
-      boundaryConditionDoc('language="groovy"'),
-      'Owner',
-      'it declares \'language="groovy"\'',
-      'note: Operaton runs it in a script engine rather than evaluating it as UEL',
-    ],
   ])('%s, and refuses', async (_title, xml, elementId, detail, note) => {
     const e = await expectRefusal<UnsupportedConditionExpressionError>(
       xmlToIr(xml),
@@ -2167,12 +2152,9 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
     );
     expect([e.elementId, e.message]).toEqual([
       elementId,
-      [
-        `condition on '${elementId}' cannot be imported: ${detail}`,
-        note,
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
-        'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
-      ].join('\n'),
+      [`condition on '${elementId}' cannot be imported: ${detail}`, note].join(
+        '\n',
+      ),
     ]);
   });
 
@@ -2295,6 +2277,433 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
         flowDoc('', '${amount &gt; 1000}', flowAttrs, plainFlowAttrs),
       );
       expect(warnings).toEqual(expected);
+    },
+  );
+
+  /** One conditioned element per slot Operaton builds a script condition for. */
+  const SCRIPT_SLOTS = {
+    flow: (attrs: string, body: string) => flowDoc(attrs, body),
+    'unprefixed flow': (attrs: string, body: string) =>
+      flowDoc(`xsi:type="tFormalExpression" ${XSI} ${attrs}`, body),
+    'conditional catch': (attrs: string, body: string) =>
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:intermediateCatchEvent id="C">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition ${attrs}>${body}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="C" />
+    <bpmn:sequenceFlow id="F2" sourceRef="C" targetRef="E" />`,
+    boundary: (attrs: string, body: string) =>
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T" />
+    <bpmn:boundaryEvent id="B" attachedToRef="T">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition ${attrs}>${body}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E2" />`,
+    'conditional start': (attrs: string, body: string) =>
+      operatonDoc`    <bpmn:startEvent id="CS">
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition ${attrs}>${body}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="CS" targetRef="E" />`,
+  } as const;
+  type ScriptSlot = keyof typeof SCRIPT_SLOTS;
+  const SLOT_OWNER: Record<ScriptSlot, string> = {
+    flow: 'F2',
+    'unprefixed flow': 'F2',
+    'conditional catch': 'C',
+    boundary: 'B',
+    'conditional start': 'CS',
+  };
+
+  /** The condition and its documentation, wherever the slot keeps them. */
+  const scriptConditionAt = (
+    ir: BpmnProcess,
+    slot: ScriptSlot,
+  ): { condition?: ConditionValue; conditionDocumentation?: string } => {
+    const owner = SLOT_OWNER[slot];
+    if (owner === 'F2') {
+      const { conditionExpression, conditionDocumentation } =
+        ir.sequenceFlows.find((f) => f.id === 'F2')!;
+      return { condition: conditionExpression, conditionDocumentation };
+    }
+    const definition = (byId(ir, owner) as { eventDefinition: EventDefinition })
+      .eventDefinition as Extract<EventDefinition, { kind: 'conditional' }>;
+    return {
+      condition: definition.condition,
+      ...(definition.conditionDocumentation === undefined
+        ? {}
+        : { conditionDocumentation: definition.conditionDocumentation }),
+    };
+  };
+
+  const NEVER_RUNS =
+    "script body on 'F2' never runs\n" +
+    "note: Operaton runs the file from 'deployment://check.groovy' in its place";
+
+  it.each<
+    [
+      string,
+      ScriptSlot,
+      string,
+      string,
+      { condition?: ConditionValue; conditionDocumentation?: string },
+      ImportWarning[],
+    ]
+  >([
+    [
+      'a CDATA body padded by newlines keeps the language as written and loses the padding the engine trims',
+      'flow',
+      'language="Groovy"',
+      '<![CDATA[\n        amount > 100\n      ]]>',
+      { condition: { kind: 'script', format: 'Groovy', code: 'amount > 100' } },
+      [],
+    ],
+    [
+      'a condition moddle drops for its unprefixed xsi:type keeps its script and documentation',
+      'unprefixed flow',
+      'language="groovy"',
+      '<bpmn:documentation>large orders</bpmn:documentation>amount &gt; 100',
+      {
+        condition: { kind: 'script', format: 'groovy', code: 'amount > 100' },
+        conditionDocumentation: 'large orders',
+      },
+      [],
+    ],
+    [
+      'a source opening with a template is carried verbatim, since Operaton evaluates it to obtain the script',
+      'flow',
+      'language="groovy"',
+      "${execution.getVariable('x')} == true",
+      {
+        condition: {
+          kind: 'script',
+          format: 'groovy',
+          code: "${execution.getVariable('x')} == true",
+        },
+      },
+      [],
+    ],
+    [
+      'a conditional catch event runs its script condition',
+      'conditional catch',
+      'language="javascript"',
+      'ready',
+      { condition: { kind: 'script', format: 'javascript', code: 'ready' } },
+      [],
+    ],
+    [
+      'a boundary conditional event in juel runs it as a script and keeps its documentation',
+      'boundary',
+      'language="juel"',
+      '<bpmn:documentation>flagged</bpmn:documentation>${flag}',
+      {
+        condition: { kind: 'script', format: 'juel', code: '${flag}' },
+        conditionDocumentation: 'flagged',
+      },
+      [],
+    ],
+    [
+      'a conditional start event runs its script condition',
+      'conditional start',
+      'language="groovy"',
+      'go == true',
+      { condition: { kind: 'script', format: 'groovy', code: 'go == true' } },
+      [],
+    ],
+    [
+      'a condition loading a deployed file keeps the path with an empty body',
+      'flow',
+      'language="groovy" operaton:resource="deployment://check.groovy"',
+      '',
+      {
+        condition: {
+          kind: 'script',
+          format: 'groovy',
+          code: '',
+          resource: 'deployment://check.groovy',
+        },
+      },
+      [],
+    ],
+    [
+      'a typed formal expression with a body beside a path is carried with a warning that it never runs',
+      'flow',
+      `xsi:type="bpmn:tFormalExpression" ${XSI} language="groovy" operaton:resource="deployment://check.groovy"`,
+      'x > 1',
+      {
+        condition: {
+          kind: 'script',
+          format: 'groovy',
+          code: 'x > 1',
+          resource: 'deployment://check.groovy',
+        },
+      },
+      [{ elementId: 'F2', category: 'carriedAsWritten', message: NEVER_RUNS }],
+    ],
+  ])(
+    'a condition with a script language imports as the script Operaton runs: %s',
+    async (_title, slot, attrs, body, expected, expectedWarnings) => {
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(SCRIPT_SLOTS[slot](attrs, body));
+      expect([scriptConditionAt(ir, slot), warnings]).toEqual([
+        expected,
+        expectedWarnings,
+      ]);
+    },
+  );
+
+  const DEPLOY_REFUSES = 'note: Operaton refuses to deploy it';
+  const NO_ENGINE =
+    'note: no script engine has that name, so the condition fails whenever it is evaluated';
+  const FAILS_EMPTY =
+    'note: Operaton fails the condition whenever it evaluates it';
+
+  it.each<[string, ScriptSlot, string, string, string, string]>([
+    [
+      'an empty language',
+      'flow',
+      'language=""',
+      'x > 1',
+      "it declares an empty 'language'",
+      DEPLOY_REFUSES,
+    ],
+    [
+      'an empty language moddle never sees',
+      'unprefixed flow',
+      'language=""',
+      'x > 1',
+      "it declares an empty 'language'",
+      DEPLOY_REFUSES,
+    ],
+    [
+      'a template as the language, with an empty body',
+      'flow',
+      'language="${day&lt;3}"',
+      '',
+      "its language '${day<3}' is no script language name",
+      NO_ENGINE,
+    ],
+    [
+      'a language with a space',
+      'boundary',
+      'language="my lang"',
+      'x',
+      "its language 'my lang' is no script language name",
+      NO_ENGINE,
+    ],
+    [
+      'an empty body',
+      'flow',
+      'language="groovy"',
+      '',
+      'its script is empty',
+      FAILS_EMPTY,
+    ],
+    [
+      'a whitespace body',
+      'conditional catch',
+      'language="groovy"',
+      '  \n  ',
+      'its script is empty',
+      FAILS_EMPTY,
+    ],
+    [
+      'three backticks in the body',
+      'flow',
+      'language="groovy"',
+      'x == "```"',
+      'its script contains three consecutive backticks',
+      'note: no script fence in BPMNscript can enclose them',
+    ],
+    [
+      'a path under a scheme Operaton cannot read',
+      'conditional start',
+      'language="groovy" operaton:resource="file:///opt/check.groovy"',
+      '',
+      "its script loads from unknown scheme 'file://'",
+      'note: Operaton loads only classpath:// and deployment:// paths',
+    ],
+  ])(
+    'a script condition Operaton cannot deploy or always fails on is refused with its reason: %s',
+    async (_title, slot, attrs, body, detail, note) => {
+      const owner = SLOT_OWNER[slot];
+      const onFlow = owner === 'F2';
+      const e = await expectRefusal<
+        UnsupportedConditionExpressionError | UnsupportedEventFeatureError
+      >(
+        xmlToIr(SCRIPT_SLOTS[slot](attrs, body)),
+        onFlow
+          ? UnsupportedConditionExpressionError
+          : UnsupportedEventFeatureError,
+        detail,
+      );
+      expect([e.constructor, e.elementId, e.message]).toEqual([
+        onFlow
+          ? UnsupportedConditionExpressionError
+          : UnsupportedEventFeatureError,
+        owner,
+        `${onFlow ? `condition on '${owner}'` : `element '${owner}'`} cannot be imported: ${detail}\n${note}`,
+      ]);
+    },
+  );
+
+  it.each([
+    ['a scripted flow named by its code keeps its name', 'amount > 100', []],
+    [
+      'a scripted flow named otherwise has its name reported lost',
+      'yes',
+      [
+        {
+          elementId: 'F2',
+          category: 'label',
+          message:
+            "name 'yes' on the flow 'F2' was not imported\n" +
+            'note: the script has no label for a flow\n' +
+            "note: the rebuilt document names this flow by its condition ('amount > 100')",
+        },
+      ],
+    ],
+  ])('%s', async (_title, name, expected) => {
+    const { warnings } = await xmlToIr(
+      flowDoc('language="groovy"', ' amount &gt; 100 ', `name="${name}"`),
+    );
+    expect(warnings).toEqual(expected);
+  });
+});
+
+describe('xmlToIr: a script language the rebuild writes under another name', () => {
+  const SLOT_DOCS = {
+    condition: [
+      'F2',
+      (language: string) =>
+        operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:exclusiveGateway id="X" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="X" />
+    <bpmn:sequenceFlow id="F2" sourceRef="X" targetRef="E">
+      <bpmn:conditionExpression language="${language}">ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F3" sourceRef="X" targetRef="E" />`,
+      (ir: BpmnProcess) =>
+        (
+          ir.sequenceFlows.find((f) => f.id === 'F2')!
+            .conditionExpression as ScriptValue
+        ).format,
+    ],
+    'script task': [
+      'ST',
+      (language: string) =>
+        oneNodeDoc('scriptTask', {
+          id: 'ST',
+          attrs: `scriptFormat="${language}"`,
+          children: '<bpmn:script>ok</bpmn:script>',
+        }),
+      (ir: BpmnProcess) =>
+        (byId(ir, 'ST') as Extract<FlowElement, { kind: 'scriptTask' }>).format,
+    ],
+    listener: [
+      'T',
+      (language: string) =>
+        oneNodeDoc('task', {
+          children: extensionElements(
+            `        <operaton:executionListener event="start">
+          <operaton:script scriptFormat="${language}">ok</operaton:script>
+        </operaton:executionListener>`,
+          ),
+        }),
+      (ir: BpmnProcess) =>
+        (
+          (byId(ir, 'T') as Extract<FlowElement, { kind: 'task' }>)
+            .executionListeners![0].binding as ScriptValue
+        ).format,
+    ],
+    parameter: [
+      'T',
+      (language: string) =>
+        oneNodeDoc('task', {
+          children: extensionElements(
+            `        <operaton:inputOutput>
+          <operaton:inputParameter name="p">
+            <operaton:script scriptFormat="${language}">ok</operaton:script>
+          </operaton:inputParameter>
+        </operaton:inputOutput>`,
+          ),
+        }),
+      (ir: BpmnProcess) =>
+        (
+          (byId(ir, 'T') as Extract<FlowElement, { kind: 'task' }>)
+            .inputParameters![0].value as ScriptValue
+        ).format,
+    ],
+  } as const;
+
+  /** The language, what the compiler writes for it, and the warning it draws. */
+  const LANGUAGES: [string, string, 'rewritten' | 'carried' | 'none'][] = [
+    ['py', 'python', 'rewritten'],
+    ['js', 'javascript', 'rewritten'],
+    ['JavaScript', 'javascript', 'none'],
+    ['lxs', 'lxs', 'carried'],
+  ];
+
+  const WARNINGS = {
+    rewritten: (language: string, written: string, owner: string) => [
+      {
+        elementId: owner,
+        category: 'rewritten',
+        message:
+          `language '${language}' on '${owner}' is written back as '${written}'\n` +
+          'note: Operaton looks the script engine up by this exact name',
+      },
+    ],
+    carried: (language: string, _written: string, owner: string) => [
+      {
+        elementId: owner,
+        category: 'carriedAsWritten',
+        message:
+          `script on '${owner}' names the language '${language}', which BPMNscript has no fence alias for\n` +
+          'note: it was imported as written, and the printed script draws a warning there',
+      },
+    ],
+    none: () => [],
+  } as const;
+
+  it.each(
+    Object.entries(SLOT_DOCS).flatMap(([slot, [owner, doc, formatOf]]) =>
+      LANGUAGES.map(
+        ([language, written, warning]) =>
+          [
+            `${slot} in '${language}'`,
+            owner,
+            doc,
+            formatOf,
+            language,
+            // Script tasks store the canonical language, every other slot the language as written.
+            slot === 'script task' ? written : language,
+            WARNINGS[warning](language, written, owner),
+          ] as const,
+      ),
+    ),
+  )(
+    'a script language the rebuild writes under another name is warned in every script slot: %s',
+    async (_title, _owner, doc, formatOf, language, stored, expected) => {
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(doc(language));
+      expect([formatOf(ir), warnings]).toEqual([stored, expected]);
     },
   );
 });

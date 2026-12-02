@@ -317,7 +317,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
-  ['resource', ['bpmn:ScriptTask']],
+  ['resource', ['bpmn:ScriptTask', 'bpmn:FormalExpression']],
   ...ownedRows(
     ['decisionRef', ...DECISION_MODIFIER_ATTRS],
     ['bpmn:BusinessRuleTask'],
@@ -1685,7 +1685,7 @@ function scanUnprefixedConditions(xml: string): Map<string, DroppedCondition> {
         body: '',
         documentation: [],
         position: positionKey(line, column),
-        language: nonEmptyAttr(attrs, 'language'),
+        language: attrByLocalName(attrs, 'language'),
         resource: nonEmptyAttr(attrs, 'resource'),
       };
       if (selfClosing) {
@@ -1728,15 +1728,22 @@ function localNameOf(qualifiedName: string): string {
  * The namespace swap rewrites `xmlns:*` values only, so the source prefix
  * survives here.
  */
-function nonEmptyAttr(
+function attrByLocalName(
   attrs: Record<string, string>,
   localName: string,
 ): string | undefined {
   for (const [key, value] of Object.entries(attrs)) {
-    if (localNameOf(key) === localName)
-      return value.length > 0 ? value : undefined;
+    if (localNameOf(key) === localName) return value;
   }
   return undefined;
+}
+
+function nonEmptyAttr(
+  attrs: Record<string, string>,
+  localName: string,
+): string | undefined {
+  const value = attrByLocalName(attrs, localName);
+  return value === '' ? undefined : value;
 }
 
 /**
@@ -3922,7 +3929,27 @@ function readConditionalDefinition(
 
   const conditionEl = getEl(defEl, 'condition');
   if (conditionEl !== undefined) {
-    checkConditionExpressionForm(conditionEl, ownerId, warnings);
+    refuseConditionType(conditionEl, ownerId);
+    const language = readText(conditionEl, 'language');
+    const resource = readNamespacedAttr(conditionEl, 'resource');
+    if (language !== undefined) {
+      const condition = readScriptCondition(
+        language,
+        readText(conditionEl, 'body') ?? '',
+        resource,
+        ownerId,
+        (detail, ...notes) =>
+          new UnsupportedEventFeatureError(ownerId, detail, ...notes),
+        warnings,
+      );
+      const conditionDocumentation = readDocumentation(
+        conditionEl,
+        ownerId,
+        warnings,
+      );
+      return { condition, ...defined({ conditionDocumentation }) };
+    }
+    warnLoneConditionResource(resource, ownerId, warnings);
   }
   const condition = conditionEl ? readString(conditionEl, 'body') : undefined;
   if (condition === undefined) {
@@ -7376,19 +7403,7 @@ function mapScriptTask(
         "'ScriptingEngines.DEFAULT_SCRIPTING_LANGUAGE', which is 'juel'",
     });
   } else {
-    const canonical = scriptFormatOf(rawFormat);
-    if (canonical === undefined) {
-      format = rawFormat;
-      warnings.push({
-        elementId: id,
-        category: 'carriedAsWritten',
-        message:
-          `script on '${id}' names the language '${rawFormat}', which BPMNscript has no fence alias for\n` +
-          'note: it was imported as written, and the printed script draws a warning there',
-      });
-    } else {
-      format = canonical;
-    }
+    format = checkScriptLanguage(rawFormat, id, warnings);
   }
   const source = readScriptSource(
     format,
@@ -7483,10 +7498,6 @@ function warnIgnoredWaitAttrs(
   }
 }
 
-/**
- * The engine treats a body without `${`/`#{` as a literal and throws evaluating
- * it; the script can only spell it wrapped, so the rewrap is reported.
- */
 function mapSequenceFlow(
   el: ModdleElement,
   warnings: ImportWarning[],
@@ -7500,21 +7511,85 @@ function mapSequenceFlow(
   const expressionEl = getEl(el, 'conditionExpression');
   const dropped =
     expressionEl === undefined ? DROPPED_CONDITIONS.get(el) : undefined;
-  if (expressionEl !== undefined) {
-    checkConditionExpressionForm(expressionEl, id, warnings);
+  if (expressionEl !== undefined) refuseConditionType(expressionEl, id);
+  if (dropped !== undefined && dropped.xsiType !== 'tFormalExpression') {
+    throw conditionTypeRefusal(dropped.xsiType, id);
   }
-  if (dropped !== undefined) {
-    if (dropped.xsiType !== 'tFormalExpression') {
-      throw conditionTypeRefusal(dropped.xsiType, id);
-    }
-    // The engine reads `language` and `resource` off the dropped element alike.
-    refuseOrWarnScriptedCondition(
-      dropped.language,
-      dropped.resource,
-      id,
-      warnings,
-    );
+  // The engine reads `language` and `resource` off the dropped element alike.
+  const language =
+    expressionEl !== undefined
+      ? readText(expressionEl, 'language')
+      : dropped?.language;
+  const resource =
+    expressionEl !== undefined
+      ? readNamespacedAttr(expressionEl, 'resource')
+      : dropped?.resource;
+  const conditionExpression =
+    language !== undefined
+      ? readScriptCondition(
+          language,
+          expressionEl !== undefined
+            ? (readText(expressionEl, 'body') ?? '')
+            : dropped!.body,
+          resource,
+          id,
+          (detail, ...notes) =>
+            new UnsupportedConditionExpressionError(id, detail, ...notes),
+          warnings,
+        )
+      : readUelFlowCondition(expressionEl, dropped, resource, id, warnings);
+
+  // The exporter names a conditioned flow by the label of the text it writes
+  // back, so a name equal to that label is regenerated and any other is lost.
+  const name = readString(el, 'name');
+  const derived =
+    conditionExpression === undefined
+      ? undefined
+      : conditionLabel(
+          typeof conditionExpression === 'string'
+            ? writtenBackBody(conditionExpression)
+            : conditionExpression,
+        );
+  if (name !== undefined && name !== derived) {
+    warnings.push({
+      elementId: id,
+      category: 'label',
+      message:
+        `name '${oneLine(name)}' on the flow '${id}' was not imported\n` +
+        'note: the script has no label for a flow\n' +
+        (derived === undefined
+          ? 'note: the rebuilt document leaves this flow unnamed'
+          : `note: the rebuilt document names this flow by its condition ('${oneLine(derived)}')`),
+    });
   }
+
+  const conditionDocumentation =
+    conditionExpression === undefined
+      ? undefined
+      : expressionEl !== undefined
+        ? readDocumentation(expressionEl, id, warnings)
+        : pickDocumentation(dropped!.documentation, id, warnings);
+
+  return {
+    id,
+    sourceRef,
+    targetRef,
+    ...defined({ conditionExpression, conditionDocumentation }),
+  };
+}
+
+/**
+ * The engine treats a body without `${`/`#{` as a literal and throws evaluating
+ * it; the script can only spell it wrapped, so the rewrap is reported.
+ */
+function readUelFlowCondition(
+  expressionEl: ModdleElement | undefined,
+  dropped: DroppedCondition | undefined,
+  resource: string | undefined,
+  id: string,
+  warnings: ImportWarning[],
+): string | undefined {
+  warnLoneConditionResource(resource, id, warnings);
   const conditionExpression =
     expressionEl !== undefined
       ? readString(expressionEl, 'body')
@@ -7549,40 +7624,7 @@ function mapSequenceFlow(
     const rewritten = openerRewriteWarning(conditionExpression, id);
     if (rewritten !== undefined) warnings.push(rewritten);
   }
-
-  // The exporter names a conditioned flow by the label of the text it writes
-  // back, so a name equal to that label is regenerated and any other is lost.
-  const name = readString(el, 'name');
-  const derived =
-    conditionExpression === undefined
-      ? undefined
-      : conditionLabel(writtenBackBody(conditionExpression));
-  if (name !== undefined && name !== derived) {
-    warnings.push({
-      elementId: id,
-      category: 'label',
-      message:
-        `name '${oneLine(name)}' on the flow '${id}' was not imported\n` +
-        'note: the script has no label for a flow\n' +
-        (derived === undefined
-          ? 'note: the rebuilt document leaves this flow unnamed'
-          : `note: the rebuilt document names this flow by its condition ('${oneLine(derived)}')`),
-    });
-  }
-
-  const conditionDocumentation =
-    conditionExpression === undefined
-      ? undefined
-      : expressionEl !== undefined
-        ? readDocumentation(expressionEl, id, warnings)
-        : pickDocumentation(dropped!.documentation, id, warnings);
-
-  return {
-    id,
-    sourceRef,
-    targetRef,
-    ...defined({ conditionExpression, conditionDocumentation }),
-  };
+  return conditionExpression;
 }
 
 /** What the engine does with a condition that is a string, per slot. */
@@ -7696,12 +7738,6 @@ function nestsTemplate(text: string): boolean {
   return /[$#]\{[^}]*[$#]\{/.test(withoutStringLiterals(text));
 }
 
-/** Appended to a refusal of a condition whose type or language BPMNscript cannot write. */
-const CONDITION_FORM_NOTES = [
-  "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
-  'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
-];
-
 function conditionTypeRefusal(
   xsiType: string,
   id: string,
@@ -7711,63 +7747,88 @@ function conditionTypeRefusal(
     `it is typed 'xsi:type="${xsiType}"'`,
     "note: 'BpmnParse.parseConditionExpression' fails the deployment on it " +
       '("Invalid type, only tFormalExpression is currently supported")',
-    ...CONDITION_FORM_NOTES,
   );
 }
 
-/**
- * moddle resolves `xsi:type` as the engine does, so `bpmn:FormalExpression`
- * means accepted. A `language` makes a `ScriptCondition`, which the surface
- * cannot write.
- */
-function checkConditionExpressionForm(
-  expressionEl: ModdleElement,
-  id: string,
-  warnings: ImportWarning[],
-): void {
+/** moddle resolves `xsi:type` as the engine does, so `bpmn:FormalExpression` means accepted. */
+function refuseConditionType(expressionEl: ModdleElement, id: string): void {
   const xsiType = expressionEl.$attrs['xsi:type'];
   if (xsiType !== undefined && expressionEl.$type !== 'bpmn:FormalExpression') {
     throw conditionTypeRefusal(xsiType, id);
   }
-  refuseOrWarnScriptedCondition(
-    readString(expressionEl, 'language'),
-    readNamespacedAttr(expressionEl, 'resource'),
-    id,
-    warnings,
-  );
 }
 
-function refuseOrWarnScriptedCondition(
-  language: string | undefined,
+/**
+ * The tag of a script fence starts with a letter and runs to the first
+ * whitespace, so a language outside this cannot be printed as one. No JSR-223
+ * engine registers such a name either.
+ */
+const FENCE_TAG = /^[A-Za-z][^\s`]*$/;
+
+/**
+ * `BpmnParse.parseConditionExpression` hands a condition with a `language` to
+ * `ScriptUtil.getScript` with its text trimmed, so the code is stored trimmed.
+ * Deployment checks only that the language is not empty; the script engine is
+ * looked up when the condition is first evaluated.
+ */
+function readScriptCondition(
+  language: string,
+  body: string,
+  resource: string | undefined,
+  ownerId: string,
+  refuse: Refusal,
+  warnings: ImportWarning[],
+): ScriptValue {
+  if (language === '') {
+    throw refuse(
+      "it declares an empty 'language'",
+      'note: Operaton refuses to deploy it',
+    );
+  }
+  if (!FENCE_TAG.test(language)) {
+    throw refuse(
+      `its language '${language}' is no script language name`,
+      'note: no script engine has that name, so the condition fails whenever it is evaluated',
+    );
+  }
+  const code = body.trim();
+  // `ScriptCondition.evaluate` refuses the null an empty script returns.
+  if (code === '' && resource === undefined) {
+    throw refuse(
+      'its script is empty',
+      'note: Operaton fails the condition whenever it evaluates it',
+    );
+  }
+  checkScriptLanguage(language, ownerId, warnings);
+  return {
+    kind: 'script',
+    format: language,
+    ...readScriptSource(
+      language,
+      code,
+      resource,
+      ownerId,
+      'its script',
+      warnings,
+      refuse,
+    ),
+  };
+}
+
+function warnLoneConditionResource(
   resource: string | undefined,
   id: string,
   warnings: ImportWarning[],
 ): void {
-  if (language !== undefined) {
-    throw resource === undefined
-      ? new UnsupportedConditionExpressionError(
-          id,
-          `it declares 'language="${language}"'`,
-          'note: Operaton runs it in a script engine rather than evaluating it as UEL',
-          ...CONDITION_FORM_NOTES,
-        )
-      : new UnsupportedConditionExpressionError(
-          id,
-          `it declares 'language="${language}"' with 'operaton:resource="${resource}"'`,
-          'note: Operaton runs that deployed script rather than the body written here',
-          ...CONDITION_FORM_NOTES,
-        );
-  }
-  if (resource !== undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting 'operaton:resource' on '${id}' was not imported\n` +
-        "note: it only takes effect alongside a 'language' attribute\n" +
-        'note: on its own the condition runs as the expression written in the body',
-    });
-  }
+  if (resource === undefined) return;
+  warnings.push({
+    elementId: id,
+    category: 'extensionAttribute',
+    message:
+      `setting 'operaton:resource' on '${id}' was not imported\n` +
+      "note: it only takes effect alongside a 'language' attribute\n" +
+      'note: on its own the condition runs as the expression written in the body',
+  });
 }
 
 function requireFlowEndpoint(
@@ -8786,6 +8847,7 @@ function readScriptValue(
       'note: without it there is no language to evaluate its body in',
     );
   }
+  checkScriptLanguage(format, ownerId, warnings);
   return {
     kind: 'script',
     format,
@@ -8812,14 +8874,15 @@ function readScriptSource(
   ownerId: string,
   where: string,
   warnings: ImportWarning[],
+  refuse: Refusal = (detail, ...notes) =>
+    new UnsupportedExtensionFormError(ownerId, detail, ...notes),
 ): Pick<ScriptSource, 'code' | 'resource'> {
   if (resource === undefined) {
-    checkScriptBody(body, ownerId, where);
+    checkScriptBody(body, where, refuse);
     return { code: body };
   }
   if (resource.trim() === '') {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
+    throw refuse(
       `${where} loads from a blank path`,
       'note: Operaton finds no file under a blank path',
     );
@@ -8831,8 +8894,7 @@ function readScriptSource(
     scheme !== undefined &&
     !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
   ) {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
+    throw refuse(
       `${where} loads from unknown scheme '${scheme}://'`,
       'note: Operaton loads only classpath:// and deployment:// paths',
     );
@@ -8841,7 +8903,7 @@ function readScriptSource(
   // the body warning.
   const code = body.trim() === '' ? '' : body;
   if (code !== '') {
-    checkScriptBody(code, ownerId, where);
+    checkScriptBody(code, where, refuse);
     warnings.push({
       elementId: ownerId,
       category: 'carriedAsWritten',
@@ -8863,14 +8925,47 @@ function readScriptSource(
 }
 
 /** The fence ends at the first three backticks. */
-function checkScriptBody(code: string, ownerId: string, where: string): void {
+function checkScriptBody(code: string, where: string, refuse: Refusal): void {
   if (code.includes('```')) {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
+    throw refuse(
       `${where} contains three consecutive backticks`,
       'note: no script fence in BPMNscript can enclose them',
     );
   }
+}
+
+/**
+ * Returns the language the compiler writes for `language`. Operaton looks a
+ * script engine up by its lowercased name (`ScriptingEngines.getScriptEngineForLanguage`),
+ * and Jython and JRuby register `py` and `rb` as file extensions only, so a
+ * rewritten alias may resolve another engine or none.
+ */
+function checkScriptLanguage(
+  language: string,
+  ownerId: string,
+  warnings: ImportWarning[],
+): string {
+  const canonical = scriptFormatOf(language);
+  if (canonical === undefined) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'carriedAsWritten',
+      message:
+        `script on '${ownerId}' names the language '${language}', which BPMNscript has no fence alias for\n` +
+        'note: it was imported as written, and the printed script draws a warning there',
+    });
+    return language;
+  }
+  if (canonical !== language.toLowerCase()) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'rewritten',
+      message:
+        `language '${language}' on '${ownerId}' is written back as '${canonical}'\n` +
+        'note: Operaton looks the script engine up by this exact name',
+    });
+  }
+  return canonical;
 }
 
 interface ListenerSpec<E extends string> {

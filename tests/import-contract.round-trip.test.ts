@@ -206,22 +206,20 @@ const SUPPORTED_ELEMENTS_NOTE =
 describe('every construct the import refuses names itself in its own message', () => {
   it.each([
     [
-      'a scripted condition expression names the language it would run in',
+      'a scripted condition with an empty language states that Operaton refuses to deploy it',
       bpmnDoc(
         '    <bpmn:startEvent id="S" />\n' +
           '    <bpmn:userTask id="T" />\n' +
           '    <bpmn:endEvent id="E" />\n' +
           '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T">\n' +
-          '      <bpmn:conditionExpression language="groovy">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
+          '      <bpmn:conditionExpression language="">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
           '    </bpmn:sequenceFlow>\n' +
           '    <bpmn:sequenceFlow id="Flow_T_E" sourceRef="T" targetRef="E" />',
       ),
       UnsupportedConditionExpressionError,
       [
-        "condition on 'Flow_S_T' cannot be imported: it declares 'language=\"groovy\"'",
-        'note: Operaton runs it in a script engine rather than evaluating it as UEL',
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
-        'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
+        "condition on 'Flow_S_T' cannot be imported: it declares an empty 'language'",
+        'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
     [
