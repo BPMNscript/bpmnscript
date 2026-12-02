@@ -377,6 +377,25 @@ const TOPIC_BLOCK_MEMBERS: Item[] = [
   ERROR_MAPPING,
 ];
 
+const REQUEST: Item = [
+  'request',
+  "a value sent with the connector's request, never a variable",
+  'request ${1:name} = ${2:value}',
+];
+
+const RESPONSE: Item = [
+  'response',
+  "a variable set from the connector's response",
+  'response ${1:name} = ${2:value}',
+];
+
+const CONNECTOR_BLOCK_MEMBERS: Item[] = [
+  ...PARAMETERS,
+  REQUEST,
+  RESPONSE,
+  LISTENER_KEYWORD,
+];
+
 const BINDINGS: Item[] = [
   ['class', SETTING, 'class: "${1:com.example.Delegate}"'],
   ['expression', SETTING, 'expression: "${1:\\${bean.method(execution)}}"'],
@@ -827,6 +846,16 @@ describe('the completions offered at a caret', () => {
       'a topic-bound service block offers its whole member set after a property line',
       'process p {\n  service S(topic: "t") {\n    property k = "v"\n    |\n  }\n}',
       TOPIC_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound service block offers request and response beside the io directions',
+      'process p {\n  service S(connector: "http-connector") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound decision block offers request and response too',
+      'process p {\n  decide D(connector: "http-connector") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
     ],
     // The same brace opens the body, so the body position offers no member.
     [
@@ -1486,6 +1515,11 @@ describe('offered is a subset of accepted', () => {
       (x) =>
         `process p {\n  error CODE(message: "m")\n  service S(topic: "t") {\n    ${x}\n  }\n}`,
       labels(TOPIC_BLOCK_MEMBERS),
+    ],
+    [
+      'a connector-bound service block takes request and response and no field',
+      (x) => `process p {\n  service S(connector: "c") {\n    ${x}\n  }\n}`,
+      labels(CONNECTOR_BLOCK_MEMBERS),
     ],
     [
       'an expression-bound service block takes neither',

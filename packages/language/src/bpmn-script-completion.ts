@@ -86,6 +86,8 @@ import {
   EXECUTION_LISTENER_EVENTS,
   CONNECTOR_BINDING_KEY,
   CONNECTOR_DIRECTIONS,
+  REQUEST_DIRECTION,
+  RESPONSE_DIRECTION,
   EXTERNAL_BINDING_KEY,
   FIELD_BINDING_KEYS,
   FIELD_DIRECTION,
@@ -787,6 +789,9 @@ const DIRECTION_DETAILS: Readonly<Record<string, string>> = {
     'a value injected into the class, delegate, or built-in behaviour this step names',
   [PROPERTY_DIRECTION]:
     'a value Tasklist or a worker reads off the step, never a variable',
+  [REQUEST_DIRECTION]:
+    "a value sent with the connector's request, never a variable",
+  [RESPONSE_DIRECTION]: "a variable set from the connector's response",
 };
 
 /**
