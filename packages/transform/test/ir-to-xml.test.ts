@@ -643,6 +643,100 @@ describe('irToXml: event layer', () => {
   });
 });
 
+describe('irToXml: several processes', () => {
+  const order = `process order {
+    error DECLINED
+    escalation LATE
+    start Placed
+    emit message("Shipped", class: "com.example.Send")
+    emit escalation(LATE)
+    throw error(DECLINED)
+  }`;
+  const billing = `process billing {
+    error DECLINED(message: "declined")
+    error UNUSED(message: "unused")
+    start Begin message("Shipped")
+    user Participant_order
+    throw error(DECLINED)
+  }`;
+
+  // Only the collaboration's own ids are listed: the processes' contents are
+  // pinned by the single-process tests, and a duplicate id draws a moddle warning.
+  it('compiles several processes into one deployable file with shared roots', async () => {
+    const xml = await irToXml([await parseIr(order), await parseIr(billing)]);
+    await expectNoModdleWarnings(xml);
+    const defs = await parseDefs(xml);
+
+    expect(defs.id).toBe('Definitions_order');
+    expect(
+      defs.rootElements.map((r) =>
+        pick(r, [
+          '$type',
+          'id',
+          'name',
+          'isExecutable',
+          'errorCode',
+          'errorMessage',
+          'escalationCode',
+        ]),
+      ),
+    ).toEqual([
+      { $type: 'bpmn:Collaboration', id: 'Collaboration_order' },
+      { $type: 'bpmn:Process', id: 'order', name: 'Order', isExecutable: true },
+      {
+        $type: 'bpmn:Process',
+        id: 'billing',
+        name: 'Billing',
+        isExecutable: true,
+      },
+      {
+        $type: 'bpmn:Error',
+        id: 'Error_DECLINED',
+        name: 'DECLINED',
+        errorCode: 'DECLINED',
+        errorMessage: 'declined',
+      },
+      {
+        $type: 'bpmn:Error',
+        id: 'Error_UNUSED',
+        name: 'UNUSED',
+        errorCode: 'UNUSED',
+        errorMessage: 'unused',
+      },
+      {
+        $type: 'bpmn:Escalation',
+        id: 'Escalation_LATE',
+        name: 'LATE',
+        escalationCode: 'LATE',
+      },
+      { $type: 'bpmn:Message', id: 'Message_Shipped', name: 'Shipped' },
+    ]);
+    expect(
+      rootsOfType(defs, 'bpmn:Collaboration')[0]!.participants!.map((p) => ({
+        id: p.id,
+        name: p.name,
+        processRef: p.processRef!.id,
+      })),
+    ).toEqual([
+      { id: 'Participant_order_2', name: 'Order', processRef: 'order' },
+      { id: 'Participant_billing', name: 'Billing', processRef: 'billing' },
+    ]);
+  });
+
+  it('refuses one error code declared with two messages', async () => {
+    const other = billing.replace('"declined"', '"refused"');
+    const withMessage = order.replace(
+      'error DECLINED',
+      'error DECLINED(message: "declined")',
+    );
+    await expect(
+      irToXml([await parseIr(withMessage), await parseIr(other)]),
+    ).rejects.toThrow(
+      'Error code "DECLINED" is declared with two messages: "declined" and "refused".',
+    );
+  });
+});
+
 describe('irToXml: intermediate and boundary events', () => {
   it.each<[string, CatchEventDefinition, Record<string, string>]>([
     [
@@ -1534,6 +1628,9 @@ interface Moddle {
   text?: string;
   documentation?: Moddle[];
   rootElements: Moddle[];
+  participants?: Moddle[];
+  processRef?: Moddle;
+  isExecutable?: boolean;
   flowElements?: Moddle[];
   eventDefinitions?: Moddle[];
   extensionElements?: { values: Moddle[] };
