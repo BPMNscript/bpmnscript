@@ -1185,6 +1185,11 @@ describe('the completions offered at a caret', () => {
       [...LITERALS, ...VARIABLES],
     ],
     [
+      'a variable named by a keyword or a space is left out, since an expression reads none by that name',
+      `process p {\n  ${VARS}\n  var \`a b\`: string\n  var \`end\`: string\n  if (|) {\n    user A\n  }\n}`,
+      [...LITERALS, ...VARIABLES],
+    ],
+    [
       'a typed prefix narrows the offer to the variables matching it',
       `process p {\n  ${VARS}\n  if (am|) {\n    user A\n  }\n}`,
       [VARIABLES[0]!],

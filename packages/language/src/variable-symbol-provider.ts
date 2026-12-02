@@ -20,6 +20,7 @@ import {
   FORM_PROPERTY_EXPRESSION_KEY,
   FORM_PROPERTY_UNTYPED,
   FORM_PROPERTY_VARIABLE_KEY,
+  formPropertyVariableSource,
   formFieldVariableType,
   LOOP_VARIABLES,
   PROPERTY_DIRECTION,
@@ -85,13 +86,13 @@ function formPropertySite(
   if (isLiteralString(variable)) {
     return { node: variable, property: 'value', name: variable.value };
   }
-  if (
-    variable !== undefined ||
-    settings.some((setting) => setting.key === FORM_PROPERTY_EXPRESSION_KEY)
-  ) {
-    return undefined;
-  }
-  return { node: field, property: 'id', name: field.id };
+  const source = formPropertyVariableSource(
+    variable !== undefined,
+    settings.some((setting) => setting.key === FORM_PROPERTY_EXPRESSION_KEY),
+  );
+  return source === 'id'
+    ? { node: field, property: 'id', name: field.id }
+    : undefined;
 }
 
 export class DefaultVariableSymbolProvider implements VariableSymbolProvider {

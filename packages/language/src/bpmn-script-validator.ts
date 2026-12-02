@@ -960,6 +960,9 @@ const JUEL_RAW_TEMPLATE_WORD_SET: ReadonlySet<string> = new Set([
   ...JUEL_LITERAL_WORDS,
 ]);
 
+/** A name JUEL reads as one variable; any other is reached through a string key. */
+const JUEL_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
 export const juelKeywordMessage = (word: string, key: string) =>
   diagnosticText(
     `'${word}' is a JUEL keyword, so the engine refuses any expression naming it`,
@@ -3383,12 +3386,17 @@ export class BpmnScriptValidator {
 
     const container = expr.$container;
     if (isVarRef(expr) && isQuotedOutsideCode(expr)) {
+      const name = expr.ref.$refText;
+      const key =
+        JUEL_IDENTIFIER.test(name) && !JUEL_RAW_TEMPLATE_WORD_SET.has(name)
+          ? name
+          : variableKeySpelling(name);
       accept(
         'error',
         diagnosticText(
-          `'${expr.ref.$refText}' in backticks is not a variable`,
-          'note: backticks spell the name of a step, a process or a code',
-          `help: to refer to a variable named '${expr.ref.$refText}', write the quoted raw expression "\${${expr.ref.$refText}}"`,
+          `'${name}' in backticks is not a variable`,
+          'note: backticks spell a declared name; an expression reads a variable by its plain name',
+          `help: to refer to a variable named '${name}', write the quoted raw expression "\${${key}}"`,
         ),
         { node: expr, property: 'ref' },
       );

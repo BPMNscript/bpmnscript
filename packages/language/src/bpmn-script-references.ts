@@ -150,7 +150,8 @@ type RenameArgs = Parameters<DefaultRenameProvider['rename']>;
 
 /**
  * A step or code renamed to text the plain form cannot spell is written in
- * backticks at every site; a variable has no backtick form.
+ * backticks at every site; a variable read has no backtick form, so a variable
+ * is renamed to the text as typed.
  */
 export class BpmnScriptRenameProvider extends DefaultRenameProvider {
   override async rename(

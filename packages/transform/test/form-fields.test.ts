@@ -14,7 +14,7 @@ import type {
   StartEvent,
   UserTask,
 } from '../src/ir/types.js';
-import { ir } from './helpers/parse.js';
+import { ir, validate } from './helpers/parse.js';
 import { operatonDoc } from './helpers/bpmn-doc.js';
 
 const startOf = (process: BpmnProcess): StartEvent =>
@@ -291,9 +291,46 @@ describe('form properties', () => {
       { name: 'end', type: 'string', dst: 'd' },
     ]);
     const xml = await irToXml([process]);
-    expect(xml).toContain('<operaton:formProperty id="start" type="string" />');
-    expect(xml).toContain('<operaton:formProperty id="a b" />');
-    expect(xml).toContain('<bpmn:property name="end"');
+    expect(
+      xml.match(/<operaton:formProperty [^>]*\/>/g)?.map((s) => s.trim()),
+    ).toEqual([
+      '<operaton:formProperty id="start" type="string" />',
+      '<operaton:formProperty id="a b" />',
+    ]);
+    expect(xml.match(/<bpmn:property [^>]*\/>/g)).toEqual([
+      '<bpmn:property name="end" operaton:dst="d" />',
+    ]);
+  });
+
+  it('a form field, a form property and a task property named by a keyword or a space print in backticks that re-parse and validate', async () => {
+    const process = await ir(
+      'process p { start S { form { `start`: string } form properties { `end`: string `a b`: any } } user T { var `a b`: string (dst: "d") } }',
+    );
+    const { source } = irToDsl([process]);
+    expect(source.split('\n').filter((line) => /`/.test(line))).toEqual([
+      '      `start`: string',
+      '      `end`: string',
+      '      `a b`: any',
+      '    var `a b`: string (dst: "d")',
+    ]);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
+  it('a condition reading form properties declares no variable of theirs, and one a property does not write is declared as any', async () => {
+    const process = await ir(
+      `process p {
+  start S { form properties { f: any g: number h: string (variable: total) e: string (expression: "#{bean.e}") } }
+  if (f == 1 || g == 1 || total == 1 || e == 1) { user A }
+  end E
+}`,
+    );
+    const { source } = irToDsl([process]);
+    expect(source.split('\n').filter((line) => /^\s*var /.test(line))).toEqual([
+      '  var e: any',
+    ]);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
   });
 
   it('compile to formProperties beside form fields, export as operaton:formProperty, and import back unchanged with no warning', async () => {

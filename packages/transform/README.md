@@ -294,11 +294,11 @@ A `bpmn:loopCardinality` template with a space or a line break before or after i
 
 `UnsupportedExtensionFormError` covers extension content in a shape this surface cannot write or the engine refuses.
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's (such as `take` on a gateway, which `parseExecutionListenersOnScope` refuses to deploy as well), a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
-It is a form field `id` or an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
+It is an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
 It is a script language outside the shape of a fence tag (a letter followed by characters other than whitespace and backticks), such as `my lang` or `${day<3}`, which no known script engine has, so the engine deploys it and fails whenever the script runs.
 It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body ending in a backtick, which the closing run of any fence would join.
-It is a form property whose `id` holds a line break, which backticks cannot carry although the id keys the value in the form data, and a `required`, `readable` or `writable` flag outside the ten spellings `BpmnParse.parseBooleanAttribute` reads, which fails the deployment.
+It is a form field or a form property whose `id` holds a line break, which backticks cannot carry, since the id is the variable the engine sets or keys the value in the form data, and a form property `required`, `readable` or `writable` flag outside the ten spellings `BpmnParse.parseBooleanAttribute` reads, which fails the deployment.
 It is a `bpmn:property` on a user task with neither a `name` nor an `id`, which `parseProperty` fails the deployment on.
 On the engine's side, each naming the method: an `operaton:inputOutput` on a start event or a boundary event (`ensureNoIoMappingDefined`), on any gateway or on an event handler (`checkActivityInputOutputSupported`), and an `operaton:outputParameter` on an end event (`checkActivityOutputParameterSupported`).
 A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it.
@@ -306,7 +306,7 @@ The retry cycle's reader runs on an async step, a timer-driven event or a typed 
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
 A script task with an empty `scriptFormat` or with neither a body nor a resource refuses (`ScriptUtil.getScript`).
 A user task's `bpmn:property` with `src`, `srcExpr`, `link` or `linkExpr` and no `dst` refuses, since `VariableDeclaration.initialize` writes the starting value under `dst` alone and fails each time the task starts; a `dstExpr` does not stand in for it.
-A `link` with no `src` refuses as well, since `initialize` copies the variable `src` names and finds none.
+A `link` with no `src` refuses as well, since `initialize` copies the variable `src` refers to and finds none.
 An execution or task listener binds code the engine fails on every time the event fires when its `class` is empty or holds an expression, or its `delegateExpression` is not exactly one template (`ClassDelegateUtil.instantiateDelegate`, `DelegateExpressionExecutionListener.notify`, `DelegateExpressionTaskListener.notify`).
 A form field default the engine cannot use refuses: a `number` default that is not an integer (`LongFormType.convertValue`), an ISO date default on a `date` field with no `pattern`, which `DateFormType` reads under `dd/MM/yyyy`, and a literal default on an `enum` field that names none of its values (`EnumFormType.validateValue`).
 A quoted default holding a template is evaluated first and passes.

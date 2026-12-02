@@ -121,7 +121,7 @@ An error, escalation, cancel or conditional boundary event without an id refuses
 A minted id would make the rebuilt document deploy and run where the source does not.
 A compensation boundary event deploys and runs without an id, so it takes a minted one like a task and imports with its handler like every other compensation boundary event ([ADR-0028](0028-compensation-as-subprocess-undo-block.md)).
 
-A form field id or an `operaton:inputParameter`/`operaton:outputParameter` name outside the terminal refuses the import.
+An `operaton:inputParameter` or `operaton:outputParameter` name outside the terminal refuses the import, and so does a form field id holding a line break, which backticks cannot carry.
 The engine sets the variable under that exact name (`FormFieldHandler.handleSubmit`, `InputParameter.execute`, `OutputParameter.execute`), so a minted name would change which variable is set rather than how it is written.
 
 ### Consequences

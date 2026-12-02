@@ -60,7 +60,7 @@ process claim-review {
 }
 ```
 
-The name is the property's `name`, in backticks when it is a keyword or holds a space, and `(id: "...")` carries its `id` when the document has one, since the compiler mints none.
+The name is the property's `name`, in backticks when the plain form cannot spell it, such as a keyword or a name with a space, and `(id: "...")` carries its `id` when the document has one, since the compiler mints none.
 The type is a script variable type, and `string`, the engine's default, writes no `operaton:type`.
 Every setting takes a quoted string or a bare word.
 `srcExpr`, `dstExpr` and `linkExpr` take a `"${...}"` template as well, which the engine evaluates, and `src`, `dst`, `link` and `id` refuse one, since the engine reads them as text.

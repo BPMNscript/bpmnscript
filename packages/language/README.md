@@ -80,7 +80,7 @@ The backticks are not part of the name, so `` `Review` `` and `Review` are one n
 A step's name becomes its BPMN id, so even in backticks it holds only letters, digits, `_`, `-` and `.`, starting with a letter or `_`.
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
-A variable has no backtick form ([Variables](#variables)).
+A variable read has no backtick form ([Variables](#variables)).
 A step name is unique within the process, a step can't share the process's id, and a name can't match a pattern the compiler synthesizes ids from, its own or the diagram's `_di`, `BPMNDiagram_`, and `BPMNPlane_` ids ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 A step, a call and a sub-process take their diagram name from their id, so `ReviewInvoice` shows as "Review Invoice".
@@ -105,6 +105,8 @@ Using a declared variable where its type cannot fit, as a condition or an operan
 A `string` variable in an ordered comparison is fine beside another string, which JUEL compares lexically, and draws a warning beside a number, since the engine converts the text and fails when it holds none.
 A form field or a catch binding that types a variable already declared with another type draws a warning, since the engine keeps no type per process variable.
 A form field, a catch binding, a parameter and a repetition's element declare a variable as well, and the repetition variables listed under [Repetition](#repetition) need no declaration.
+A declaration takes a name in backticks when the plain form cannot spell it, such as ``var `a b`: string`` at the process level or in a user task.
+The engine holds a variable of any name, but an expression cannot read one that is no plain name, so the process reaches it with `"${execution.getVariable('a b')}"`.
 The importer declares `var x: any` for every variable a printed script reads and nothing else declares ([ADR-0015](../../docs/decisions/0015-the-print-declares-every-variable-it-reads.md)).
 
 A variable named like a reserved word, such as `process`, is written as the raw expression `"${process}"`.
@@ -277,7 +279,7 @@ A task with such a line runs in a scope execution of its own, and each line sets
 The write goes where any variable write goes: to an existing variable of that name, and otherwise to the outermost scope, usually the process instance, so the value outlives the task.
 A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` or `dstExpr` is an error, since the engine fails it when the task starts.
 A `link` with no `src` is an error as well, since it copies the variable `src` refers to.
-A name that is a keyword or holds a space goes in backticks.
+A name goes in backticks when the plain form cannot spell it, such as a keyword or a name with a space.
 The engine copies nothing back when the task ends, so `dstExpr` has no effect, and it never reads the type.
 A line with no parens makes the task a scope and sets nothing.
 
@@ -409,7 +411,7 @@ process leave-request {
 ```
 
 A form property reads as a field does, `id: type "name" = default (settings) { values }`.
-The type is a field type or `any`, which leaves the type out and declares the variable as `any`, since the engine writes the submitted value under the id all the same.
+The type is a field type or `any`, which leaves the type out and declares the variable as `any`, since the engine writes the submitted value whatever the type.
 An id the plain name cannot spell, such as a keyword or one holding a space, goes in backticks, as `` `start`: string `` does.
 The default is an expression the engine evaluates when the property holds no value, and on a submission that leaves the property out it writes the default to the variable, even when the property is not writable.
 The parens take these settings, and an `enum` property lists its values in the braces as a field does:

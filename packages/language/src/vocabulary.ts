@@ -975,6 +975,19 @@ export const FORM_PROPERTY_VARIABLE_KEY = 'variable';
 export const FORM_PROPERTY_EXPRESSION_KEY = 'expression';
 
 /**
+ * Which variable a submitted form property declares: the one `variable` names,
+ * none when only `expression` is set (it writes no variable of its own), else
+ * the one its id names.
+ */
+export function formPropertyVariableSource(
+  hasVariable: boolean,
+  hasExpression: boolean,
+): 'variable' | 'id' | undefined {
+  if (hasVariable) return 'variable';
+  return hasExpression ? undefined : 'id';
+}
+
+/**
  * A form property's settings, named as `DefaultFormHandler.parseFormProperties`
  * reads them, `pattern` standing for `datePattern` as on a form field. The
  * label is its `name` and `= value` its `default`.

@@ -123,6 +123,7 @@ import {
   GATEWAY_JOIN_KEYS,
   gatewayListenerEventsFor,
   HISTORY_TIME_TO_LIVE_NONE,
+  isPlainName,
   LABEL_KEY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
@@ -1292,6 +1293,8 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     const process = AstUtils.getContainerOfType(context.node, isProcess);
     if (process === undefined) return;
     for (const { name, type } of this.variables.collect(process).values()) {
+      // An expression reads a variable by its plain name; backticks do not.
+      if (!isPlainName(name)) continue;
       acceptor(context, {
         label: name,
         kind: CompletionItemKind.Variable,

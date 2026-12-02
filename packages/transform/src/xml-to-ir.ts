@@ -8372,7 +8372,10 @@ function refuseUnspellableVariable(
   );
 }
 
-/** Backticks carry any name but the empty one and one with a line break. */
+/**
+ * Backticks carry any name but the empty one and one with a line break; the
+ * engine accepts any non-empty form field or form property id.
+ */
 function refuseUnquotableName(
   name: string,
   what: string,
@@ -8393,7 +8396,12 @@ function readFormField(
   warnings: ImportWarning[],
 ): FormField {
   const fieldId = requireId(field);
-  refuseUnspellableVariable(fieldId, "'operaton:formField'", ownerId);
+  refuseUnquotableName(
+    fieldId,
+    `the form field id '${oneLine(fieldId)}'`,
+    ownerId,
+    'the id is the variable the engine sets',
+  );
   const type = importFormFieldType(readString(field, 'type'), fieldId, ownerId);
   const ctx: FieldContext = {
     fieldId,

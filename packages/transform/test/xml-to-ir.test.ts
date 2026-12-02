@@ -6972,6 +6972,18 @@ describe('xmlToIr: user task property declarations', () => {
     expect((refusal as UnsupportedVariableNameError).detail).toBe(detail);
   });
 
+  it('a property name that is a keyword or holds a space prints in backticks that re-parse and validate', async () => {
+    const { processes } = await xmlToIr(
+      taskWith('<bpmn:property name="end" /><bpmn:property name="a b" />'),
+    );
+    const { source } = irToDsl(processes);
+    expect(
+      source.split('\n').filter((line) => line.trim().startsWith('var ')),
+    ).toEqual(['    var `end`: string', '    var `a b`: string']);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
   it('a property with neither a name nor an id is refused, since Operaton fails its deployment', async () => {
     await expectExtensionRefusal(
       taskWith('<bpmn:property operaton:type="number" />'),
@@ -12000,7 +12012,7 @@ describe('xmlToIr: form properties', () => {
     await expect(xmlToIr(task(property))).rejects.toThrow(message);
   });
 
-  it('a form property id that is a keyword or holds a space imports as written and prints in backticks that re-parse, with the untyped one declaring its variable', async () => {
+  it('a form property id that is a keyword or holds a space imports as written and prints in backticks that re-parse', async () => {
     const { processes, warnings } = await xmlToIr(
       task(
         '<operaton:formProperty id="start" /><operaton:formProperty id="a b" type="string" />',
@@ -12012,9 +12024,40 @@ describe('xmlToIr: form properties', () => {
     ]);
     expect(warnings).toEqual([]);
     const { source } = irToDsl(processes);
-    expect(source).toContain('`start`: any');
-    expect(source).toContain('`a b`: string');
+    expect(
+      source.split('\n').filter((line) => /^\s+`.+`: /.test(line)),
+    ).toEqual(['      `start`: any', '      `a b`: string']);
     const { diagnostics } = await validate(source);
     expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
+  it('a form field id that is a keyword or holds a space imports as written, prints in backticks that re-parse, and a line break refuses', async () => {
+    const fields = (xml: string) =>
+      oneNodeDoc('userTask', { children: extensionElements(formOn(xml)) });
+    const { processes, warnings } = await xmlToIr(
+      fields(
+        '<operaton:formField id="start" type="string" /><operaton:formField id="a b" type="string" />',
+      ),
+    );
+    expect(
+      (byId(processes[0], 'T') as { formFields?: FormField[] }).formFields,
+    ).toEqual([
+      { id: 'start', type: 'string' },
+      { id: 'a b', type: 'string' },
+    ]);
+    expect(warnings).toEqual([]);
+    const { source } = irToDsl(processes);
+    expect(
+      source.split('\n').filter((line) => /^\s+`.+`: /.test(line)),
+    ).toEqual(['      `start`: string', '      `a b`: string']);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+
+    await expect(
+      xmlToIr(fields('<operaton:formField id="p&#10;q" type="string" />')),
+    ).rejects.toThrow(
+      "the form field id 'p\\nq' is one the script cannot spell\n" +
+        'note: the id is the variable the engine sets, so writing another would change what runs, and a line break cannot be written even in backticks',
+    );
   });
 });

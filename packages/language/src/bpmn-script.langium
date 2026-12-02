@@ -158,9 +158,9 @@ fragment RepeatClause:
 FormBlock:
     'form' (kind=ID)? '{' fields+=FormField* '}';
 
-// `id`, not `name=ID`, so a field and a `var` of the same id coexist instead
+// `id`, not `name=Name`, so a field and a `var` of the same id coexist instead
 // of colliding in the symbol table. The block cannot be read as the next
-// field, which opens with `ID ':'`; its two member shapes are told apart at
+// field, which opens with a name and `:`; its two member shapes are told apart at
 // the third token (`=`). The id is the key the engine submits the value under,
 // so one a plain `ID` cannot spell (a keyword, a space) goes in backticks.
 FormField:

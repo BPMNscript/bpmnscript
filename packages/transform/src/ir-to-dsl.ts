@@ -28,6 +28,7 @@ import {
   FIELD_DIRECTION,
   FLOW_LISTENER_EVENT,
   formatPlainWordList,
+  formPropertyVariableSource,
   HISTORY_TIME_TO_LIVE_NONE,
   ID_TEXT,
   isPlainName,
@@ -4925,6 +4926,19 @@ function variableDecls(process: BpmnProcess): string[] {
     for (const el of container.flowElements) {
       if ('formFields' in el) {
         for (const field of el.formFields ?? []) typed.add(field.id);
+      }
+      if ('formProperties' in el) {
+        for (const property of el.formProperties ?? []) {
+          const source = formPropertyVariableSource(
+            property.variable !== undefined,
+            property.expression !== undefined,
+          );
+          const declared =
+            source === 'variable' ? property.variable : property.id;
+          if (source !== undefined && declared !== undefined) {
+            typed.add(declared);
+          }
+        }
       }
       const def = 'eventDefinition' in el ? el.eventDefinition : undefined;
       if (def?.kind === 'error' || def?.kind === 'escalation') {

@@ -671,9 +671,19 @@ checks('Validation - names in backticks', [
     'process p { var x: number start S if (`x` > 1) { end A } end E }',
     [
       "'x' in backticks is not a variable\n" +
-        'note: backticks spell the name of a step, a process or a code\n' +
+        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
         `help: to refer to a variable named 'x', write the quoted raw expression "\${x}"`,
     ],
+  ],
+  [
+    'a variable no JUEL identifier spells is reached through a string key in the help',
+    'process p { var `a b`: number var `my-var`: number start S if (`a b` > 1 || `my-var` > 1) { end A } end E }',
+    ['a b', 'my-var'].map(
+      (name) =>
+        `'${name}' in backticks is not a variable\n` +
+        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        `help: to refer to a variable named '${name}', write the quoted raw expression "\${execution.getVariable('${name}')}"`,
+    ),
   ],
 ]);
 
