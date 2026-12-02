@@ -659,6 +659,20 @@
       ]
     },
     {
+      "name": "PropertyDeclaration",
+      "isAbstract": true,
+      "extends": ["bpmn:Property"],
+      "properties": [
+        { "name": "type", "isAttr": true, "type": "String" },
+        { "name": "src", "isAttr": true, "type": "String" },
+        { "name": "srcExpr", "isAttr": true, "type": "String" },
+        { "name": "dst", "isAttr": true, "type": "String" },
+        { "name": "dstExpr", "isAttr": true, "type": "String" },
+        { "name": "link", "isAttr": true, "type": "String" },
+        { "name": "linkExpr", "isAttr": true, "type": "String" }
+      ]
+    },
+    {
       "name": "Error",
       "isAbstract": true,
       "extends": ["bpmn:Error"],

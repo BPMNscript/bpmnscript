@@ -61,6 +61,7 @@ import {
   EXPRESSION_OPEN,
   FLOW_LISTENER_EVENT,
   gatewayStatementRuleOf,
+  headListenersOf,
   FIELD_DIRECTION,
   FORM_FIELD_TYPES,
   INPUT_DIRECTION,
@@ -95,8 +96,10 @@ import {
   EXPRESSION_ANYWHERE,
   HISTORY_TIME_TO_LIVE_NONE,
   LABEL_KEY,
+  VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
+  VAR_TYPES,
 } from '@bpmn-script/language';
 import type {
   Model,
@@ -136,6 +139,8 @@ import type {
   Listener as AstListener,
   FormField as AstFormField,
   ErrorMapping as AstErrorMapping,
+  VarDecl,
+  VarType,
 } from '@bpmn-script/language';
 import type {
   BpmnDocument,
@@ -176,6 +181,7 @@ import type {
   StartEvent as IrStartEvent,
   BoundaryEvent as IrBoundaryEvent,
   TaskListener,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -628,12 +634,46 @@ function lowerUserTask(builder: Builder, stmt: AstUserTask): Frontier {
       followUpDate: attrValue(settings, 'followUpDate'),
       priority: numericOrElAttrValue(settings, 'priority'),
       taskListeners: readTaskListeners(stmt.listeners),
+      variableDeclarations: readVariableDeclarations(stmt.vars),
     }),
     ...readLoop(stmt),
     ...readIoParameters(stmt.params),
     ...readEngineAttributes(stmt),
   });
   return { entry: stmt.name, exit: stmt.name };
+}
+
+function readVariableDeclarations(
+  vars: VarDecl[],
+): VariableDeclaration[] | undefined {
+  if (vars.length === 0) {
+    return undefined;
+  }
+  return vars.map((decl) => {
+    const settings = settingsOf(decl.items);
+    return {
+      name: decl.name,
+      type: toVarType(decl.type),
+      ...defined(
+        Object.fromEntries(
+          VARIABLE_DECLARATION_KEYS.map((key) => [
+            key,
+            attrValue(settings, key),
+          ]),
+        ),
+      ),
+    };
+  });
+}
+
+function toVarType(type: string): VarType {
+  const mapped = VAR_TYPES.find((t) => t === type);
+  if (mapped === undefined) {
+    throw new Error(
+      `astToIr: unsupported var type '${type}' (expected ${formatPlainWordList(VAR_TYPES)}).`,
+    );
+  }
+  return mapped;
 }
 
 /**
@@ -2145,13 +2185,7 @@ function registerTake(
  * gateway takes into the branch. A take line after a statement is in no slot.
  */
 function headTake(block: Block): Pick<IrSequenceFlow, 'takeListeners'> {
-  const firstStatement = block.statements[0]?.$cstNode?.offset;
-  const head = block.listeners.filter(
-    (listener) =>
-      firstStatement === undefined ||
-      (listener.$cstNode?.offset ?? 0) < firstStatement,
-  );
-  const take = takeLines(head);
+  const take = takeLines(headListenersOf(block));
   return take.length > 0 ? { takeListeners: take } : {};
 }
 

@@ -2403,6 +2403,20 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       [],
     ],
     [
+      'a body holding runs of backticks of any length is carried verbatim, since a longer fence encloses it',
+      'flow',
+      'language="groovy"',
+      'x == "```" || y == "````" || `a` || b ',
+      {
+        condition: {
+          kind: 'script',
+          format: 'groovy',
+          code: 'x == "```" || y == "````" || `a` || b',
+        },
+      },
+      [],
+    ],
+    [
       'a conditional catch event runs its script condition',
       'conditional catch',
       'language="javascript"',
@@ -2528,20 +2542,12 @@ describe('xmlToIr: a scripted condition on a sequence flow or a conditional even
       FAILS_EMPTY,
     ],
     [
-      'three backticks in the body',
-      'flow',
-      'language="groovy"',
-      'x == "```"',
-      'its script contains three consecutive backticks',
-      'note: no script fence in BPMNscript can enclose them',
-    ],
-    [
       'a body ending in a backtick once trimmed',
       'flow',
       'language="javascript"',
       ' x == `a` \n',
       'its script ends with a backtick',
-      'note: a script fence in BPMNscript cannot end its body with a backtick',
+      'note: no fence can close right after a backtick',
     ],
     [
       'a path under a scheme Operaton cannot read',
@@ -6705,6 +6711,229 @@ describe('xmlToIr: flow take listeners', () => {
   });
 });
 
+describe('xmlToIr: user task property declarations', () => {
+  const taskWith = (properties: string, doc: XmlTag = operatonDoc): string =>
+    oneNodeDoc('userTask', { children: properties, doc });
+  const declarationsOf = async (xml: string) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    const task = processes[0].flowElements.find((fe) => fe.kind === 'userTask');
+    return {
+      warnings,
+      declarations:
+        task?.kind === 'userTask' ? task.variableDeclarations : undefined,
+    };
+  };
+  const unreadType = (type: string, name: string): ImportWarning => ({
+    elementId: 'T',
+    category: 'rewritten',
+    message:
+      `the type '${type}' of property '${name}' on 'T' is written back as 'any'\n` +
+      'note: Operaton stores the type and never reads it',
+  });
+
+  it.each([
+    [
+      'a property with an id and a name keeps both',
+      '<bpmn:property id="Property_1" name="amount" />',
+      [{ name: 'amount', type: 'string', id: 'Property_1' }],
+      [],
+    ],
+    [
+      'a property with only an id is named by it and keeps it as its id',
+      '<bpmn:property id="orderAddress" operaton:srcExpr="${order.address}" />',
+      [
+        {
+          name: 'orderAddress',
+          type: 'string',
+          id: 'orderAddress',
+          srcExpr: '${order.address}',
+        },
+      ],
+      [],
+    ],
+    [
+      'a property with only a name carries no id',
+      '<bpmn:property name="n" />',
+      [{ name: 'n', type: 'string' }],
+      [],
+    ],
+    [
+      'every engine setting is carried as written, an empty one included',
+      '<bpmn:property id="Prop" name="n" operaton:type="number" operaton:src="a" operaton:srcExpr="${b}" operaton:dst="c" operaton:dstExpr="${d}" operaton:link="" operaton:linkExpr="${f}" />',
+      [
+        {
+          name: 'n',
+          type: 'number',
+          id: 'Prop',
+          src: 'a',
+          srcExpr: '${b}',
+          dst: 'c',
+          dstExpr: '${d}',
+          link: '',
+          linkExpr: '${f}',
+        },
+      ],
+      [],
+    ],
+    [
+      'the type string and a missing type are one type',
+      '<bpmn:property name="a" operaton:type="string" /><bpmn:property name="b" />',
+      [
+        { name: 'a', type: 'string' },
+        { name: 'b', type: 'string' },
+      ],
+      [],
+    ],
+    [
+      'a type outside the script types is written back as any with a warning',
+      '<bpmn:property name="a" operaton:type="long" /><bpmn:property name="b" operaton:type="boolean" />',
+      [
+        { name: 'a', type: 'any' },
+        { name: 'b', type: 'boolean' },
+      ],
+      [unreadType('long', 'a')],
+    ],
+    [
+      'properties keep document order, as the modeler writes one per data input',
+      '<bpmn:property id="Property_2" name="__targetRef_placeholder" /><bpmn:property id="Property_1" name="__targetRef_placeholder" />',
+      [
+        { name: '__targetRef_placeholder', type: 'string', id: 'Property_2' },
+        { name: '__targetRef_placeholder', type: 'string', id: 'Property_1' },
+      ],
+      [],
+    ],
+  ] as const)('%s', async (_title, children, declarations, warnings) => {
+    expect(await declarationsOf(taskWith(children))).toEqual({
+      declarations,
+      warnings,
+    });
+  });
+
+  it('the camunda spelling of the settings imports like the operaton one', async () => {
+    expect(
+      await declarationsOf(
+        taskWith(
+          '<bpmn:property name="n" camunda:type="number" camunda:link="x" />',
+          camundaDoc,
+        ),
+      ),
+    ).toEqual({
+      declarations: [{ name: 'n', type: 'number', link: 'x' }],
+      warnings: [CAMUNDA_ALIAS_WARNING],
+    });
+  });
+
+  it('the parts of a property Operaton does not read are reported while the property is carried', async () => {
+    const { declarations, warnings } = await declarationsOf(
+      operatonDefs`  <bpmn:itemDefinition id="Item" />
+  <bpmn:process id="p" isExecutable="true" ${TIME_TO_LIVE}>
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="T">
+      <bpmn:property id="Prop" name="n" itemSubjectRef="Item" foo="bar" operaton:other="x">
+        <bpmn:documentation>d</bpmn:documentation>
+        <bpmn:dataState id="DS" name="ready" />
+      </bpmn:property>
+    </bpmn:userTask>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />
+  </bpmn:process>`,
+    );
+    expect({ declarations, warnings }).toEqual({
+      declarations: [{ name: 'n', type: 'string', id: 'Prop' }],
+      warnings: [
+        {
+          elementId: 'Prop',
+          category: 'unmappedConstruct',
+          message:
+            "attribute 'itemSubjectRef' on 'Prop' was not imported\n" +
+            'note: Operaton never reads it, so the rebuilt document runs the same',
+        },
+        {
+          elementId: 'Prop',
+          category: 'documentation',
+          message:
+            "documentation on 'Prop' was not imported\n" +
+            'note: a property has no documentation in BPMNscript',
+        },
+        {
+          elementId: 'Prop',
+          category: 'unmappedConstruct',
+          message:
+            "attribute 'foo' on 'Prop' was not imported\n" +
+            'note: BPMN does not declare it, and BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+        },
+        {
+          elementId: 'Prop',
+          category: 'unmappedConstruct',
+          message:
+            "'bpmn:dataState' element 'DS' on 'Prop' was not imported\n" +
+            'note: BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+        },
+        {
+          elementId: 'Prop',
+          category: 'extensionAttribute',
+          message:
+            "setting 'operaton:other' on 'Prop' was not imported\n" +
+            "note: BPMNscript reads no such setting on a 'bpmn:property', so the rebuilt document carries none",
+        },
+        {
+          elementId: 'Item',
+          category: 'unmappedConstruct',
+          message:
+            "root 'bpmn:itemDefinition' element 'Item' was not imported\n" +
+            'note: BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+        },
+      ],
+    });
+  });
+
+  it('a property on a task Operaton does not read it on is dropped with its warning', async () => {
+    const { processes, warnings } = await xmlToIr(
+      oneNodeDoc('serviceTask', {
+        attrs: 'operaton:class="a.B"',
+        children: '<bpmn:property id="pp" name="pp" />',
+      }),
+    );
+    expect(byId(processes[0], 'T')).not.toHaveProperty('variableDeclarations');
+    expect(warnings).toEqual([
+      {
+        elementId: 'T',
+        category: 'unmappedConstruct',
+        message:
+          "'bpmn:property' element 'pp' on 'T' was not imported\n" +
+          'note: BPMNscript imports the executable flow and the engine settings on its steps, and nothing declared or drawn beside it',
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      'a name the script cannot spell',
+      '<bpmn:property id="Prop" name="my amount" />',
+      "its 'bpmn:property' name names the variable 'my amount', which BPMNscript cannot write back unchanged",
+    ],
+    [
+      'an id the script cannot spell when the name is absent',
+      '<bpmn:property id="my-amount.x" />',
+      "its 'bpmn:property' name names the variable 'my-amount.x', which BPMNscript cannot write back unchanged",
+    ],
+  ])('%s is refused', async (_title, children, detail) => {
+    const refusal = await xmlToIr(taskWith(children)).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(UnsupportedVariableNameError);
+    expect((refusal as UnsupportedVariableNameError).detail).toBe(detail);
+  });
+
+  it('a property with neither a name nor an id is refused, since Operaton fails its deployment', async () => {
+    await expectExtensionRefusal(
+      taskWith('<bpmn:property operaton:type="number" />'),
+      'T',
+      "a 'bpmn:property' carries neither a 'name' nor an 'id'",
+      ['note: Operaton refuses to deploy it'],
+    );
+  });
+});
+
 describe('xmlToIr: task listeners', () => {
   it.each([
     {
@@ -8794,16 +9023,6 @@ ${body}
       notes: ['note: without it there is no language to evaluate its body in'],
     },
     {
-      case: 'a listener script whose body holds three backticks',
-      on: 'Svc',
-      children: `        <operaton:executionListener event="start">
-          <operaton:script scriptFormat="groovy">x = "\`\`\`"</operaton:script>
-        </operaton:executionListener>`,
-      detail:
-        "the 'operaton:script' in an 'operaton:executionListener' contains three consecutive backticks",
-      notes: ['note: no script fence in BPMNscript can enclose them'],
-    },
-    {
       case: 'a listener script whose body ends in a backtick',
       on: 'Svc',
       children: `        <operaton:executionListener event="start">
@@ -8811,9 +9030,7 @@ ${body}
         </operaton:executionListener>`,
       detail:
         "the 'operaton:script' in an 'operaton:executionListener' ends with a backtick",
-      notes: [
-        'note: a script fence in BPMNscript cannot end its body with a backtick',
-      ],
+      notes: ['note: no fence can close right after a backtick'],
     },
     {
       case: 'an operaton:entry inside an operaton:list',
@@ -10439,13 +10656,6 @@ ${endOnly}
       'a form handler class on a user task',
       oneNodeDoc('userTask', { attrs: 'operaton:formHandlerClass="a.B"' }),
       [['T', 'extensionAttribute', READ]],
-    ],
-    [
-      'a bpmn:property on a user task',
-      oneNodeDoc('userTask', {
-        children: '<bpmn:property id="pp" name="pp" />',
-      }),
-      [['T', 'unmappedConstruct', READ]],
     ],
     [
       'a bpmn:property on a service task, which Operaton does not read',

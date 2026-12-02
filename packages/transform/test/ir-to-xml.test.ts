@@ -51,7 +51,9 @@ import type {
   LoopCharacteristics,
   ScriptSource,
   ServiceTask,
+  VariableDeclaration,
 } from '../src/ir/types.js';
+import { xmlToIr } from '../src/xml-to-ir.js';
 
 /**
  * Every event identity at once: an error handler and a compensation handler
@@ -1920,6 +1922,41 @@ describe('irToXml: user task forms', () => {
           <operaton:formField id="note" type="string" />
         </operaton:formData>
       </bpmn:extensionElements>`);
+  });
+});
+
+describe('irToXml: user task property declarations', () => {
+  it('writes each declaration as a bpmn:property where Operaton reads it, name always, id and settings only when present, string writing no type, and the import reads it back unchanged', async () => {
+    const variableDeclarations: VariableDeclaration[] = [
+      { name: 'a', type: 'string' },
+      { name: 'amount', type: 'number', id: 'Property_1' },
+      {
+        name: 'b',
+        type: 'any',
+        src: 'orders',
+        srcExpr: '${order.address}',
+        dst: 'x',
+        dstExpr: '${y}',
+        link: 'z',
+        linkExpr: '${w}',
+      },
+    ];
+    const xml = await irToXml([
+      around({ kind: 'userTask', id: 'Task', variableDeclarations }),
+    ]);
+    const task = xml.slice(
+      xml.indexOf('<bpmn:userTask id="Task"'),
+      xml.indexOf('</bpmn:userTask>'),
+    );
+    expect(task.match(/<bpmn:property [^>]*\/>/g)).toEqual([
+      '<bpmn:property name="a" />',
+      '<bpmn:property id="Property_1" name="amount" operaton:type="number" />',
+      '<bpmn:property name="b" operaton:type="any" operaton:src="orders" operaton:srcExpr="${order.address}" operaton:dst="x" operaton:dstExpr="${y}" operaton:link="z" operaton:linkExpr="${w}" />',
+    ]);
+    const { processes } = await xmlToIr(xml);
+    expect(
+      processes[0].flowElements.find((fe) => fe.kind === 'userTask'),
+    ).toMatchObject({ variableDeclarations });
   });
 });
 

@@ -10,6 +10,7 @@ import {
   FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
+  VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
@@ -59,6 +60,7 @@ import type {
   SequenceFlow,
   ServiceTaskBinding,
   TaskListener,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -976,6 +978,11 @@ function createFlowNode(
           attrs[`operaton:${key}`] = value;
         }
       }
+      if (node.variableDeclarations !== undefined) {
+        attrs.properties = node.variableDeclarations.map((declaration) =>
+          buildPropertyDeclaration(moddle, declaration),
+        );
+      }
       return moddle.create('bpmn:UserTask', attrs);
     }
 
@@ -1596,6 +1603,26 @@ function buildFormData(
   return moddle.create('operaton:FormData', {
     ...(businessKey !== undefined ? { businessKey: businessKey.id } : {}),
     fields,
+  });
+}
+
+/** `BpmnParse.parseProperty` reads `name`; `string` is the engine's default type, so it writes none. */
+function buildPropertyDeclaration(
+  moddle: BpmnModdleInstance,
+  declaration: VariableDeclaration,
+): ModdleElement {
+  const settings = Object.fromEntries(
+    VARIABLE_DECLARATION_KEYS.filter(
+      (key) => key !== 'id' && declaration[key] !== undefined,
+    ).map((key) => [`operaton:${key}`, declaration[key]]),
+  );
+  return moddle.create('bpmn:Property', {
+    ...(declaration.id === undefined ? {} : { id: declaration.id }),
+    name: declaration.name,
+    ...(declaration.type === 'string'
+      ? {}
+      : { 'operaton:type': declaration.type }),
+    ...settings,
   });
 }
 

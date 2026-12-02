@@ -595,6 +595,53 @@ describe("a script task's resource is a declared property", () => {
   });
 });
 
+describe("a user task's property declares the settings BpmnParse.parsePropertyCustomExtensions reads off it", () => {
+  it('reads the seven operaton attributes as declared strings and writes them back', async () => {
+    const moddle = operatonModdle();
+    const { process, warnings } = await parseProcess(
+      moddle,
+      `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:userTask id="Review">
+      <bpmn:property id="Property_1" name="copy" operaton:type="long" operaton:src="a" operaton:srcExpr="\${b}"
+                     operaton:dst="c" operaton:dstExpr="\${d}" operaton:link="e" operaton:linkExpr="\${f}" />
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>`,
+    );
+    const [property] = elementsOf(process)[0].get(
+      'properties',
+    ) as ModdleElement[];
+    const names = [
+      'type',
+      'src',
+      'srcExpr',
+      'dst',
+      'dstExpr',
+      'link',
+      'linkExpr',
+    ];
+
+    const { xml } = await moddle.toXML(
+      moddle.create('bpmn:Property', { name: 'n', 'operaton:type': 'number' }),
+      { format: false },
+    );
+    expect([
+      warnings,
+      names.map((n) => property.get(`operaton:${n}`)),
+      property.$attrs,
+      xml,
+    ]).toEqual([
+      [],
+      ['long', 'a', '${b}', 'c', '${d}', 'e', '${f}'],
+      {},
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<bpmn:property xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+        'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" name="n" operaton:type="number" />',
+    ]);
+  });
+});
+
 describe('AsyncCapable defaults are omitted on write', () => {
   it('serializes only the settings written away from their engine default', async () => {
     const moddle = operatonModdle();

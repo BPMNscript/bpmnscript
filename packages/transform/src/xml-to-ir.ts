@@ -32,6 +32,8 @@ import {
   ISO_DATE_ONLY_TEXT,
   isDynamicScriptPath,
   isPlainName,
+  VAR_TYPES,
+  VARIABLE_DECLARATION_KEYS,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
@@ -103,6 +105,7 @@ import type {
   Task,
   TaskListener,
   UserTask,
+  VariableDeclaration,
   VersionBinding,
 } from './ir/types.js';
 import {
@@ -309,6 +312,11 @@ function ownedRows(
   return names.map((name): ConsumptionRow => [name, owners]);
 }
 
+/** The settings of a property besides its `id`, which `bpmn:Property` declares itself. */
+const PROPERTY_COPY_KEYS = VARIABLE_DECLARATION_KEYS.filter(
+  (key): key is Exclude<typeof key, 'id'> => key !== 'id',
+);
+
 /**
  * A row silences the sweep for every shape of its owner, so a name read on one
  * shape only is reported by hand. A `throw:` owner silences it on a throw
@@ -326,6 +334,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ),
   ...ownedRows(FORM_REFERENCE_ATTRS, ['bpmn:StartEvent']),
   ...ownedRows(IMPLEMENTATION_ATTRS, IMPLEMENTATION_OWNERS),
+  ...ownedRows(['type', ...PROPERTY_COPY_KEYS], ['bpmn:Property']),
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
@@ -4774,6 +4783,8 @@ function collectUnmappedBpmnDrops(
     if (READ_BPMN_CHILDREN.has(prop.name)) continue;
     // `readAssignment` reads a user task's roles; no other activity's are read.
     if (prop.name === 'resources' && el.$type === 'bpmn:UserTask') continue;
+    // `readVariableDeclarations` carries them.
+    if (prop.name === 'properties' && el.$type === 'bpmn:UserTask') continue;
     const value = el.get(prop.name);
     // A single element is spelled as its property, a list item as its own type.
     const items = Array.isArray(value) ? value : [value];
@@ -4788,9 +4799,6 @@ function collectUnmappedBpmnDrops(
         message:
           `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
-        ...(el.$type === 'bpmn:UserTask' && child.$type === 'bpmn:Property'
-          ? ENGINE_READS
-          : {}),
       });
     }
   }
@@ -6266,6 +6274,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
   const dueDate = readTaskDate(el, id, 'dueDate');
   const followUpDate = readTaskDate(el, id, 'followUpDate');
   const priority = readTaskPriority(el, id);
+  const variableDeclarations = readVariableDeclarations(el, id, warnings);
 
   return {
     kind: 'userTask',
@@ -6276,6 +6285,7 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
       formKey,
       formRef,
       formFields,
+      variableDeclarations,
       dueDate,
       followUpDate,
       priority,
@@ -6284,6 +6294,87 @@ function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
   };
+}
+
+/**
+ * `BpmnParse.parseProperty` names a property by `name`, else by `id`, and
+ * `parsePropertyCustomExtensions` reads the type and the six copy settings.
+ * It stores the type and never reads it, so a word outside the script types
+ * is written back as `any`.
+ */
+function readVariableDeclarations(
+  el: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): VariableDeclaration[] | undefined {
+  const properties = el.get('properties') as ModdleElement[];
+  if (properties.length === 0) return undefined;
+
+  return properties.map((property) => {
+    const id = readText(property, 'id');
+    const name = readText(property, 'name') ?? id;
+    if (name === undefined) {
+      throw new UnsupportedExtensionFormError(
+        ownerId,
+        "a 'bpmn:property' carries neither a 'name' nor an 'id'",
+        'note: Operaton refuses to deploy it',
+      );
+    }
+    if (!isPlainName(name)) {
+      throw new UnsupportedVariableNameError(
+        ownerId,
+        "its 'bpmn:property' name",
+        name,
+      );
+    }
+
+    const written = readNamespacedText(property, 'type');
+    const known = VAR_TYPES.find((type) => type === written);
+    if (written !== undefined && known === undefined) {
+      warnings.push({
+        elementId: ownerId,
+        category: 'rewritten',
+        message:
+          `the type '${oneLine(written)}' of property '${name}' on '${ownerId}' is written back as 'any'\n` +
+          'note: Operaton stores the type and never reads it',
+      });
+    }
+
+    warnUnreadPropertyParts(property, ownerId, warnings);
+    const settings = Object.fromEntries(
+      PROPERTY_COPY_KEYS.flatMap((key) => {
+        const value = readNamespacedText(property, key);
+        return value === undefined ? [] : [[key, value]];
+      }),
+    );
+    return {
+      name,
+      type: known ?? (written === undefined ? 'string' : 'any'),
+      ...defined({ id }),
+      ...settings,
+    };
+  });
+}
+
+/** A property's `itemSubjectRef`, documentation, data state and foreign parts have no slot. */
+function warnUnreadPropertyParts(
+  property: ModdleElement,
+  ownerId: string,
+  warnings: ImportWarning[],
+): void {
+  const at = property.id ?? ownerId;
+  if (property.get('itemSubjectRef') !== undefined) {
+    warnings.push({
+      elementId: at,
+      category: 'unmappedConstruct',
+      message:
+        `attribute 'itemSubjectRef' on '${at}' was not imported\n` +
+        'note: Operaton never reads it, so the rebuilt document runs the same',
+    });
+  }
+  warnDocumentationDrop(property, at, 'a property', warnings);
+  collectUnmappedBpmnDrops(property, at, warnings);
+  collectExtensionDrops(property, at, warnings);
 }
 
 /**
@@ -8936,20 +9027,15 @@ function readScriptSource(
 }
 
 /**
- * The fence ends at the first three backticks, so a backtick at the end of
- * the body would join the closing fence and leave one behind it.
+ * A fence closes at its own count of backticks, so a longer fence encloses any
+ * run in the body; a backtick at the end of the body would join the closing
+ * fence, whatever its length.
  */
 function checkScriptBody(code: string, where: string, refuse: Refusal): void {
-  if (code.includes('```')) {
-    throw refuse(
-      `${where} contains three consecutive backticks`,
-      'note: no script fence in BPMNscript can enclose them',
-    );
-  }
   if (code.endsWith('`')) {
     throw refuse(
       `${where} ends with a backtick`,
-      'note: a script fence in BPMNscript cannot end its body with a backtick',
+      'note: no fence can close right after a backtick',
     );
   }
 }

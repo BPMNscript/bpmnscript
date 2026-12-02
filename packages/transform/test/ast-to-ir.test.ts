@@ -35,7 +35,7 @@ import {
   textValue,
   timerDef,
 } from './helpers/ir-fixtures.js';
-import { ir, parse } from './helpers/parse.js';
+import { ir, parse, validate } from './helpers/parse.js';
 
 // Round trips pin valid lowering; this file keeps synthesized ids, fallbacks on rejected source and silent normalizations.
 
@@ -854,6 +854,53 @@ describe('astToIr: flow take listeners', () => {
     ],
   ] as const)('%s', async (_title, statements, expected) => {
     expect(listenedFlows(await ir(inProcess(statements)))).toEqual(expected);
+  });
+});
+
+describe('astToIr: user task property declarations', () => {
+  // Rows go red when the lowering stops reading `vars`, drops a key from the
+  // settings list, or reorders the lines.
+  it('var lines of a user task compile to its declarations in the order written, settings as text', async () => {
+    await expectLowering(
+      [
+        ['var amount: number', [{ name: 'amount', type: 'number' }]],
+        [
+          'var a: string (id: "Property_1")\n var b: json (id: Prop_2, src: orders, srcExpr: "${order.address}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}")',
+          [
+            { name: 'a', type: 'string', id: 'Property_1' },
+            {
+              name: 'b',
+              type: 'json',
+              id: 'Prop_2',
+              src: 'orders',
+              srcExpr: '${order.address}',
+              dst: 'x',
+              dstExpr: '${y}',
+              link: 'z',
+              linkExpr: '${w}',
+            },
+          ],
+        ],
+      ],
+      (written) => `process P { user A { ${written} } }`,
+      (process) => {
+        const node = byId(process, 'A');
+        return node.kind === 'userTask' ? node.variableDeclarations : undefined;
+      },
+    );
+  });
+
+  it('the validator accepts the var lines the compiler reads', async () => {
+    const { diagnostics } = await validate(
+      'process P { user A { var b: json (id: Prop_2, src: orders, srcExpr: "${o}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}") } }',
+    );
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('a user task without var lines carries no declarations', async () => {
+    expect(byId(await ir('process P { user A }'), 'A')).not.toHaveProperty(
+      'variableDeclarations',
+    );
   });
 });
 
