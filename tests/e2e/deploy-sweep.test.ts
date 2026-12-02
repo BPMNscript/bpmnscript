@@ -16,7 +16,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import { buildExample, startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
@@ -24,7 +24,7 @@ import {
   DEPLOY_TIMEOUT_MS,
   SKIP_DOCKER as SKIP,
 } from '../helpers/e2e-fixture.js';
-import { parseToAst, printDsl } from '../helpers/pipeline.js';
+import { parseToAst } from '../helpers/pipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '../..');
@@ -121,10 +121,10 @@ describe.skipIf(SKIP)('E2E: every golden, fixture and example deploys', () => {
         await expect(xmlToIr(xml)).rejects.toThrow();
         return;
       }
-      const {
-        processes: [ir],
-      } = await xmlToIr(xml);
-      const rebuilt = await irToXml(astToIr(await parseToAst(printDsl(ir))));
+      const { processes } = await xmlToIr(xml);
+      const rebuilt = await irToXml(
+        astToIr(await parseToAst(irToDsl(processes).source)),
+      );
       const rebuiltPath = resolve(OUT_DIR, 'rebuilt', `${key}.bpmn`);
       mkdirSync(dirname(rebuiltPath), { recursive: true });
       writeFileSync(rebuiltPath, rebuilt);
