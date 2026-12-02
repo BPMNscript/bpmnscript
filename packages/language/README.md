@@ -865,17 +865,17 @@ An error or escalation code is declared at the top of the process body, beside t
 `message` is the text a thrown error carries; an escalation has none.
 A code that isn't name-shaped goes on the declaration as `code: "..."`, so every use site is a plain name.
 
-| Trigger        | Payload                                                       | `alongside`?                   | `throw` (ends the path)  | `emit` (continues)                   |
-| -------------- | ------------------------------------------------------------- | ------------------------------ | ------------------------ | ------------------------------------ |
-| `error`        | a declared code, optional `code: c` and `message: m` bindings | no, an error always interrupts | `throw error(CODE)`      | none                                 |
-| `escalation`   | a declared code, optional `code: c` binding                   | yes                            | `throw escalation(CODE)` | `emit escalation(CODE)`              |
-| `message`      | a name                                                        | yes                            | `throw message("Name")`  | `emit message("Name")`               |
-| `signal`       | a name                                                        | yes                            | `throw signal("Name")`   | `emit signal("Name")`                |
-| `timer`        | a duration, or an `at` or `every` key and a time              | yes                            | none                     | none                                 |
-| `condition`    | a condition                                                   | yes                            | none                     | none                                 |
-| `compensation` | none                                                          | no, its scope already finished | `throw compensation`     | `emit compensation`                  |
-| `cancel`       | none                                                          | no, the block stops either way | none, `end X cancel`     | none                                 |
-| `link`         | a name                                                        | no handler, only `await link`  | none                     | `emit link("Name")`, ending the path |
+| Trigger        | Payload                                                       | `alongside`?                   | `throw` (ends the path)    | `emit` (continues)                   |
+| -------------- | ------------------------------------------------------------- | ------------------------------ | -------------------------- | ------------------------------------ |
+| `error`        | a declared code, optional `code: c` and `message: m` bindings | no, an error always interrupts | `throw error(CODE)`        | none                                 |
+| `escalation`   | a declared code, optional `code: c` binding                   | yes                            | `throw escalation(CODE)`   | `emit escalation(CODE)`              |
+| `message`      | a name                                                        | yes                            | `throw message("Name")`    | `emit message("Name")`               |
+| `signal`       | a name                                                        | yes                            | `throw signal("Name")`     | `emit signal("Name")`                |
+| `timer`        | a duration, or an `at` or `every` key and a time              | yes                            | none                       | none                                 |
+| `condition`    | a condition                                                   | yes                            | none                       | none                                 |
+| `compensation` | none                                                          | no, its scope already finished | `throw compensation(Step)` | `emit compensation(Step)`            |
+| `cancel`       | none                                                          | no, the block stops either way | none, `end X cancel`       | none                                 |
+| `link`         | a name                                                        | no handler, only `await link`  | none                       | `emit link("Name")`, ending the path |
 
 What each trigger means:
 
@@ -888,7 +888,7 @@ What each trigger means:
 - `timer` reads its form from the parens: `"PT1H"` is a duration, `at: "2026-08-01T09:00:00"` a fixed moment, `every: "R/PT10M"` a cycle, see [Timers](#timers).
   The clock starts when the guarded scope starts, and an interrupting `every` fires once, since firing ends the scope, so it draws a warning; `alongside` keeps it firing.
 - `condition` is checked when the guarded scope starts, and again whenever a variable it reads changes.
-- `compensation` is a subprocess's undo block, see [Undoing finished work](#undoing-finished-work).
+- `compensation` is the undo block of a subprocess or of one step, see [Undoing finished work](#undoing-finished-work).
 - `cancel` gives up an `attempt` block, see [Giving a block of work up](#giving-a-block-of-work-up).
 - `link` is a jump drawn as two events, see [Link events](#link-events).
 
@@ -929,7 +929,7 @@ process invoice-review {
 The host is an activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, or a `call`.
 Anything else, an `await` included, is an error.
 An escalation attaches only to a `subprocess`, an `attempt`, a `call`, or a `user` task, and a cancel only to an `attempt`.
-Every trigger but `compensation` and `link` can attach, and `cancel` has to.
+Every trigger but `link` can attach, and `cancel` has to.
 `alongside` lets the host run on beside the handler; without it the host is cancelled when the trigger fires.
 
 A hosted body ends where its last statement ends and never falls through to what follows the host, since a non-interrupting boundary would otherwise run the rest of the process twice.
@@ -938,13 +938,49 @@ A hosted body can't open with a `start`.
 
 ### Undoing finished work
 
-`on compensation { }` inside a `subprocess` or `attempt` body is that sub-process's undo block, the steps that reverse what it finished ([ADR-0028](../../docs/decisions/0028-compensation-as-subprocess-undo-block.md)).
-It runs only for an instance that completed, in two cases: a `throw compensation` or `emit compensation` in an enclosing scope, or a cancel end giving up an `attempt` block the subprocess sits in.
-`throw compensation` undoes the enclosing scope's completed work newest first and ends the path; `emit compensation` waits for the undo and continues.
+An undo block holds the steps that reverse what finished work did ([ADR-0028](../../docs/decisions/0028-compensation-as-subprocess-undo-block.md)).
+It has two forms.
+`on compensation { }` inside a `subprocess` or `attempt` body is that sub-process's undo block.
+`on <step>: compensation { <one step> }` is the undo block of one step.
 
-A sub-process has at most one undo block, it carries no payload, and `on compensation` at process level is an error, since a process has no completed scope to reverse.
-To make one step undoable, wrap it in its own `subprocess` with an undo block; compensation has no hosted form.
-An undo block sees the subprocess's variables as they were when it completed.
+```bpmnscript
+process trip {
+  error BOOKING_FAILED
+
+  start Requested
+  service BookCar(class: "com.example.trip.BookCar")
+  service BookHotel(class: "com.example.trip.BookHotel")
+  service Charge(class: "com.example.trip.Charge")
+  end Done
+
+  on BookCar: compensation {
+    service CancelCar(class: "com.example.trip.CancelCar")
+  }
+
+  on BookHotel: compensation {
+    subprocess UndoHotel {
+      service ReleaseRoom(class: "com.example.trip.ReleaseRoom")
+      service RefundDeposit(class: "com.example.trip.RefundDeposit")
+    }
+  }
+
+  on error(BOOKING_FAILED) {
+    throw compensation(BookCar)
+  }
+}
+```
+
+An undo block runs only for a step or sub-process that completed, in two cases: a `throw compensation` or `emit compensation` in an enclosing scope, or a cancel end giving up an `attempt` block the step sits in.
+Without a target, `throw compensation` undoes the enclosing scope's completed work newest first and ends the path, and `emit compensation` waits for the undo and continues.
+`throw compensation(BookCar)` and `emit compensation(BookCar)` undo that one step.
+A named emit writes the name first: `emit compensation Undo(BookCar)`.
+The target is a step of the block holding the throw, or, for a throw inside a host-less undo block, also of the block around it, and resolves like a `goto` target.
+
+A step or sub-process has one undo block.
+A hosted block holds one step, or nothing, which gives the step no undo, and a `subprocess` in the block holds several.
+No `goto` can enter the step of a hosted block, and the step cannot host a handler.
+The undo block carries no payload, and `on compensation` at process level is an error, since a process has no completed scope to reverse.
+An undo block sees the variables as they were when its step completed.
 Operaton doesn't carry compensation into the process a `call` starts, so a called process compensates its own work.
 
 ### Awaiting an event inline

@@ -35,7 +35,7 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0025](0025-events-at-the-process-boundary.md)                         | Events at the process boundary: starts, ends and throws                                | accepted |
 | [0026](0026-intermediate-catch-events.md)                              | Intermediate catch events                                                              | accepted |
 | [0027](0027-boundary-events-attached-to-an-activity.md)                | Boundary events attached to an activity                                                | accepted |
-| [0028](0028-compensation-as-subprocess-undo-block.md)                  | Compensation as a subprocess undo block                                                | accepted |
+| [0028](0028-compensation-as-subprocess-undo-block.md)                  | Compensation as undo blocks                                                            | accepted |
 | [0029](0029-work-that-can-be-given-up.md)                              | Work that can be given up: `attempt` and `cancel`                                      | accepted |
 | [0030](0030-link-events-for-import-round-trip-symmetry.md)             | Link events for import round-trip symmetry                                             | accepted |
 | [0031](0031-inclusive-and-event-based-gateways.md)                     | Inclusive and event-based gateways                                                     | accepted |

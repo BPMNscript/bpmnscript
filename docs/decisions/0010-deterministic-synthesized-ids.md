@@ -61,6 +61,7 @@ The frozen id templates (from `packages/transform/src/synthesize-ids.ts`):
 | `EventSubProcess_<X>`       | `makeEventSubProcessId`        | `EventSubProcess_invoice-approval_1`                  |
 | `Catch_<X>`                 | `makeIntermediateCatchEventId` | `Catch_order-handling_5_b0`                           |
 | `Boundary_<host>_<trigger>` | `makeBoundaryEventId`          | `Boundary_ApprovePayout_timer`                        |
+| `Association_<boundary id>` | claimed in the taken set       | `Association_Boundary_BookCar_compensation`           |
 
 The structural coordinate `<X>` for a compound statement at body index `i` inside a process with id `P` is `P_i`.
 For nested compounds the parent coordinate is prepended (`P_i_j`).
@@ -68,6 +69,7 @@ Branch segments distinguish sibling blocks within a compound: `_t` for the if-th
 Loop and sub-process bodies carry no segment, since a single block has no sibling to disambiguate against.
 A sub-process body's enclosing coordinate is the sub-process's own `<X>`, so gateways inside it stay positional.
 The implicit start and end of a container are seeded from that container's id, the process id at the top level and the sub-process name inside a sub-process, and a boundary escape's end is `EndEvent_<boundary>`; all of them resolve against one taken set that spans every process of the file, seeded with every authored name of every process, so every id is document-unique and a flow id minted in one process never repeats in another.
+The association that links a compensation boundary to its handler takes `Association_<boundary id>` from the same set, in the boundary's container.
 If a base id is already in the taken set, the resolution appends `_2`, `_3`, and so on until a free slot is found.
 
 Gateway ids skip the `taken`/`resolveCollision` guard, because the position-path scheme never generates the same id twice.
@@ -114,7 +116,7 @@ Operaton deploys such a flow as an unnamed transition and such a task, end or ca
 A start event, a timer event, an event-based gateway, and a message or signal boundary event without an id refuse the import instead, since Operaton fails the deployment on each.
 An error, escalation, cancel or conditional boundary event without an id refuses too: Operaton deploys it and fails the run when an error is thrown inside its step, an escalation reaches it, its transaction is cancelled, or its step runs.
 A minted id would make the rebuilt document deploy and run where the source does not.
-A compensation boundary event deploys and runs without an id, so it takes a minted one like a task, and is then refused like every compensation boundary event ([ADR-0012](0012-honest-bpmn-import.md)).
+A compensation boundary event deploys and runs without an id, so it takes a minted one like a task and imports with its handler like every other compensation boundary event ([ADR-0028](0028-compensation-as-subprocess-undo-block.md)).
 
 A form field id or an `operaton:inputParameter`/`operaton:outputParameter` name outside the terminal refuses the import.
 The engine sets the variable under that exact name (`FormFieldHandler.handleSubmit`, `InputParameter.execute`, `OutputParameter.execute`), so a minted name would change which variable is set rather than how it is written.
