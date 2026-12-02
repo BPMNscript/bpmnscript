@@ -981,7 +981,7 @@ class Emitter {
     lines: string[],
   ): void {
     const route = this.soleRoute(start.id);
-    if (route === undefined) {
+    if (route === undefined || this.isGuardRoute(route)) {
       this.emitFrom(start.id, undefined, lines, 0);
       return;
     }
@@ -1669,7 +1669,7 @@ class Emitter {
     if (outs.length === 1) {
       const only = outs[0]!;
       if (!this.leavesBesideStop(splitId, only, stop)) {
-        return this.takeFallThrough(only, stop, lines);
+        return this.takeFallThrough(only, stop, lines, depth);
       }
       this.consumedFlows.add(only.id);
       this.emitIfChain(
@@ -2508,7 +2508,7 @@ class Emitter {
 
     if (outs.length === 0) return STOP;
     if (outs.length === 1) {
-      return this.takeFallThrough(outs[0]!, stop, lines);
+      return this.takeFallThrough(outs[0]!, stop, lines, depth);
     }
 
     const join = this.forkJoin(splitId, outs, stop, kind);
@@ -2844,7 +2844,7 @@ class Emitter {
 
     if (outs.length === 0) return STOP;
     if (outs.length === 1) {
-      return this.takeFallThrough(outs[0]!, stop, lines);
+      return this.takeFallThrough(outs[0]!, stop, lines, depth);
     }
 
     const waits = outs.map((f) => this.raceWait(f.targetRef));
@@ -2916,10 +2916,65 @@ class Emitter {
     flow: SequenceFlow,
     stop: string | undefined,
     lines: string[],
+    depth: number,
   ): string | typeof STOP {
+    if (this.isGuardRoute(flow))
+      return this.emitGuard(flow, stop, lines, depth);
     this.consume(flow);
     this.carryThrough(flow, lines);
     return this.continueAt(flow.targetRef, stop, lines);
+  }
+
+  /**
+   * A conditioned route with no fallback beside it. Operaton stops the run
+   * when its condition is false, so it prints as `if (c) { } else fail` rather
+   * than as plain flow. A step's own take listeners would run whatever the
+   * condition says, so such a route keeps the plain print and its warning.
+   */
+  private isGuardRoute(flow: SequenceFlow): boolean {
+    const sourceId = flow.sourceRef;
+    const source = this.byId.get(sourceId);
+    if (source === undefined || flow.conditionExpression === undefined) {
+      return false;
+    }
+    if (source.kind === 'parallelGateway') return false;
+    if (source.kind === 'eventBasedGateway') return false;
+    if (flow.id === this.splitFallbackFlowId(sourceId)) return false;
+    if (this.divertsToFallback(sourceId)) return false;
+    return isGateway(source) || (flow.takeListeners?.length ?? 0) === 0;
+  }
+
+  /**
+   * The guard's branch is empty and the walk goes on behind it. A target
+   * already printed is jumped to from inside the branch.
+   */
+  private emitGuard(
+    flow: SequenceFlow,
+    stop: string | undefined,
+    lines: string[],
+    depth: number,
+  ): string | typeof STOP {
+    this.consumedFlows.add(flow.id);
+    const target = flow.targetRef;
+    const jumps = this.emittedNodes.has(target);
+    this.emitIfChain(
+      [flow],
+      [],
+      undefined,
+      jumps ? stop : target,
+      flow.sourceRef,
+      this.takeHeadSettings(flow.sourceRef),
+      lines,
+      depth,
+      true,
+    );
+    return jumps ? STOP : this.continueAt(target, stop, lines);
+  }
+
+  /** Whether a dropped condition beside the unconditioned fallback diverts the run. */
+  private divertsToFallback(sourceId: string): boolean {
+    const fallback = this.splitFallbackFlow(sourceId);
+    return fallback !== undefined && fallback.conditionExpression === undefined;
   }
 
   /**
@@ -2943,9 +2998,7 @@ class Emitter {
           source !== undefined && isGateway(source)
             ? `gateway '${sourceId}'`
             : `the route out of '${sourceId}'`;
-        const fallback = this.splitFallbackFlow(sourceId);
-        return fallback !== undefined &&
-          fallback.conditionExpression === undefined
+        return this.divertsToFallback(sourceId)
           ? divertedRunWarning(sourceId, place, condition)
           : droppedFlowConditionWarning(
               sourceId,
