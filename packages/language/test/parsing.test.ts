@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AstUtils, EmptyFileSystem } from 'langium';
+import { AstUtils, DocumentValidator, EmptyFileSystem } from 'langium';
 import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
+import { withTextMessages } from './helpers/diagnostics.js';
 import { formatParseFailure } from './helpers/parse-failure.js';
 import type {
   Expr,
@@ -91,6 +92,20 @@ async function parseModel(source: string): Promise<Model> {
 async function parseErrors(source: string): Promise<string[]> {
   const { lexerErrors, parserErrors } = (await parse(source)).parseResult;
   return [...lexerErrors, ...parserErrors].map((e) => e.message);
+}
+
+/** The syntax errors as an author sees them, after the document validator has reworded or dropped any. */
+async function syntaxDiagnostics(source: string): Promise<string[]> {
+  const syntaxCodes: unknown[] = [
+    DocumentValidator.LexingError,
+    DocumentValidator.ParsingError,
+  ];
+  const document = await parse(source, { validation: true });
+  return withTextMessages(
+    (document.diagnostics ?? []).filter((diagnostic) =>
+      syntaxCodes.includes(diagnostic.data?.code),
+    ),
+  ).map((diagnostic) => diagnostic.message);
 }
 
 async function expectBody(source: string, body: string | string[]) {
@@ -1392,14 +1407,25 @@ describe('Parsing - a slot has one spelling', () => {
       'a listener binding is written in the parens, not in a block of its own',
       `process p { user U { on create { class = "com.acme.L" } } }`,
       `process p { user U { on create(class: "com.acme.L") } }`,
-      // Recovery skips the stray brace and reads on in the member block, so
-      // two follow-on errors trail the one that explains the slip.
-      [
-        LISTENER_BLOCK_MESSAGE,
-        "'class' does not open a block member\n" +
-          'note: a block holds parameters, fields, mappings, listeners and forms',
-        "unexpected '}' outside any process",
-      ],
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding in a block is reported once however deep the listener sits',
+      `process p { subprocess S { user U { on create(class: "a") { class = "x" } } } user V }`,
+      `process p { subprocess S { user U { on create(class: "a") } } user V }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding after a timer is written in the parens, not in a block',
+      `process p { user U { on timeout after "PT1H" { class = "x" } } }`,
+      `process p { user U { on timeout after "PT1H" (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding behind a comment is still the listener slip',
+      `process p { user U { on create /* audit */ { class = "x" } } }`,
+      `process p { user U { on create /* audit */ (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
     ],
     [
       'a process label is a setting on the head, not a header declaration',
@@ -1490,9 +1516,37 @@ describe('Parsing - a slot has one spelling', () => {
       ],
     ],
   ])('%s', async (_title, refused, taken, refusal) => {
-    expect(await parseErrors(refused)).toEqual(refusal);
-    expect(await parseErrors(taken)).toEqual([]);
+    expect(await syntaxDiagnostics(refused)).toEqual(refusal);
+    expect(await syntaxDiagnostics(taken)).toEqual([]);
   });
+
+  test.each<readonly [title: string, source: string, refusal: string[]]>([
+    [
+      'a brace opening a member block twice',
+      `process p { user U { { input x = 1 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a parameter',
+      `process p { user U { input x = 1 {} } }`,
+      ["expected '}' after '1'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a form',
+      `process p { subprocess S { form { f: string } { input x = 1 } } { user A } }`,
+      ["expected '}' after '}'", "unexpected '{' outside any process"],
+    ],
+    [
+      'a brace after a listener that took its own parameter block',
+      `process p { user U { on create(class: "a") { input x = 1 } { input y = 2 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+  ])(
+    'a stray brace that follows no listener head is no listener slip: %s',
+    async (_title, source, refusal) => {
+      expect(await syntaxDiagnostics(source)).toEqual(refusal);
+    },
+  );
 });
 
 describe('Parsing - the member block of an event', () => {

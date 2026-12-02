@@ -2405,7 +2405,12 @@ checks('Validation - gateway settings', [
   [
     'a join key on an if whose every branch ends has no join to set',
     `process p { var a: boolean if (a) (joinAsyncBefore: true) { end A } else { end B } }`,
-    [warn(prunedJoinMessage('if statement', 'joinAsyncBefore'))],
+    [
+      warn(
+        "setting 'joinAsyncBefore' has no effect\n" +
+          'note: every branch of this if statement ends its path, so there is no join for it to set',
+      ),
+    ],
   ],
   [
     'a join key on a parallel whose every branch ends has no join to set, and draws no pairing warning on top',
@@ -2563,7 +2568,7 @@ checks(
       [
         warn(
           "listener 'on joinEnd' has no effect\n" +
-            'note: every branch of this if statement ends its path, so there is no join for it to set',
+            'note: every branch of this if statement ends its path, so there is no join for it to run on',
         ),
       ],
     ],
@@ -5754,13 +5759,13 @@ checks('Validation - process header value shapes', [
       `process p(historyTimeToLive: none) { var none: string start S end E }`,
     ],
   ].map(([title, source]): Case => [
-    `a process may set no history time to live, ${title}, and is warned that the engine must supply one`,
+    `a process may set no history time to live, ${title}, and is warned that the engine must supply one or not enforce one`,
     source!,
     [
       warn(
-        'this process deploys only where the engine sets a default time to live\n' +
+        'this process deploys only on an engine that sets a default time to live or does not enforce one\n' +
           "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default\n" +
-          `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default`,
+          `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default or does not enforce one`,
       ),
     ],
   ]),

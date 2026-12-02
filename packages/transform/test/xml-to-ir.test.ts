@@ -8635,7 +8635,15 @@ ${body}
 
 // Moddle declares a parameter's nested value as repeating, which is what makes two values detectable.
 describe('xmlToIr: the extension-form refusal matrix', () => {
-  const HOSTS = { Svc: serviceTaskWith, Review: userTaskWith };
+  const HOSTS = {
+    Svc: serviceTaskWith,
+    Review: userTaskWith,
+    Gate: (children: string) =>
+      oneNodeDoc('exclusiveGateway', {
+        id: 'Gate',
+        children: extensionElements(children),
+      }),
+  };
 
   const nested = (body: string): string =>
     ioBlock(`          <operaton:inputParameter name="x">
@@ -8811,6 +8819,16 @@ ${body}
     {
       case: 'an execution listener whose event is neither start nor end',
       on: 'Svc',
+      children: `        <operaton:executionListener event="take" class="com.example.L" />`,
+      detail:
+        "an 'operaton:executionListener' has an event its position does not accept ('event=\"take\"')",
+      notes: ["note: the events it accepts are 'start' or 'end'"],
+    },
+    {
+      // Operaton parses a gateway's execution listeners as a scope's, which
+      // admits only start and end.
+      case: 'an execution listener on an exclusive gateway whose event is take',
+      on: 'Gate',
       children: `        <operaton:executionListener event="take" class="com.example.L" />`,
       detail:
         "an 'operaton:executionListener' has an event its position does not accept ('event=\"take\"')",

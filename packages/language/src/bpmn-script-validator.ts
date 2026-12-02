@@ -736,9 +736,9 @@ export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
 );
 
 export const NO_HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
-  'this process deploys only where the engine sets a default time to live',
+  'this process deploys only on an engine that sets a default time to live or does not enforce one',
   "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default",
-  `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default`,
+  `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default or does not enforce one`,
 );
 
 export const VERSION_TAG_LITERAL_MESSAGE = diagnosticText(
@@ -1321,15 +1321,28 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
 const headerLiteral: ValueShapeRule = (key, value) =>
   isLiteralString(value) ? undefined : headerLiteralMessage(key);
 
+/** A rule whose findings differ in severity says which each one is. */
+type SeverityRule = (
+  key: string,
+  value: Expr | undefined,
+) => ['error' | 'warning', string] | undefined;
+
+const asError =
+  (rule: ValueShapeRule): SeverityRule =>
+  (key, value) => {
+    const message = rule(key, value);
+    return message === undefined ? undefined : ['error', message];
+  };
+
 /** The bare word is a keyword value here, whatever variable shares its name. */
-const historyTimeToLive: ValueShapeRule = (_key, value) =>
+const historyTimeToLive: SeverityRule = (_key, value) =>
   isQuotedMatching(value, HISTORY_TIME_TO_LIVE_TEXT)
     ? undefined
     : isVarRef(value) &&
         value.accessors.length === 0 &&
         value.ref.$refText === HISTORY_TIME_TO_LIVE_NONE
-      ? NO_HISTORY_TIME_TO_LIVE_MESSAGE
-      : HISTORY_TIME_TO_LIVE_MESSAGE;
+      ? ['warning', NO_HISTORY_TIME_TO_LIVE_MESSAGE]
+      : ['error', HISTORY_TIME_TO_LIVE_MESSAGE];
 
 const versionTag: ValueShapeRule = (_key, value) =>
   !isLiteralString(value)
@@ -1338,27 +1351,22 @@ const versionTag: ValueShapeRule = (_key, value) =>
       ? VERSION_TAG_LENGTH_MESSAGE
       : undefined;
 
-const CANDIDATE_STARTER_KEYS: ReadonlySet<string> = new Set([
-  'candidateStarterUsers',
-  'candidateStarterGroups',
-]);
-
 /** A bare name is an id; a template is stored as text, so it only warns. */
-const candidateStarters: ValueShapeRule = (key, value) =>
+const candidateStarters: SeverityRule = (key, value) =>
   isRawExpr(value) ||
   (isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value))
-    ? candidateStarterMessage(key)
+    ? ['warning', candidateStarterMessage(key)]
     : undefined;
 
 /** `BpmnParse.parseProcess` reads each as text, unlike a task's `label`, which is evaluated. */
-const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
-  label: headerLiteral,
-  documentation: headerLiteral,
-  versionTag,
+const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, SeverityRule>> = {
+  label: asError(headerLiteral),
+  documentation: asError(headerLiteral),
+  versionTag: asError(versionTag),
   historyTimeToLive,
   candidateStarterUsers: candidateStarters,
   candidateStarterGroups: candidateStarters,
-  [STARTABLE_KEY]: unquotedBoolean,
+  [STARTABLE_KEY]: asError(unquotedBoolean),
 };
 
 function particleOnlyMessage(subject: string): string {
@@ -1882,16 +1890,19 @@ export const refusedHeadKeyMessage = (
     'help: write it on the branch triggers',
   );
 
-const prunedJoinNote = (description: string) =>
-  `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to set`;
+const prunedJoinNote = (description: string, verb: string) =>
+  `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to ${verb}`;
 
 export const prunedJoinMessage = (description: string, key: string) =>
-  diagnosticText(`setting '${key}' has no effect`, prunedJoinNote(description));
+  diagnosticText(
+    `setting '${key}' has no effect`,
+    prunedJoinNote(description, 'set'),
+  );
 
 export const prunedJoinListenerMessage = (description: string, event: string) =>
   diagnosticText(
     `listener 'on ${event}' has no effect`,
-    prunedJoinNote(description),
+    prunedJoinNote(description, 'run on'),
   );
 
 export const noJobMessage = (
@@ -2937,19 +2948,12 @@ export class BpmnScriptValidator {
       accept,
     );
     for (const attr of settings) {
-      const message = PROCESS_HEADER_VALUE_RULES[attr.key]?.(
+      const finding = PROCESS_HEADER_VALUE_RULES[attr.key]?.(
         attr.key,
         attr.value,
       );
-      if (message !== undefined) {
-        accept(
-          CANDIDATE_STARTER_KEYS.has(attr.key) ||
-            message === NO_HISTORY_TIME_TO_LIVE_MESSAGE
-            ? 'warning'
-            : 'error',
-          message,
-          { node: attr, property: 'value' },
-        );
+      if (finding !== undefined) {
+        accept(finding[0], finding[1], { node: attr, property: 'value' });
       }
     }
     this.checkFlags(process.items, [], 'a process header', accept);

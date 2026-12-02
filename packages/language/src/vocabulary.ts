@@ -121,13 +121,6 @@ export function joinSettingKey(key: string): string {
   return prefixedSettingKey('join', key);
 }
 
-export const JOIN_KEY_BY_ENGINE_KEY: Readonly<Record<string, string>> =
-  Object.fromEntries(ENGINE_KEYS.map((key) => [key, joinSettingKey(key)]));
-
-export const JOIN_ENGINE_KEYS: readonly string[] = Object.values(
-  JOIN_KEY_BY_ENGINE_KEY,
-);
-
 export function runSettingKey(key: string): string {
   return prefixedSettingKey('run', key);
 }

@@ -129,8 +129,6 @@ function expectedOrUnexpected(
 
 export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMessageProvider {
   private readonly services: LangiumCoreServices;
-  /** Tokens are new objects on every parse, so nothing outlives its document. */
-  private readonly strayListenerBraces = new WeakSet<Token>();
 
   constructor(services: LangiumCoreServices) {
     super();
@@ -158,14 +156,9 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     // A misplaced `var` or `for`, or a plain word after the first step, ends the
     // statement list early; at `EOF` the stock message would say "found ``".
     if (expected.name === '}') {
+      // A stray `{` after a listener's head is reworded by the document
+      // validator, which can see in the tree whether a listener ends there.
       const found = actual.tokenType.name;
-      // A brace where a member block expects its next member is a listener's
-      // block the parser refused, having taken only one of parameters alone.
-      // Recovery then skips the brace and reads on inside that block.
-      if (found === '{' && rule === 'AttributeBlock') {
-        this.strayListenerBraces.add(actual);
-        return LISTENER_BLOCK_MESSAGE;
-      }
       if (found === 'var') return VAR_PLACEMENT_MESSAGE;
       if (found === 'for') return REPEAT_CLAUSE_PLACEMENT_MESSAGE;
       if (found === EOF_TOKEN_NAME) return UNCLOSED_BLOCK_MESSAGE;
@@ -221,13 +214,10 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     }
     // A block member opens with one of more tokens than read well as a list,
     // so the member kinds are described instead.
-    // Inside a stray listener block a setting belongs in the listener's parens,
-    // which that error already says, so the element's parens go unmentioned.
     if (rule === 'AttributeBlock' && actual && WORD_SHAPED.test(actual.image)) {
       return blockMemberMessage(
         actual.image,
-        SETTING_SEPARATORS.has(options.actual[1]?.image ?? '') &&
-          !this.strayListenerBraces.has(options.previous),
+        SETTING_SEPARATORS.has(options.actual[1]?.image ?? ''),
       );
     }
     if (
@@ -315,12 +305,6 @@ const REPEAT_CLAUSE_PLACEMENT_MESSAGE = diagnosticText(
 
 // Only `fail` follows `else` as a word, so a keyword there is no misspelt name.
 const ELSE_FOLLOWER_MESSAGE = `expected '{' or '${ELSE_FAIL_WORD}' after '${ELSE_KEYWORD}'`;
-
-const LISTENER_BLOCK_MESSAGE = diagnosticText(
-  'a listener takes its binding in the parens',
-  'note: the block after a listener holds parameters only',
-  "help: write it as 'on <event>(class: ...)'",
-);
 
 const UNCLOSED_BLOCK_MESSAGE = diagnosticText(
   "expected '}' before the end of the file",

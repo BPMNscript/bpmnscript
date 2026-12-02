@@ -293,7 +293,7 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
   };
 }
 
-/** Only the bareword `none` sets none; the quoted text is a value the validator refuses. */
+/** Only the bare word `none` sets none; a quoted "none" is text the validator refuses. */
 function historyTimeToLive(settings: Setting[]): string | undefined {
   const attr = settings.find((a) => a.key === 'historyTimeToLive');
   if (attr === undefined) return HISTORY_TIME_TO_LIVE;
@@ -1664,13 +1664,9 @@ function lowerCallMapping(mapping: VariableMapping): CallVariableMapping {
   if (mapping.source === undefined) {
     return { kind: 'variable', source: target, target, ...local };
   }
-  if (isVarRef(mapping.source) && mapping.source.accessors.length === 0) {
-    return {
-      kind: 'variable',
-      source: mapping.source.ref.$refText,
-      target,
-      ...local,
-    };
+  const source = bareWord(mapping.source);
+  if (source !== undefined) {
+    return { kind: 'variable', source, target, ...local };
   }
   return {
     kind: 'expression',
@@ -1765,8 +1761,9 @@ function loopCardinality(expr: Expr): string {
  * `${`, so an accessor such as `order.lines` must become an expression.
  */
 function loopCollection(expr: Expr): string {
-  if (isVarRef(expr) && expr.accessors.length === 0) {
-    return expr.ref.$refText;
+  const word = bareWord(expr);
+  if (word !== undefined) {
+    return word;
   }
   if (isLiteralString(expr)) {
     return expr.value;
@@ -1823,21 +1820,15 @@ function readJobSettings(
 
 /**
  * A task event on an element without a task lifecycle is dropped; the validator
- * reports it. `keyOf` gives the spelling of each event in the source, so a
- * join's `joinStart` lowers to `start`.
+ * reports it. A join passes its `keyOf`, so its `joinStart` lowers to `start`.
  */
 function readExecutionListeners(
   listeners: AstListener[],
   keyOf: (event: string) => string = (event) => event,
 ): ExecutionListener[] | undefined {
-  const lowered = listeners.flatMap((listener) => {
-    const event = EXECUTION_LISTENER_EVENTS.find(
-      (candidate) => keyOf(candidate) === listener.event,
-    );
-    return event === undefined
-      ? []
-      : [{ event, binding: listenerBinding(listener) }];
-  });
+  const lowered = listenersFor(listeners, EXECUTION_LISTENER_EVENTS, keyOf).map(
+    ({ event, listener }) => ({ event, binding: listenerBinding(listener) }),
+  );
   return lowered.length > 0 ? lowered : undefined;
 }
 
@@ -1845,10 +1836,10 @@ function readTaskListeners(
   listeners: AstListener[],
 ): TaskListener[] | undefined {
   const lowered = listenersFor(listeners, TASK_LISTENER_EVENTS).map(
-    (listener) => ({
-      event: listener.event,
+    ({ event, listener }) => ({
+      event,
       binding: listenerBinding(listener),
-      ...(listener.event === 'timeout'
+      ...(event === 'timeout'
         ? {
             timer: timerDefinition(
               listener.particle,
@@ -1875,13 +1866,18 @@ function timerDefinition(
   };
 }
 
+/** Each listener on one of `events`, paired with that event; `keyOf` gives an event's spelling in the source. */
 function listenersFor<E extends string>(
   listeners: AstListener[],
   events: readonly E[],
-): (AstListener & { event: E })[] {
-  return listeners.filter((listener): listener is AstListener & { event: E } =>
-    (events as readonly string[]).includes(listener.event),
-  );
+  keyOf: (event: E) => string = (event) => event,
+): { event: E; listener: AstListener }[] {
+  return listeners.flatMap((listener) => {
+    const event = events.find(
+      (candidate) => keyOf(candidate) === listener.event,
+    );
+    return event === undefined ? [] : [{ event, listener }];
+  });
 }
 
 function isScriptListener(
@@ -2165,8 +2161,9 @@ function exprText(value: Expr): string {
   if (isLiteralString(value)) {
     return value.value;
   }
-  if (isVarRef(value) && value.accessors.length === 0) {
-    return value.ref.$refText;
+  const word = bareWord(value);
+  if (word !== undefined) {
+    return word;
   }
   // A dotted VarRef renders as `${com.example.X}`; BPMN wants the bare path.
   const rendered = renderExpression(value);
