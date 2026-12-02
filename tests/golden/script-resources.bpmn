@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_price-quote" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+  <bpmn:process id="price-quote" name="Price Quote" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="QuoteRequested">
+      <bpmn:outgoing>Flow_QuoteRequested_ComputeQuote</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:scriptTask id="ComputeQuote" name="Compute the quote" scriptFormat="groovy" operaton:resultVariable="quote" operaton:resource="deployment://scripts/compute-quote.groovy">
+      <bpmn:incoming>Flow_QuoteRequested_ComputeQuote</bpmn:incoming>
+      <bpmn:outgoing>Flow_ComputeQuote_ReviewQuote</bpmn:outgoing>
+    </bpmn:scriptTask>
+    <bpmn:userTask id="ReviewQuote" name="Review the quote" operaton:assignee="demo">
+      <bpmn:extensionElements>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="discountRule">
+            <operaton:script scriptFormat="groovy" resource="${rulesPath}" />
+          </operaton:inputParameter>
+          <operaton:outputParameter name="reviewed">
+            <operaton:map>
+              <operaton:entry key="verdict">${reviewVerdict}</operaton:entry>
+              <operaton:entry key="margin">
+                <operaton:script scriptFormat="groovy" resource="deployment://scripts/margin.groovy" />
+              </operaton:entry>
+            </operaton:map>
+          </operaton:outputParameter>
+        </operaton:inputOutput>
+        <operaton:taskListener event="create">
+          <operaton:script scriptFormat="groovy" resource="scripts/assign-owner.groovy" />
+        </operaton:taskListener>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_ComputeQuote_ReviewQuote</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReviewQuote_SendQuote</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="SendQuote" name="Send the quote" operaton:class="com.example.quotes.SendQuoteDelegate">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="start">
+          <operaton:script scriptFormat="groovy" resource="classpath://scripts/open-audit.groovy" />
+        </operaton:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_ReviewQuote_SendQuote</bpmn:incoming>
+      <bpmn:outgoing>Flow_SendQuote_StampQuote</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:scriptTask id="StampQuote" name="Stamp the quote" scriptFormat="groovy">
+      <bpmn:incoming>Flow_SendQuote_StampQuote</bpmn:incoming>
+      <bpmn:outgoing>Flow_StampQuote_QuoteSent</bpmn:outgoing>
+      <bpmn:script>execution.setVariable("stamped", true)
+</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:endEvent id="QuoteSent">
+      <bpmn:incoming>Flow_StampQuote_QuoteSent</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_QuoteRequested_ComputeQuote" sourceRef="QuoteRequested" targetRef="ComputeQuote" />
+    <bpmn:sequenceFlow id="Flow_ComputeQuote_ReviewQuote" sourceRef="ComputeQuote" targetRef="ReviewQuote" />
+    <bpmn:sequenceFlow id="Flow_ReviewQuote_SendQuote" sourceRef="ReviewQuote" targetRef="SendQuote" />
+    <bpmn:sequenceFlow id="Flow_SendQuote_StampQuote" sourceRef="SendQuote" targetRef="StampQuote" />
+    <bpmn:sequenceFlow id="Flow_StampQuote_QuoteSent" sourceRef="StampQuote" targetRef="QuoteSent" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_price-quote">
+    <bpmndi:BPMNPlane id="BPMNPlane_price-quote" bpmnElement="price-quote">
+      <bpmndi:BPMNShape id="QuoteRequested_di" bpmnElement="QuoteRequested">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ComputeQuote_di" bpmnElement="ComputeQuote">
+        <dc:Bounds x="175" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReviewQuote_di" bpmnElement="ReviewQuote">
+        <dc:Bounds x="325" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SendQuote_di" bpmnElement="SendQuote">
+        <dc:Bounds x="475" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="StampQuote_di" bpmnElement="StampQuote">
+        <dc:Bounds x="625" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="QuoteSent_di" bpmnElement="QuoteSent">
+        <dc:Bounds x="807" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_QuoteRequested_ComputeQuote_di" bpmnElement="Flow_QuoteRequested_ComputeQuote">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="175" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ComputeQuote_ReviewQuote_di" bpmnElement="Flow_ComputeQuote_ReviewQuote">
+        <di:waypoint x="275" y="70" />
+        <di:waypoint x="325" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReviewQuote_SendQuote_di" bpmnElement="Flow_ReviewQuote_SendQuote">
+        <di:waypoint x="425" y="70" />
+        <di:waypoint x="475" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_SendQuote_StampQuote_di" bpmnElement="Flow_SendQuote_StampQuote">
+        <di:waypoint x="575" y="70" />
+        <di:waypoint x="625" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_StampQuote_QuoteSent_di" bpmnElement="Flow_StampQuote_QuoteSent">
+        <di:waypoint x="725" y="70" />
+        <di:waypoint x="807" y="70" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

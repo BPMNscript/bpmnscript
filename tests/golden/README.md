@@ -31,6 +31,7 @@ A few stand alone as inputs for one direction only.
 | `link-events.{bpmnscript,bpmn}`        | The link pair, in the process and in a sub-process, with two throws to one catch         |
 | `forms.{bpmnscript,bpmn}`              | Every extension a form field takes: constraints, a date pattern, enum values, properties |
 | `external-task.{bpmnscript,bpmn}`      | The extras a topic-bound task carries: priority, properties, error mappings              |
+| `script-resources.{bpmnscript,bpmn}`   | Scripts loaded from a file, on a task, both listener kinds, an input and an output map   |
 | `gateway-settings.{bpmnscript,bpmn}`   | The job settings on the five gateway statements, for the split and for the join          |
 | `process-settings.{bpmnscript,bpmn}`   | Process priorities and listeners, a start form key, business key fields, event mappings  |
 | `mail-and-shell.{bpmnscript,bpmn}`     | The mail and shell behaviours, with their fields, on the three tags that take `type`     |
