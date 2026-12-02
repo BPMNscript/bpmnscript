@@ -51,6 +51,7 @@ import type {
   IoValue,
   JobSettings,
   ListenerBinding,
+  ScriptSource,
   ScriptValue,
   SequenceFlow,
   ServiceTaskBinding,
@@ -796,13 +797,53 @@ function buildContainerChildren(
 
   return {
     flowElements: [
-      ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
+      ...inEngineParseOrder(container.flowElements).map((n) =>
+        requireById(flowNodeById, n.id),
+      ),
       ...container.sequenceFlows.map((f) =>
         requireById(sequenceFlowById, f.id),
       ),
     ],
     ...(associations.length > 0 ? { artifacts: associations } : {}),
   };
+}
+
+/**
+ * `BpmnParse` reads intermediate throws and event sub-processes in document
+ * order and resolves an `activityRef` it has not met yet only through a later
+ * activity of that id in the block. A repeated step creates just its
+ * multi-instance body there, so it is written before everything that targets
+ * it. End events are read after the activities of their block.
+ */
+function inEngineParseOrder(elements: readonly FlowElement[]): FlowElement[] {
+  const repeated = new Map(
+    elements.flatMap((el) =>
+      'loop' in el && el.loop !== undefined ? [[el.id, el] as const] : [],
+    ),
+  );
+  const written = new Set<FlowElement>();
+  const write = (el: FlowElement | undefined): void => {
+    if (el !== undefined) written.add(el);
+  };
+  for (const el of elements) {
+    for (const target of earlyTargetsOf(el)) write(repeated.get(target));
+    write(el);
+  }
+  return [...written];
+}
+
+function earlyTargetsOf(el: FlowElement): string[] {
+  const targetOf = (node: FlowElement): string[] =>
+    (node.kind === 'intermediateThrowEvent' || node.kind === 'endEvent') &&
+    node.eventDefinition?.kind === 'compensation' &&
+    node.eventDefinition.activityRef !== undefined
+      ? [node.eventDefinition.activityRef]
+      : [];
+  if (el.kind === 'intermediateThrowEvent') return targetOf(el);
+  if (el.kind === 'subProcess' && el.triggeredByEvent === true) {
+    return el.flowElements.flatMap(targetOf);
+  }
+  return [];
 }
 
 function createFlowNode(
@@ -908,8 +949,11 @@ function createFlowNode(
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
         scriptFormat: node.format,
-        script: node.code,
+        script: scriptBody(node),
       };
+      if (node.resource !== undefined) {
+        attrs['operaton:resource'] = node.resource;
+      }
       if (node.resultVariable !== undefined) {
         attrs['operaton:resultVariable'] = node.resultVariable;
       }
@@ -1421,8 +1465,16 @@ function buildScript(
 ): ModdleElement {
   return moddle.create('operaton:Script', {
     scriptFormat: value.format,
-    value: value.code,
+    resource: value.resource,
+    value: scriptBody(value),
   });
+}
+
+/** A path makes the engine ignore the body, so an empty one beside it is left out. */
+function scriptBody(source: ScriptSource): string | undefined {
+  return source.code === '' && source.resource !== undefined
+    ? undefined
+    : source.code;
 }
 
 export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {

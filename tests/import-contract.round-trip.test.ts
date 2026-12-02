@@ -225,16 +225,16 @@ describe('every construct the import refuses names itself in its own message', (
       ].join('\n'),
     ],
     [
-      'a script task with a deployment resource names the resource',
+      'a script task loading from a scheme Operaton cannot read names the scheme',
       oneStep(
         'Compute',
         '<bpmn:scriptTask id="Compute" scriptFormat="javascript" ' +
-          'operaton:resource="deployment://check.groovy"><bpmn:script>1 + 1</bpmn:script></bpmn:scriptTask>',
+          'operaton:resource="file:///opt/check.js" />',
       ),
       UnsupportedExtensionFormError,
       [
-        "the Operaton extension content on 'Compute' cannot be imported: the script on 'Compute' names an external resource ('deployment://check.groovy')",
-        "note: 'ScriptUtil.getScript' runs the resource in place of the body, and only an inline body can be written here",
+        "the Operaton extension content on 'Compute' cannot be imported: the script on 'Compute' loads from unknown scheme 'file://'",
+        'note: Operaton loads only classpath:// and deployment:// paths',
       ].join('\n'),
     ],
     [

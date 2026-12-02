@@ -56,6 +56,7 @@ The event word is a soft word, like a trigger word: every task listener event le
 An `on` clause becomes an execution listener or a task listener by its event word alone, since the two event sets never overlap, so the surface never has to spell the distinction the XML draws between `operaton:executionListener` and `operaton:taskListener`.
 
 A fenced script counts as a listener's binding, so a listener that also sets `class`, `expression`, or `delegate` is refused.
+A listener's script binding may be loaded from a file, written as the fence followed by `from` and a path, as on a script task ([ADR-0037](0037-scripts-loaded-from-a-file.md)).
 
 Every `timeout` task listener is written with the id `<task id>_timeout_<n>`, `n` counting the task's timeout listeners from one in document order.
 An id the document already holds is stepped past, the way a synthesized element's id is (ADR-0010).

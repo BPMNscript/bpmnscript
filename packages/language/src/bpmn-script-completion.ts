@@ -114,6 +114,7 @@ import {
   RUN_ENGINE_KEYS,
   runSettingKey,
   SCRIPT_FORMAT_ALIASES,
+  SCRIPT_RESOURCE_WORD,
   START_TRIGGERS,
   THROW_BINDING_TRIGGER,
   THROW_TRIGGERS,
@@ -175,7 +176,21 @@ const STRUCTURE_SNIPPETS: Readonly<
   send: 'send ${1:id}(class: "${2:com.example.Delegate}")',
   receive: 'receive ${1:id}(message: "${2:MessageName}")',
   decide: 'decide ${1:id}(decision: "${2:decision-key}")',
-  script: 'script ${1:id} ```${2|' + SCRIPT_LANGUAGES + '|}\n\t$0\n```',
+  script: [
+    {
+      label: 'script',
+      insertText: 'script ${1:id} ```${2|' + SCRIPT_LANGUAGES + '|}\n\t$0\n```',
+    },
+    {
+      label: 'script from',
+      insertText:
+        'script ${1:id} ```${2|' +
+        SCRIPT_LANGUAGES +
+        '|}``` ' +
+        SCRIPT_RESOURCE_WORD +
+        ' "${3:classpath://}"',
+    },
+  ],
   if: 'if (${1:condition}) {\n\t$0\n}',
   while: 'while (${1:condition}) {\n\t$0\n}',
   do: 'do {\n\t$1\n} while (${2:condition})',
@@ -520,7 +535,7 @@ const writtenKeysOf = (owner: AstNode): ReadonlySet<string> =>
   new Set(settingsOf(itemsOf(owner)).map((setting) => setting.key));
 
 function bindsAField(owner: AstNode): boolean {
-  if (isListener(owner) && owner.script !== undefined) return false;
+  if (isListener(owner) && owner.body !== undefined) return false;
   const keys = writtenKeysOf(owner);
   return FIELD_BINDING_KEYS.some((key) => keys.has(key));
 }

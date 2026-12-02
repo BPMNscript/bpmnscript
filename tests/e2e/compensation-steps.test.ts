@@ -259,6 +259,27 @@ describe.skipIf(SKIP)(
       120_000,
     );
 
+    it('a throw written before the repeated step it targets deploys, and runs before anything is there to undo', async () => {
+      const dsl = `process saga-throw-first {
+  emit compensation Compensate(Book)
+  service Book for 3 (expression: "\${true}")
+  on Book: compensation { service UndoBook(expression: "\${true}") }
+}`;
+      expect(await validationErrors(dsl)).toEqual([]);
+      await deploy(
+        await irToXml(astToIr(await parseToAst(dsl))),
+        'saga-throw-first',
+      );
+      const { processInstanceId } =
+        await fixture.startProcess('saga-throw-first');
+      expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
+      expect(
+        (await activityIdsByStart(fixture, processInstanceId)).filter(
+          (id) => id === 'Book' || id.startsWith('Undo'),
+        ),
+      ).toEqual(['Book', 'Book', 'Book']);
+    }, 120_000);
+
     it('the travel saga example undoes its bookings when the payment is declined and none when it goes through', async () => {
       const xmlPath = resolve(OUT_DIR, 'travel-saga.bpmn');
       buildExample(dslPath('travel-saga'), xmlPath);

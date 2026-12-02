@@ -184,6 +184,11 @@ const STATEMENTS: Item[] = [
     CONSTRUCT,
     'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel,freemarker|}\n\t$0\n```',
   ],
+  [
+    'script from',
+    CONSTRUCT,
+    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel,freemarker|}``` from "${3:classpath://}"',
+  ],
   ['step', CONSTRUCT, 'step ${1:id}'],
   ['send', CONSTRUCT, 'send ${1:id}(class: "${2:com.example.Delegate}")'],
   ['receive', CONSTRUCT, 'receive ${1:id}(message: "${2:MessageName}")'],

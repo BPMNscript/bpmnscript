@@ -24,11 +24,14 @@ import {
   formatWordList,
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
+  isDynamicScriptPath,
   isPlainName,
   isVersionNumber,
   isVersionText,
   ON_TRIGGERS,
+  SCRIPT_RESOURCE_SCHEMES,
   scriptFormatOf,
+  scriptResourceScheme,
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
   singleTemplateBody,
@@ -82,6 +85,7 @@ import type {
   ParallelGateway,
   ReceiveTask,
   ScriptTask,
+  ScriptSource,
   ScriptValue,
   SequenceFlow,
   ServiceTask,
@@ -313,6 +317,7 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
   ['taskPriority', IMPLEMENTATION_OWNERS],
   ['resultVariable', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
   ['resultVariableName', [...IMPLEMENTATION_OWNERS, 'bpmn:ScriptTask']],
+  ['resource', ['bpmn:ScriptTask']],
   ...ownedRows(
     ['decisionRef', ...DECISION_MODIFIER_ATTRS],
     ['bpmn:BusinessRuleTask'],
@@ -2307,8 +2312,7 @@ function checkCompensationTargets(
         el.id,
         `its compensation target '${target}' sits in another block`,
         COMPENSATION_REACH_NOTE,
-        'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
-          `'activityRef': no activity with id '${target}' in scope '${scopes.at(-1)!.id}'")`,
+        activityRefRefusalNote(target, scopes.at(-1)!),
       );
     }
     const targetEl = scope.flowElements.find((child) => child.id === target)!;
@@ -2325,7 +2329,80 @@ function checkCompensationTargets(
         'note: the script writes no statement under that name',
       );
     }
+    const refused = (detail: string, note: string): never => {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        detail,
+        note,
+        activityRefRefusalNote(target, scope),
+      );
+    };
+    const undone = undoneStepOf(targetEl, scope);
+    if (undone !== undefined && isRepeatedElement(undone)) {
+      refused(
+        `its compensation target '${target}' is the undo step of the repeated step '${undone.id}'`,
+        'note: Operaton parses it inside the repetition',
+      );
+    }
+    // The lookup fails whatever the document order and the throw kind.
+    if (undone !== undefined && isRepeatedElement(targetEl)) {
+      refused(
+        `its compensation target '${target}' is a repeated undo step`,
+        'note: Operaton parses a repeated undo step inside its own repetition',
+      );
+    }
+    // A repeated step creates only its multi-instance body in the block, so a
+    // lookup queued before it never resolves. End events are parsed after the
+    // activities of their own block.
+    const reader = scope === container ? el : container;
+    const order = scope.flowElements;
+    if (
+      isRepeatedElement(targetEl) &&
+      (reader !== el || el.kind === 'intermediateThrowEvent') &&
+      order.findIndex((child) => child.id === reader.id) <
+        order.indexOf(targetEl)
+    ) {
+      refused(
+        `its compensation target '${target}' is a repeated step written after it`,
+        `note: Operaton reads the throw first and then finds only the repetition of '${target}'`,
+      );
+    }
   }
+}
+
+/**
+ * The engine assigns a process definition its id only at deployment, so its
+ * message reports a process-level scope as 'null'.
+ */
+function activityRefRefusalNote(target: string, scope: PrintContainer): string {
+  const scopeId = 'kind' in scope ? scope.id : 'null';
+  return (
+    'note: Operaton refuses to deploy it ("Invalid attribute value for ' +
+    `'activityRef': no activity with id '${target}' in scope '${scopeId}'")`
+  );
+}
+
+function isRepeatedElement(el: FlowElement): boolean {
+  return 'loop' in el && el.loop !== undefined;
+}
+
+/** The step whose undo step `el` is, if any. */
+function undoneStepOf(
+  el: FlowElement,
+  container: PrintContainer,
+): FlowElement | undefined {
+  for (const boundary of container.flowElements) {
+    if (
+      boundary.kind !== 'boundaryEvent' ||
+      boundary.compensationHandler !== el.id
+    ) {
+      continue;
+    }
+    return container.flowElements.find(
+      (child) => child.id === boundary.attachedToRef,
+    );
+  }
+  return undefined;
 }
 
 function refuseSecondCompensationBoundary(processEl: ModdleElement): void {
@@ -3705,8 +3782,10 @@ function readTimerDefinition(
 
   const [childName] = present;
   const expressionEl = defEl.get(childName) as ModdleElement;
-  const expression = readString(expressionEl, 'body');
-  if (expression === undefined) {
+  // 'BpmnParse.parseExpression' trims the text of every timer kind at
+  // deployment, so the padding never reaches the engine.
+  const expression = readString(expressionEl, 'body')?.trim();
+  if (!expression) {
     throw new UnsupportedEventFeatureError(
       ownerId,
       `the '${childName}' of a timer definition has an empty body`,
@@ -7170,12 +7249,6 @@ function mapScriptTask(
 ): ScriptTask {
   const id = requireId(el);
   const resource = readNamespacedAttr(el, 'resource');
-  if (resource !== undefined) {
-    throw new UnsupportedExtensionFormError(
-      id,
-      ...externalResourceDetail(`the script on '${id}'`, resource),
-    );
-  }
   const named = readNamed(el, id, warnings);
   // The engine defaults an absent format but refuses an empty one.
   const rawFormat = el.get('scriptFormat') as string | undefined;
@@ -7187,7 +7260,7 @@ function mapScriptTask(
     );
   }
   const body = el.get('script');
-  if (typeof body !== 'string') {
+  if (typeof body !== 'string' && resource === undefined) {
     throw new UnsupportedExtensionFormError(
       id,
       `the script on '${id}' has neither a script body nor a resource`,
@@ -7220,14 +7293,21 @@ function mapScriptTask(
       format = canonical;
     }
   }
-  checkScriptBody(body, id, `the script on '${id}'`);
+  const source = readScriptSource(
+    format,
+    typeof body === 'string' ? body : '',
+    resource,
+    id,
+    `the script on '${id}'`,
+    warnings,
+  );
   const resultVariable = readResultVariable(el, id, warnings);
   return {
     kind: 'scriptTask',
     id,
     ...named,
     format,
-    code: body,
+    ...source,
     ...defined({ resultVariable }),
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
@@ -8541,7 +8621,12 @@ function readNestedValue(
         ),
       };
     case 'operaton:Script':
-      return readScriptValue(def, ownerId, `the 'operaton:script' in ${where}`);
+      return readScriptValue(
+        def,
+        ownerId,
+        `the 'operaton:script' in ${where}`,
+        warnings,
+      );
     case 'operaton:Value':
       if (position === 'item') {
         return { kind: 'text', text: readString(def, 'value') ?? '' };
@@ -8590,33 +8675,12 @@ function readMapEntry(
   };
 }
 
-/**
- * `ScriptUtil.getScript` runs the resource over an inline body, so the body
- * would never run.
- */
-function externalResourceDetail(
-  where: string,
-  resource: string,
-): [detail: string, note: string] {
-  return [
-    `${where} names an external resource ('${resource}')`,
-    "note: 'ScriptUtil.getScript' runs the resource in place of the body, " +
-      'and only an inline body can be written here',
-  ];
-}
-
 function readScriptValue(
   script: ModdleElement,
   ownerId: string,
   where: string,
+  warnings: ImportWarning[],
 ): ScriptValue {
-  const resource = readString(script, 'resource');
-  if (resource !== undefined) {
-    throw new UnsupportedExtensionFormError(
-      ownerId,
-      ...externalResourceDetail(where, resource),
-    );
-  }
   const format = readString(script, 'scriptFormat');
   if (format === undefined) {
     throw new UnsupportedExtensionFormError(
@@ -8625,9 +8689,80 @@ function readScriptValue(
       'note: without it there is no language to evaluate its body in',
     );
   }
-  const code = readString(script, 'value') ?? '';
-  checkScriptBody(code, ownerId, where);
-  return { kind: 'script', format, code };
+  return {
+    kind: 'script',
+    format,
+    ...readScriptSource(
+      format,
+      readString(script, 'value') ?? '',
+      readString(script, 'resource'),
+      ownerId,
+      where,
+      warnings,
+    ),
+  };
+}
+
+/**
+ * Every script position goes through `ScriptUtil.getScript`, which runs the
+ * file at a non-empty path and ignores the body beside it. A static path is
+ * read the first time the script runs, never at deployment.
+ */
+function readScriptSource(
+  format: string,
+  body: string,
+  resource: string | undefined,
+  ownerId: string,
+  where: string,
+  warnings: ImportWarning[],
+): Pick<ScriptSource, 'code' | 'resource'> {
+  if (resource === undefined) {
+    checkScriptBody(body, ownerId, where);
+    return { code: body };
+  }
+  if (resource.trim() === '') {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${where} loads from a blank path`,
+      'note: Operaton finds no file under a blank path',
+    );
+  }
+  const dynamic = isDynamicScriptPath(format, resource);
+  const scheme = scriptResourceScheme(resource);
+  if (
+    !dynamic &&
+    scheme !== undefined &&
+    !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
+  ) {
+    throw new UnsupportedExtensionFormError(
+      ownerId,
+      `${where} loads from unknown scheme '${scheme}://'`,
+      'note: Operaton loads only classpath:// and deployment:// paths',
+    );
+  }
+  // The engine never reads it, and a printed whitespace fence would only draw
+  // the body warning.
+  const code = body.trim() === '' ? '' : body;
+  if (code !== '') {
+    checkScriptBody(code, ownerId, where);
+    warnings.push({
+      elementId: ownerId,
+      category: 'carriedAsWritten',
+      message:
+        `script body on '${ownerId}' never runs\n` +
+        `note: Operaton runs the file from '${resource}' in its place`,
+    });
+  }
+  if (!dynamic && EXPRESSION_OPEN.test(resource)) {
+    warnings.push({
+      elementId: ownerId,
+      category: 'carriedAsWritten',
+      message:
+        `script path on '${ownerId}' is never evaluated\n` +
+        `note: a juel script loads the file named exactly '${resource}'`,
+    });
+  }
+  return { code, resource };
 }
 
 /** The fence ends at the first three backticks. */
@@ -8850,6 +8985,7 @@ function resolveListenerBinding(
         script!,
         ownerId,
         `the 'operaton:script' in an ${tag}`,
+        warnings,
       );
   }
 }

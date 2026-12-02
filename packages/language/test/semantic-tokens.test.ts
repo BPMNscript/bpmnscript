@@ -6,6 +6,7 @@ import {
 } from 'langium/test';
 import { SemanticTokenTypes } from 'vscode-languageserver-types';
 import { type Model, createBpmnScriptServices } from '@bpmn-script/language';
+import { FENCE } from './helpers/block-hosts.js';
 
 let highlight: (text: string) => Promise<DecodedSemanticTokensWithRanges>;
 
@@ -129,6 +130,15 @@ describe('Semantic tokens - soft event words', () => {
         PLAIN,
         KEYWORD,
       ],
+    ],
+    [
+      "'from' after a fence highlights as a keyword in every script position",
+      `script T ${FENCE}groovy${FENCE} <|from|> "a.groovy"
+  user U {
+    on start ${FENCE}groovy${FENCE} <|from|> "b.groovy"
+    input x = ${FENCE}groovy${FENCE} <|from|> "c.groovy"
+  }`,
+      [KEYWORD, KEYWORD, KEYWORD],
     ],
     [
       "'fail' after 'else' highlights as a keyword on both heads",

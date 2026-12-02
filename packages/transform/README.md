@@ -57,7 +57,7 @@ type FlowElement =
   | EndEvent // kind: 'endEvent'  (+eventDefinition?: a typed throw, a terminate, or a cancel; +inputParameters?)
   | UserTask // kind: 'userTask'  (+assignee?, +formKey?, +formRef?, +formFields?, +candidateGroups?/candidateUsers?/dueDate?/followUpDate?/priority?, +loop?)
   | ServiceTask // kind: 'serviceTask'  (+binding: class | expression | delegateExpression | external | decision | builtin | connector, +resultVariable?, +element?: send | businessRule, +loop?)
-  | ScriptTask // kind: 'scriptTask'  (+format, +code, +resultVariable?, +loop?)
+  | ScriptTask // kind: 'scriptTask'  (+format, +code, +resource?, +resultVariable?, +loop?)
   | Task // kind: 'task'  (no binding; the engine passes straight through; +loop?)
   | ReceiveTask // kind: 'receiveTask'  (+messageName?, absent waits for the engine's own signal API; +loop?)
   | ExclusiveGateway // kind: 'exclusiveGateway'  (+defaultFlowId?)
@@ -268,7 +268,7 @@ A `bpmn:loopCardinality` template with a space or a line break before or after i
 On the surface's side, that is an input/output value form it cannot write, a listener naming no binding or an event outside its position's, a `timeout` listener with no timer or two, and an injected field naming no value slot or both of its literal ones.
 It is a form field `id` or an input/output parameter `name` the script cannot spell (letters, digits, `_`, an inner `-`, no keyword), since the engine sets the variable under that name.
 It is two input or two output parameters sharing a name, which `IoMapping.executeInputParameters` runs both of with the last write winning.
-It is a script naming a deployment resource, which `ScriptUtil.getScript` runs in place of the body, and a script body containing three consecutive backticks, which no fence this language has can enclose.
+It is a script loaded from a static path whose scheme is neither `classpath` nor `deployment`, which `ResourceUtil.loadResourceContent` throws on whenever the script runs, and a script body containing three consecutive backticks, which no fence this language has can enclose.
 On the engine's side, each naming the method: an `operaton:inputOutput` on a start event or a boundary event (`ensureNoIoMappingDefined`), on any gateway or on an event handler (`checkActivityInputOutputSupported`), and an `operaton:outputParameter` on an end event (`checkActivityOutputParameterSupported`).
 A second `operaton:inputOutput`, `operaton:formData`, `operaton:properties`, or `operaton:failedJobRetryTimeCycle` on one element refuses, since `Element.elementNS` throws on it; the retry cycle's reader runs on an async step, a timer-driven event or a typed throw alone, and the refusal says so rather than gating on it.
 An execution listener with `class=""` or `delegateExpression=""` refuses (`parseExecutionListener`), and so does a `jobPriority` or `taskPriority` that is neither an integer nor an expression (`parsePriority`).
@@ -433,6 +433,8 @@ A shell task's `wait`, `redirectError`, or `cleanEnv` flag spelled in any case b
 A `resultVariable` beside an `external` or a built-in `type` binding on a task deploys and is never written, since `parseServiceTaskLike` hands it to an expression binding alone.
 A script whose `scriptFormat` lies outside the fence tags this surface knows imports under that tag, and the printed script warns that the engine resolves the language when the script first runs.
 An execution listener or a task listener with `expression=""` carries the empty text: `ExpressionExecutionListener` and `ExpressionTaskListener` evaluate it to the empty string.
+A script body beside a path to load it from is carried, since `ScriptUtil.getScript` runs the file and ignores the body, and the printed script warns that the body never runs.
+A `${...}` or `#{...}` path in a `juel` script is carried as well, since `ScriptUtil.getScript` evaluates a path as an expression in other languages alone and the engine loads a file named exactly that text.
 A cancel end and the cancel boundary event that catches it are wired together when Operaton parses the boundary, and nothing but such an end ever reaches such a boundary, so either half alone deploys and then goes wrong at run time.
 A block holding a cancel end with no cancel boundary attached imports whole, and the warning names the error the engine stops with the first time that end is reached.
 A cancel boundary on a block nothing inside gives up imports whole too, and the warning names the path that can never run.

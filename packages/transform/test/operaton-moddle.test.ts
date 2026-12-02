@@ -562,6 +562,39 @@ describe('a potential starter declares the formal expression BpmnParse.parseStar
   });
 });
 
+describe("a script task's resource is a declared property", () => {
+  it('reads operaton:resource as a property and writes it under the operaton prefix', async () => {
+    const moddle = operatonModdle();
+    const { process, warnings } = await parseProcess(
+      moddle,
+      `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:scriptTask id="Quote" scriptFormat="groovy" operaton:resource="deployment://quote.groovy" />
+  </bpmn:process>
+</bpmn:definitions>`,
+    );
+    const [parsed] = elementsOf(process);
+
+    const { xml } = await moddle.toXML(
+      moddle.create('bpmn:ScriptTask', {
+        id: 'Quote',
+        scriptFormat: 'groovy',
+        resource: 'classpath://quote.groovy',
+      }),
+      { format: false },
+    );
+    expect([warnings, parsed.get('resource'), parsed.$attrs, xml]).toEqual([
+      [],
+      'deployment://quote.groovy',
+      {},
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<bpmn:scriptTask xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+        'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" ' +
+        'id="Quote" scriptFormat="groovy" operaton:resource="classpath://quote.groovy" />',
+    ]);
+  });
+});
+
 describe('AsyncCapable defaults are omitted on write', () => {
   it('serializes only the settings written away from their engine default', async () => {
     const moddle = operatonModdle();

@@ -198,6 +198,27 @@ export async function historicInstances(
   );
 }
 
+// One deployment of several files, named by the resource name each is deployed
+// under. A `deployment://` script resolves against these names, so the process
+// and the scripts it loads must share one deployment.
+export async function deployFiles(
+  fixture: FixtureAdapter,
+  deploymentName: string,
+  files: Readonly<Record<string, string>>,
+): Promise<string> {
+  const form = new FormData();
+  form.append('deployment-name', deploymentName);
+  for (const [name, content] of Object.entries(files)) {
+    form.append(name, new Blob([content]), name);
+  }
+  const response = await fetch(
+    `${fixture.restBaseUrl()}/engine-rest/deployment/create`,
+    { method: 'POST', body: form },
+  );
+  await assertOk(response, `deployFiles(${deploymentName})`);
+  return ((await response.json()) as { id: string }).id;
+}
+
 export interface DeployedDefinition {
   id: string;
   key: string;

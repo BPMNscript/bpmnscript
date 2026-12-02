@@ -449,6 +449,25 @@ For `freemarker` that engine is Operaton's template-engine module, which the Tom
 An unknown tag draws a warning and is carried as written, since any JSR-223 engine registered under that name resolves it.
 An unterminated fence is an error, and an empty body draws a warning, here and on every other fenced script (a listener, a parameter value).
 
+A script can load its source from a file instead.
+An empty fence tagged with the language, followed by `from` and a quoted path, runs the file at that path:
+
+````bpmnscript
+process quote {
+  script Price(resultVariable: "price") ```groovy``` from "classpath://scripts/price.groovy"
+  script Tax ```groovy``` from "deployment://tax.groovy"
+}
+````
+
+The same form is legal wherever a fence is, in a listener and in a parameter value or a list or map entry of one, and on a connector's `request` and `response` lines.
+The path starts with `classpath://` or `deployment://`, or has no scheme and then reads as classpath.
+Any other scheme is an error, since the engine throws whenever the script runs.
+The scheme is matched case-sensitively, as the engine does.
+A path that opens with `${` or `#{` is evaluated when the script runs and is not checked, except in a `juel` script, which loads a file named exactly that text and warns.
+The engine reads the file the first time the script runs, so a missing file fails the instance when the script first runs, and no check here looks for it.
+A `deployment://` file has to ship in the same deployment as the process.
+A body written inside the fence beside a path never runs and draws a warning, and an empty path is an error ([ADR-0037](../../docs/decisions/0037-scripts-loaded-from-a-file.md)).
+
 ## What an element carries
 
 ### Engine settings
@@ -529,7 +548,7 @@ process order-shipping {
 }
 ```
 
-A value is an expression, a `[ ... ]` list, a `{ key: value }` map, or a fenced script that computes it, and lists and maps nest.
+A value is an expression, a `[ ... ]` list, a `{ key: value }` map, or a fenced script that computes it, written inline or [loaded from a file](#script-tasks), and lists and maps nest.
 A map key is a name or a quoted string.
 Entries keep their written order, and a name may repeat across the two directions but not within one.
 An empty or blank string as a value, a list item, or a map value draws a warning, because the engine trims it and reads it as absent.
@@ -596,7 +615,7 @@ A process takes execution listeners at the top of its body, see [Process listene
 | execution | the process, at the top of its body               | `start`, `end`                                                    |
 | task      | a `user` task                                     | `create`, `assignment`, `complete`, `update`, `delete`, `timeout` |
 
-A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script.
+A listener runs exactly one thing: a `class`, `expression`, or `delegate` in its parens, valued as on a service task, or a fenced script, which may be [loaded from a file](#script-tasks).
 A listener with both a fenced script and a `class`, `expression`, or `delegate` is an error.
 An empty `expression` on a listener draws a warning, since the engine evaluates the empty text and does nothing.
 A `class` or `delegate` listener may open braces holding [fields](#field-injection).
@@ -975,6 +994,7 @@ Without a target, `throw compensation` undoes the enclosing scope's completed wo
 `throw compensation(BookCar)` and `emit compensation(BookCar)` undo that one step.
 A named emit writes the name first: `emit compensation Undo(BookCar)`.
 The target is a step of the block holding the throw, or, for a throw inside a host-less undo block, also of the block around it, and resolves like a `goto` target.
+The undo step of a repeated step can't be a target, since Operaton parses it inside the repetition.
 
 A step or sub-process has one undo block.
 An empty hosted block on a sub-process with its own undo block is allowed beside it, since Operaton deploys it and runs only the sub-process's block.

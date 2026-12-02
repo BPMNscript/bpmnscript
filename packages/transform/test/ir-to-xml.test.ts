@@ -33,6 +33,7 @@ import {
   minimalProcess,
   processIr,
   scriptTask,
+  serviceTask,
   signalDef,
   textValue,
   timerDef,
@@ -48,6 +49,7 @@ import type {
   Gateway,
   IoMapped,
   LoopCharacteristics,
+  ScriptSource,
   ServiceTask,
 } from '../src/ir/types.js';
 
@@ -1253,6 +1255,63 @@ describe('irToXml: compensation handlers', () => {
     ],
     [edge('Begin', 'Done')],
   );
+
+  const book = (loop?: { cardinality: string }): FlowElement => ({
+    kind: 'userTask',
+    id: 'Book',
+    ...(loop === undefined ? {} : { loop }),
+  });
+  const throwBook = typedEvent('intermediateThrowEvent', 'Undo', {
+    kind: 'compensation',
+    activityRef: 'Book',
+  });
+  const lateUndo = triggeredSub('OnLate', [
+    {
+      kind: 'startEvent',
+      id: 'LateStart',
+      eventDefinition: messageDef('Late'),
+    },
+    typedEvent('endEvent', 'LateUndo', {
+      kind: 'compensation',
+      activityRef: 'Book',
+    }),
+  ]);
+  const START = { kind: 'startEvent', id: 'PStart' } as const;
+  const END = { kind: 'endEvent', id: 'PEnd' } as const;
+
+  // `BpmnParse` reads intermediate throws and event sub-processes in document
+  // order, and a repeated step queued for later creates only its
+  // multi-instance body in the block, so the target has to come first.
+  it.each<[string, BpmnProcess, string[]]>([
+    [
+      'an intermediate throw is written after the repeated step it targets',
+      chained([START, throwBook, book({ cardinality: '3' }), END]),
+      ['PStart', 'Book', 'Undo', 'PEnd'],
+    ],
+    [
+      'an event sub-process whose throw targets a repeated step around it is written after that step',
+      {
+        ...chained([START, book({ cardinality: '3' }), END]),
+        flowElements: [START, lateUndo, book({ cardinality: '3' }), END],
+      },
+      ['PStart', 'Book', 'OnLate', 'PEnd'],
+    ],
+    [
+      'a throw keeps its place before a plain target',
+      chained([START, throwBook, book(), END]),
+      ['PStart', 'Undo', 'Book', 'PEnd'],
+    ],
+  ])('%s', async (_title, ir, order) => {
+    const [process] = rootsOfType(
+      await parseDefs(await irToXml([ir])),
+      'bpmn:Process',
+    );
+    expect(
+      (process!.flowElements ?? [])
+        .filter((el) => el.$type !== 'bpmn:SequenceFlow')
+        .map((el) => el.id),
+    ).toEqual(order);
+  });
 
   it('a process after one with a targeted throw resolves only its own targets', async () => {
     const xml = await irToXml([
@@ -2484,6 +2543,73 @@ describe('irToXml: settings compiled from a script', () => {
     expect(tagBlock(xml, 'operaton:formData').split('>')[0]).toBe(
       `<operaton:formData${attribute}`,
     );
+  });
+});
+
+describe('irToXml: scripts loaded from a file', () => {
+  // Reverting the resource attribute or the empty-body omission in the
+  // task case or in buildScript turns the matching rows red.
+  it.each<
+    [title: string, source: ScriptSource, tag: string, body: string | undefined]
+  >([
+    [
+      'a script task with a path only writes operaton:resource and no body',
+      { format: 'groovy', code: '', resource: 'deployment://calc.groovy' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy" operaton:resource="deployment://calc.groovy">',
+      undefined,
+    ],
+    [
+      'a script task with a body beside the path writes both',
+      { format: 'groovy', code: 'x = 1', resource: 'calc.groovy' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy" operaton:resource="calc.groovy">',
+      '<bpmn:script>x = 1</bpmn:script>',
+    ],
+    [
+      'a script task with a body only is unchanged',
+      { format: 'groovy', code: 'x = 1' },
+      '<bpmn:scriptTask id="Calc" name="Calc" scriptFormat="groovy">',
+      '<bpmn:script>x = 1</bpmn:script>',
+    ],
+  ])('%s', async (_title, source, tag, body) => {
+    const xml = await irToXml([
+      around({ kind: 'scriptTask', id: 'Calc', ...source }),
+    ]);
+    const block = extractNodeBlock(xml, 'Calc');
+    expect(openingTag(xml, 'Calc')).toBe(tag);
+    expect(block.match(/<bpmn:script[ >][^]*<\/bpmn:script>/)?.[0]).toBe(body);
+  });
+
+  it.each([
+    [
+      'a parameter with a path only writes the resource attribute and no text',
+      { kind: 'script', format: 'groovy', code: '', resource: 'a.groovy' },
+      '<operaton:script scriptFormat="groovy" resource="a.groovy" />',
+    ],
+    [
+      'a parameter with a body beside the path writes both',
+      { kind: 'script', format: 'groovy', code: 'x', resource: 'a.groovy' },
+      '<operaton:script scriptFormat="groovy" resource="a.groovy">x</operaton:script>',
+    ],
+    [
+      'a parameter with a body only is unchanged',
+      { kind: 'script', format: 'groovy', code: 'x' },
+      '<operaton:script scriptFormat="groovy">x</operaton:script>',
+    ],
+  ] as const)('%s', async (_title, value, expected) => {
+    const xml = await irToXml([
+      around({
+        ...serviceTask('Svc', classBinding('com.example.C')),
+        inputParameters: [ioParam('p', value)],
+        executionListeners: [{ event: 'end', binding: value }],
+      }),
+    ]);
+    const block = extensionBlock(xml);
+    expect(parameterContent(block, 'p').trim()).toBe(expected);
+    expect(
+      block.match(
+        /<operaton:executionListener event="end">\s*(<operaton:script[\s\S]*?(?:\/>|<\/operaton:script>))/,
+      )?.[1],
+    ).toBe(expected);
   });
 });
 

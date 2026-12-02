@@ -456,6 +456,127 @@ describe('irToDsl: connector bindings', () => {
   });
 });
 
+describe('irToDsl: scripts loaded from a file', () => {
+  const loaded = (format: string, resource: string) => ({
+    ...scriptValue(format, ''),
+    resource,
+  });
+
+  it.each<[title: string, el: FlowElement, statement: string]>([
+    [
+      'a script task prints its empty fence and path after the result variable and members',
+      {
+        ...scriptTask('Sc', 'groovy', ''),
+        resource: 'deployment://calc.groovy',
+        resultVariable: 'out',
+        inputParameters: [ioParam('seed', textValue('1'))],
+      },
+      'script Sc(resultVariable: "out") {\n' +
+        '    input seed = "1"\n' +
+        '  } ```groovy``` from "deployment://calc.groovy"',
+    ],
+    [
+      'a body beside a path prints the fence with its body, then the path',
+      { ...scriptTask('Sc', 'groovy', 'x = 1\n'), resource: 'calc.groovy' },
+      'script Sc ```groovy\nx = 1\n``` from "calc.groovy"',
+    ],
+    [
+      'a dynamic path prints as the raw template it is',
+      {
+        ...scriptTask('Sc', 'groovy', ''),
+        resource: '${dir}/calc.groovy',
+      },
+      'script Sc ```groovy``` from "${dir}/calc.groovy"',
+    ],
+    [
+      'a path with a quote and a backslash prints escaped',
+      { ...scriptTask('Sc', 'groovy', ''), resource: 'a"b\\c.groovy' },
+      'script Sc ```groovy``` from "a\\"b\\\\c.groovy"',
+    ],
+    [
+      'a format the alias table does not know prints as its own tag',
+      { ...scriptTask('Sc', 'xquery', ''), resource: 'q.xq' },
+      'script Sc ```xquery``` from "q.xq"',
+    ],
+    [
+      'an execution listener prints the path after the event',
+      {
+        ...serviceTask('L', classBinding('com.example.C')),
+        executionListeners: [
+          { event: 'end', binding: loaded('javascript', 'classpath://bye.js') },
+        ],
+      },
+      'service L(class: "com.example.C") {\n' +
+        '    on end ```javascript``` from "classpath://bye.js"\n' +
+        '  }',
+    ],
+    [
+      'a timer task listener prints the timer clause, then the script',
+      {
+        ...user('L'),
+        taskListeners: [
+          {
+            event: 'timeout',
+            binding: loaded('groovy', 'late.groovy'),
+            timer: timerDef('duration', 'PT1H'),
+          },
+        ],
+      },
+      'user L {\n' +
+        '    on timeout after "PT1H" ```groovy``` from "late.groovy"\n' +
+        '  }',
+    ],
+    [
+      'an input, an output, a list item and a map value print the path in place of the fence',
+      {
+        ...scriptTask('Sc', 'javascript', 'x;\n'),
+        inputParameters: [ioParam('a', loaded('groovy', 'a.groovy'))],
+        outputParameters: [
+          ioParam('b', loaded('groovy', 'b.groovy')),
+          ioParam(
+            'c',
+            listValue([loaded('groovy', 'c.groovy'), textValue('t')]),
+          ),
+          ioParam('d', mapValue([mapEntry('k', loaded('groovy', 'd.groovy'))])),
+        ],
+      },
+      'script Sc {\n' +
+        '    input a = ```groovy``` from "a.groovy"\n' +
+        '    output b = ```groovy``` from "b.groovy"\n' +
+        '    output c = [```groovy``` from "c.groovy", "t"]\n' +
+        '    output d = { "k": ```groovy``` from "d.groovy" }\n' +
+        '  } ```javascript\nx;\n```',
+    ],
+    [
+      'a connector request value prints the path',
+      serviceTask('V', {
+        kind: 'connector',
+        connectorId: 'http-connector',
+        inputParameters: [
+          ioParam('payload', loaded('groovy', 'deployment://p.groovy')),
+        ],
+      }),
+      'service V(connector: "http-connector") {\n' +
+        '    request payload = ```groovy``` from "deployment://p.groovy"\n' +
+        '  }',
+    ],
+    [
+      'a script without a path prints as before',
+      {
+        ...scriptTask('Sc', 'groovy', 'x = 1\n'),
+        inputParameters: [ioParam('a', scriptValue('groovy', 'a\n'))],
+      },
+      'script Sc {\n' +
+        '    input a = ```groovy\na\n```\n' +
+        '  } ```groovy\nx = 1\n```',
+    ],
+  ])('%s', async (_title, el, statement) => {
+    const dsl = irToDsl(around(el));
+    expect(dsl).toBe(`process p {\n  start S\n  ${statement}\n  end E\n}\n`);
+    expect(byId(await reDesugar(dsl), el.id)).toEqual(el);
+  });
+});
+
 describe('irToDsl: task kinds', () => {
   const source = (statement: string): string =>
     `process p {\n  start S\n  ${statement}\n  end E\n}\n`;
