@@ -7,12 +7,15 @@ import { UnsupportedFormFieldTypeError } from '../src/errors.js';
 import { expectRefusal } from './helpers/expect-refusal.js';
 import type {
   BpmnProcess,
+  ExtensionProperty,
   FormConstraintName,
   FormField,
+  ServiceTask,
   StartEvent,
   UserTask,
 } from '../src/ir/types.js';
 import { ir } from './helpers/parse.js';
+import { operatonDoc } from './helpers/bpmn-doc.js';
 
 const startOf = (process: BpmnProcess): StartEvent =>
   process.flowElements.find((e) => e.kind === 'startEvent') as StartEvent;
@@ -162,6 +165,100 @@ describe('astToIr: constraints, values, pattern and properties lower to the fiel
 
     expect(startOf(process).formFields).toEqual<FormField[]>([
       { id: 'f', type: 'number', constraints: [{ name, config }] },
+    ]);
+  });
+});
+
+describe('a property without a value', () => {
+  const FORM_FIELD_XML = operatonDoc`
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="Review">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="note" type="string">
+            <operaton:properties>
+              <operaton:property id="hint" />
+              <operaton:property id="group" value="x" />
+            </operaton:properties>
+          </operaton:formField>
+        </operaton:formData>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="Review" />`;
+
+  const EXTERNAL_XML = operatonDoc`
+    <bpmn:startEvent id="S" />
+    <bpmn:serviceTask id="Charge" operaton:type="external" operaton:topic="t">
+      <bpmn:extensionElements>
+        <operaton:properties>
+          <operaton:property name="gateway" />
+          <operaton:property name="currency" value="EUR" />
+        </operaton:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="Charge" />`;
+
+  const propertiesOf = (
+    process: BpmnProcess,
+    kind: 'form' | 'external',
+  ): ExtensionProperty[] | undefined => {
+    if (kind === 'form') return userOf(process).formFields?.[0]?.properties;
+    const task = process.flowElements.find((e) => e.kind === 'serviceTask');
+    const binding = (task as ServiceTask).binding;
+    return binding.kind === 'external' ? binding.properties : undefined;
+  };
+
+  it.each([
+    {
+      title:
+        'a form field property keeps a null entry beside a valued one, in order',
+      xml: FORM_FIELD_XML,
+      kind: 'form' as const,
+      imported: [{ key: 'hint' }, { key: 'group', value: 'x' }],
+      printed: ['property hint = null', 'property group = "x"'],
+      exported: [
+        '<operaton:property id="hint" />',
+        '<operaton:property id="group" value="x" />',
+      ],
+    },
+    {
+      title:
+        'an external task property keeps a null entry beside a valued one, in order',
+      xml: EXTERNAL_XML,
+      kind: 'external' as const,
+      imported: [{ key: 'gateway' }, { key: 'currency', value: 'EUR' }],
+      printed: ['property gateway = null', 'property currency = "EUR"'],
+      exported: [
+        '<operaton:property name="gateway" />',
+        '<operaton:property name="currency" value="EUR" />',
+      ],
+    },
+  ])('$title', async ({ xml, kind, imported, printed, exported }) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([]);
+    expect(propertiesOf(processes[0], kind)).toStrictEqual(imported);
+
+    const { source } = irToDsl(processes);
+    expect(
+      source
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('property ')),
+    ).toEqual(printed);
+    expect(propertiesOf(await ir(source), kind)).toStrictEqual(imported);
+
+    const written = await irToXml(processes);
+    expect(
+      written.match(/<operaton:property [^>]*\/>/g)?.map((s) => s.trim()),
+    ).toEqual(exported);
+  });
+
+  it('a quoted "null" stays the text null', async () => {
+    const process = await ir(
+      `process p { start S { form { f: string { property a = "null" } } } }`,
+    );
+    expect(startOf(process).formFields?.[0].properties).toStrictEqual([
+      { key: 'a', value: 'null' },
     ]);
   });
 });

@@ -8426,7 +8426,7 @@ ${validation('              <operaton:constraint name="required" config="true" /
       ],
     },
     {
-      case: 'a property missing its id or its value is dropped, naming which, and an empty value is kept as the engine map holds it',
+      case: 'a property missing its id is dropped, and an absent or empty value is kept as the engine map holds it',
       field: `          <operaton:formField id="note" type="string">
             <operaton:properties>
               <operaton:property value="orphan" />
@@ -8440,15 +8440,13 @@ ${validation('              <operaton:constraint name="required" config="true" /
         type: 'string',
         properties: [
           { key: 'k', value: 'v' },
+          { key: 'empty' },
           { key: 'blank', value: '' },
         ],
       },
       warnings: [
         readReviewWarning(
           "'operaton:property' #1 of form field 'note' of 'Review' has no 'id' and was not imported",
-        ),
-        readReviewWarning(
-          "'operaton:property' 'empty' of form field 'note' of 'Review' has no 'value' and was not imported",
         ),
       ],
     },
@@ -10387,7 +10385,7 @@ ${endOnly}
       [['T', 'extensionAttribute', READ]],
     ],
     [
-      'a form value without an id and properties without a key or a value',
+      'a form value without an id and a property without a key, while a property without a value is imported',
       oneNodeDoc('userTask', {
         children: extensionElements(
           '<operaton:formData><operaton:formField id="f" type="enum">' +
@@ -10397,7 +10395,6 @@ ${endOnly}
         ),
       }),
       [
-        ['T', 'extensionAttribute', READ],
         ['T', 'extensionAttribute', READ],
         ['T', 'extensionAttribute', READ],
       ],

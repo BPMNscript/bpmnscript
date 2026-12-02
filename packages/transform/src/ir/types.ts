@@ -17,6 +17,7 @@ import type {
   THROW_TRIGGERS,
   TimerJobKey,
   TimerKind,
+  VarType,
 } from '@bpmn-script/language';
 import { TIMER_JOB_KEYS } from '@bpmn-script/language';
 
@@ -201,7 +202,62 @@ export interface FormFieldConstraint {
  */
 export interface ExtensionProperty {
   key: string;
-  value: string;
+  /** Absent when the document writes none; the engine stores `null` for it. */
+  value?: string;
+}
+
+/**
+ * An `operaton:property` on a user task. The engine declares the variable on
+ * the task's own scope and starts it from `src`, `srcExpr`, `link` or
+ * `linkExpr`; nothing reads the type, and `dst` and `dstExpr` never copy back.
+ */
+export interface VariableDeclaration {
+  /** The property's `name` attribute. */
+  name: string;
+  /** Written as `operaton:type`; `string` writes none, the engine's default. */
+  type: VarType;
+  /** The property's `id`, when the document has one. */
+  id?: string;
+  /** Outer variable copied into the task's scope when it starts. */
+  src?: string;
+  /** Expression evaluated against the outer scope for the starting value. */
+  srcExpr?: string;
+  /** Variable the starting value is written to on the task's scope. */
+  dst?: string;
+  /** Expression naming that variable. */
+  dstExpr?: string;
+  /** Outer variable the task's variable is linked to. */
+  link?: string;
+  /** Expression naming the linked variable. */
+  linkExpr?: string;
+}
+
+/**
+ * An `operaton:formProperty`, read from a user task's and the process's own
+ * start event's form handler beside `operaton:formData`.
+ */
+export interface FormProperty {
+  id: string;
+  /** Written as `name`, the label shown for the property. */
+  name?: string;
+  /** Absent for a property without a type, which the engine allows. */
+  type?: FormFieldType;
+  /** Read by the engine on a `date` property only. */
+  datePattern?: string;
+  /** The `operaton:value` entries of an `enum`, in document order. */
+  values?: FormFieldValue[];
+  /** Absent means the engine's default, `false`. */
+  required?: boolean;
+  /** Absent means the engine's default, `true`; false leaves it out of the form data. */
+  readable?: boolean;
+  /** Absent means the engine's default, `true`; false refuses a submitted value. */
+  writable?: boolean;
+  /** The process variable read and written; the property's id when absent. */
+  variable?: string;
+  /** Read and written instead of the variable when set alone. */
+  expression?: string;
+  /** Written as `default`, an expression. */
+  defaultValue?: string;
 }
 
 /**
@@ -574,6 +630,8 @@ export interface StartEvent extends EngineAttributes, FormReference, Named {
   kind: 'startEvent';
   id: string;
   formFields?: FormField[];
+  /** Read only on the process's own start, never on a sub-process's. */
+  formProperties?: FormProperty[];
   eventDefinition?: EventDefinition;
   /** The variable the engine writes the starting user's id into. */
   initiator?: string;
@@ -625,6 +683,9 @@ export interface UserTask
   id: string;
   assignee?: string;
   formFields?: FormField[];
+  formProperties?: FormProperty[];
+  /** The engine's `operaton:property` entries, which put the task in a scope of its own. */
+  variableDeclarations?: VariableDeclaration[];
   candidateGroups?: string;
   candidateUsers?: string;
   dueDate?: string;
@@ -874,4 +935,9 @@ export interface SequenceFlow {
   targetRef: string;
   conditionExpression?: ConditionValue;
   conditionDocumentation?: string;
+  /**
+   * Run in order when a token takes the flow, written as `take` listeners;
+   * the engine never reads an `event` on them.
+   */
+  takeListeners?: ListenerBinding[];
 }

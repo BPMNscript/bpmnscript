@@ -36,6 +36,7 @@ import {
   isCodeDecl,
   isLiteralString,
   isLiteralBool,
+  isLiteralNull,
   isLiteralInt,
   isLiteralDecimal,
   isVarRef,
@@ -1943,7 +1944,8 @@ function readExtensionProperties(
   params: AstIoParameter[],
 ): ExtensionProperty[] | undefined {
   const properties = textParams(params, PROPERTY_DIRECTION).map(
-    ({ name, text }) => ({ key: name, value: text }),
+    ({ name, text, written }) =>
+      isLiteralNull(written) ? { key: name } : { key: name, value: text },
   );
   return properties.length === 0 ? undefined : properties;
 }

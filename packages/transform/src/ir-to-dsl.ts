@@ -4229,7 +4229,7 @@ function renderFormValue(value: FormFieldValue): string {
  */
 function propertyMembers(properties: ExtensionProperty[] | undefined): Lines[] {
   return (properties ?? []).map((p) => [
-    `${PROPERTY_DIRECTION} ${printName(p.key)} = ${quote(p.value)}`,
+    `${PROPERTY_DIRECTION} ${printName(p.key)} = ${p.value === undefined ? 'null' : quote(p.value)}`,
   ]);
 }
 

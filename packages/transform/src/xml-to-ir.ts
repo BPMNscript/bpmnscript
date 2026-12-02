@@ -8595,13 +8595,13 @@ function readPropertyEntries(
   const byKey = new Map<string, ExtensionProperty>();
   entries.forEach((entry, i) => {
     const key = readString(entry, keyAttr);
-    // Both readers `put` the attribute as written, so `value=""` is an entry.
+    // Both readers `put` the attribute as written: `value=""` is an entry, and
+    // so is an absent value, as a `null` one.
     const raw = entry.get('value');
     const value = typeof raw === 'string' ? raw : undefined;
-    if (key === undefined || value === undefined) {
+    if (key === undefined) {
       report(
-        `'operaton:property' ${key === undefined ? `#${i + 1}` : `'${key}'`} ` +
-          `of ${subject} has no '${key === undefined ? keyAttr : 'value'}' and ` +
+        `'operaton:property' #${i + 1} of ${subject} has no '${keyAttr}' and ` +
           'was not imported',
         'extensionAttribute',
         true,
@@ -8615,7 +8615,7 @@ function readPropertyEntries(
         'rewritten',
       );
     }
-    byKey.set(key, { key, value });
+    byKey.set(key, value === undefined ? { key } : { key, value });
   });
   return [...byKey.values()];
 }
