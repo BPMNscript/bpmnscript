@@ -90,7 +90,11 @@ ${flow('Start', 'Close')}`,
 const NAMELESS_ROOT = '  <bpmn:message id="Unnamed" />\n';
 
 // What each refused shape is: a catch or a receive task whose message has no
-// name, written without a reference or with a reference to a nameless root.
+// name (written without a reference, or referring to a root with no name or a
+// blank one), and the text the engine refuses it with.
+const MISSING_REF = /attribute .messageRef. is required/;
+const EMPTY_NAME = /message event subscription with an empty or missing name/;
+const BLANK_ROOT = '  <bpmn:message id="Blank" name="   " />\n';
 const REFUSED = [
   [
     'an intermediate catch without a reference',
@@ -103,6 +107,7 @@ ${flow('Start', 'Wait')}
 ${flow('Wait', 'End')}`,
     '',
     'Wait',
+    MISSING_REF,
   ],
   [
     'an intermediate catch referring to a root without a name',
@@ -115,6 +120,20 @@ ${flow('Start', 'Wait')}
 ${flow('Wait', 'End')}`,
     NAMELESS_ROOT,
     'Wait',
+    EMPTY_NAME,
+  ],
+  [
+    'an intermediate catch referring to a root whose name is only whitespace',
+    `    <bpmn:startEvent id="Start" />
+    <bpmn:intermediateCatchEvent id="Wait">
+      <bpmn:messageEventDefinition id="Wait_def" messageRef="Blank" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="End" />
+${flow('Start', 'Wait')}
+${flow('Wait', 'End')}`,
+    BLANK_ROOT,
+    'Wait',
+    EMPTY_NAME,
   ],
   [
     'a receive task referring to a root without a name',
@@ -125,6 +144,7 @@ ${flow('Start', 'Wait')}
 ${flow('Wait', 'End')}`,
     NAMELESS_ROOT,
     'Wait',
+    EMPTY_NAME,
   ],
 ] as const;
 
@@ -229,15 +249,45 @@ describe.skipIf(SKIP)(
       DEPLOY_TIMEOUT_MS,
     );
 
+    it(
+      'a thrown message whose reference has an undeclared prefix is refused by Operaton and by the import alike',
+      async () => {
+        const xml = definitions(
+          processXml(
+            'thrown-prefix',
+            `    <bpmn:startEvent id="Start" />
+    <bpmn:endEvent id="Close">
+      <bpmn:messageEventDefinition id="Close_def" messageRef="x:M" operaton:expression="\${execution.setVariable('closed', true)}" />
+    </bpmn:endEvent>
+${flow('Start', 'Close')}`,
+          ),
+        );
+        await expect(
+          deployFiles(fixture, 'thrown-prefix', {
+            'thrown-prefix.bpmn': xml,
+          }),
+        ).rejects.toThrow(
+          /HTTP 400.*UndeclaredPrefix.*prefix 'x' is not declared/s,
+        );
+        const refusal = await xmlToIr(xml).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(refusal).toBeInstanceOf(UnsupportedEventFeatureError);
+        expect((refusal as UnsupportedEventFeatureError).elementId).toBe(
+          'Close',
+        );
+      },
+      DEPLOY_TIMEOUT_MS,
+    );
+
     it.each(REFUSED)(
       'a message catch without a name is refused by Operaton and by the import alike: %s',
-      async (_title, elements, roots, elementId) => {
+      async (_title, elements, roots, elementId, engineText) => {
         const xml = definitions(processXml('catch-refused', elements), roots);
         await expect(
           deployFiles(fixture, 'catch-refused', { 'catch-refused.bpmn': xml }),
-        ).rejects.toThrow(
-          /HTTP 400.*ParseException.*(attribute .messageRef. is required|message event subscription with an empty or missing name)/s,
-        );
+        ).rejects.toThrow(engineText);
         const refusal = await xmlToIr(xml).then(
           () => undefined,
           (error: unknown) => error,

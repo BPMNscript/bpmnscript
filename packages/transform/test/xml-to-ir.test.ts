@@ -3568,6 +3568,19 @@ describe('xmlToIr: message/signal/timer/conditional import', () => {
         UNRESOLVED_REF,
       ],
       [
+        'a thrown message whose messageRef has an undeclared prefix',
+        rootedDoc(
+          '',
+          `    <bpmn:endEvent id="T"><bpmn:messageEventDefinition messageRef="x:M" /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />`,
+        ),
+        'T',
+        "the thrown message's reference ('messageRef=\"x:M\"') uses the undeclared prefix 'x'",
+        [
+          "note: Operaton validates the reference as a QName and refuses to deploy one whose prefix has no 'xmlns' declaration",
+        ],
+      ],
+      [
         'a receive task whose messageRef names no message',
         rootedDoc(
           '',
@@ -3832,6 +3845,23 @@ describe('xmlToIr: a message without a name', () => {
       [CAMUNDA_ALIAS_WARNING, NAMELESS_ROOT_WARNING],
     ],
     [
+      'an intermediate throw whose reference has a prefix declared on the definition',
+      thrownDoc(
+        'intermediateThrowEvent',
+        'messageRef="tns:M" xmlns:tns="urn:example"',
+      ),
+      emit(),
+      [
+        {
+          elementId: 'T',
+          category: 'unmappedConstruct',
+          message:
+            "the thrown message's reference 'tns:M' was not imported\n" +
+            'note: Operaton never reads the reference of a thrown message',
+        },
+      ],
+    ],
+    [
       'an intermediate throw whose reference resolves to no root',
       thrownDoc('intermediateThrowEvent', 'messageRef="M_Missing"'),
       emit(),
@@ -3912,6 +3942,18 @@ describe('xmlToIr: a message without a name', () => {
     <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="R" />
     <bpmn:sequenceFlow id="F2" sourceRef="R" targetRef="E" />`),
       'R',
+    ],
+    [
+      'an intermediate catch referring to a root whose name is only whitespace',
+      rootedDoc(
+        '  <bpmn:message id="M_Blank" name="  " />\n',
+        `    <bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition ${BLANK_REF} /></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Wait" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Wait" targetRef="E" />`,
+        operatonDefs,
+      ),
+      'Wait',
     ],
     [
       'an intermediate catch sharing its nameless root with a throw',
@@ -4685,6 +4727,20 @@ describe('xmlToIr: compensation import', () => {
       await expectEventRefusal(xml, elementId, detail, notes);
     },
   );
+
+  it('two compensation event sub-processes in one block are refused as Operaton refuses them', async () => {
+    const second = undoHandler()
+      .replaceAll('Undo', 'Again')
+      .replace('id="d"', 'id="d2"');
+    await expectEventRefusal(
+      saga('Booking', booking(undoHandler() + second)),
+      'AgainBooking',
+      "'Booking' has two compensation event sub-processes, 'UndoBooking' and 'AgainBooking'",
+      [
+        'note: Operaton refuses to deploy it ("multiple event subprocesses with compensation start event are not supported on the same scope")',
+      ],
+    );
+  });
 });
 
 describe('xmlToIr: boundary event import', () => {
