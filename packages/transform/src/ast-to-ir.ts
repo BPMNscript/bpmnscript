@@ -1310,18 +1310,40 @@ function lowerDoWhile(
   });
 
   connectExits(builder, body, loopId);
-  if (body.entry !== null) {
-    addFlow(builder, loopId, body.entry, {
+  const entry = mergeBeforeParallelFork(builder, body.entry, x);
+  if (entry !== null) {
+    addFlow(builder, loopId, entry, {
       ...condition,
       ...headTake(stmt.body),
     });
   }
 
   return {
-    entry: body.entry ?? loopId,
+    entry: entry ?? loopId,
     exit: loopId,
     exitFlowId: defaultFlowId,
   };
+}
+
+/**
+ * A parallel gateway fires only once an execution has arrived on every
+ * incoming flow, so a fork that also took the back edge would wait for both
+ * the loop entry and the repeat and never fire. An exclusive merge in front
+ * takes either one.
+ */
+function mergeBeforeParallelFork(
+  builder: Builder,
+  entry: string | null,
+  x: string,
+): string | null {
+  const fork = builder.flowElements.some(
+    (el) => el.id === entry && el.kind === 'parallelGateway',
+  );
+  if (entry === null || !fork) return entry;
+  const mergeId = makeGatewayJoinId(x);
+  builder.flowElements.push({ kind: 'exclusiveGateway', id: mergeId });
+  addFlow(builder, mergeId, entry);
+  return mergeId;
 }
 
 /**

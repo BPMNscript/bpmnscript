@@ -1650,10 +1650,19 @@ export const PARALLEL_SECOND_ELSE_MESSAGE = diagnosticText(
   'help: fold this branch into it, or give it a condition',
 );
 
+const PARALLEL_ROUTES_HELP =
+  "help: end each route with 'stop' or 'end', put a step after the routes, or give the 'parallel' branches conditions";
+
 export const PARALLEL_ROUTE_TAIL_MESSAGE = diagnosticText(
   "routes at the end of a 'parallel' branch can reach its join more than once",
   'note: the join waits for one arrival from each branch, while routes can send a branch into it along several flows',
-  "help: end each route with 'stop' or 'end', put a step after the routes, or give the 'parallel' branches conditions",
+  PARALLEL_ROUTES_HELP,
+);
+
+export const PARALLEL_ROUTES_BEFORE_FORK_MESSAGE = diagnosticText(
+  "routes directly before an unconditioned 'parallel' leave its fork waiting",
+  'note: the fork waits for an arrival on each incoming flow, and a route not taken never arrives',
+  PARALLEL_ROUTES_HELP,
 );
 
 export const PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE = diagnosticText(
@@ -1888,12 +1897,6 @@ export const STOP_AFTER_ROUTES_MESSAGE = diagnosticText(
   "'stop' follows a step with routes",
   'note: the routes leave the step itself, and an empty route has no step of its own to end',
   "help: write 'stop' after the last step of each branch that should end",
-);
-
-export const STOP_LOOP_TAIL_MESSAGE = diagnosticText(
-  "'stop' ends the body of a loop",
-  'note: the loop could never repeat',
-  "help: write 'stop' inside an 'if' in the body, or after the loop",
 );
 
 export const ROUTES_NO_CONDITION_MESSAGE = diagnosticText(
@@ -2676,18 +2679,19 @@ function duplicateKey(
 function forEachDuplicate<T>(
   items: Iterable<T>,
   key: (item: T) => string | undefined,
-  onDuplicate: (item: T) => void,
+  onDuplicate: (item: T, first: T) => void,
 ): void {
-  const seen = new Set<string>();
+  const seen = new Map<string, T>();
   for (const item of items) {
     const k = key(item);
     if (k === undefined) {
       continue;
     }
-    if (seen.has(k)) {
-      onDuplicate(item);
+    const first = seen.get(k);
+    if (first !== undefined) {
+      onDuplicate(item, first);
     } else {
-      seen.add(k);
+      seen.set(k, item);
     }
   }
 }
@@ -3204,7 +3208,9 @@ export class BpmnScriptValidator {
             scan(blockStatements(block));
           }
         }
-        if (statementTerminates(stmt)) {
+        // An end the parser could not finish is a recovery guess, so the
+        // steps after it keep their flow.
+        if (statementTerminates(stmt) && !isNamelessEnd(stmt)) {
           reachable = false;
         }
       }
@@ -3444,16 +3450,22 @@ export class BpmnScriptValidator {
   ): void {
     if (process.name === undefined) return;
 
+    // A handler is never a `goto` target, so a clash with one is only an id clash.
     forEachDuplicate(
       named,
       (node) => node.name,
-      (node) =>
+      (node, first) =>
         accept(
           'error',
-          diagnosticText(
-            `step name '${node.name}' is already used by another step in process '${process.name}'`,
-            `note: 'goto ${printName(node.name)}' would be ambiguous`,
-          ),
+          isOnHandler(node) || isOnHandler(first)
+            ? diagnosticText(
+                `name '${node.name}' is already used in process '${process.name}'`,
+                'note: the compiled file can hold only one element with that id',
+              )
+            : diagnosticText(
+                `step name '${node.name}' is already used by another step in process '${process.name}'`,
+                `note: 'goto ${printName(node.name)}' would be ambiguous`,
+              ),
           { node, property: 'name' },
         ),
     );
@@ -5459,10 +5471,6 @@ export class BpmnScriptValidator {
         accept('error', STOP_AFTER_ROUTES_MESSAGE, { node: stmt });
       }
     }
-    const last = siblings.findLast((sibling) => !isOnHandler(sibling));
-    if (last === stmt && isWhileStatement(container.$container)) {
-      accept('error', STOP_LOOP_TAIL_MESSAGE, { node: stmt });
-    }
   };
 
   /**
@@ -5601,7 +5609,9 @@ export class BpmnScriptValidator {
       );
     });
     this.checkFallbackBranch(stmt, accept);
+    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
     this.checkRouteTails(stmt, accept);
+    this.checkRoutesBeforeFork(stmt, accept);
   };
 
   /** A parallel join counts one arrival per branch; only the inclusive join of a conditioned fork copes with several. */
@@ -5609,7 +5619,6 @@ export class BpmnScriptValidator {
     stmt: ParallelStatement,
     accept: ValidationAcceptor,
   ): void {
-    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
     for (const branch of stmt.branches) {
       const last = blockStatements(branch.body).findLast(
         (s) => !isOnHandler(s),
@@ -5624,6 +5633,26 @@ export class BpmnScriptValidator {
           property: 'word',
         });
       }
+    }
+  }
+
+  /** Routes before the statement flow straight into its fork, which is a parallel join of its own. */
+  private checkRoutesBeforeFork(
+    stmt: ParallelStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    const container = stmt.$container;
+    const siblings = isProcess(container)
+      ? container.body
+      : blockStatements(container);
+    const before = siblings.slice(0, siblings.indexOf(stmt));
+    const previous = before.findLast((s) => !isOnHandler(s));
+    const routes = previous === undefined ? undefined : routesOf(previous);
+    if (routes !== undefined && tailFlowCount(before) > 1) {
+      accept('error', PARALLEL_ROUTES_BEFORE_FORK_MESSAGE, {
+        node: routes,
+        property: 'word',
+      });
     }
   }
 
@@ -7837,6 +7866,10 @@ function checkUndoBlockBody(
   if (offender !== undefined) {
     accept('error', UNDO_BLOCK_ONE_STEP_MESSAGE, { node: offender });
   }
+}
+
+function isNamelessEnd(stmt: Statement): boolean {
+  return isEndEvent(stmt) && !stmt.name;
 }
 
 function statementListOf(handler: OnHandler): Statement[] {

@@ -82,6 +82,46 @@ describe('structured control flow survives the round trip as written', () => {
       ].join('\n'),
     );
   });
+
+  it('a `do` body opening with a parallel enters its fork through a merge, so the fork waits for one arrival, and prints back', async () => {
+    const source = [
+      'process P {',
+      '  var x: any',
+      '  start S',
+      '  do {',
+      '    parallel {',
+      '      {',
+      '        user D',
+      '      }',
+      '      {',
+      '        user F',
+      '      }',
+      '    }',
+      '  } while (x)',
+      '  end E',
+      '}',
+      '',
+    ].join('\n');
+    const run = await roundTrip(source);
+    const incoming = (ir: BpmnProcess) =>
+      Object.fromEntries(
+        ir.flowElements
+          .filter((el) => el.kind === 'parallelGateway')
+          .map((el) => [
+            el.id,
+            ir.sequenceFlows.filter((f) => f.targetRef === el.id).length,
+          ]),
+      );
+    expect({
+      incoming: incoming(run.ir1),
+      dsl: run.dsl,
+      comparison: compareModels(run.ir1, run.ir3).level,
+    }).toEqual({
+      incoming: { Gateway_P_1_0_fork: 1, Gateway_P_1_0_join: 2 },
+      dsl: source,
+      comparison: 'same',
+    });
+  });
 });
 
 // Every edge in this fixture has a `goto` form; edges with none belong to the

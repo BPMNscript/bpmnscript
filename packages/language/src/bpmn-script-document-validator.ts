@@ -5,14 +5,17 @@
  * with accessors. Not the linker: skipping the reference there would leave a
  * stale `_ref` that `unlink()` never walks.
  *
- * Also explains a listener written with its binding in a block, reporting it
- * once in place of the errors its recovery produces.
+ * Also reports three slips once each in place of the errors their recovery
+ * produces: a listener written with its binding in a block, a fence written
+ * as a setting's value, and a process listener after the first statement.
  */
 
 import {
   CstUtils,
   DefaultDocumentValidator,
+  DocumentValidator,
   type AstNode,
+  type Cancellation,
   type LangiumCoreServices,
   type LangiumDocument,
   type Lexer,
@@ -23,6 +26,11 @@ import {
 import type { Diagnostic } from 'vscode-languageserver-types';
 import { isListener, isVarRef } from './generated/ast.js';
 import { isCodePosition, isStepTarget } from './paren-items.js';
+import {
+  FENCED_SCRIPT_TOKEN_NAME,
+  processListenerPlacementMessage,
+  SCRIPT_OUT_OF_PLACE_MESSAGE,
+} from './bpmn-script-parser-error-message-provider.js';
 import { diagnosticText } from './vocabulary.js';
 
 type ParserError = ParseResult['parserErrors'][number];
@@ -56,6 +64,22 @@ function endsListenerHead(root: AstNode, token: Token | undefined): boolean {
   return leaf !== undefined && leaf.text !== '}' && isListener(leaf.astNode);
 }
 
+function indexAt(tokens: readonly Token[], offset: number): number {
+  return tokens.findIndex((token) => token.startOffset === offset);
+}
+
+function fenceAfter(
+  tokens: readonly Token[],
+  index: number,
+): Token | undefined {
+  const next = tokens[index + 1];
+  return next?.tokenType.name === FENCED_SCRIPT_TOKEN_NAME ? next : undefined;
+}
+
+function isListenerPlacement(error: ParserError): boolean {
+  return error.message === processListenerPlacementMessage(error.token.image);
+}
+
 /** The offset of the `}` closing the `{` at `tokens[openIndex]`. */
 function closingBraceOffset(
   tokens: readonly Token[],
@@ -78,12 +102,67 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
   }
 
   /**
+   * Validation findings on what recovery made of a slip go with its parse
+   * errors: the plain value a fenced setting leaves behind, and the statement
+   * a misplaced process listener's event word opens.
+   */
+  override async validateDocument(
+    document: LangiumDocument,
+    options?: ValidationOptions,
+    cancelToken?: Cancellation.CancellationToken,
+  ): Promise<Diagnostic[]> {
+    const diagnostics = await super.validateDocument(
+      document,
+      options,
+      cancelToken,
+    );
+    const spans = this.recoverySpans(document.parseResult);
+    if (spans.length === 0) return diagnostics;
+    const text = document.textDocument;
+    return diagnostics.filter((diagnostic) => {
+      if (diagnostic.data?.code === DocumentValidator.ParsingError) return true;
+      const at = text.offsetAt(diagnostic.range.start);
+      return !spans.some(([from, to]) => at >= from && at < to);
+    });
+  }
+
+  private recoverySpans(parseResult: ParseResult): Array<[number, number]> {
+    const root = parseResult.value;
+    const spans: Array<[number, number]> = [];
+    let tokens: Token[] | undefined;
+    for (const error of parseResult.parserErrors) {
+      const { token } = error;
+      if (isListenerPlacement(error)) {
+        const statement = root.$cstNode
+          ? CstUtils.findLeafNodeAtOffset(root.$cstNode, token.startOffset)
+              ?.astNode.$cstNode
+          : undefined;
+        if (statement) spans.push([statement.offset, statement.end]);
+      } else if (token.image === ':') {
+        tokens ??= this.tokensOf(root);
+        const index = indexAt(tokens, token.startOffset);
+        const key = tokens[index - 1];
+        if (fenceAfter(tokens, index) && key) {
+          spans.push([key.startOffset, token.startOffset]);
+        }
+      }
+    }
+    return spans;
+  }
+
+  /**
    * A listener's block holds parameters only, so `on create { class = ... }`
    * leaves the block untaken and the member block holding the listener meets
    * a stray `{`. Recovery skips that brace and reads its contents as members,
    * and the `}` closing it ends the enclosing block one brace early, so the
    * last `}` lands outside the process. Those follow-on errors go, and the
    * stray brace carries the one message that explains the slip.
+   *
+   * A setting's value is an expression, so `key: <fence>` parses `key` as a
+   * plain value and fails at the colon; the error moves onto the fence.
+   *
+   * After a misplaced `on start` or `on end`, recovery reads the event word
+   * as a statement that fails at the next token, and that second error goes.
    */
   protected override processParsingErrors(
     parseResult: ParseResult,
@@ -96,6 +175,7 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
     // An error at the end of the file has no offset, so it falls in no span.
     let stray: { open: number; close: number } | undefined;
     let skipTopLevel = false;
+    let skipAt: number | undefined;
     for (const error of parseResult.parserErrors) {
       const offset = error.token.startOffset;
       if (stray && offset > stray.open && offset <= stray.close) continue;
@@ -105,14 +185,30 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
         skipTopLevel = false;
         continue;
       }
-      if (error.token.image !== '{') {
+      if (offset === skipAt) continue;
+      // Parser errors carry no reliable previous token once recovery has
+      // run, so the neighbours come from the token stream.
+      if (isListenerPlacement(error)) {
+        tokens ??= this.tokensOf(root);
+        skipAt = tokens[indexAt(tokens, offset) + 1]?.startOffset;
         parserErrors.push(error);
         continue;
       }
-      // Parser errors carry no reliable previous token once recovery has
-      // run, so the brace's neighbour comes from the token stream.
-      tokens ??= this.lexer.tokenize(root.$cstNode?.root.fullText ?? '').tokens;
-      const index = tokens.findIndex((token) => token.startOffset === offset);
+      if (error.token.image !== '{' && error.token.image !== ':') {
+        parserErrors.push(error);
+        continue;
+      }
+      tokens ??= this.tokensOf(root);
+      const index = indexAt(tokens, offset);
+      if (error.token.image === ':') {
+        const fence = fenceAfter(tokens, index);
+        parserErrors.push(
+          fence
+            ? { ...error, token: fence, message: SCRIPT_OUT_OF_PLACE_MESSAGE }
+            : error,
+        );
+        continue;
+      }
       if (!endsListenerHead(root, tokens[index - 1])) {
         parserErrors.push(error);
         continue;
@@ -129,6 +225,10 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
       diagnostics,
       options,
     );
+  }
+
+  private tokensOf(root: AstNode): Token[] {
+    return this.lexer.tokenize(root.$cstNode?.root.fullText ?? '').tokens;
   }
 
   protected override processLinkingErrors(
