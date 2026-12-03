@@ -1,5 +1,8 @@
 # Contributing to BPMNscript
 
+This file covers working in this repository.
+How to report a bug, suggest a feature and open a pull request is in the [organisation contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), and everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md).
+
 ## Development setup
 
 ### Prerequisites
@@ -73,6 +76,7 @@ npm run lint                      # Run ESLint (does not check formatting)
 npm run typecheck --workspaces    # Typecheck the test files, which vitest does not (CI)
 ```
 
+A pull request passes `npm test`, `npm run lint`, `npm run format:check` and `npm run typecheck --workspaces`.
 VS Code with the recommended Prettier extension formats on save, and `.editorconfig` covers indentation and line endings for other editors.
 
 ### Diagnostic messages
@@ -110,23 +114,7 @@ order.bpmnscript:4:7: error: an ordered comparison with '>' cannot use boolean v
 The language package builds these with `diagnosticText` in `packages/language/src/vocabulary.ts`.
 `tests/diagnostic-shape.test.ts` checks these rules over every message the sources spell, every message the test corpus draws, and the messages that fill in a list or a value.
 
-## Guidelines
-
-### Reporting bugs
-
-Use the [bug report template](https://github.com/BPMNscript/bpmnscript/issues/new?template=bug_report.yml).
-
-### Suggesting features
-
-Use the [feature request template](https://github.com/BPMNscript/bpmnscript/issues/new?template=feature_request.yml).
-
-### Pull requests
-
-- Reference the related issue with `Closes #...`.
-- Describe what changed and why.
-- Make sure `npm test`, `npm run lint`, `npm run format:check`, and `npm run typecheck --workspaces` all pass.
-
-### Architectural decisions
+## Architectural decisions
 
 Technical decisions are recorded as [Markdown ADRs](docs/decisions/) using [MADR 4.0.0](https://adr.github.io/madr/).
 If your change makes an architectural decision, add an ADR for it.
