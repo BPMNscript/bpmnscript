@@ -1,7 +1,6 @@
 # Contributing to BPMNscript
 
-This file covers working in this repository.
-How to report a bug, suggest a feature and open a pull request is in the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), and everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md).
+The [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md) covers reporting a bug, suggesting a feature and opening a pull request, and everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## Development setup
 
@@ -29,11 +28,30 @@ To skip those, for example without Docker or while iterating on unit tests:
 SKIP_DOCKER_TESTS=true npm test
 ```
 
+### Repository layout
+
+```text
+packages/
+  language/      Langium grammar, AST, validator, language server
+  transform/     IR types and the four transforms (AST/IR/XML/DSL)
+  conversion/    In-memory compile and decompile, shared by the extension and the browser worker
+  cli/           bpmns build / parse commands
+  extension/     VS Code extension: language server, conversion commands, sidebar
+  web/           Browser web worker: language server plus compile and decompile requests
+  editor/        Browser editor core on the worker: Monaco setup, language client, theme, diagram helpers
+tests/           Round-trip, fixture, and end-to-end tests
+examples/
+  spring-boot/   Operaton + Spring Boot deployment, also the e2e fixture
+docs/
+  decisions/        Architectural decision records
+  bpmn-coverage.md  BPMN elements and what happens to each
+  glossary.md       Shared vocabulary
+```
+
 ### Trying it out in VS Code
 
 After building, press <kbd>F5</kbd> in VS Code.
-A second window opens with the extension loaded, where you can open `.bpmnscript` files and convert them from the command palette or the Convert panel in the BPMNscript sidebar.
-[packages/extension/README.md](packages/extension/README.md) describes what the extension does and how to install it.
+A second window opens with the extension loaded, where `.bpmnscript` files get highlighting, completion and inline errors, and the BPMNscript sidebar has the Convert panel.
 
 ### Editing the grammar
 
@@ -45,25 +63,17 @@ npm run langium:generate   # once
 npm run langium:watch      # on every save
 ```
 
-The generated code lands in `src/generated/`, which is git-ignored, so there is nothing to commit.
-CI runs `git diff --exit-code` after `npm run build` and fails if the build changed any tracked file.
+The generated code in `src/generated/` is git-ignored, and CI fails if `npm run build` changes any tracked file.
 
 ### Running tests
 
 ```sh
-npm test                                                                     # Full suite (all packages + e2e)
-npm test --workspace packages/language                                       # Language package only
-npm test --workspace packages/transform                                      # Transform package only
-npm test --workspace packages/cli                                            # CLI package only
-npm test --workspace packages/extension                                      # Extension package only
-npm test --workspace packages/web                                            # Browser worker bundle only
-npm test --workspace packages/editor                                         # Browser editor core only
-FUZZ_N=2000 FUZZ_OUT=/tmp/fuzz npm test --workspace tests -- fuzz.test.ts    # Round-trip fuzz over 2000 generated programs
+npm test                                                 # Full suite, round-trip fuzz over 200 programs
+npm test --workspace packages/language                   # One package
+FUZZ_N=2000 npm test --workspace tests -- fuzz.test.ts   # Fuzz over 2000 programs
 ```
 
-`npm test` includes the round-trip fuzz over the first 200 generated programs.
-The extension tests use the compiled `out/` directories of `@bpmn-script/language` and `@bpmn-script/transform`, so run `npm run build` before running that suite on its own.
-The web tests load the built `packages/web/out/server-worker.js`, so they need `npm run build` (or `npm run build:web`) first as well.
+The extension and web tests load build output, so run `npm run build` before running either on its own.
 
 ### Code style
 
@@ -116,5 +126,5 @@ The language package builds these with `diagnosticText` in `packages/language/sr
 
 ## Architectural decisions
 
-Technical decisions are recorded as [Markdown ADRs](docs/decisions/) using [MADR 4.0.0](https://adr.github.io/madr/).
+Technical decisions are recorded as [Markdown ADRs](docs/decisions/) using [MADR 4.0.0](https://adr.github.io/madr/), and the [glossary](docs/glossary.md) collects the project's terms.
 If your change makes an architectural decision, add an ADR for it.
