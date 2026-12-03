@@ -1941,14 +1941,43 @@ describe('normalizeIr elements nothing can activate', () => {
       withoutIt: ['A', 'D', 'G', 'S0'],
     },
     {
+      // With D gone, J fires on the second token through M while T3 is
+      // still on its way, and again after T3.
       title:
-        'a step no flow reaches that flows into an inclusive join, which only waits for tokens',
+        'a step no flow reaches that flows into an inclusive join, which counts its flows',
       ir: process(
-        [start, ...tasks('A', 'D'), { kind: 'inclusiveGateway', id: 'J' }],
-        [flow('f1', 'S0', 'A'), flow('f2', 'A', 'J'), flow('f3', 'D', 'J')],
+        [
+          start,
+          { kind: 'parallelGateway', id: 'F' },
+          ...tasks('T1', 'T2', 'T3', 'M', 'D'),
+          { kind: 'inclusiveGateway', id: 'J' },
+        ],
+        [
+          flow('f0', 'S0', 'F'),
+          flow('f1', 'F', 'T1'),
+          flow('f2', 'F', 'T2'),
+          flow('f3', 'F', 'T3'),
+          flow('f4', 'T1', 'M'),
+          flow('f5', 'T2', 'M'),
+          flow('f6', 'M', 'J'),
+          flow('f7', 'T3', 'J'),
+          flow('f8', 'D', 'J'),
+        ],
       ),
-      expected: { elements: ['A', 'G', 'S0'], flows: ['A->G', 'S0->A'] },
-      withoutIt: ['A', 'D', 'G', 'S0'],
+      expected: {
+        elements: ['D', 'G', 'M', 'S0', 'T1', 'T2', 'T3'],
+        flows: [
+          'D->G',
+          'M->G',
+          'S0->T1',
+          'S0->T2',
+          'S0->T3',
+          'T1->M',
+          'T2->M',
+          'T3->G',
+        ],
+      },
+      withoutIt: ['D', 'G', 'M', 'S0', 'T1', 'T2', 'T3'],
     },
     {
       title: 'a step no flow reaches that flows into an exclusive merge',

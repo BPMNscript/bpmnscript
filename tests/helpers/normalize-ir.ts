@@ -11,7 +11,6 @@ import {
   changesAJoin,
   derivedName,
   isAlwaysTaken,
-  isDisjointChoice,
   isGateway,
   renderRawFallback,
   repeats,
@@ -24,6 +23,7 @@ import {
   type Gateway,
   type SequenceFlow,
 } from '@bpmn-script/transform';
+import { isDisjointChoice } from './disjoint-conditions.ts';
 
 /** One per normalization the comparison helper can report. */
 export const NORMALIZATIONS = [
@@ -828,14 +828,16 @@ function withoutUnreachable(ir: FlowContainer): FlowContainer {
     }
   } while (pending.some((id) => !live.has(id)));
   if (ir.flowElements.every((fe) => live.has(fe.id))) return ir;
-  // A parallel gateway waits for a token on every flow into it, so a dead step
-  // that flows into one is a source it waits for forever and stays, with the
-  // host of a boundary. A token never sits on a dead step, so an inclusive
-  // gateway, which waits only for tokens that can reach it, is unaffected
-  // (`changesAJoin`).
+  // A parallel gateway waits for a token on every flow into it, and an
+  // inclusive one fires as soon as the tokens at it reach its count of
+  // incoming flows (`InclusiveGatewayActivityBehavior.activatesGateway`), so a
+  // dead step that flows into either changes when it fires and stays, with
+  // the host of a boundary.
   const joins = new Set(
     ir.flowElements
-      .filter((fe) => fe.kind === 'parallelGateway')
+      .filter(
+        (fe) => fe.kind === 'parallelGateway' || fe.kind === 'inclusiveGateway',
+      )
       .map((fe) => fe.id),
   );
   const joined = ir.sequenceFlows.filter(

@@ -1,6 +1,38 @@
-import { bareExpression, renderRawFallback } from './juel.js';
-import type { JuelNode } from './juel.js';
-import type { ConditionValue } from './ir/types.js';
+// Loaded outside vitest through Node's type stripping: import only the
+// workspace packages.
+
+import {
+  bareExpression,
+  renderRawFallback,
+  type ConditionValue,
+  type JuelNode,
+  type SequenceFlow,
+} from '@bpmn-script/transform';
+
+/**
+ * Whether routes with these flows pick the same one whether an exclusive chain
+ * or the step itself leaves through them: two or more conditioned routes no two
+ * of which can hold at once, beside a default that carries no condition (the
+ * engine ignores a default's condition at a step and refuses it at a gateway).
+ * `performOutgoingBehavior` takes every route whose condition holds, so only
+ * with at most one holding can the first-match chain agree with it.
+ */
+export function isDisjointChoice(
+  routes: readonly SequenceFlow[],
+  defaultFlowId: string | undefined,
+): boolean {
+  const chosen = routes.filter((f) => f.id !== defaultFlowId);
+  const fallback = routes.find((f) => f.id === defaultFlowId);
+  const conditions = chosen.flatMap((f) =>
+    f.conditionExpression === undefined ? [] : [f.conditionExpression],
+  );
+  return (
+    chosen.length >= 2 &&
+    conditions.length === chosen.length &&
+    fallback?.conditionExpression === undefined &&
+    conditionsAreDisjoint(conditions)
+  );
+}
 
 /**
  * Whether no two of the conditions can hold at once, so an exclusive chain
@@ -152,14 +184,16 @@ function exact(value: number): boolean {
 }
 
 /**
- * JUEL coerces a string literal to a number when the subject is one, and to a
- * boolean (true for any casing of `true`) when it is one, so two string
- * literals are only apart when neither coercion can merge them.
+ * JUEL's `==` coerces a string literal to the subject's type
+ * (`BooleanOperations.eq`), and `Boolean.valueOf` turns every string but a
+ * casing of `true` into false, so with a Boolean `x` equal to false both
+ * `x == 'yes'` and `x == 'no'` hold. Two string literals are apart only when
+ * exactly one is a casing of `true`: they then differ as strings and as
+ * Booleans, and a number or enum coercion of `true` throws instead of holding.
  */
 function stringsApart(a: string, b: string): boolean {
-  if (a.toLowerCase() === b.toLowerCase()) return false;
-  const number = (s: string) => s.trim() !== '' && !Number.isNaN(Number(s));
-  return !(number(a) && number(b));
+  const isTrue = (s: string) => s.toLowerCase() === 'true';
+  return isTrue(a) !== isTrue(b);
 }
 
 /** `x == a` and `x == b` for one subject and different literals of one type. */

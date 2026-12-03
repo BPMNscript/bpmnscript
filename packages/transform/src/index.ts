@@ -82,11 +82,9 @@ export {
   changesAJoin,
   isAlwaysTaken,
   isConstantTrueBody,
-  isDisjointChoice,
 } from './route-semantics.js';
-export { conditionsAreDisjoint } from './disjoint-conditions.js';
 
-export { parseJuel, renderRawFallback } from './juel.js';
+export { bareExpression, parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
 
 export { derivedName, HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
