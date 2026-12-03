@@ -171,7 +171,7 @@ describe('irToXml: document', () => {
           defaultFlowId: 'F',
         },
       ]),
-      "userTask 'T' is repeated and declares default flow 'F', which Operaton can never take",
+      "userTask 'T' repeats, so Operaton never takes its default flow",
     ],
     [
       'a boundary event whose host sits inside a sub-process',
@@ -179,7 +179,7 @@ describe('irToXml: document', () => {
         chainedSub('Sub', [{ kind: 'userTask', id: 'Host' }]),
         boundaryEvent('Boundary_Host_x', 'Host', messageDef('Ping')),
       ]),
-      "boundary event 'Boundary_Host_x' is attached to 'Host', which is not a flow element of this container",
+      "boundary event 'Boundary_Host_x' is attached to 'Host' outside its container",
     ],
     [
       'a compensation handler with a sequence flow',
@@ -207,7 +207,7 @@ describe('irToXml: document', () => {
           compensationHandler: 'Undo',
         },
       ]),
-      "boundary event 'B' refers to compensation handler 'Undo', which is not an activity of this container",
+      "boundary event 'B' refers to handler 'Undo' outside its container",
     ],
     [
       'a compensation handler that is an event',
@@ -219,7 +219,7 @@ describe('irToXml: document', () => {
           compensationHandler: 'Undo',
         },
       ]),
-      "boundary event 'B' refers to compensation handler 'Undo', which is not an activity of this container",
+      "boundary event 'B' refers to handler 'Undo' outside its container",
     ],
     [
       'a compensation throw targeting nothing in its process',
@@ -229,7 +229,7 @@ describe('irToXml: document', () => {
           activityRef: 'Absent',
         }),
       ]),
-      "a compensation throw in process 'p' targets 'Absent', which that process does not hold",
+      "a compensation throw in process 'p' targets 'Absent' outside that process",
     ],
   ])('refuses %s', async (_title, ir, message) => {
     await expect(irToXml([ir])).rejects.toThrow(message);
@@ -945,9 +945,7 @@ describe('irToXml: several processes', () => {
       );
       await expect(
         irToXml([await parseIr(other), await parseIr(billing)]),
-      ).rejects.toThrow(
-        `error code 'DECLINED' is declared with different messages: ${messages}`,
-      );
+      ).rejects.toThrow(`error code 'DECLINED' has two messages, ${messages}`);
     },
   );
 

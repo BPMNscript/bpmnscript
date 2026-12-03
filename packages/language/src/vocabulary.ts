@@ -1708,7 +1708,7 @@ export function parameterDirectionsFor(
 /** Apart because `attempt` shares the `SubProcess` AST type the rules are keyed by. */
 export const ATTEMPT_BLOCK_RULE: AttributeBlockRule = {
   ...ATTRIBUTE_BLOCK_RULES.SubProcess,
-  description: 'an attempt block',
+  description: "an 'attempt' block",
 };
 
 export function attributeBlockRuleOf(

@@ -89,6 +89,7 @@ Every message a user sees from the compiler, the editor, or the CLI has the same
 - No semicolons, no "would", no "the following", and no questions.
 - The engine is always "Operaton", and a message never names an engine class or method.
   A refusal at deployment reads "Operaton refuses to deploy it".
+  Operaton's own error text may follow it verbatim as `("...")`, and that quote counts toward neither the length limits nor the punctuation rules.
 - Put code and names in single quotes, and write "such as" for an example.
 
 ```
@@ -103,10 +104,11 @@ note: Operaton throws 'condition expression returns non-Boolean' when it evaluat
 The CLI prints each diagnostic with its location first, a form that terminals and editors turn into a link:
 
 ```
-order.bpmnscript:4:7: error: variable 'amount' of type 'boolean' cannot be used in an ordered comparison with '>'
+order.bpmnscript:4:7: error: an ordered comparison with '>' cannot use boolean variable 'amount'
 ```
 
 The language package builds these with `diagnosticText` in `packages/language/src/vocabulary.ts`.
+`tests/diagnostic-shape.test.ts` checks these rules over every message the sources spell, every message the test corpus draws, and the messages that fill in a list or a value.
 
 ## Guidelines
 

@@ -505,7 +505,7 @@ it.each([
   [
     'joins over interleaved branches change the order the branches start in',
     'A C B D',
-    "gateway 'F' was printed as nested 'parallel' blocks that start its branches in another order\n" +
+    "gateway 'F' was printed as nested 'parallel' blocks with its branches reordered\n" +
       'note: a join that takes only some branches needs a block of its own',
     ['S'],
   ],

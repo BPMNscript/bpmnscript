@@ -146,7 +146,6 @@ import {
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
   ASYNC_FLAG_KEYS,
-  ATTEMPT_BLOCK_RULE,
   ATTRIBUTE_BLOCK_RULES,
   type AttributeBlockRule,
   attributeBlockRuleOf,
@@ -532,21 +531,13 @@ const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
 const TASK_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   TASK_LISTENER_EVENTS,
 );
-/**
- * Read off the block rules so the message matches what is enforced; `attempt`
- * has no row of its own.
- */
-export const PARAMETER_HOSTS_MESSAGE = `note: parameters belong on ${formatPlainWordList(
-  [...Object.values(ATTRIBUTE_BLOCK_RULES), ATTEMPT_BLOCK_RULE]
-    .filter((rule) => rule.parameters)
-    .map((rule) => rule.description),
-  'and',
-)}`;
-
+// A start event and an event subprocess: `BpmnParse` refuses an
+// `operaton:inputOutput` on either.
 const noParameterHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot declare an 'input' or 'output' parameter`,
-    PARAMETER_HOSTS_MESSAGE,
+    'note: Operaton refuses to deploy it',
+    'help: declare it on a step instead',
   );
 
 export const outputParameterRefusedMessage = (description: string) =>
@@ -574,12 +565,12 @@ export const REPEATED_OUTPUT_MESSAGE = diagnosticText(
 );
 
 /** A listener has no row of its own, so it is added back. */
-const FIELD_HOSTS_MESSAGE = `note: an injected field belongs on ${Object.values(
-  ATTRIBUTE_BLOCK_RULES,
-)
-  .filter((rule) => rule.fields)
-  .map((rule) => rule.description)
-  .join(', ')}, and on a listener`;
+const FIELD_HOSTS_MESSAGE = `note: fields go on ${formatPlainWordList([
+  ...Object.values(ATTRIBUTE_BLOCK_RULES)
+    .filter((rule) => rule.fields)
+    .map((rule) => rule.description),
+  'a listener',
+])}`;
 
 export const noFieldHostMessage = (description: string) =>
   diagnosticText(
@@ -742,7 +733,7 @@ export const MAP_DECISION_RESULT_UNREAD_MESSAGE = diagnosticText(
 export const decisionModifierMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no 'decision' beside it`,
-    `note: Operaton reads ${formatWordList(DECISION_MODIFIER_KEYS)} only on a step that evaluates a decision table`,
+    `note: Operaton reads '${key}' only on a step that evaluates a decision table`,
   );
 
 export const CALL_TARGET_MISSING_MESSAGE = diagnosticText(
@@ -1738,7 +1729,7 @@ function mintedTerminalMessage(
   subject: NameSubject = 'statement',
 ): string {
   return diagnosticText(
-    `${subjectNoun(subject)} '${name}' is the id generated for the implicit ${role} event of '${container}'`,
+    `${subjectNoun(subject)} '${name}' clashes with the implicit ${role} event of '${container}'`,
     'help: choose another name',
   );
 }
@@ -2022,7 +2013,7 @@ const endWaitMessage = (kind: string, payload: string) =>
   diagnosticText(
     `a ${kind} cannot end a process`,
     `note: a ${kind} is something a process waits on`,
-    `help: write 'await ${kind}${payload}' to wait here, or 'on ${kind}${payload}' to react to it`,
+    `help: write 'await ${kind}${payload}' to wait, or 'on ${kind}${payload}' to react`,
   );
 
 export const END_TIMER_MESSAGE = endWaitMessage('timer', '("PT1H")');
@@ -3299,7 +3290,7 @@ export class BpmnScriptValidator {
           accept(
             'warning',
             diagnosticText(
-              `catch-binding variable '${binding.variable}' is typed 'string', but '${binding.variable}' is already declared as '${prior}'`,
+              `catch-binding variable '${binding.variable}' is typed 'string' here and '${prior}' elsewhere`,
               TYPE_CLASH_NOTE,
             ),
             { node: binding.node, property: 'value' },
@@ -3319,7 +3310,7 @@ export class BpmnScriptValidator {
           accept(
             'warning',
             diagnosticText(
-              `form field '${field.id}' is typed '${field.type}', but '${field.id}' is already declared as '${prior}'`,
+              `form field '${field.id}' is typed '${field.type}' here and '${prior}' elsewhere`,
               TYPE_CLASH_NOTE,
             ),
             { node: field, property: 'type' },
@@ -3687,7 +3678,7 @@ export class BpmnScriptValidator {
       if (!allowed.has(type)) {
         accept(
           'error',
-          `variable '${operand.ref.$refText}' of type '${type}' cannot be used in ${context} with '${node.op}'`,
+          `${context} with '${node.op}' cannot use ${type} variable '${operand.ref.$refText}'`,
           { node, property: side },
         );
       }
@@ -8034,7 +8025,7 @@ export function intoBranchMessage(
 ): string {
   return diagnosticText(
     `'${subject}' jumps into a branch of ${withArticle(`'${keyword}'`)} statement from outside that branch`,
-    `note: a branch's steps run only when the whole '${keyword}' statement is reached, not through an outside '${jump}'`,
+    `note: a branch's steps run only when the whole '${keyword}' statement is reached, never through '${jump}'`,
   );
 }
 

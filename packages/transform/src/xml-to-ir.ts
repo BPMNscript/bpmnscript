@@ -7,7 +7,6 @@ import {
   BUILTIN_FIELD_NAMES,
   BUILTIN_REQUIRED_FIELDS,
   CATCH_TRIGGERS,
-  COMPENSATION_REACH_NOTE,
   CONDITION_TRIGGER_KEYS,
   CONDITIONAL_VARIABLE_EVENTS,
   CONDITIONAL_VARIABLE_EVENTS_LIST,
@@ -18,6 +17,7 @@ import {
   DUE_DATE_TEXT,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_NOTE,
   ENGINE_ID_TEXT,
   EXECUTION_LISTENER_EVENTS,
   FLOW_LISTENER_EVENT,
@@ -163,7 +163,7 @@ import {
   UnsupportedServiceTaskFormError,
   VARIABLE_NAME_RULE,
 } from './errors.js';
-import { wrongRootDetail } from './host-messages.js';
+import { wrongRootMessage } from './host-messages.js';
 import { humanize } from './humanize.js';
 import {
   BARE_CARDINALITY,
@@ -1013,10 +1013,7 @@ async function importDocument(
 
   const root = rootElement as ModdleElement;
   if (root.$type !== 'bpmn:Definitions') {
-    throw new MalformedDocumentError(
-      wrongRootDetail(normalizedXml) ??
-        `expected '<bpmn:definitions>', found '${root.$type}'`,
-    );
+    throw new MalformedDocumentError(wrongRootMessage(normalizedXml));
   }
 
   refuseDroppedIds(moddleWarnings);
@@ -1119,7 +1116,7 @@ function refuseDocumentShapes(xml: string): void {
   )) {
     if (value === 'true' || value === 'false') continue;
     throw new UnsupportedDocumentError(
-      `${name} is '${value}', which is neither 'true' nor 'false'`,
+      `${name}="${value}" is not a boolean`,
       `note: 'BPMN20.xsd' types it as 'xsd:boolean', so Operaton refuses to deploy the file`,
     );
   }
@@ -1143,7 +1140,7 @@ function refuseDroppedIds(moddleWarnings: readonly ModdleWarning[]): void {
         )
       : new UnsupportedDocumentError(
           `the id '${id}' is outside what BPMNscript reads`,
-          "note: an id starts with a letter or '_' and holds only ASCII letters, digits, '_', '-', and '.'",
+          ENGINE_ID_NOTE,
           'help: rename it',
         );
   }
@@ -1285,8 +1282,8 @@ function refuseDuplicateSignalNames(signalRoots: ModdleElement[]): void {
     if (prior !== undefined) {
       throw new UnsupportedEventFeatureError(
         rootId,
-        `signal roots '${prior}' and '${rootId}' both declare the name '${name}'`,
-        'note: Operaton keeps one signal per name and refuses to deploy a second',
+        `it has the same name as signal '${prior}'`,
+        `note: Operaton keeps one signal named '${name}' and refuses to deploy a second`,
         'help: leave one root per signal name',
       );
     }
@@ -1314,8 +1311,8 @@ function refuseSharedMessageStarts(processes: BpmnDocument): void {
       if (prior !== undefined) {
         throw new UnsupportedEventFeatureError(
           el.id,
-          `starts '${prior}' and '${el.id}' of process '${process.id}' both start on message '${name}'`,
-          'note: Operaton keeps one message subscription per name and scope and refuses to deploy a second',
+          `it starts on the same message as '${prior}'`,
+          `note: Operaton keeps one subscription to message '${name}' per scope and refuses to deploy a second`,
         );
       }
       names.set(name, el.id);
@@ -1325,8 +1322,8 @@ function refuseSharedMessageStarts(processes: BpmnDocument): void {
       if (prior !== undefined) {
         throw new UnsupportedEventFeatureError(
           startId,
-          `processes '${prior}' and '${process.id}' both start on message '${name}'`,
-          'note: Operaton keeps one message start per name and refuses to deploy a second',
+          `process '${prior}' starts on the same message`,
+          `note: Operaton keeps one message start named '${name}' and refuses to deploy a second`,
         );
       }
     }
@@ -1349,8 +1346,8 @@ function refuseDuplicateLinkCatches(processes: BpmnDocument): void {
     if (prior !== undefined) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `link catches '${prior}' and '${el.id}' both catch link '${name}'`,
-        'note: Operaton keeps one link catch per name in a file and refuses to deploy a second',
+        `it catches the same link as '${prior}'`,
+        `note: Operaton keeps one catch of link '${name}' per file and refuses to deploy a second`,
       );
     }
     catches.set(name, el.id);
@@ -1411,7 +1408,7 @@ function readCodeDecls(
       if (message !== undefined) {
         throw new UnsupportedEventFeatureError(
           rootId,
-          "this error root declares an error message but no 'errorCode'",
+          "it declares a message but no 'errorCode'",
           'note: BPMNscript keys an error message by its code',
         );
       }
@@ -1429,7 +1426,8 @@ function readCodeDecls(
       const disagree = (): never => {
         throw new UnsupportedEventFeatureError(
           rootId,
-          `error roots '${prior.rootId}' and '${rootId}' both declare code '${code}' but disagree about the thrown message`,
+          'it reuses an error code with another message',
+          `note: '${prior.rootId}' gives code '${code}' another message, and BPMNscript keeps one message per code`,
         );
       };
       if (message === undefined) prior.messageless.push(rootId);
@@ -1817,7 +1815,8 @@ function collectUnparsableResidualDrops(
   ]);
   for (const warning of moddleWarnings) {
     const message = String(warning.message ?? '');
-    const match = /unparsable content <([^>]+)>/i.exec(message);
+    // The tag text can end in the '/' of a self-closing element.
+    const match = /unparsable content <([^\s/>]+)/i.exec(message);
     if (match === null) continue;
     const construct = match[1];
     const lineMatch = /line:\s*(\d+)/i.exec(message);
@@ -1827,7 +1826,8 @@ function collectUnparsableResidualDrops(
         ? positionKey(+lineMatch[1], +columnMatch[1])
         : undefined;
     if (at !== undefined && underReportedRoot.has(at)) continue;
-    const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
+    // Moddle counts lines from 0.
+    const location = lineMatch ? ` at line ${+lineMatch[1] + 1}` : '';
     warn(
       warnings,
       processId,
@@ -2092,7 +2092,7 @@ function checkStartEventCount(
     if (initialCandidates.length > 1) {
       throw new UnsupportedEventFeatureError(
         requireId(initialCandidates[1]),
-        `the process '${id}' has ${initialCandidates.length} plain or timer starts`,
+        `its process has ${initialCandidates.length} plain or timer starts`,
         'note: Operaton refuses to deploy it ("multiple none start events or timer start events not supported on process definition")',
         'help: leave one plain or timer start, and give the others a message, signal, or condition trigger',
       );
@@ -2210,8 +2210,9 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
       if (target.get('isForCompensation') !== true) {
         throw new UnsupportedEventFeatureError(
           boundaryId,
-          `its association targets '${requireId(target)}', which lacks 'isForCompensation="true"'`,
+          'its handler is not marked for compensation',
           'note: Operaton refuses to deploy it ("compensation boundary catch must be connected to element with isForCompensation=true")',
+          `help: mark '${requireId(target)}' with 'isForCompensation="true"'`,
         );
       }
       // `parseCompensationHandlerForCompensationBoundaryEvent` moves the
@@ -2225,8 +2226,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
       ) {
         throw new UnsupportedEventFeatureError(
           boundaryId,
-          `its association sits outside the block of the repeated step '${requireId(host)}'`,
-          'note: Operaton then runs the handler outside the repetition',
+          'its handler sits outside the repeated step',
+          `note: Operaton then runs the handler outside the repetition of '${requireId(host)}'`,
         );
       }
       addTo(handlersOf, boundary, target);
@@ -2239,8 +2240,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
     if (handlers.length > 1) {
       throw new UnsupportedEventFeatureError(
         requireId(boundary),
-        `the compensation boundary has two handlers, '${requireId(handlers[0])}' and '${requireId(handlers[1])}'`,
-        'note: Operaton runs only the last one',
+        'it has two compensation handlers',
+        `note: Operaton runs only the last one, '${requireId(handlers.at(-1)!)}'`,
       );
     }
   }
@@ -2251,15 +2252,15 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
     if (boundaries.length > 1) {
       throw new UnsupportedEventFeatureError(
         requireId(handler),
-        `compensation handler '${requireId(handler)}' undoes two steps, '${hosts[0]}' and '${hosts[1]}'`,
-        'help: give each step its own compensation handler',
+        'it compensates two steps',
+        `help: give '${hosts[1]}' a compensation handler of its own`,
       );
     }
     const [boundary] = boundaries;
     if (handler.$parent !== boundary.$parent) {
       throw new UnsupportedEventFeatureError(
         requireId(handler),
-        `compensation handler '${requireId(handler)}' sits in another container than its step '${hosts[0]}'`,
+        `it sits outside the container of '${hosts[0]}'`,
         'note: a compensation handler sits beside the activity it compensates',
       );
     }
@@ -2268,8 +2269,9 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
     if (host !== undefined && holdsUndoBlock(host)) {
       throw new UnsupportedEventFeatureError(
         requireId(boundary),
-        `'${requireId(host)}' has a compensation boundary event and a compensation event subprocess`,
+        'its host also has a compensation event subprocess',
         'note: Operaton refuses to deploy it ("compensation boundary event and event subprocess with compensation start event are not supported on the same scope")',
+        `help: keep either this boundary or the event subprocess on '${requireId(host)}'`,
       );
     }
     HANDLER_OF_BOUNDARY.set(boundary, requireId(handler));
@@ -2286,8 +2288,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
       if (startsOnCompensation(el)) continue;
       throw new UnsupportedEventFeatureError(
         requireId(el),
-        '\'isForCompensation="true"\' marks an event subprocess without a compensation start',
-        'note: BPMNscript gives that mark only to a compensation handler or compensation event subprocess',
+        'it is for compensation but lacks a compensation start',
+        'note: BPMNscript marks an event subprocess for compensation only when it starts on compensation',
       );
     }
     throw new UnsupportedEventFeatureError(
@@ -2309,7 +2311,7 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
     if (outgoing !== undefined) {
       throw new UnsupportedEventFeatureError(
         requireId(el),
-        `the compensation boundary has an outgoing flow, '${requireId(outgoing)}'`,
+        `it has an outgoing flow, '${requireId(outgoing)}'`,
         'note: a compensation boundary only starts its handler',
       );
     }
@@ -2346,12 +2348,9 @@ function checkCompensationTargets(
     if (scope === undefined) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `its compensation target '${target}' sits in another block`,
-        activityRefRefusalNote(
-          COMPENSATION_REACH_NOTE.slice('note: '.length),
-          target,
-          scopes.at(-1)!,
-        ),
+        `its target '${target}' sits in another block`,
+        activityRefRefusalNote(target, scopes.at(-1)!),
+        `help: throw it inside the block that holds '${target}'`,
       );
     }
     const targetEl = scope.flowElements.find((child) => child.id === target)!;
@@ -2364,8 +2363,8 @@ function checkCompensationTargets(
     ) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `its compensation target '${target}' is no step the script can refer to`,
-        'note: the script writes no statement under that name',
+        'its target has no statement in the script',
+        `note: the script prints no statement for '${target}', so the throw cannot refer to it`,
       );
     }
     // The print leaves an unreachable target out, and a throw without its
@@ -2376,30 +2375,25 @@ function checkCompensationTargets(
     ) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `its compensation target '${target}' is unreachable`,
+        `its target '${target}' is unreachable`,
         'note: the printed script leaves out unreachable steps',
       );
     }
-    const refused = (detail: string, reason: string): never => {
+    const refused: Refusal = (detail, ...help) => {
       throw new UnsupportedEventFeatureError(
         el.id,
         detail,
-        activityRefRefusalNote(reason, target, scope),
+        activityRefRefusalNote(target, scope),
+        ...help,
       );
     };
     const undone = undoneStepOf(targetEl, scope);
     if (undone !== undefined && isRepeatedElement(undone)) {
-      refused(
-        `its compensation target '${target}' is the undo step of the repeated step '${undone.id}'`,
-        'Operaton parses it inside the repetition',
-      );
+      refused('its target undoes a repeated step');
     }
     // The lookup fails whatever the document order and the throw kind.
     if (undone !== undefined && isRepeatedElement(targetEl)) {
-      refused(
-        `its compensation target '${target}' is a repeated undo step`,
-        'Operaton parses a repeated undo step inside its own repetition',
-      );
+      refused('its target is a repeated undo step');
     }
     // A repeated step creates only its multi-instance body in the block, so a
     // lookup queued before it never resolves. End events are parsed after the
@@ -2412,9 +2406,10 @@ function checkCompensationTargets(
       order.findIndex((child) => child.id === reader.id) <
         order.indexOf(targetEl)
     ) {
+      // Operaton reads the throw first and then finds only the repetition.
       refused(
-        `its compensation target '${target}' is a repeated step written after it`,
-        `Operaton reads the throw first and then finds only the repetition of '${target}'`,
+        'its target repeats and follows the throw',
+        `help: write '${target}' before the throw`,
       );
     }
   }
@@ -2466,13 +2461,9 @@ function checkStarvedJoins(
  * The engine assigns a process definition its id only at deployment, so its
  * message reports a process-level scope as 'null'.
  */
-function activityRefRefusalNote(
-  reason: string,
-  target: string,
-  scope: PrintContainer,
-): string {
+function activityRefRefusalNote(target: string, scope: PrintContainer): string {
   const scopeId = 'kind' in scope ? scope.id : 'null';
-  return `note: ${reason}, so Operaton refuses to deploy it ("Invalid attribute value for 'activityRef': no activity with id '${target}' in scope '${scopeId}'")`;
+  return `note: Operaton refuses to deploy it ("Invalid attribute value for 'activityRef': no activity with id '${target}' in scope '${scopeId}'")`;
 }
 
 function isRepeatedElement(el: FlowElement): boolean {
@@ -2515,7 +2506,7 @@ function refuseSecondCompensationEventSubProcess(
     if (handlers.length < 2) continue;
     throw new UnsupportedEventFeatureError(
       requireId(handlers[1]),
-      `'${requireId(container)}' has two compensation event subprocesses, '${requireId(handlers[0])}' and '${requireId(handlers[1])}'`,
+      'it is a second compensation event subprocess',
       'note: Operaton refuses to deploy it ("multiple event subprocesses with compensation start event are not supported on the same scope")',
     );
   }
@@ -2534,7 +2525,7 @@ function refuseSecondCompensationBoundary(processEl: ModdleElement): void {
     }
     throw new UnsupportedEventFeatureError(
       requireId(el),
-      `'${requireId(host)}' has two compensation boundaries, '${requireId(first)}' and '${requireId(el)}'`,
+      'it is a second compensation boundary',
       'note: Operaton refuses to deploy it ("multiple boundary events with compensateEventDefinition not supported on same activity")',
     );
   }
@@ -2565,7 +2556,7 @@ function checkHandlerIsolated(handler: ModdleElement): void {
       if (!entering && getEl(sibling, 'sourceRef') !== handler) continue;
       throw new UnsupportedEventFeatureError(
         id,
-        `the flow '${requireId(sibling)}' ${entering ? 'enters' : 'leaves'} the compensation handler`,
+        `flow '${requireId(sibling)}' ${entering ? 'enters' : 'leaves'} it`,
         'note: Operaton refuses a flow into or out of a compensation handler',
       );
     }
@@ -2575,7 +2566,7 @@ function checkHandlerIsolated(handler: ModdleElement): void {
     ) {
       throw new UnsupportedEventFeatureError(
         requireId(sibling),
-        `a boundary event attaches to the compensation handler '${id}'`,
+        `it attaches to the handler '${id}'`,
         COMPENSATION_HANDLER_BOUNDARY_NOTE,
       );
     }
@@ -2937,7 +2928,7 @@ function checkHandlerFlows(
     const handlerId = entering ? sf.targetRef : sf.sourceRef;
     throw new UnsupportedEventFeatureError(
       handlerId,
-      `flow '${sf.id}' ${entering ? 'enters' : 'leaves'} event subprocess '${handlerId}'`,
+      `flow '${sf.id}' ${entering ? 'enters' : 'leaves'} it`,
       `note: Operaton refuses to deploy it ("Invalid ${entering ? 'incoming' : 'outgoing'} sequence flow of event subprocess")`,
       `help: remove flow '${sf.id}'`,
     );
@@ -3051,22 +3042,6 @@ function activityNoun(host: ActivityElement): string {
   return ACTIVITY_NOUNS[host.kind];
 }
 
-/** The `satisfies` makes a new kind stop the build here. */
-const OTHER_FLOW_ELEMENT_NOUNS = {
-  startEvent: 'start event',
-  endEvent: 'end event',
-  intermediateThrowEvent: 'intermediate throw event',
-  intermediateCatchEvent: 'intermediate catch event',
-  boundaryEvent: 'boundary event',
-  exclusiveGateway: 'exclusive gateway',
-  parallelGateway: 'parallel gateway',
-  inclusiveGateway: 'inclusive gateway',
-  eventBasedGateway: 'event-based gateway',
-} as const satisfies Record<Exclude<FlowElement['kind'], ActivityKind>, string>;
-
-const flowElementNoun = (el: FlowElement): string =>
-  isActivity(el) ? activityNoun(el) : OTHER_FLOW_ELEMENT_NOUNS[el.kind];
-
 /** `u` opens only `user task`. */
 const withArticle = (noun: string): string =>
   `${/^[aeio]/i.test(noun) ? 'an' : 'a'} ${noun}`;
@@ -3112,7 +3087,7 @@ function checkBoundaryEventHosts(
     if (host === undefined) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `'attachedToRef="${el.attachedToRef}"' names no activity in the same container`,
+        `its host '${el.attachedToRef}' is not in its container`,
         'note: BPMN attaches a boundary event only to an activity',
       );
     }
@@ -3122,7 +3097,7 @@ function checkBoundaryEventHosts(
     ) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `an escalation boundary event attaches to '${el.attachedToRef}', ${withArticle(activityNoun(host))}`,
+        `it attaches to '${el.attachedToRef}', ${withArticle(activityNoun(host))}`,
         'note: Operaton allows an escalation boundary only on ' +
           formatPlainWordList(
             [...ESCALATION_BOUNDARY_HOST_KINDS].map((kind) =>
@@ -3138,14 +3113,14 @@ function checkBoundaryEventHosts(
     ) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `a compensation boundary event attaches to '${el.attachedToRef}', an event subprocess`,
+        `it compensates event subprocess '${el.attachedToRef}'`,
         'note: BPMNscript attaches a compensation handler to a step or a subprocess',
       );
     }
     if (el.eventDefinition.kind === 'cancel' && !givesUpItsWork(host)) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `a cancel boundary event attaches to '${el.attachedToRef}', ${withArticle(activityNoun(host))}`,
+        `it attaches to '${el.attachedToRef}', ${withArticle(activityNoun(host))}`,
         `note: Operaton refuses to deploy a cancel boundary outside a 'bpmn:transaction'`,
         "help: attach it to a 'bpmn:transaction', or take the cancel definition off it",
       );
@@ -3170,7 +3145,7 @@ function checkCancelPairing(
     if (boundaryByHost.has(el.attachedToRef)) {
       throw new UnsupportedEventFeatureError(
         el.id,
-        `a second cancel boundary event attaches to '${el.attachedToRef}'`,
+        `it is a second cancel boundary on '${el.attachedToRef}'`,
         'note: Operaton refuses to deploy it ("multiple boundary events with cancelEventDefinition not supported on same transaction subprocess")',
       );
     }
@@ -3229,14 +3204,10 @@ function checkWaitBranches(
 
     const target = byId.get(sf.targetRef);
     if (target?.kind !== 'intermediateCatchEvent') {
-      const named =
-        target === undefined
-          ? 'which is not in the same container'
-          : withArticle(flowElementNoun(target));
       throw new UnsupportedEventFeatureError(
         sf.targetRef,
-        `a branch of event-based gateway '${sf.sourceRef}' leads to '${sf.targetRef}', ${named}`,
-        'note: Operaton refuses to deploy a branch that does not start with an intermediate catch event',
+        `it follows event-based gateway '${sf.sourceRef}'`,
+        'note: Operaton deploys a branch of an event-based gateway only when it starts with an intermediate catch event',
         'help: start each branch with a message, timer, signal, or condition catch',
       );
     }
@@ -3320,7 +3291,7 @@ function mapEventSubProcess(
   if (startEvents.length !== 1) {
     throw new UnsupportedEventFeatureError(
       id,
-      `an event subprocess must have exactly one start event (found ${startEvents.length})`,
+      `it has ${startEvents.length} start events`,
       HANDLER_TRIGGER_NOTE,
     );
   }
@@ -3385,7 +3356,7 @@ function mapEventSubProcessStart(
   if (defs.length !== 1) {
     throw new UnsupportedEventFeatureError(
       handlerId,
-      `its start event must carry exactly one trigger definition (found ${defs.length})`,
+      `its start event has ${defs.length} trigger definitions`,
       HANDLER_TRIGGER_NOTE,
     );
   }
@@ -3424,7 +3395,7 @@ function mapEventSubProcessStart(
     const trigger = withArticle(eventDefinition.kind);
     throw new UnsupportedEventFeatureError(
       handlerId,
-      `${trigger} start event cannot be non-interrupting ('isInterrupting="false"')`,
+      `its start has 'isInterrupting="false"'`,
       `note: BPMN requires ${trigger} trigger to interrupt its scope`,
     );
   }
@@ -3490,7 +3461,8 @@ function mapBoundaryEvent(
   if (defs.length !== 1) {
     throw new UnsupportedEventFeatureError(
       id,
-      `a boundary event must carry exactly one trigger definition (found ${defs.length})`,
+      `it has ${defs.length} trigger definitions`,
+      'note: a boundary event carries exactly one trigger definition',
     );
   }
   const [defEl] = defs;
@@ -3568,7 +3540,7 @@ function refuseIoMapping(el: ModdleElement, id: string): void {
       : '';
   throw new UnsupportedExtensionFormError(
     id,
-    `an 'operaton:inputOutput' mapping on a '${tag}'`,
+    "it holds an 'operaton:inputOutput' mapping",
     `note: Operaton refuses to deploy it ("operaton:inputOutput mapping unsupported for element type '${localNameOf(tag)}'${triggered}")`,
   );
 }
@@ -3601,7 +3573,7 @@ function readCatchEventDefinition(
         ownerId,
         ref
           ? `its error '${ref.id}' has the empty error code`
-          : `its error reference ('errorRef=""') stands for the empty error code`,
+          : `its empty 'errorRef' stands for the empty error code`,
         'note: Operaton catches only an error thrown with the empty code, which the script cannot write',
       );
     }
@@ -3733,7 +3705,7 @@ function danglingEscalationDetail(
   written: string,
 ): [detail: string, note: string] {
   return [
-    `its escalation reference ('escalationRef="${written}"') names no 'bpmn:escalation' root`,
+    'it refers to an undeclared escalation',
     `note: Operaton refuses to deploy it ("could not find escalation with id '${written}'")`,
   ];
 }
@@ -3801,7 +3773,7 @@ function readThrowCompensation(
   if (dangling !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `its compensation target ('activityRef="${dangling}"') names no activity`,
+      `its target '${dangling}' does not exist`,
       'note: Operaton refuses to deploy it ("Invalid attribute value for \'activityRef\'")',
     );
   }
@@ -3858,7 +3830,7 @@ function readThrownMessage(
   if (undeclared !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `the thrown message's reference ('messageRef="${undeclared}"') uses the undeclared prefix '${undeclared.slice(0, undeclared.indexOf(':'))}'`,
+      `it uses the undeclared prefix '${undeclared.slice(0, undeclared.indexOf(':'))}'`,
       "note: Operaton refuses to deploy a reference whose prefix has no 'xmlns' declaration",
     );
   }
@@ -3911,14 +3883,13 @@ function resolveNamedRootRef(
   ownerId: string,
   label: 'message' | 'signal',
 ): string {
-  const rootKind = label === 'message' ? 'bpmn:Message' : 'bpmn:Signal';
   const ref = getEl(defEl, refProperty);
   const written =
     ref === undefined ? unresolvedRef(defEl, refProperty) : undefined;
   if (written !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `its ${label} reference ('${refProperty}="${written}"') names no '${rootKind}' root`,
+      `it refers to undeclared ${label} '${written}'`,
       `note: Operaton refuses to deploy a reference it cannot resolve through the namespace declarations`,
     );
   }
@@ -3934,7 +3905,7 @@ function resolveNamedRootRef(
   if (name === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `a ${label} definition must reference a '${rootKind}' root with a non-empty name`,
+      `its ${label} definition refers to no named ${label}`,
     );
   }
   return name;
@@ -3957,7 +3928,8 @@ function readTimerDefinition(
   if (present.length !== 1) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `a timer definition must carry exactly one of 'timeDuration', 'timeDate', and 'timeCycle' (found ${present.length})`,
+      `its timer definition has ${present.length} due times`,
+      "note: a timer carries exactly one of 'timeDuration', 'timeDate', or 'timeCycle'",
     );
   }
 
@@ -3969,7 +3941,7 @@ function readTimerDefinition(
   if (!expression) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `the '${childName}' of a timer definition has an empty body`,
+      `its timer's '${childName}' is empty`,
     );
   }
   const expressionDocumentation = readDocumentation(
@@ -4011,7 +3983,7 @@ function readConditionalNarrowing(
   if (variableName === '') {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `a conditional definition's 'operaton:${VARIABLE_NAME_KEY}' is empty`,
+      `its condition's 'operaton:${VARIABLE_NAME_KEY}' is empty`,
       'note: Operaton watches the variable with the empty name, which BPMNscript cannot write',
     );
   }
@@ -4035,8 +4007,8 @@ function readConditionalNarrowing(
   if (invalid !== undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `a conditional definition's 'operaton:${VARIABLE_EVENTS_KEY}' lists ${invalid === '' ? 'an empty entry' : `'${visibleEntry(invalid)}'`}`,
-      `note: Operaton listens only for ${CONDITIONAL_VARIABLE_EVENTS_LIST}, so that entry never matches`,
+      `its 'operaton:${VARIABLE_EVENTS_KEY}' has ${invalid === '' ? 'an empty' : 'an unknown'} entry`,
+      `note: Operaton listens only for ${CONDITIONAL_VARIABLE_EVENTS_LIST}, so ${invalid === '' ? 'it' : `'${visibleEntry(invalid)}'`} never matches`,
     );
   }
   return defined({ variableName, variableEvents });
@@ -4083,7 +4055,7 @@ function readConditionalBody(
   if (conditionEl === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      'a conditional definition must carry a condition with a non-empty body',
+      'its conditional definition has no condition',
     );
   }
   const condition = readText(conditionEl, 'body') ?? '';
@@ -4097,9 +4069,7 @@ function readConditionalBody(
       `conditional event '${ownerId}'`,
     );
   } else if (condition === '') {
-    throw refuse(
-      'a conditional definition must carry a condition with a non-empty body',
-    );
+    throw refuse('its condition is empty');
   } else {
     carryUnreadConditionText(
       condition.trim(),
@@ -4151,7 +4121,7 @@ function readThrowEventDefinition(
     if (errorCode === undefined) {
       throw new UnsupportedEventFeatureError(
         ownerId,
-        `its error reference names a root that carries no code ('${ref.id}')`,
+        `its error root '${ref.id}' has no code`,
         `note: Operaton refuses to deploy it ("'errorCode' is mandatory on errors referenced by throwing error event definitions")`,
         THROW_CODE_HELP,
       );
@@ -4194,7 +4164,7 @@ function readThrowEventDefinition(
   if (escalationCode === undefined) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `its escalation reference names a root that carries no code ('${ref.id}')`,
+      `its escalation root '${ref.id}' has no code`,
       'note: Operaton refuses to deploy an escalation throw without a code',
       THROW_CODE_HELP,
     );
@@ -4394,7 +4364,7 @@ function mapCallActivity(
   if (processKey !== undefined && caseKey !== undefined) {
     throw new UnsupportedCallActivityError(
       id,
-      `it names a 'calledElement' beside 'operaton:caseRef="${caseKey}"'`,
+      "it sets 'calledElement' and 'operaton:caseRef'",
       `note: Operaton refuses to deploy it ("The attributes 'calledElement' or 'caseRef' cannot be used together")`,
     );
   }
@@ -4402,7 +4372,7 @@ function mapCallActivity(
   if (calledElement === undefined) {
     throw new UnsupportedCallActivityError(
       id,
-      "it names neither a 'calledElement' nor an 'operaton:caseRef'",
+      "it has no 'calledElement' or 'operaton:caseRef'",
       `note: Operaton refuses to deploy it ("Missing attribute 'calledElement' or 'caseRef'")`,
       "help: name the called process in 'calledElement'",
     );
@@ -4545,12 +4515,14 @@ function readCallVariableMapper(
     'variable mapping delegate expression',
   );
   refuseClassHoldingExpression(mapper, id, `call activity '${id}'`);
-  const unrunnable = unrunnableCodeBinding(
-    mapper,
-    `operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[mapper.kind]}`,
-  );
+  const unrunnable = unrunnableCodeBinding(mapper);
   if (unrunnable !== undefined) {
-    throw new UnsupportedCallActivityError(id, ...unrunnable);
+    const [detail, note] = unrunnable;
+    throw new UnsupportedCallActivityError(
+      id,
+      `its variable mapping ${detail}`,
+      note,
+    );
   }
   return mapper;
 }
@@ -4608,18 +4580,21 @@ function readVersionBinding<P extends keyof typeof PIN_READ_POINT>(
     case 'version':
       if (version === undefined) {
         throw refusal(
-          `'${prefix}Binding="version"' is set without a '${prefix}Version'`,
+          `it has no '${prefix}Version'`,
           prefix === 'formRef'
             ? 'note: Operaton deploys it but fails to render the form with "No Operaton Form Definition was found"'
             : `note: Operaton refuses to deploy it ("Missing attribute '${prefix}Version' when '${prefix}Binding' has value 'version'")`,
         );
       }
       if (!isVersionText(version)) {
+        const belowOne = isJavaInt(version);
         throw refusal(
-          `'${prefix}Version="${version}"' is neither a version number nor an expression`,
-          isJavaInt(version)
+          belowOne
+            ? 'its version is below 1'
+            : 'its version is not a valid integer',
+          belowOne
             ? `note: versions start at 1, so Operaton finds no match each time ${PIN_READ_POINT[prefix]}`
-            : `note: Operaton fails to parse it as an integer each time ${PIN_READ_POINT[prefix]}`,
+            : `note: Operaton fails to parse '${version}' as an integer each time ${PIN_READ_POINT[prefix]}`,
         );
       }
       binding = { kind: 'version', version };
@@ -4630,19 +4605,19 @@ function readVersionBinding<P extends keyof typeof PIN_READ_POINT>(
       }
       if (prefix === 'case') {
         throw refusal(
-          `'${prefix}Binding="versionTag"' pins a version tag`,
+          'it calls a case by version tag',
           'note: Operaton finds no case by a version tag, so the call fails whenever it runs',
         );
       }
       if (versionTag === undefined) {
         throw refusal(
-          `'${prefix}Binding="versionTag"' is set without a '${tagAttr}'`,
+          `it has no '${tagAttr}'`,
           `note: Operaton refuses to deploy it ("Missing attribute '${tagAttr}' when '${prefix}Binding' has value 'versionTag'")`,
         );
       }
       if (versionTag === '') {
         throw refusal(
-          `'${tagAttr}' is empty beside '${prefix}Binding="versionTag"'`,
+          `its '${tagAttr}' is empty`,
           'note: Operaton finds no definition with an empty tag, so the call fails whenever it runs',
         );
       }
@@ -4689,7 +4664,7 @@ function readVersionBinding<P extends keyof typeof PIN_READ_POINT>(
 
 function formRefBindingRefusal(word: string): [string, string] {
   return [
-    `'formRefBinding="${word}"' is not a binding Operaton resolves for a form`,
+    `its binding '${word}' is unknown`,
     "note: Operaton resolves 'deployment', 'latest', and 'version', and refuses to deploy any other",
   ];
 }
@@ -4798,7 +4773,8 @@ function readCallVariableMapping(
   if (variables !== undefined) {
     if (variables !== 'all') {
       throw refusal(
-        `an '${tag}' carries a variables value other than all ('variables="${variables}"')`,
+        "its 'variables' value is unknown",
+        `note: the '${tag}' has the value '${variables}'`,
         `help: write 'variables="all"'`,
       );
     }
@@ -4811,7 +4787,7 @@ function readCallVariableMapping(
 
   if (value.get('source') === '') {
     throw refusal(
-      `an '${tag}' carries an empty source ('source=""')`,
+      `its '${tag}' has an empty 'source'`,
       `note: Operaton refuses to deploy it ("Empty attribute 'source' when passing variables")`,
     );
   }
@@ -4821,10 +4797,7 @@ function readCallVariableMapping(
       ignored('sourceExpression', "'source'");
     }
     if (target === undefined) {
-      throw refusal(
-        `an '${tag}' carries 'source' without a 'target'`,
-        "help: add a 'target'",
-      );
+      throw refusal(`its '${tag}' has no 'target'`, "help: add a 'target'");
     }
     refuseUnspellableMappingName(ownerId, tag, 'source', source);
     refuseUnspellableMappingName(ownerId, tag, 'target', target);
@@ -4833,17 +4806,14 @@ function readCallVariableMapping(
 
   if (sourceExpression !== undefined) {
     if (target === undefined) {
-      throw refusal(
-        `an '${tag}' carries 'sourceExpression' without a 'target'`,
-        "help: add a 'target'",
-      );
+      throw refusal(`its '${tag}' has no 'target'`, "help: add a 'target'");
     }
     refuseUnspellableMappingName(ownerId, tag, 'target', target);
     return { kind: 'expression', sourceExpression, target, ...local };
   }
 
   throw refusal(
-    `an '${tag}' carries none of the recognized shapes`,
+    `its '${tag}' has no 'source'`,
     "help: map a variable with 'source' or 'sourceExpression' and 'target'",
   );
 }
@@ -4959,7 +4929,7 @@ function collectUnmappedBpmnDrops(
         warnings,
         ownerId,
         'unmappedConstruct',
-        `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
+        `'${tag ?? xmlTagOf(child.$type)}' on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
       );
     }
@@ -5562,7 +5532,7 @@ function readStartTrigger(
   ) {
     throw new UnsupportedEventFeatureError(
       id,
-      `the message name '${definition.messageName}' of a message start event is an expression`,
+      `its message name '${definition.messageName}' is an expression`,
       'note: Operaton refuses to deploy it, since no variables exist before the process starts',
       'help: give the message a fixed name',
     );
@@ -5604,7 +5574,7 @@ function mapEndEvent(
     if (carried === 'cancel' && hostKind !== 'transaction') {
       throw new UnsupportedEventFeatureError(
         id,
-        'a cancel end event is not directly inside a transaction',
+        "it cancels outside a 'bpmn:transaction'",
         DEPLOY_REFUSED,
         "help: move the end into a 'bpmn:transaction', or take the cancel definition off it",
       );
@@ -5659,7 +5629,7 @@ function readEndInputParameters(
   if ((io.get('outputParameters') as ModdleElement[]).length > 0) {
     throw new UnsupportedExtensionFormError(
       id,
-      "an 'operaton:outputParameter' on a 'bpmn:endEvent'",
+      "it holds an 'operaton:outputParameter'",
       `note: Operaton refuses to deploy it ("operaton:outputParameter not allowed for element type 'endEvent'")`,
     );
   }
@@ -5805,7 +5775,7 @@ function readThrownMessageBinding(
     defEl,
     'operaton:Connector',
     id,
-    ' when the Connect plugin reads them',
+    'with the Connect plugin, ',
   );
   if (connectorEl !== undefined) {
     warnShadowedByConnector(defEl, id, undefined, warnings);
@@ -5829,7 +5799,6 @@ function readThrownMessageBinding(
       construct,
       'Thrown message',
       ...notes,
-      SERVICE_TASK_FORM_HELP,
     );
   }
   if (
@@ -5846,26 +5815,22 @@ function readThrownMessageBinding(
   }
 
   const refusal: Refusal = (construct, ...notes) =>
-    new UnsupportedEventFeatureError(
-      id,
-      `its message definition binds ${construct}`,
-      ...notes,
-    );
+    new UnsupportedEventFeatureError(id, construct, ...notes);
   if (binding !== undefined) {
     refuseResultVariableBeside(binding, defEl, elementName, refusal);
     refuseTextDelegate(binding, id, `thrown message '${id}'`);
     refuseClassHoldingExpression(binding, id, `thrown message '${id}'`);
-    const unrunnable = unrunnableCodeBinding(
-      binding,
-      `operaton:${binding.kind}`,
-    );
-    if (unrunnable !== undefined) throw refusal(...unrunnable);
+    const unrunnable = unrunnableCodeBinding(binding);
+    if (unrunnable !== undefined) {
+      const [detail, note] = unrunnable;
+      throw refusal(`it ${detail}`, note);
+    }
   }
   const resultVariableAttr = writtenResultVariableAttr(defEl);
   if (resultVariableAttr !== undefined) {
     if (binding?.kind === 'expression') {
       throw refusal(
-        `an expression with a result variable ('operaton:expression', 'operaton:${resultVariableAttr}="${readNamespacedAttr(defEl, resultVariableAttr)}"')`,
+        'its expression has a result variable',
         'note: Operaton stores the value under it, but a BPMNscript throw has no result variable',
       );
     }
@@ -5937,7 +5902,7 @@ function mapIntermediateCatchEvent(
   if (el.get('parallelMultiple') === true) {
     throw new UnsupportedEventFeatureError(
       id,
-      `an intermediate catch event with 'parallelMultiple="true"' waits for several triggers`,
+      'it waits for all of its triggers together',
       'note: BPMNscript imports a catch of a single trigger',
     );
   }
@@ -5957,7 +5922,7 @@ function mapIntermediateCatchEvent(
   if (!AWAIT_CARRIED_TAGS.includes(defEl.$type)) {
     throw new UnsupportedEventFeatureError(
       id,
-      `an intermediate catch event cannot carry a '${defEl.$type}'`,
+      `it carries a '${defEl.$type}'`,
       `note: BPMNscript imports a catch of ${AWAITABLE_TRIGGERS}`,
     );
   }
@@ -6049,7 +6014,7 @@ function readLoopCharacteristics(
     throw new UnsupportedLoopCharacteristicsError(
       id,
       MULTI_INSTANCE,
-      'it sets neither a number of runs nor a collection to run over',
+      'it sets no number of runs and no collection',
       DEPLOY_REFUSED,
     );
   }
@@ -6057,7 +6022,7 @@ function readLoopCharacteristics(
     throw new UnsupportedLoopCharacteristicsError(
       id,
       MULTI_INSTANCE,
-      `it names '${elementVariable}' for each run to see but no collection to take it from`,
+      'it has an element variable but no collection',
       DEPLOY_REFUSED,
     );
   }
@@ -6123,7 +6088,7 @@ function readLoopCharacteristics(
       warnings,
       id,
       'unmappedConstruct',
-      `'language="${conditionLanguage}"' on the 'bpmn:completionCondition' of '${id}' was not imported\nnote: Operaton ignores the language and evaluates the text as an expression`,
+      `'language="${conditionLanguage}"' on the completion condition of '${id}' was not imported\nnote: Operaton ignores the language and evaluates the text as an expression`,
     );
   }
   const childDocumentation = (
@@ -6215,8 +6180,8 @@ function readCardinality(
     throw new UnsupportedLoopCharacteristicsError(
       id,
       MULTI_INSTANCE,
-      `its 'bpmn:loopCardinality' is '${oneLine(cardinality)}', which BPMNscript cannot write back unchanged`,
-      'note: BPMNscript writes a count only as a whole number or an expression',
+      'its loop cardinality is not a count',
+      `note: BPMNscript writes a count as a whole number or an expression, and '${oneLine(cardinality)}' is neither`,
     );
   }
   const rewritten = openerRewriteWarning(cardinality, id);
@@ -6336,7 +6301,7 @@ function warnShadowedRepetitionField(
     warnings,
     id,
     'extensionAttribute',
-    `${shadow.first} and ${shadow.second} on '${id}' both set ${shadow.names}, and '${shadow.dropped}' was not imported\nnote: ${shadow.rule}`,
+    `${shadow.first} and ${shadow.second} on '${id}' set ${shadow.names}\nnote: ${shadow.rule}, so '${shadow.dropped}' was not imported`,
   );
 }
 
@@ -6464,7 +6429,7 @@ function readVariableDeclarations(
     if (name === undefined) {
       throw new UnsupportedExtensionFormError(
         ownerId,
-        "a 'bpmn:property' carries neither a 'name' nor an 'id'",
+        "its 'bpmn:property' has no 'name' or 'id'",
         'note: Operaton refuses to deploy it',
       );
     }
@@ -6483,7 +6448,7 @@ function readVariableDeclarations(
         warnings,
         ownerId,
         'rewritten',
-        `the type '${oneLine(written)}' of property '${name}' on '${ownerId}' was imported as 'any'\nnote: Operaton stores the type and never reads it`,
+        `the type of property '${name}' on '${ownerId}' was imported as 'any'\nnote: Operaton stores the type '${oneLine(written)}' and never reads it`,
       );
     }
 
@@ -6566,7 +6531,7 @@ function readTaskPriority(el: ModdleElement, id: string): string | undefined {
   }
   throw new UnsupportedExtensionFormError(
     id,
-    `'operaton:priority="${oneLine(value)}"' is not a whole number or an expression`,
+    `'operaton:priority="${oneLine(value)}"' is invalid`,
     'note: BPMNscript writes a priority as a whole number or an expression that starts with a template',
   );
 }
@@ -6586,7 +6551,7 @@ function readTaskDate(
     id,
     'task-date-unreadable',
     `user task '${id}'`,
-    `note: Operaton cannot read 'operaton:${attr}="${oneLine(value)}"' as a period, an ISO date-time, or an expression`,
+    `note: Operaton cannot read 'operaton:${attr}="${oneLine(value)}"' as a period, ISO date-time, or expression`,
   );
 }
 
@@ -6721,8 +6686,8 @@ function readAssignment(
       if (attrAssignee !== undefined) {
         throw new UnsupportedAssignmentError(
           id,
-          `its ${tag} names an assignee ('${text}') beside 'operaton:assignee="${attrAssignee}"'`,
-          'note: Operaton refuses to deploy it as a duplicate assignee declaration',
+          'it sets the assignee twice',
+          "note: Operaton refuses to deploy 'operaton:assignee' beside a 'bpmn:humanPerformer'",
         );
       }
       assignee = text;
@@ -6804,7 +6769,7 @@ function readFormRef(
     new UnsupportedFormReferenceError(id, detail, ...notes);
   if (readNamespacedText(el, 'formKey') !== undefined) {
     throw refusal(
-      "it names an 'operaton:formKey' beside the 'operaton:formRef'",
+      "it sits beside an 'operaton:formKey'",
       'note: Operaton refuses to deploy a form key beside a form reference',
     );
   }
@@ -6812,7 +6777,7 @@ function readFormRef(
   const binding = readVersionBinding(el, id, 'formRef', refusal, warnings);
   if (binding === undefined) {
     throw refusal(
-      "its 'operaton:formRef' carries no 'operaton:formRefBinding'",
+      "it has no 'operaton:formRefBinding'",
       'note: Operaton refuses to deploy a form reference without a binding',
     );
   }
@@ -6823,8 +6788,8 @@ function readFormRef(
     !isVersionNumber(binding.version)
   ) {
     throw refusal(
-      `'formRefVersion="${binding.version}"' on the default start is an expression`,
-      'note: Operaton reads the version without evaluating it, so the form lookup fails',
+      'its version is an expression',
+      "note: Operaton reads a start form's version without evaluating it, so the form lookup fails",
     );
   }
   return { key, binding };
@@ -6945,7 +6910,7 @@ function readResultVariable(
     warnings,
     id,
     'rewritten',
-    `'operaton:resultVariableName="${older}"' on '${id}' was imported as 'resultVariable: "${older}"'\nnote: Operaton reads both spellings the same`,
+    `'operaton:resultVariableName' on '${id}' was imported as 'resultVariable'\nnote: Operaton reads both spellings the same`,
   );
   return older;
 }
@@ -6975,7 +6940,7 @@ function readServiceTaskBinding(
     el,
     'operaton:Connector',
     id,
-    ' when the Connect plugin reads them',
+    'with the Connect plugin, ',
   );
   if (connectorEl !== undefined) {
     refuseShadowedBinding(el, id, element, refusal);
@@ -6996,10 +6961,7 @@ function readServiceTaskBinding(
       ? readDecisionBinding(el, id, refusal, warnings)
       : undefined) ?? readCodeOrExternalBinding(el, id, warnings, 'task');
   if (binding === undefined) {
-    throw refusal(
-      ...detectUnsupportedServiceTaskForm(el, 'task'),
-      SERVICE_TASK_FORM_HELP,
-    );
+    throw refusal(...detectUnsupportedServiceTaskForm(el, 'task'));
   }
   refuseResultVariableBeside(
     binding,
@@ -7009,8 +6971,11 @@ function readServiceTaskBinding(
   );
   refuseTextDelegate(binding, id, `${subject.toLowerCase()} '${id}'`);
   refuseClassHoldingExpression(binding, id, `${subject.toLowerCase()} '${id}'`);
-  const unrunnable = unrunnableCodeBinding(binding, `operaton:${binding.kind}`);
-  if (unrunnable !== undefined) throw refusal(...unrunnable);
+  const unrunnable = unrunnableCodeBinding(binding);
+  if (unrunnable !== undefined) {
+    const [detail, note] = unrunnable;
+    throw refusal(`it ${detail}`, note);
+  }
 
   const bound = withInjectedFields(binding, el, id, `'${id}'`, warnings);
   if (bound.kind === 'builtin') {
@@ -7042,10 +7007,7 @@ function refuseShadowedBinding(
   const binding = readCodeOrExternalBinding(el, id, discarded, 'task');
   if (binding === undefined) {
     if (readNamespacedAttr(el, 'type') === undefined) return;
-    throw refusal(
-      ...detectUnsupportedServiceTaskForm(el, 'task'),
-      SERVICE_TASK_FORM_HELP,
-    );
+    throw refusal(...detectUnsupportedServiceTaskForm(el, 'task'));
   }
   refuseResultVariableBeside(
     binding,
@@ -7076,14 +7038,17 @@ function refuseShadowedDecision(el: ModdleElement, refusal: Refusal): void {
     mapping !== undefined &&
     !DECISION_RESULT_MAPPINGS.some((known) => known === mapping)
   ) {
-    throw refusal(`'operaton:mapDecisionResult="${mapping}"'`, DEPLOY_REFUSED);
+    throw refusal(
+      "its 'mapDecisionResult' is unknown",
+      `note: Operaton refuses to deploy it ("No decision result mapper found for name '${mapping}'")`,
+    );
   }
   const pin = readNamespacedAttr(el, 'decisionRefBinding');
   const pinned = pin === undefined ? undefined : DECISION_PIN_ATTRS.get(pin);
   if (pinned !== undefined && readNamespacedAttr(el, pinned) === undefined) {
     throw refusal(
-      `'decisionRefBinding="${pin}"' is set without a '${pinned}'`,
-      DEPLOY_REFUSED,
+      `it has no '${pinned}'`,
+      `note: Operaton refuses to deploy it ("Missing attribute '${pinned}' when 'decisionRefBinding' has value '${pin}'")`,
     );
   }
 }
@@ -7146,10 +7111,7 @@ function readConnectorBinding(
 ): ServiceTaskBinding {
   const connectorId = (readText(connectorEl, 'connectorId') ?? '').trim();
   if (connectorId === '') {
-    throw refusal(
-      "an 'operaton:connector' without a 'connectorId'",
-      DEPLOY_REFUSED,
-    );
+    throw refusal("it has a connector without a 'connectorId'", DEPLOY_REFUSED);
   }
   const io = connectorEl.get('inputOutput') as ModdleElement | undefined;
   return {
@@ -7174,7 +7136,7 @@ function refuseResultVariableBeside(
   const written = writtenResultVariableAttr(el);
   if (written === undefined) return;
   throw refusal(
-    `${binding.kind === 'class' ? 'a Java class' : 'a delegate expression'} with a result variable ('operaton:${binding.kind}', 'operaton:${written}')`,
+    `its ${binding.kind === 'class' ? 'class' : 'delegate'} has a result variable`,
     `note: Operaton refuses to deploy it ("'resultVariableName' not supported for ${elementName} elements using '${binding.kind}'")`,
   );
 }
@@ -7198,7 +7160,6 @@ function refuseBuiltinShapes(
 ): void {
   const { type } = binding;
   const fields = binding.fields ?? [];
-  const named = `'operaton:type="${type}"'`;
   if (type === 'shell') {
     const evaluated = fields.find(
       (field) =>
@@ -7206,8 +7167,8 @@ function refuseBuiltinShapes(
     );
     if (evaluated !== undefined) {
       throw refusal(
-        `${named} with the field '${evaluated.name}' written as an 'operaton:expression'`,
-        'note: Operaton reads shell fields as fixed values and refuses to deploy an expression',
+        'its shell field is an expression',
+        `note: Operaton reads field '${evaluated.name}' as a fixed value and refuses to deploy an expression`,
       );
     }
     const flag = fields.find(
@@ -7217,7 +7178,7 @@ function refuseBuiltinShapes(
     );
     if (flag !== undefined) {
       throw refusal(
-        `${named} with the field '${flag.name}' set to '${flag.value}'`,
+        `its '${flag.name}' is not a boolean`,
         `note: Operaton refuses to deploy it ("undefined value for shell ${flag.name} parameter :${flag.value}")`,
       );
     }
@@ -7232,7 +7193,7 @@ function refuseBuiltinShapes(
         warnings,
         id,
         'carriedAsWritten',
-        `shell field '${field.name}' on '${id}' is '${field.value}', which Operaton reads as false\nnote: Operaton reads only a lowercase "true" as true`,
+        `shell field '${field.name}' on '${id}' is '${field.value}', read as false\nnote: Operaton reads only a lowercase "true" as true`,
       );
     }
   }
@@ -7241,7 +7202,7 @@ function refuseBuiltinShapes(
   for (const group of BUILTIN_REQUIRED_FIELDS[type]) {
     if (group.names.some((name) => names.includes(name))) continue;
     throw refusal(
-      `${named} without a ${formatWordList(group.names)} field`,
+      `it has no ${formatWordList(group.names)} field`,
       `note: Operaton refuses to deploy it ("${group.error}")`,
     );
   }
@@ -7251,7 +7212,7 @@ function refuseBuiltinShapes(
   );
   if (unknown !== undefined) {
     throw refusal(
-      `${named} with a field '${unknown}', which the ${type} behaviour does not declare`,
+      `it has an unknown ${type} field`,
       `note: Operaton refuses to deploy it ("Field definition uses unexisting field '${unknown}'")`,
     );
   }
@@ -7344,7 +7305,7 @@ function readErrorMapping(
   if (condition === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
-      "the 'operaton:errorEventDefinition' carries no expression",
+      'its definition has no expression',
       DEPLOY_REFUSED,
     );
   }
@@ -7357,7 +7318,7 @@ function readErrorMapping(
   if (errorCode === undefined) {
     throw new UnsupportedErrorMappingError(
       ownerId,
-      `its 'errorRef' names the error root '${ref?.id}', which carries no code`,
+      `error root '${ref?.id}' has no code`,
       'note: BPMNscript keys an error mapping by its code',
     );
   }
@@ -7374,23 +7335,20 @@ type BindingHost = 'task' | 'thrownMessage';
  * A class binding the engine deploys and fails on whenever it runs: it loads
  * the class by the name as written. Returns the refusal's detail and note.
  */
-function unrunnableCodeBinding(
-  binding: { kind: string; className?: string },
-  attr: string,
-): [string, string] | undefined {
+function unrunnableCodeBinding(binding: {
+  kind: string;
+  className?: string;
+}): [string, string] | undefined {
   if (binding.kind !== 'class') return undefined;
   const name = binding.className ?? '';
   if (name === '') {
     return [
-      `'${attr}=""', an empty class name`,
+      'has an empty class name',
       'note: Operaton loads the class by name whenever it runs and fails on an empty one',
     ];
   }
   if (!EXPRESSION_ANYWHERE.test(name)) return undefined;
-  return [
-    `'${attr}="${oneLine(name)}"', a class name holding an expression`,
-    CLASS_NAME_NOTE,
-  ];
+  return ['has an expression in its class name', CLASS_NAME_NOTE];
 }
 
 /**
@@ -7539,7 +7497,7 @@ function readDecisionBinding(
   }
   if (decisionRef === '') {
     throw refusal(
-      `'operaton:decisionRef=""', an empty decision key`,
+      "its 'operaton:decisionRef' is empty",
       'note: Operaton finds no decision by an empty key and fails the step whenever it runs',
     );
   }
@@ -7549,7 +7507,7 @@ function readDecisionBinding(
   const mapDecisionResult = DECISION_RESULT_MAPPINGS.find((m) => m === mapping);
   if (mapping !== undefined && mapDecisionResult === undefined) {
     throw refusal(
-      `'operaton:mapDecisionResult="${mapping}"'`,
+      "its 'mapDecisionResult' is unknown",
       `note: Operaton refuses to deploy it ("No decision result mapper found for name '${mapping}'")`,
     );
   }
@@ -7635,29 +7593,42 @@ const CODE_ATTRS = [
 function detectUnsupportedServiceTaskForm(
   el: ModdleElement,
   host: BindingHost,
-): [construct: string, ...notes: string[]] {
+): [construct: string, ...lines: string[]] {
   const type = readNamespacedText(el, 'type');
-  if (type === undefined) return ['no execution discriminator'];
+  if (type === undefined) {
+    const className = readNamespacedText(el, 'class');
+    return className === undefined
+      ? ['it has no implementation', SERVICE_TASK_FORM_HELP]
+      : [
+          `it has ${className === '' ? 'an empty' : 'a blank'} class name`,
+          DEPLOY_REFUSED,
+        ];
+  }
 
-  const named = isExternalType(type)
-    ? `'operaton:type="${type}"' without an 'operaton:topic'`
-    : `'operaton:type="${type}"'`;
   const shadowed = CODE_ATTRS.filter(
     (attr) => readNamespacedAttr(el, attr) !== undefined,
   ).map((attr) => `'operaton:${attr}'`);
-  return [
-    named,
-    ...(host === 'thrownMessage' && builtinTypeOf(type) !== undefined
-      ? [
-          'note: BPMNscript carries it only on a service, send, or business rule task',
-        ]
-      : []),
-    ...(shadowed.length === 0
+  const shadowNote =
+    shadowed.length === 0
       ? []
       : [
           `note: Operaton reads it before the ${formatPlainWordList(shadowed, 'and')} beside it`,
-        ]),
-  ];
+        ];
+  // Operaton runs a built-in type on a thrown message as well, but the script
+  // writes one only on a task.
+  if (host === 'thrownMessage' && builtinTypeOf(type) !== undefined) {
+    return [
+      'built-in types are imported only on tasks',
+      ...shadowNote,
+      `help: remove 'operaton:type="${type}"'`,
+    ];
+  }
+  const detail = isExternalType(type)
+    ? "it is external but has no 'operaton:topic'"
+    : type === ''
+      ? "its 'operaton:type' is empty"
+      : `its type '${type}' is unknown`;
+  return [detail, ...shadowNote, SERVICE_TASK_FORM_HELP];
 }
 
 function mapScriptTask(
@@ -7672,7 +7643,7 @@ function mapScriptTask(
   if (rawFormat === '') {
     throw new UnsupportedExtensionFormError(
       id,
-      `the script on '${id}' has an empty 'scriptFormat'`,
+      "its script has an empty 'scriptFormat'",
       'note: Operaton refuses to deploy it',
     );
   }
@@ -7680,7 +7651,7 @@ function mapScriptTask(
   if (typeof body !== 'string' && resource === undefined) {
     throw new UnsupportedExtensionFormError(
       id,
-      `the script on '${id}' has neither a script body nor a resource`,
+      'its script has neither a body nor a resource',
       DEPLOY_REFUSED,
     );
   }
@@ -7695,7 +7666,8 @@ function mapScriptTask(
     checkScriptLanguage(
       rawFormat,
       id,
-      `the script on '${id}'`,
+      'its script',
+      undefined,
       extensionRefusal(id),
       warnings,
     );
@@ -7706,7 +7678,8 @@ function mapScriptTask(
     typeof body === 'string' ? body : '',
     resource,
     id,
-    `the script on '${id}'`,
+    'its script',
+    undefined,
     warnings,
   );
   const resultVariable = readResultVariable(el, id, warnings);
@@ -7975,8 +7948,8 @@ function refuseConditionText(
   if (shape === undefined) return;
   const what = kind === 'completion' ? 'completion condition' : 'condition';
   const cause = {
-    'without-opener': `'${oneLine(body)}' has no '\${' or '#{' opener`,
-    'text-around-template': `'${oneLine(body)}' has text around a template`,
+    'without-opener': "has no '${' or '#{' opener",
+    'text-around-template': 'has text around a template',
     empty: 'is empty',
   }[shape];
   throw new ElementFailsEveryRunError(
@@ -8038,7 +8011,6 @@ function textCondition(
   text: string,
   slot: ConditionSlot,
 ): [string, ...string[]] | undefined {
-  const shown = oneLine(text);
   if (EXPRESSION_ANYWHERE.test(text)) {
     if (singleTemplateBody(text) !== undefined) return undefined;
     const keptAsWritten = slot === 'errorMapping';
@@ -8051,7 +8023,7 @@ function textCondition(
       return undefined;
     }
     return [
-      `its body '${shown}' has text around a template`,
+      'its body has text around a template',
       keptAsWritten
         ? 'note: Operaton evaluates it to a string, so the mapping never matches'
         : `note: Operaton evaluates it to a string and ${CONDITION_AS_TEXT[slot]}`,
@@ -8060,7 +8032,7 @@ function textCondition(
   if (slot === 'errorMapping') return undefined;
   if (singleTemplateBody('${' + text + '}') === undefined) {
     return [
-      `its body '${shown}' cannot be wrapped as an expression`,
+      'its body is not a valid expression',
       `note: Operaton reads a body without an opener as a string and ${CONDITION_AS_TEXT[slot]}`,
     ];
   }
@@ -8147,7 +8119,14 @@ function readScriptCondition(
       'note: Operaton refuses to deploy it',
     );
   }
-  checkScriptLanguage(language, ownerId, 'its script', refuse, warnings);
+  checkScriptLanguage(
+    language,
+    ownerId,
+    'its script',
+    undefined,
+    refuse,
+    warnings,
+  );
   const code = body.trim();
   // `ScriptCondition.evaluate` refuses the null an empty script returns.
   if (code === '' && resource === undefined) {
@@ -8162,6 +8141,7 @@ function readScriptCondition(
       resource,
       ownerId,
       'its script',
+      undefined,
       warnings,
       refuse,
     ),
@@ -8334,7 +8314,7 @@ function readCatchVariable(
   if (name !== undefined && !isSpellableName(name)) {
     throw new UnsupportedEventFeatureError(
       ownerId,
-      `it stores the caught ${caught} in '${oneLine(name)}', which BPMNscript cannot write back unchanged`,
+      `its ${caught} variable name has a line break`,
       `note: ${VARIABLE_NAME_RULE}`,
     );
   }
@@ -8404,7 +8384,7 @@ function readRunSettings(
     el,
     'operaton:FailedJobRetryTimeCycle',
     ownerId,
-    ' when it reads them on an async step, a timer-driven event, or a typed throw',
+    'on an async step, a timer event, or a typed throw, ',
   );
   return {
     asyncBefore: readAsyncBefore(el, ownerId, warnings),
@@ -8449,7 +8429,7 @@ function requireIntegerOrExpression(
   }
   throw new UnsupportedExtensionFormError(
     ownerId,
-    `'operaton:${attr}="${value}"' is not a whole number or an expression`,
+    `'operaton:${attr}' is not a whole number`,
     `note: Operaton refuses to deploy it ("Value '${value}' for attribute '${attr}' is not a valid number")`,
   );
 }
@@ -8510,7 +8490,7 @@ function timerJobExclusive(
       );
     } else if (continues) {
       warning(
-        `'operaton:exclusive="false"' on the timer of '${ownerId}' also sets its async job in the rebuilt process\nnote: BPMNscript keeps one value for both jobs, and Operaton defaults the event's to true`,
+        `'operaton:exclusive="false"' on the timer of '${ownerId}' also applies to its async job\nnote: BPMNscript keeps one value for both jobs, and Operaton defaults the event's to true`,
         true,
       );
     }
@@ -8620,7 +8600,7 @@ function refuseUnspellableVariable(
   if (isSpellableName(name)) return;
   throw new UnsupportedExtensionFormError(
     ownerId,
-    `${what} '${oneLine(name)}' names a variable the script cannot spell`,
+    `an ${what} name has a line break`,
     `note: ${VARIABLE_NAME_RULE}`,
   );
 }
@@ -8690,7 +8670,7 @@ function readFormField(
     if (misfit?.refused === true) {
       throw new UnsupportedExtensionFormError(
         ownerId,
-        `form field '${fieldId}' has the default '${oneLine(defaultValue)}', which Operaton cannot use`,
+        `form field '${fieldId}' has an unusable default`,
         `note: ${misfit.reason}`,
       );
     }
@@ -8787,7 +8767,7 @@ function readFormPropertyFlag(
   if (flag === undefined) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `${attribute}="${written}" on ${subject} is not a boolean`,
+      `'${attribute}' on ${subject} is not a boolean`,
       `note: Operaton refuses to deploy a flag other than ${formatPlainWordList([...FORM_PROPERTY_TRUE, ...FORM_PROPERTY_FALSE])}`,
     );
   }
@@ -8930,29 +8910,29 @@ function readConstraints(
   for (const constraintEl of constraintEls) {
     const name = readString(constraintEl, 'name');
     const config = readString(constraintEl, 'config');
-    const refuse = (
-      detail: string,
-      ...notes: string[]
-    ): UnsupportedFormFieldConstraintError =>
+    const refuse: Refusal = (detail, ...notes) =>
       new UnsupportedFormFieldConstraintError(
         ownerId,
         fieldId,
-        name ?? '(none)',
+        name,
         detail,
         ...notes,
       );
     if (name === undefined) {
-      throw refuse('it has no name', ...FORM_CONSTRAINT_NAME_LINES);
+      throw refuse(
+        'has a constraint without a name',
+        ...FORM_CONSTRAINT_NAME_LINES,
+      );
     }
     if (!isFormConstraintName(name)) {
       throw refuse(
-        'no validator is registered under that name',
+        `has unknown constraint '${name}'`,
         ...FORM_CONSTRAINT_NAME_LINES,
       );
     }
     if (read.some((constraint) => constraint.name === name)) {
       throw refuse(
-        'the field carries it twice',
+        `repeats constraint '${name}'`,
         'note: Operaton deploys both, but BPMNscript holds each constraint once per field',
       );
     }
@@ -8968,7 +8948,7 @@ function readConstraints(
     const bound = BOUND_VALIDATORS.has(name);
     if (config === undefined) {
       throw refuse(
-        'it has no config',
+        `has no config for '${name}'`,
         bound
           ? 'note: Operaton parses its config on every submission'
           : 'note: Operaton needs a class name or an expression in its config',
@@ -8978,14 +8958,14 @@ function readConstraints(
       const fits = FORM_CONSTRAINT_TYPES[name];
       if (!fits.includes(type)) {
         throw refuse(
-          `it does not fit a ${type} field`,
+          `cannot hold constraint '${name}'`,
           `note: it fits only a ${formatPlainWordList(fits)} field, so Operaton refuses every value submitted here`,
         );
       }
       if (!FORM_BOUND_TEXT.test(config)) {
         throw refuse(
-          `its config '${oneLine(config)}' is not an integer`,
-          'note: Operaton parses its config as an integer on every submission',
+          `has a non-integer '${name}' limit`,
+          `note: Operaton parses its config '${oneLine(config)}' as an integer on every submission`,
         );
       }
     }
@@ -9050,7 +9030,7 @@ function importFormFieldType(
     throw new UnsupportedFormFieldTypeError(
       ownerId,
       fieldId,
-      operatonType ?? '(none)',
+      operatonType,
       noun,
     );
   }
@@ -9067,15 +9047,15 @@ function onlyExtensionElement(
   el: ModdleElement,
   type: string,
   ownerId: string,
-  when = '',
+  on = '',
 ): ModdleElement | undefined {
   const matches = extensionsOf(el, type);
   if (matches.length > 1) {
     const tag = xmlTagOf(type);
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `${matches.length} '${tag}' blocks`,
-      `note: Operaton refuses to deploy them${when} ("Parsing exception: multiple elements with tag name '${localNameOf(tag)}' found")`,
+      `it has ${matches.length} '${tag}' blocks`,
+      `note: ${on}Operaton refuses to deploy it ("Parsing exception: multiple elements with tag name '${localNameOf(tag)}' found")`,
     );
   }
   return matches[0];
@@ -9120,7 +9100,13 @@ function readIoParameters(
     }
     return {
       name,
-      value: readParameterValue(param, ownerId, `'${tag}' '${name}'`, warnings),
+      value: readParameterValue(
+        param,
+        ownerId,
+        `'${tag}' '${name}'`,
+        name,
+        warnings,
+      ),
     };
   });
   refuseRepeatedExtensionKey(
@@ -9142,6 +9128,7 @@ function readParameterValue(
   holder: ModdleElement,
   ownerId: string,
   where: string,
+  path: string,
   warnings: ImportWarning[],
 ): IoValue {
   const text = readString(holder, 'value');
@@ -9150,8 +9137,7 @@ function readParameterValue(
   if (nested.length > 1) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `${where} carries ${nested.length} nested values ` +
-        `(${nested.map((value) => `'${value.$type}'`).join(', ')})`,
+      `${where} carries ${nested.length} nested values`,
       'note: a parameter holds one value',
     );
   }
@@ -9164,7 +9150,7 @@ function readParameterValue(
         `body text of ${where} was not imported\nnote: Operaton reads the nested '${nested[0].$type}' value and ignores the text`,
       );
     }
-    return readNestedValue(nested[0], ownerId, where, 'value', warnings);
+    return readNestedValue(nested[0], ownerId, where, path, 'value', warnings);
   }
   return { kind: 'text', text: text ?? '' };
 }
@@ -9177,6 +9163,7 @@ function readNestedValue(
   def: ModdleElement,
   ownerId: string,
   where: string,
+  path: string,
   position: 'value' | 'item',
   warnings: ImportWarning[],
 ): IoValue {
@@ -9185,21 +9172,22 @@ function readNestedValue(
       return {
         kind: 'list',
         items: (def.get('items') as ModdleElement[]).map((item) =>
-          readNestedValue(item, ownerId, where, 'item', warnings),
+          readNestedValue(item, ownerId, where, path, 'item', warnings),
         ),
       };
     case 'operaton:Map':
       return {
         kind: 'map',
         entries: (def.get('entries') as ModdleElement[]).map((entry) =>
-          readMapEntry(entry, ownerId, where, warnings),
+          readMapEntry(entry, ownerId, where, path, warnings),
         ),
       };
     case 'operaton:Script':
       return readScriptValue(
         def,
         ownerId,
-        `the 'operaton:script' in ${where}`,
+        'its parameter script',
+        path,
         warnings,
       );
     case 'operaton:Value':
@@ -9214,12 +9202,12 @@ function readNestedValue(
   throw position === 'item'
     ? new UnsupportedExtensionFormError(
         ownerId,
-        `an 'operaton:list' in ${where} carries a '${def.$type}'`,
+        `a list in ${where} holds a '${def.$type}'`,
         "note: a list holds values, and an entry belongs in an 'operaton:map'",
       )
     : new UnsupportedExtensionFormError(
         ownerId,
-        `${where} carries a '${def.$type}' where a value belongs`,
+        `${where} holds a '${def.$type}'`,
         entryNote,
       );
 }
@@ -9228,6 +9216,7 @@ function readMapEntry(
   entry: ModdleElement,
   ownerId: string,
   where: string,
+  path: string,
   warnings: ImportWarning[],
 ): { key: string; value: IoValue } {
   const key = readString(entry, 'key');
@@ -9244,29 +9233,48 @@ function readMapEntry(
       entry,
       ownerId,
       `'operaton:entry' '${key}' in ${where}`,
+      `${path}.${key}`,
       warnings,
     ),
   };
 }
 
+/**
+ * The headline names a script by what holds it, and a parameter's script names
+ * the parameter in its note: a path through nested maps does not fit a
+ * headline.
+ */
+type ScriptSubject =
+  'its script' | 'its listener script' | 'its parameter script';
+
+/** Keeps a value quoted in a note within the line limit. */
+function clip(text: string, max: number): string {
+  const line = oneLine(text);
+  return line.length <= max ? line : `${line.slice(0, max - 3)}...`;
+}
+
 function readScriptValue(
   script: ModdleElement,
   ownerId: string,
-  where: string,
+  subject: ScriptSubject,
+  parameter: string | undefined,
   warnings: ImportWarning[],
 ): ScriptValue {
   const format = readString(script, 'scriptFormat');
   if (format === undefined) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `${where} has no 'scriptFormat'`,
-      'note: Operaton needs it to pick the script language',
+      `${subject} has no 'scriptFormat'`,
+      parameter === undefined
+        ? 'note: Operaton needs it to pick the script language'
+        : `note: it is the script of '${clip(parameter, 36)}', and Operaton needs a language to run it`,
     );
   }
   checkScriptLanguage(
     format,
     ownerId,
-    where,
+    subject,
+    parameter,
     extensionRefusal(ownerId),
     warnings,
   );
@@ -9278,7 +9286,8 @@ function readScriptValue(
       readString(script, 'value') ?? '',
       readString(script, 'resource'),
       ownerId,
-      where,
+      subject,
+      parameter,
       warnings,
     ),
   };
@@ -9294,18 +9303,21 @@ function readScriptSource(
   body: string,
   resource: string | undefined,
   ownerId: string,
-  where: string,
+  subject: ScriptSubject,
+  parameter: string | undefined,
   warnings: ImportWarning[],
   refuse: Refusal = extensionRefusal(ownerId),
 ): Pick<ScriptSource, 'code' | 'resource'> {
   if (resource === undefined) {
-    checkScriptBody(body, where, refuse);
+    checkScriptBody(body, subject, parameter, refuse);
     return { code: body };
   }
   if (resource.trim() === '') {
     throw refuse(
-      `${where} loads from a blank path`,
-      'note: Operaton finds no file under a blank path',
+      `${subject} has a blank path`,
+      parameter === undefined
+        ? 'note: Operaton finds no file under a blank path'
+        : `note: it is the script of '${clip(parameter, 36)}', and Operaton finds no file under a blank path`,
     );
   }
   const dynamic = isDynamicScriptPath(format, resource);
@@ -9316,15 +9328,17 @@ function readScriptSource(
     !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
   ) {
     throw refuse(
-      `${where} loads from unknown scheme '${scheme}://'`,
-      'note: Operaton loads only classpath:// and deployment:// paths',
+      `${subject} has an unknown scheme`,
+      parameter === undefined
+        ? `note: it loads from '${clip(scheme, 24)}://', and Operaton loads only classpath:// and deployment:// paths`
+        : `note: it is the script of '${clip(parameter, 36)}', and Operaton cannot load from '${clip(scheme, 16)}://'`,
     );
   }
   // The engine never reads it, and a printed whitespace fence would only draw
   // the body warning.
   const code = body.trim() === '' ? '' : body;
   if (code !== '') {
-    checkScriptBody(code, where, refuse);
+    checkScriptBody(code, subject, parameter, refuse);
     warn(
       warnings,
       ownerId,
@@ -9348,11 +9362,18 @@ function readScriptSource(
  * run in the body; a backtick at the end of the body would join the closing
  * fence, whatever its length.
  */
-function checkScriptBody(code: string, where: string, refuse: Refusal): void {
+function checkScriptBody(
+  code: string,
+  subject: ScriptSubject,
+  parameter: string | undefined,
+  refuse: Refusal,
+): void {
   if (code.endsWith('`')) {
     throw refuse(
-      `${where} ends with a backtick`,
-      'note: no fence can close right after a backtick',
+      `${subject} ends with a backtick`,
+      parameter === undefined
+        ? 'note: no fence can close right after a backtick'
+        : `note: it is the script of '${clip(parameter, 36)}', and no fence can close right after a backtick`,
     );
   }
 }
@@ -9376,14 +9397,17 @@ function extensionRefusal(ownerId: string): Refusal {
 function checkScriptLanguage(
   language: string,
   ownerId: string,
-  where: string,
+  subject: ScriptSubject,
+  parameter: string | undefined,
   refuse: Refusal,
   warnings: ImportWarning[],
 ): void {
   if (!isFenceTag(language)) {
     throw refuse(
-      `the language '${language}' of ${where} is no script language name`,
-      'note: no known script engine has that name, so Operaton fails the script whenever it runs',
+      `${subject}'s language is unknown`,
+      parameter === undefined
+        ? `note: no known script engine is named '${clip(language, 24)}', so Operaton fails the script whenever it runs`
+        : `note: it is the script of '${clip(parameter, 36)}', and no known script engine is named '${clip(language, 16)}'`,
     );
   }
   if (scriptFormatOf(language) !== undefined) return;
@@ -9394,6 +9418,11 @@ function checkScriptLanguage(
     `script language '${language}' on '${ownerId}' was imported as written\nnote: BPMNscript has no fence alias for it`,
   );
 }
+
+const listenerNoun = (type: string): string =>
+  type === 'operaton:ExecutionListener'
+    ? 'execution listener'
+    : 'task listener';
 
 interface ListenerSpec<E extends string> {
   type: string;
@@ -9536,14 +9565,14 @@ function readListenerEvent<E extends string>(
   if (event === undefined) {
     throw new UnsupportedExtensionFormError(
       spec.ownerId,
-      `an ${spec.tag} has no event`,
+      `its ${listenerNoun(spec.type)} has no event`,
       'note: the event says when the listener fires',
     );
   }
   if (!(spec.events as readonly string[]).includes(event)) {
     throw new UnsupportedExtensionFormError(
       spec.ownerId,
-      `an ${spec.tag} has an event its position does not accept ('event="${event}"')`,
+      `its ${listenerNoun(spec.type)} has event '${event}'`,
       `note: it accepts only ${formatPlainWordList(
         spec.events.map((name) => `'${name}'`),
       )}`,
@@ -9576,6 +9605,7 @@ function resolveListenerBinding(
 ): ListenerBinding {
   const { ownerId, tag, warnings } = spec;
   const isExecutionListener = spec.type === 'operaton:ExecutionListener';
+  const noun = listenerNoun(spec.type);
   const className = readText(listener, 'class');
   const expression = readText(listener, 'expression');
   const delegate = readText(listener, 'delegateExpression');
@@ -9591,7 +9621,7 @@ function resolveListenerBinding(
   if (present.length === 0) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `an ${tag} carries no binding`,
+      `its ${noun} has no implementation`,
       "note: it needs a 'class', 'expression', 'delegateExpression', or 'operaton:script' child",
     );
   }
@@ -9602,15 +9632,11 @@ function resolveListenerBinding(
     if (text !== undefined && !runsEveryTime) {
       throw new UnsupportedExtensionFormError(
         ownerId,
-        `an ${tag} has 'delegateExpression="${oneLine(text)}"', which is not one expression`,
+        "its listener's 'delegateExpression' is plain text",
         'note: Operaton evaluates it to text whenever it runs and refuses text as a delegate',
       );
     }
-    refuseTextDelegate(
-      binding,
-      ownerId,
-      `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
-    );
+    refuseTextDelegate(binding, ownerId, `the ${noun} on '${ownerId}'`);
     // A flow's `take` listener runs only when the flow is taken, so it keeps
     // its ordinary refusal.
     const onFlow = (spec.events as readonly string[]).includes(
@@ -9620,15 +9646,15 @@ function resolveListenerBinding(
       refuseClassHoldingExpression(
         binding,
         ownerId,
-        `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
+        `the ${noun} on '${ownerId}'`,
       );
     }
-    const unrunnable = unrunnableCodeBinding(binding, binding.kind);
+    const unrunnable = unrunnableCodeBinding(binding);
     if (unrunnable === undefined) return binding;
     const [detail, note] = unrunnable;
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `an ${tag} has ${detail}`,
+      `its ${noun} ${detail}`,
       note,
     );
   };
@@ -9651,7 +9677,7 @@ function resolveListenerBinding(
       if (isExecutionListener && className === '') {
         throw new UnsupportedExtensionFormError(
           ownerId,
-          `an ${tag} has an empty class ('class=""')`,
+          `its ${noun} has an empty class name`,
           `note: Operaton refuses to deploy it ("Attribute 'class' cannot be empty")`,
         );
       }
@@ -9667,7 +9693,7 @@ function resolveListenerBinding(
         const blank = className === '' ? 'an empty' : 'a blank';
         throw new UnsupportedExtensionFormError(
           ownerId,
-          `an ${tag} has 'class="${oneLine(className!)}"', ${blank} class name`,
+          `its ${noun} has ${blank} class name`,
           `note: Operaton loads the class by name whenever it runs and fails on ${blank} one`,
         );
       }
@@ -9689,7 +9715,7 @@ function resolveListenerBinding(
         if (isExecutionListener) {
           throw new UnsupportedExtensionFormError(
             ownerId,
-            `an ${tag} has an empty delegate expression ('delegateExpression=""')`,
+            "its listener has an empty 'delegateExpression'",
             `note: Operaton refuses to deploy it ("Attribute 'delegateExpression' cannot be empty")`,
           );
         }
@@ -9702,7 +9728,8 @@ function resolveListenerBinding(
       return readScriptValue(
         script!,
         ownerId,
-        `the 'operaton:script' in an ${tag}`,
+        'its listener script',
+        undefined,
         warnings,
       );
   }
@@ -9730,14 +9757,14 @@ function readListenerTimer(
   if (defs.length === 0) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `an 'operaton:taskListener' with 'event="timeout"' carries no 'bpmn:timerEventDefinition'`,
+      'its timeout listener has no timer',
       'note: a timeout listener fires on its timer',
     );
   }
   if (defs.length > 1) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `an 'operaton:taskListener' with 'event="timeout"' carries ${defs.length} 'bpmn:timerEventDefinition' children`,
+      `its timeout listener has ${defs.length} timers`,
       'note: a timeout has one due time',
     );
   }
@@ -9748,7 +9775,7 @@ function readListenerTimer(
       warnings,
       ownerId,
       'extensionAttribute',
-      `'operaton:exclusive="${exclusive}"' on the timeout listener of '${ownerId}' was not imported\nnote: Operaton reads it on the timeout job, so the rebuilt process runs without it`,
+      `'operaton:exclusive' on the timeout listener of '${ownerId}' was not imported\nnote: Operaton reads it on the timeout job, so the rebuilt process runs without it`,
       ENGINE_READS,
     );
   }
@@ -9888,10 +9915,7 @@ function readField(
   if (chosen === undefined || literals.length > 1) {
     throw new UnsupportedExtensionFormError(
       ownerId,
-      `the injected field '${name}' on ${where} names ` +
-        (chosen === undefined
-          ? 'no value'
-          : literals.map((w) => w.slot.subject).join(' and ')),
+      `field '${name}' has ${chosen === undefined ? 'no value' : 'two values'}`,
       'note: Operaton refuses to deploy a field with no value or with two',
     );
   }
@@ -9934,7 +9958,7 @@ function readField(
       warnings,
       ownerId,
       'extensionAttribute',
-      `'expression' attribute or child of the injected field '${name}' on ${where} was not imported\nnote: Operaton ignores it beside ${chosen.slot.subject}`,
+      `the expression of field '${name}' on ${where} was not imported\nnote: Operaton ignores it beside ${chosen.slot.subject}`,
     );
   }
 

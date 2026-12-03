@@ -303,9 +303,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           '    <bpmn:sequenceFlow id="F2" sourceRef="A" targetRef="B" />\n' +
           '    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />',
       ),
-      [
-        "warning: form field 'x' is typed 'number', but 'x' is already declared as 'string'",
-      ],
+      ["warning: form field 'x' is typed 'number' here and 'string' elsewhere"],
     ],
     [
       'an empty expression on an execution listener',
@@ -364,7 +362,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
             'note: Operaton injects the same text either way',
         })),
         carriedAsWritten(
-          "shell field 'wait' on 'T' is 'TRUE', which Operaton reads as false\n" +
+          "shell field 'wait' on 'T' is 'TRUE', read as false\n" +
             'note: Operaton reads only a lowercase "true" as true',
         ),
       ],
@@ -656,7 +654,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       'a number default that is not an integer',
       oneStep('T', userTaskForm('T', field('n', 'long', 'defaultValue="abc"'))),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'n' has the default 'abc', which Operaton cannot use",
+      "element 'T' cannot be imported: form field 'n' has an unusable default",
     ],
     [
       'an ISO date default on a date field with no pattern',
@@ -665,7 +663,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         userTaskForm('T', field('d', 'date', 'defaultValue="2026-01-31"')),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'd' has the default '2026-01-31', which Operaton cannot use",
+      "element 'T' cannot be imported: form field 'd' has an unusable default",
     ],
     [
       'a due date that is literal text',
@@ -700,7 +698,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedFormFieldConstraintError,
-      "constraint 'min' on form field 's' of 'T' cannot be imported: it does not fit a string field",
+      "form field 's' on 'T' cannot hold constraint 'min'",
     ],
     [
       'a maxlength bound that is not an integer',
@@ -717,7 +715,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedFormFieldConstraintError,
-      "constraint 'maxlength' on form field 's' of 'T' cannot be imported: its config '3.5' is not an integer",
+      "form field 's' on 'T' has a non-integer 'maxlength' limit",
     ],
     [
       'an enum default outside its values',
@@ -734,7 +732,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'e' has the default 'gold', which Operaton cannot use",
+      "element 'T' cannot be imported: form field 'e' has an unusable default",
     ],
     [
       'a follow-up date that is literal text',
@@ -796,13 +794,13 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       'an error mapping padded around its template',
       errorMappingDoc('expression=" ${a}==&quot;ok&quot; "'),
       UnsupportedErrorMappingError,
-      "error mapping on 'T' cannot be imported: its body ' ${a}==\"ok\" ' has text around a template",
+      "error mapping on 'T' cannot be imported: its body has text around a template",
     ],
     [
       'an error mapping that nests a template',
       errorMappingDoc('expression="${a==${b}}"'),
       UnsupportedErrorMappingError,
-      "error mapping on 'T' cannot be imported: its body '${a==${b}}' has text around a template",
+      "error mapping on 'T' cannot be imported: its body has text around a template",
     ],
   ] as const)('%s', async (_title, xml, errorClass, firstLine) => {
     const error = await xmlToIr(xml).then(
@@ -979,7 +977,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:serviceTask id="T" operaton:type="" operaton:class="a.B" />',
       ),
       UnsupportedServiceTaskFormError,
-      `service task 'T' uses an unsupported execution form: 'operaton:type=""'`,
+      `service task 'T' cannot be imported: its 'operaton:type' is empty`,
     ],
     [
       'an empty delegate expression ahead of an expression, which fails every run',
@@ -997,7 +995,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:businessRuleTask id="T" operaton:decisionRef="" operaton:class="a.B" />',
       ),
       UnsupportedServiceTaskFormError,
-      `business rule task 'T' uses an unsupported execution form: 'operaton:decisionRef=""', an empty decision key`,
+      `business rule task 'T' cannot be imported: its 'operaton:decisionRef' is empty`,
     ],
     [
       'an empty decision result mapping, which the engine refuses to deploy',
@@ -1006,7 +1004,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:businessRuleTask id="T" operaton:decisionRef="d" operaton:mapDecisionResult="" operaton:resultVariable="r" />',
       ),
       UnsupportedServiceTaskFormError,
-      `business rule task 'T' uses an unsupported execution form: 'operaton:mapDecisionResult=""'`,
+      `business rule task 'T' cannot be imported: its 'mapDecisionResult' is unknown`,
     ],
     [
       'an empty result variable beside a class, which the engine refuses to deploy',
@@ -1015,13 +1013,13 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:serviceTask id="T" operaton:class="a.B" operaton:resultVariable="" />',
       ),
       UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
+      "service task 'T' cannot be imported: its class has a result variable",
     ],
     [
       'an empty error reference, which catches only the empty code',
       errorBoundary('errorRef=""'),
       UnsupportedEventFeatureError,
-      `element 'B' cannot be imported: its error reference ('errorRef=""') stands for the empty error code`,
+      `element 'B' cannot be imported: its empty 'errorRef' stands for the empty error code`,
     ],
     [
       'an error root with an empty code, which catches only that code',
@@ -1103,7 +1101,7 @@ describe('an empty attribute the engine reads as present', () => {
       'a non-exclusive timer job on an async timer catch is reported',
       timerCatch('operaton:asyncAfter="true"', 'operaton:exclusive="false"'),
       [
-        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also sets its async job in the rebuilt process",
+        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also applies to its async job",
       ],
     ],
   ] as const)('%s', async (_title, xml, outcome) => {

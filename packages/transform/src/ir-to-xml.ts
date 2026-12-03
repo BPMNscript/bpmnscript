@@ -338,7 +338,7 @@ function resolveActivityRefs(
     const target = byId.get(activityRef);
     if (target === undefined) {
       throw new Error(
-        `a compensation throw in process '${processElement.id}' targets '${activityRef}', which that process does not hold`,
+        `a compensation throw in process '${processElement.id}' targets '${activityRef}' outside that process`,
       );
     }
     definition.activityRef = target;
@@ -550,7 +550,7 @@ function mergeDeclaration(
     const shown = (text: string | undefined): string =>
       text === undefined ? 'no message' : `'${text}'`;
     throw new Error(
-      `error code '${decl.code}' is declared with different messages: ${shown(known.decl.message)} and ${shown(decl.message)}`,
+      `error code '${decl.code}' has two messages, ${shown(known.decl.message)} and ${shown(decl.message)}`,
     );
   }
   byCode.set(decl.code, {
@@ -1851,7 +1851,7 @@ function attachDefaultFlows(
     if (defaultFlowId === undefined) continue;
     if ('loop' in node && repeats(node.loop)) {
       throw new Error(
-        `${node.kind} '${node.id}' is repeated and declares default flow '${defaultFlowId}', which Operaton can never take`,
+        `${node.kind} '${node.id}' repeats, so Operaton never takes its default flow`,
       );
     }
     const owner = requireById(flowNodeById, node.id);
@@ -1876,7 +1876,7 @@ function attachBoundaryHosts(
     const host = flowNodeById.get(node.attachedToRef);
     if (host === undefined) {
       throw new Error(
-        `boundary event '${node.id}' is attached to '${node.attachedToRef}', which is not a flow element of this container`,
+        `boundary event '${node.id}' is attached to '${node.attachedToRef}' outside its container`,
       );
     }
     boundaryElement.attachedToRef = host;
@@ -1904,7 +1904,7 @@ function pairCompensationHandlers(
     const handler = container.flowElements.find((el) => el.id === handlerId);
     if (handler === undefined || !isActivity(handler)) {
       throw new Error(
-        `boundary event '${node.id}' refers to compensation handler '${handlerId}', which is not an activity of this container`,
+        `boundary event '${node.id}' refers to handler '${handlerId}' outside its container`,
       );
     }
     const flow = container.sequenceFlows.find(

@@ -47,7 +47,6 @@ import {
   isScriptLiteral,
   integerLiteralText,
   renderExpression,
-  formatPlainWordList,
   splitFencedScript,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
@@ -810,9 +809,7 @@ function readVariableDeclarations(
 function toVarType(type: string): VarType {
   const mapped = VAR_TYPES.find((t) => t === type);
   if (mapped === undefined) {
-    throw new Error(
-      `astToIr: unsupported var type '${type}', expected ${formatPlainWordList(VAR_TYPES)}`,
-    );
+    throw new Error(`astToIr: unknown var type '${type}'`);
   }
   return mapped;
 }
@@ -924,9 +921,7 @@ function lowerFormField(f: AstFormField): FormField {
 function toFormFieldType(type: string): FormFieldType {
   const mapped = FORM_FIELD_TYPES.find((t) => t === type);
   if (mapped === undefined) {
-    throw new Error(
-      `astToIr: unsupported form field type '${type}', expected ${formatPlainWordList(FORM_FIELD_TYPES)}`,
-    );
+    throw new Error(`astToIr: unknown form field type '${type}'`);
   }
   return mapped;
 }
@@ -1134,9 +1129,7 @@ function businessRuleBinding(
 function toDecisionResultMapping(mapping: string) {
   const mapped = DECISION_RESULT_MAPPINGS.find((m) => m === mapping);
   if (mapped === undefined) {
-    throw new Error(
-      `astToIr: unsupported decision result mapping '${mapping}', expected ${formatPlainWordList(DECISION_RESULT_MAPPINGS)}`,
-    );
+    throw new Error(`astToIr: unknown decision result mapping '${mapping}'`);
   }
   return mapped;
 }

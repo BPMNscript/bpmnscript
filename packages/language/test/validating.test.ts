@@ -140,7 +140,6 @@ import {
   PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE,
   PARALLEL_ROUTE_TAIL_MESSAGE,
   PARALLEL_SECOND_ELSE_MESSAGE,
-  PARAMETER_HOSTS_MESSAGE,
   PATTERN_LETTERS_MESSAGE,
   PATTERN_VALUE_MESSAGE,
   patternMisfitMessage,
@@ -305,8 +304,7 @@ const typeMismatch = (
   type: string,
   context: string,
   op: string,
-) =>
-  `variable '${name}' of type '${type}' cannot be used in ${context} with '${op}'`;
+) => `${context} with '${op}' cannot use ${type} variable '${name}'`;
 const stringAgainstNumber = (name: string, op: string) =>
   warn(
     `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
@@ -337,7 +335,7 @@ const mintedTerminal = (
   container: string,
   subject = 'statement',
 ) =>
-  `${subject} name '${name}' is the id generated for the implicit ${role} event of '${container}'\n` +
+  `${subject} name '${name}' clashes with the implicit ${role} event of '${container}'\n` +
   'help: choose another name';
 const duplicateVariable = (name: string, process: string) =>
   `variable '${name}' is already declared in process '${process}'`;
@@ -354,11 +352,11 @@ const TYPE_CLASH_NOTE =
   'note: Operaton converts each value on its own and keeps no per-process variable type';
 const catchBindingTypeClash = (name: string, prior: string) =>
   warn(
-    `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+    `catch-binding variable '${name}' is typed 'string' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
   );
 const formFieldTypeClash = (id: string, type: string, prior: string) =>
   warn(
-    `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+    `form field '${id}' is typed '${type}' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
   );
 
 const duplicateSetting = (key: string) => `duplicate setting '${key}'`;
@@ -411,7 +409,7 @@ const formFieldType = (id: string, type: string) =>
   'help: use string, number, boolean, date, or enum';
 
 const noParameters = (description: string) =>
-  `${description} cannot declare an 'input' or 'output' parameter\n${PARAMETER_HOSTS_MESSAGE}`;
+  `${description} cannot declare an 'input' or 'output' parameter\nnote: Operaton refuses to deploy it\nhelp: declare it on a step instead`;
 const duplicateParameter = (direction: string, name: string) =>
   `duplicate '${direction}' parameter '${name}'`;
 const EMPTY_MAP_KEY =
@@ -513,7 +511,7 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
   [kind: string, wrap: (body: string) => string]
 > = [
   ['a subprocess', (body) => `process p { subprocess S { ${body} } }`],
-  ['an attempt block', (body) => `process p { attempt S { ${body} } }`],
+  ["an 'attempt' block", (body) => `process p { attempt S { ${body} } }`],
   [
     'a handler body',
     (body) => `process p { error X user T on error(X) { ${body} } }`,
@@ -1832,7 +1830,7 @@ checks('Validation - a body with no flow steps', [
   start S
   attempt A { }
 }`,
-    [blockNoFlowSteps('an attempt block', 'A')],
+    [blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   [
     'an empty subprocess body names the subprocess head',
@@ -3312,7 +3310,7 @@ process q { user Q }`,
       [
         `property id 'Flow_a_b' matches a reserved id pattern\n` +
           `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`,
-        `property id 'StartEvent_q' is the id generated for the implicit start event of 'q'\n` +
+        `property id 'StartEvent_q' clashes with the implicit start event of 'q'\n` +
           'help: choose another name',
       ],
     ],
@@ -4661,7 +4659,7 @@ checks('Validation - compensation', [
   [
     'two undo blocks in one attempt block merge the same way',
     `process p { attempt A { on compensation { user U1 } on compensation { user U2 } } }`,
-    [twoUndoBlocksMessage('A'), blockNoFlowSteps('an attempt block', 'A')],
+    [twoUndoBlocksMessage('A'), blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   ...(['throw', 'emit', 'await'] as const).map((keyword): Case => [
     `'${keyword} compensate' is a did-you-mean`,
@@ -5517,7 +5515,7 @@ checks('Validation - start triggers', [
   [
     'an attempt block start is named for its head',
     `process p { start S attempt A { start In message("M") user B } end E }`,
-    [startTriggerInBlock('an attempt block')],
+    [startTriggerInBlock("an 'attempt' block")],
   ],
   [
     "a handler body's start catches what the handler catches",

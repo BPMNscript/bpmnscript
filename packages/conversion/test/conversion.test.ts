@@ -58,7 +58,7 @@ describe('compileDslToBpmn', () => {
             endLine: 2,
             endCharacter: 17,
             message:
-              "variable 'name' of type 'boolean' cannot be used in an ordered comparison with '>'",
+              "an ordered comparison with '>' cannot use boolean variable 'name'",
             severity: 1,
             text: 'name > 1000',
           },
@@ -191,7 +191,7 @@ describe('decompileBpmnToDsl', () => {
         ok: false,
         kind: 'unsupported',
         message:
-          "service task 'BadService_1' uses an unsupported execution form: no execution discriminator\n" +
+          "service task 'BadService_1' cannot be imported: it has no implementation\n" +
           "help: set 'operaton:class', 'operaton:expression', 'operaton:delegateExpression', or an external 'operaton:topic'",
       },
     ],
@@ -253,7 +253,7 @@ describe('decompileBpmnToDsl', () => {
             endCharacter: 16,
             message:
               "'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
-              "note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
+              "note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
             severity: 1,
             text: 'A',
           },
@@ -306,9 +306,9 @@ describe('decompileBpmnToDsl', () => {
     [
       'a document the parser chokes on is cut to its first line, capped, and stripped of control characters',
       UNPARSABLE_TAG,
-      (
-        `unparsable content ${UNPARSABLE_TAG} detected`.slice(0, 200) + '...'
-      ).replace(/\p{C}/gu, ''),
+      `unparsable content ${UNPARSABLE_TAG} detected`
+        .replace(/\p{C}/gu, '')
+        .slice(0, 97) + '...',
     ],
   ])('%s', async (_title, xml, message) => {
     expect(await decompileBpmnToDsl(xml)).toEqual({

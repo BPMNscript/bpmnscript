@@ -119,7 +119,7 @@ export function diagnosticsOf(
 }
 
 /** A path relative to the working directory, absolute where it lies outside it. */
-function displayPath(file: string): string {
+export function displayPath(file: string): string {
   const relative = path.relative(process.cwd(), file);
   return relative.startsWith('..') || path.isAbsolute(relative)
     ? file

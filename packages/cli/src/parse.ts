@@ -16,6 +16,7 @@ import {
   type CommandOptions,
   buildDocument,
   diagnosticsOf,
+  displayPath,
   fail,
   failInternal,
   formatDiagnostic,
@@ -39,15 +40,19 @@ export async function parseAction(
   try {
     xml = await fs.readFile(resolvedInput, 'utf-8');
   } catch (err) {
-    fail(2, `error: could not read ${fileName}: ${(err as Error).message}`);
+    fail(
+      2,
+      `${fileName}: error: could not read the file: ${(err as Error).message}`,
+    );
   }
 
   const problem = xmlInputProblem(xml);
-  if (problem === EMPTY_INPUT_MESSAGE) fail(2, `error: ${problem}`);
+  if (problem === EMPTY_INPUT_MESSAGE)
+    fail(2, `${fileName}: error: ${problem}`);
   if (problem !== undefined) {
     fail(
       2,
-      `error: ${problem}\n  help: build a .bpmnscript file with 'bpmns build'`,
+      `${fileName}: error: ${problem}\n  help: build a .bpmnscript file with 'bpmns build'`,
     );
   }
 
@@ -62,7 +67,7 @@ export async function parseAction(
     if (!(err instanceof MalformedDocumentError)) failInternal(err);
     fail(
       2,
-      `${fileName}: error: failed to parse: ` +
+      `${fileName}: error: ` +
         indentNotes(readableParseError(err.message, xml)),
     );
   }
@@ -88,7 +93,7 @@ export async function parseAction(
   if (buildErrors.length > 0) {
     const count = buildErrors.length;
     warn(
-      `warning: the printed script has ${count} ${count === 1 ? 'error' : 'errors'} and needs hand-repair`,
+      `${displayPath(outPath)}: warning: the printed script has ${count} ${count === 1 ? 'error' : 'errors'} and needs hand-repair`,
     );
     for (const diag of buildErrors) {
       warn(formatDiagnostic(rebuilt, diag));

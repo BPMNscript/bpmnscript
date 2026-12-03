@@ -14,6 +14,7 @@ import {
   HANDLER_START_TRIGGERS,
   START_TRIGGERS,
   THROW_TRIGGERS,
+  withArticle,
 } from '@bpmn-script/language';
 import { FORM_FIELD_TYPE_TO_OPERATON } from './ir/types.js';
 
@@ -102,7 +103,7 @@ export class UnsupportedServiceTaskFormError extends UnsupportedConstructError {
     ...notes: string[]
   ) {
     super(
-      `${subject.toLowerCase()} '${serviceTaskId}' uses an unsupported execution form: ${construct}`,
+      `${subject.toLowerCase()} '${serviceTaskId}' cannot be imported: ${construct}`,
       notes,
       { serviceTaskId, construct, subject },
     );
@@ -112,16 +113,16 @@ export class UnsupportedServiceTaskFormError extends UnsupportedConstructError {
 export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly fieldId: string;
-  declare readonly fieldType: string;
+  declare readonly fieldType: string | undefined;
 
   constructor(
     elementId: string,
     fieldId: string,
-    fieldType: string,
+    fieldType: string | undefined,
     noun: 'form field' | 'form property' = 'form field',
   ) {
     super(
-      `${noun} '${fieldId}' on '${elementId}' has the unsupported type '${fieldType}'`,
+      `${noun} '${fieldId}' on '${elementId}' has ${fieldType === undefined ? 'no type' : `the unsupported type '${fieldType}'`}`,
       [
         `note: the supported ${noun} types are ${formatWordList(Object.values(FORM_FIELD_TYPE_TO_OPERATON), 'and')}`,
       ],
@@ -132,35 +133,33 @@ export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
 
 /** Closes a refusal of the constraint's name, not of its config or count. */
 export const FORM_CONSTRAINT_NAME_LINES: readonly string[] = [
-  `note: Operaton accepts only ${formatWordList([
-    ...FORM_CONSTRAINT_NAMES.filter((name) => name !== 'validator'),
-    'validator',
-  ])} and refuses to deploy any other name`,
+  `note: Operaton deploys only the names ${formatWordList(FORM_CONSTRAINT_NAMES)}`,
 ];
 
 export class UnsupportedFormFieldConstraintError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly fieldId: string;
-  declare readonly constraintName: string;
+  declare readonly constraintName: string | undefined;
   declare readonly detail: string;
 
   constructor(
     elementId: string,
     fieldId: string,
-    constraintName: string,
+    constraintName: string | undefined,
     detail: string,
     ...notes: string[]
   ) {
-    super(
-      `constraint '${constraintName}' on form field '${fieldId}' of '${elementId}' cannot be imported: ${detail}`,
-      notes,
-      { elementId, fieldId, constraintName, detail },
-    );
+    super(`form field '${fieldId}' on '${elementId}' ${detail}`, notes, {
+      elementId,
+      fieldId,
+      constraintName,
+      detail,
+    });
   }
 }
 
 export const SUPPORTED_KINDS_MESSAGE =
-  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and every gateway but the complex gateway';
+  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and non-complex gateways';
 
 export class UnsupportedElementError extends UnsupportedConstructError {
   declare readonly qname: string;
@@ -190,7 +189,7 @@ export class UnsupportedVariableNameError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, attribute: string, variableName: string) {
-    const detail = `${attribute} names the variable '${oneLine(variableName)}', which BPMNscript cannot write back unchanged`;
+    const detail = `${attribute} has a line break`;
     super(
       `element '${elementId}' cannot be imported: ${detail}`,
       [`note: ${VARIABLE_NAME_RULE}`],
@@ -229,25 +228,19 @@ export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
     definitionType: string,
   ) {
     super(
-      `${eventKind} event '${elementId}' carries an unsupported ${friendlyEventDefinition(definitionType)} definition '${definitionType}'`,
+      `${eventKind} event '${elementId}' cannot carry ${withArticle(friendlyEventDefinition(definitionType))} definition`,
       supportedKindsLines(eventKind),
       { elementId, eventKind, definitionType },
     );
   }
 }
 
-/**
- * Cancel is named apart since the trigger table does not record that it needs
- * a cancellable host.
- */
-const BOUNDARY_TRIGGERS_BUT_CANCEL = BOUNDARY_TRIGGERS.filter(
-  (word) => word !== 'cancel',
-);
+/** A cancel outside a transaction has a refusal of its own. */
+const END_EVENT_TRIGGERS = [...END_TRIGGERS, ...THROW_TRIGGERS];
 
-const END_EVENT_TRIGGERS = [
-  ...END_TRIGGERS.filter((word) => word !== 'cancel'),
-  ...THROW_TRIGGERS,
-];
+const NOT_ON_BOUNDARY = [...END_TRIGGERS, ...EMIT_TRIGGERS].filter(
+  (word) => !(BOUNDARY_TRIGGERS as readonly string[]).includes(word),
+);
 
 export const HANDLER_TRIGGER_NOTE =
   'note: an event subprocess has one start event with one trigger';
@@ -299,11 +292,10 @@ export class UnsupportedExtensionFormError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `the Operaton extension content on '${elementId}' cannot be imported: ${detail}`,
-      notes,
-      { elementId, detail },
-    );
+    super(`element '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 
@@ -448,11 +440,11 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
       ];
     case 'event subprocess start':
       return [
-        `note: an event subprocess start supports ${formatWordList(HANDLER_START_TRIGGERS)}`,
+        `note: an event subprocess starts on ${formatWordList(HANDLER_START_TRIGGERS)}`,
       ];
     case 'end':
       return [
-        `note: a typed end event supports ${formatWordList(END_EVENT_TRIGGERS)}, plus 'cancel' inside a transaction`,
+        `note: an end event supports ${formatWordList(END_EVENT_TRIGGERS)}`,
       ];
     case 'intermediate throw':
       return [
@@ -460,7 +452,7 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
       ];
     case 'boundary':
       return [
-        `note: a boundary event supports ${formatWordList(BOUNDARY_TRIGGERS_BUT_CANCEL)}, plus 'cancel' on a transaction`,
+        `note: a boundary event supports every trigger but ${formatWordList(NOT_ON_BOUNDARY, 'and')}`,
       ];
   }
 }

@@ -85,8 +85,8 @@ function executedCommands(): string[] {
   return mocks.executeCommand.mock.calls.map((call) => String(call[0]));
 }
 
-const DROPPED = (id: string): string =>
-  `condition '\${ok}' on the route out of '${id}' was left out of the script\n` +
+const DROPPED = (from: string, to: string): string =>
+  `the condition on the route from '${from}' to '${to}' was left out of the script\n` +
   'note: Operaton stops with an error when it is false, while the rebuilt process continues';
 
 type Expected = {
@@ -127,12 +127,12 @@ describe('conversion commands: what the author is shown', () => {
           {
             elementId: 'CheckStock',
             category: 'droppedCondition',
-            message: DROPPED('CheckStock'),
+            message: DROPPED('CheckStock', 'ReserveGoods'),
           },
           {
             elementId: 'ReserveGoods',
             category: 'droppedCondition',
-            message: DROPPED('ReserveGoods'),
+            message: DROPPED('ReserveGoods', 'ShipOrder'),
           },
         ],
         buildErrors: [
@@ -155,9 +155,9 @@ describe('conversion commands: what the author is shown', () => {
         ],
         output: [
           'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
-          "  condition '${ok}' on the route out of 'CheckStock' was left out of the script\n" +
+          "  the condition on the route from 'CheckStock' to 'ReserveGoods' was left out of the script\n" +
             '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
-          "  condition '${ok}' on the route out of 'ReserveGoods' was left out of the script\n" +
+          "  the condition on the route from 'ReserveGoods' to 'ShipOrder' was left out of the script\n" +
             '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
           'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
           '  line 3: bad default\n    note: it is not an integer',

@@ -132,7 +132,7 @@ async function reDesugar(dsl: string): Promise<BpmnProcess> {
 
 // Errors the model itself draws; a fixture feeding one names it.
 const MODEL_REFUSAL = {
-  mintedId: 'is the id generated for the implicit',
+  mintedId: 'clashes with the implicit',
   orphanStep: 'this step can never run',
   deadElse: "this 'else' branch can never run",
 } as const;
@@ -7155,32 +7155,6 @@ describe('irToDsl: script conditions', () => {
       ).toBe(format);
     },
   );
-
-  it('a warning quoting a script condition shows its code', () => {
-    const process = minimalProcess(
-      [start('S'), gateway('Split', 'Flow_B'), user('A'), user('B'), end('E')],
-      [
-        edge('S', 'Split'),
-        edge('Split', 'A', { condition: '${a}' }),
-        {
-          ...edge('Split', 'B', { id: 'Flow_B' }),
-          conditionExpression: groovy('b\n  && c'),
-        },
-        edge('A', 'E'),
-        edge('B', 'E'),
-      ],
-    );
-
-    expect(printDsl([process]).warnings).toEqual([
-      {
-        elementId: 'Split',
-        category: 'defaultFlow',
-        message:
-          "condition 'b\\n  && c' on the fallback of exclusive gateway 'Split' was left out of the script\n" +
-          'note: Operaton refuses to deploy a fallback with a condition, so only the rebuilt process deploys',
-      },
-    ]);
-  });
 });
 
 const diagnosticTexts = async (source: string): Promise<string[]> =>

@@ -105,7 +105,6 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
-  conditionSource,
   eventIdentities,
   gatewayDefaultFlowId,
   isActivity,
@@ -416,7 +415,7 @@ function nestedForkWarning(forkId: string, reordered: boolean): PrintWarning {
     elementId: forkId,
     category: 'nestedFork',
     message: reordered
-      ? `gateway '${forkId}' was printed as nested 'parallel' blocks that start its branches in another order\n` +
+      ? `gateway '${forkId}' was printed as nested 'parallel' blocks with its branches reordered\n` +
         'note: a join that takes only some branches needs a block of its own'
       : `gateway '${forkId}' was printed as nested 'parallel' blocks\n` +
         'note: a join that takes only some branches needs a block of its own, and every branch still starts at once',
@@ -1806,7 +1805,7 @@ class Emitter {
       // The import refuses a flow into an event sub-process: malformed IR.
       if (el.triggeredByEvent === true) {
         throw new Error(
-          `irToDsl: event subprocess '${id}' in container '${this.container.id}' is reached through a flow, but a handler is entered only by its trigger`,
+          `irToDsl: event subprocess '${id}' is reached through a flow`,
         );
       }
       this.emittedNodes.add(id);
@@ -3179,8 +3178,8 @@ class Emitter {
     if (condition === undefined) return;
     this.warnings.push(
       this.byId.get(splitId)?.kind === 'exclusiveGateway'
-        ? choiceFallbackConditionWarning(splitId, conditionSource(condition))
-        : forkFallbackConditionWarning(splitId, conditionSource(condition)),
+        ? choiceFallbackConditionWarning(splitId)
+        : forkFallbackConditionWarning(splitId),
     );
   }
 
@@ -3188,7 +3187,7 @@ class Emitter {
   private warnUnweighedBranchCondition(fork: Fork, outs: SequenceFlow[]): void {
     if (fork.kind !== 'parallelGateway') return;
     if (!outs.some((f) => f.conditionExpression !== undefined)) return;
-    this.warnings.push(unweighedBranchWarning(fork.id, outs));
+    this.warnings.push(unweighedBranchWarning(fork.id));
   }
 
   /**
@@ -3275,7 +3274,7 @@ class Emitter {
     }
 
     if (outs.some((f) => f.conditionExpression !== undefined)) {
-      this.warnings.push(raceConditionWarning(race.id, outs));
+      this.warnings.push(raceConditionWarning(race.id));
     }
 
     // An XOR merge: exactly one branch of a race ever runs.
@@ -3346,10 +3345,7 @@ class Emitter {
   private consume(flow: SequenceFlow): void {
     this.consumedFlows.add(flow.id);
     if (flow.conditionExpression === undefined) return;
-    const warning = this.droppedConditionWarning(
-      flow,
-      conditionSource(flow.conditionExpression),
-    );
+    const warning = this.droppedConditionWarning(flow);
     if (warning !== undefined) this.warnings.push(warning);
   }
 
@@ -3424,25 +3420,19 @@ class Emitter {
    */
   private droppedConditionWarning(
     flow: SequenceFlow,
-    condition: string,
   ): PrintWarning | undefined {
     const sourceId = flow.sourceRef;
     const source = this.byId.get(sourceId);
     if (flow.id === this.splitFallbackFlowId(sourceId)) return undefined;
     switch (source?.kind) {
       case 'parallelGateway':
-        return unweighedBranchWarning(sourceId, [flow]);
+        return unweighedBranchWarning(sourceId);
       case 'eventBasedGateway':
-        return raceConditionWarning(sourceId, [flow]);
-      default: {
-        const place =
-          source !== undefined && isGateway(source)
-            ? `gateway '${sourceId}'`
-            : `the route out of '${sourceId}'`;
+        return raceConditionWarning(sourceId);
+      default:
         return this.divertsToFallback(sourceId)
-          ? divertedRunWarning(sourceId, place, condition)
-          : droppedFlowConditionWarning(sourceId, place, condition);
-      }
+          ? divertedRunWarning(flow)
+          : droppedFlowConditionWarning(flow);
     }
   }
 
@@ -3864,82 +3854,55 @@ function crossBranchJumpWarning(target: string): PrintWarning {
   };
 }
 
-/** Quotes the condition when exactly one of `flows` carries one. */
-function quotedCondition(flows: readonly SequenceFlow[]): string {
-  const conditions = flows.flatMap((f) =>
-    f.conditionExpression === undefined
-      ? []
-      : [conditionSource(f.conditionExpression)],
-  );
-  return conditions.length === 1 ? ` '${oneLine(conditions[0]!)}'` : '';
-}
-
-function raceConditionWarning(
-  raceId: string,
-  flows: readonly SequenceFlow[],
-): PrintWarning {
+function raceConditionWarning(raceId: string): PrintWarning {
   return {
     elementId: raceId,
     category: 'droppedCondition',
-    message: `condition${quotedCondition(flows)} on a branch of event-based gateway '${raceId}' was left out of the script\nnote: Operaton ignores conditions on the branches of an event-based gateway`,
+    message: `a condition on a branch of event-based gateway '${raceId}' was left out of the script\nnote: Operaton ignores conditions on the branches of an event-based gateway`,
   };
 }
 
-/** `place` is where the route starts. */
-function droppedFlowConditionWarning(
-  sourceId: string,
-  place: string,
-  condition: string,
-): PrintWarning {
+/** A route as the script shows it: flows have no name there. */
+const routeOf = (flow: SequenceFlow): string =>
+  `the route from '${flow.sourceRef}' to '${flow.targetRef}'`;
+
+function droppedFlowConditionWarning(flow: SequenceFlow): PrintWarning {
   return {
-    elementId: sourceId,
+    elementId: flow.sourceRef,
     category: 'droppedCondition',
-    message: `condition '${oneLine(condition)}' on ${place} was left out of the script\nnote: Operaton stops with an error when it is false, while the rebuilt process continues`,
+    message: `the condition on ${routeOf(flow)} was left out of the script\nnote: Operaton stops with an error when it is false, while the rebuilt process continues`,
   };
 }
 
-function divertedRunWarning(
-  splitId: string,
-  place: string,
-  condition: string,
-): PrintWarning {
+function divertedRunWarning(flow: SequenceFlow): PrintWarning {
   return {
-    elementId: splitId,
+    elementId: flow.sourceRef,
     category: 'droppedCondition',
-    message: `condition '${oneLine(condition)}' on ${place} was left out of the script\nnote: Operaton takes the fallback of '${splitId}' when it is false, while the rebuilt process always takes this route`,
+    message: `the condition on ${routeOf(flow)} was left out of the script\nnote: if it is false, Operaton takes the fallback of '${flow.sourceRef}' while the rebuilt process keeps this route`,
   };
 }
 
-function unweighedBranchWarning(
-  forkId: string,
-  flows: readonly SequenceFlow[],
-): PrintWarning {
+function unweighedBranchWarning(forkId: string): PrintWarning {
   return {
     elementId: forkId,
     category: 'droppedCondition',
-    message: `condition${quotedCondition(flows)} on a branch of parallel gateway '${forkId}' was left out of the script\nnote: Operaton ignores conditions on the branches of a parallel gateway`,
+    message: `a condition on a branch of parallel gateway '${forkId}' was left out of the script\nnote: Operaton ignores conditions on the branches of a parallel gateway`,
   };
 }
 
-function forkFallbackConditionWarning(
-  forkId: string,
-  condition: string,
-): PrintWarning {
+function forkFallbackConditionWarning(forkId: string): PrintWarning {
   return {
     elementId: forkId,
     category: 'defaultFlow',
-    message: `condition '${oneLine(condition)}' on the fallback of gateway '${forkId}' was left out of the script\nnote: Operaton ignores the condition on a gateway's fallback`,
+    message: `the condition on the fallback of gateway '${forkId}' was left out of the script\nnote: Operaton ignores the condition on a gateway's fallback`,
   };
 }
 
-function choiceFallbackConditionWarning(
-  splitId: string,
-  condition: string,
-): PrintWarning {
+function choiceFallbackConditionWarning(splitId: string): PrintWarning {
   return {
     elementId: splitId,
     category: 'defaultFlow',
-    message: `condition '${oneLine(condition)}' on the fallback of exclusive gateway '${splitId}' was left out of the script\nnote: Operaton refuses to deploy a fallback with a condition, so only the rebuilt process deploys`,
+    message: `the condition on the fallback of exclusive gateway '${splitId}' was left out of the script\nnote: Operaton refuses to deploy a fallback with a condition, so only the rebuilt process deploys`,
   };
 }
 

@@ -64,7 +64,8 @@ export async function buildAction(
 
   // After the error gate: a keyword typo also parses into a model with no processes.
   const ast = document.parseResult.value as Model;
-  if (ast.processes.length === 0) fail(1, `error: ${NO_PROCESS_MESSAGE}`);
+  if (ast.processes.length === 0)
+    fail(1, `${fileName}: error: ${NO_PROCESS_MESSAGE}`);
 
   for (const diag of diagnosticsOf(document, DiagnosticSeverity.Warning)) {
     warn(formatDiagnostic(document, diag));

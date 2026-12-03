@@ -107,7 +107,7 @@ describe.skipIf(SKIP)('E2E: invoice-approval on Spring Boot Operaton', () => {
 
     expect(status).toBe(1);
     expect(stderr.split('\n')[0]).toMatch(
-      /^.*: error: service task 'BadService_1' uses an unsupported execution form: no execution discriminator$/,
+      /^.*: error: service task 'BadService_1' cannot be imported: it has no implementation$/,
     );
   }, 30_000);
 });
