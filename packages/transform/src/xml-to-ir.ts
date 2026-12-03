@@ -3010,6 +3010,9 @@ const SUB_PROCESS_NOUNS = {
 } as const;
 
 function activityNoun(host: ActivityElement): string {
+  if (host.kind === 'subProcess' && host.triggeredByEvent === true) {
+    return 'event sub-process';
+  }
   if (host.kind === 'serviceTask' && host.element !== undefined) {
     return SERVICE_TASK_LIKE_NOUNS[host.element];
   }
@@ -3072,12 +3075,7 @@ function checkBoundaryEventHosts(
 ): void {
   const activityById = new Map<string, ActivityElement>();
   for (const el of flowElements) {
-    // An event subprocess prints with no id, so a boundary on one has nothing
-    // to print against.
-    if (
-      isActivity(el) &&
-      !(el.kind === 'subProcess' && el.triggeredByEvent === true)
-    ) {
+    if (isActivity(el)) {
       activityById.set(el.id, el);
     }
   }
@@ -3117,6 +3115,17 @@ function checkBoundaryEventHosts(
               withArticle(ACTIVITY_NOUNS[kind]),
             ),
           ),
+      );
+    }
+    if (
+      el.eventDefinition.kind === 'compensation' &&
+      host.kind === 'subProcess' &&
+      host.triggeredByEvent === true
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `a compensation boundary event attaches to '${el.attachedToRef}', an event sub-process`,
+        'note: BPMNscript attaches a compensation handler to a step or a sub-process',
       );
     }
     if (el.eventDefinition.kind === 'cancel' && !givesUpItsWork(host)) {
@@ -7360,7 +7369,8 @@ function refuseBuiltinShapes(
   const named = `'operaton:type="${type}"'`;
   if (type === 'shell') {
     const evaluated = fields.find(
-      (field) => field.literal !== true && EXPRESSION_OPEN.test(field.value),
+      (field) =>
+        field.literal !== true && EXPRESSION_ANYWHERE.test(field.value),
     );
     if (evaluated !== undefined) {
       throw refusal(
@@ -10075,12 +10085,9 @@ function withInjectedFields<B extends ServiceTaskBinding | ListenerBinding>(
   return fields.length === 0 ? binding : { ...binding, fields };
 }
 
-/** The grammar's `RAW_TEMPLATE` terminal opens directly after the quote. */
-const RAW_TEMPLATE_OPEN = /^[$#]\{/;
-
 /**
- * The IR picks the slot from its leading `${`/`#{`, so a slot disagreeing with
- * its text is reported. The engine reads an `expression` attribute and an
+ * The IR picks the slot from an opener anywhere in the text, so a slot
+ * disagreeing with its text is reported. The engine reads an `expression` attribute and an
  * `operaton:expression` child alike, and moddle stores both in one property,
  * so the subject covers both forms.
  */
@@ -10152,9 +10159,9 @@ function readField(
   }
 
   // A value the round trip would move to the other slot, or cannot spell, is
-  // reported. A literal opening with an opener keeps its slot through the
+  // reported. A literal holding an opener keeps its slot through the
   // `literal` flag.
-  const opens = EXPRESSION_OPEN.test(chosen.value);
+  const holdsOpener = EXPRESSION_ANYWHERE.test(chosen.value);
   if (
     chosen.slot.evaluated &&
     plainExpressionAsText &&
@@ -10169,20 +10176,11 @@ function readField(
     });
     return { name, value: chosen.value };
   }
-  let writtenBack: string | undefined;
-  if (chosen.slot.evaluated && !opens) {
-    writtenBack =
-      "a 'stringValue' attribute, and the engine would inject that text " +
-      'rather than evaluate it';
-  } else if (chosen.slot.evaluated && !RAW_TEMPLATE_OPEN.test(chosen.value)) {
-    writtenBack =
-      'a quoted literal, since a raw template opens directly after its ' +
-      'quote, and the engine would inject that text rather than evaluate it';
-  }
-  if (writtenBack !== undefined) {
+  if (chosen.slot.evaluated && !holdsOpener) {
     return drop(
       `${chosen.slot.subject} holding '${oneLine(chosen.value)}' would be ` +
-        `written back as ${writtenBack}`,
+        "written back as a 'stringValue' attribute, and the engine would " +
+        'inject that text rather than evaluate it',
       true,
     );
   }
@@ -10210,7 +10208,9 @@ function readField(
   return {
     name,
     value: chosen.value,
-    ...(!chosen.slot.evaluated && opens ? { literal: true as const } : {}),
+    ...(!chosen.slot.evaluated && holdsOpener
+      ? { literal: true as const }
+      : {}),
   };
 }
 

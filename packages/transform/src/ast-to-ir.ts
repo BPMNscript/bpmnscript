@@ -478,8 +478,14 @@ function lowerBlock(
     const x = `${coord}_${index}`;
     if (isOnHandler(stmt)) {
       if (stmt.host !== undefined) {
-        // As in `lowerGoto`, `$refText` survives an unresolved host.
-        lowerBoundaryHandler(builder, stmt, stmt.host.$refText, x);
+        // As in `lowerGoto`, `$refText` survives an unresolved host. A named
+        // handler hosts through its own id.
+        const target = stmt.host.ref;
+        const hostId =
+          target !== undefined && isOnHandler(target) && target.name
+            ? target.name
+            : stmt.host.$refText;
+        lowerBoundaryHandler(builder, stmt, hostId, x);
       } else {
         lowerOnHandler(builder, stmt, x);
       }
@@ -1448,7 +1454,7 @@ function lowerSubProcess(
  * engine reads only off the start event that declares the timer.
  */
 function lowerOnHandler(builder: Builder, stmt: OnHandler, x: string): void {
-  const id = makeEventSubProcessId(x);
+  const id = stmt.name ?? makeEventSubProcessId(x);
 
   const nested = nestedBuilder(builder);
   lowerContainerBody(nested, stmt.body.statements, x, id);
@@ -2172,18 +2178,32 @@ function textParams(
     });
 }
 
+/** A `\${` or `\#{` in the source, the backslash not itself escaped. */
+const ESCAPED_OPENER = /(?<!\\)(?:\\\\)*\\[$#]\{/;
+
 /**
- * A quoted string is text even when it opens with `${` (written `"\${x}"`);
- * only a raw template is evaluated.
+ * The engine evaluates a field holding an opener anywhere, so a quoted string
+ * with one is an expression too. It stays text only where the source escaped
+ * the opener (`"Hello \${x}"`); the parsed value has lost that backslash, so
+ * the source text decides.
  */
 function readFieldInjections(params: AstIoParameter[]): FieldInjection[] {
   return textParams(params, FIELD_DIRECTION).map(({ name, text, written }) => ({
     name,
     value: text,
-    ...(isLiteralString(written) && EXPRESSION_OPEN.test(text)
+    ...(isLiteralString(written) &&
+    EXPRESSION_ANYWHERE.test(text) &&
+    keepsOpenerAsText(written, text)
       ? { literal: true as const }
       : {}),
   }));
+}
+
+function keepsOpenerAsText(written: AstIoValue, text: string): boolean {
+  const source = written.$cstNode?.text;
+  return source === undefined
+    ? EXPRESSION_OPEN.test(text)
+    : ESCAPED_OPENER.test(source);
 }
 
 function readExtensionProperties(

@@ -143,12 +143,12 @@ describe.skipIf(SKIP)(
       // the wrong bean fails as loudly as one that never arrived. The start
       // listener's value is the instance id its expression resolved to, which
       // nothing in the deployment could have carried literally; the delegate's
-      // holds a `${...}` the engine would have evaluated to `recorded-2` had it
+      // holds a `${...}` the engine would have evaluated to `2` had it
       // arrived in the expression slot, so it reads back verbatim only while
       // the literal slot is used.
       expect(markers.map((marker) => marker.split(':')[2] ?? null)).toEqual([
         processInstanceId,
-        'recorded-${1+1}',
+        '${1+1}',
         null,
         'confirmed',
       ]);

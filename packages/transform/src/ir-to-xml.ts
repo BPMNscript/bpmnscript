@@ -6,7 +6,7 @@
 
 import {
   ENGINE_KEYS,
-  EXPRESSION_OPEN,
+  EXPRESSION_ANYWHERE,
   FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
@@ -1501,9 +1501,9 @@ function codeBindingFields(
 }
 
 /**
- * `stringValue` is injected verbatim; `expression` (a value opening `${` or
- * `#{` without `literal`) is evaluated per instantiation and serializes as a
- * child.
+ * `stringValue` is injected verbatim; `expression` (a value holding `${` or
+ * `#{` without `literal`) is evaluated per instantiation, text around the
+ * template included, and serializes as a child.
  */
 function buildField(
   moddle: BpmnModdleInstance,
@@ -1511,7 +1511,7 @@ function buildField(
 ): ModdleElement {
   return moddle.create('operaton:Field', {
     name: field.name,
-    ...(field.literal !== true && EXPRESSION_OPEN.test(field.value)
+    ...(field.literal !== true && EXPRESSION_ANYWHERE.test(field.value)
       ? { expression: field.value }
       : { stringValue: field.value }),
   });

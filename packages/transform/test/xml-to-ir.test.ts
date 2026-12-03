@@ -7671,21 +7671,15 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ],
     ],
     [
-      'an operaton:expression child holding an expression after text drops, because the script cannot spell a template that opens late',
+      'an operaton:expression child holding an expression after text carries as the expression, which the engine evaluates to one string',
       'serviceTask',
       CLASS,
       field(
         'name="greeting"',
         '<operaton:expression>Hello ${who}</operaton:expression>',
       ),
-      SVC,
-      [
-        respelled(
-          "an 'expression' attribute or child holding 'Hello ${who}' would be " +
-            "written back as a 'stringValue' attribute, and the engine would " +
-            'inject that text rather than evaluate it',
-        ),
-      ],
+      withFields({ name: 'greeting', value: 'Hello ${who}' }),
+      [],
     ],
     [
       'an operaton:expression child holding a backslash drops, because the engine reads the backslash as an escape',
@@ -7733,22 +7727,18 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ],
     ],
     [
-      'a pretty-printed operaton:expression child drops, because the engine evaluates the body it is handed untrimmed and the script has no template opening after whitespace',
+      'a pretty-printed operaton:expression child carries verbatim, since the engine evaluates the body it is handed untrimmed',
       'serviceTask',
       CLASS,
       field(
         'name="greeting"',
         '\n          <operaton:expression>\n            ${who}\n          </operaton:expression>\n        ',
       ),
-      SVC,
-      [
-        respelled(
-          "an 'expression' attribute or child holding " +
-            "'\\n            ${who}\\n          ' would be written back as a " +
-            'quoted literal, since a raw template opens directly after its ' +
-            'quote, and the engine would inject that text rather than evaluate it',
-        ),
-      ],
+      withFields({
+        name: 'greeting',
+        value: '\n            ${who}\n          ',
+      }),
+      [],
     ],
     [
       'a stringValue beside an operaton:expression child carries the stringValue Operaton reads, and reports the child it passes over',
@@ -11671,11 +11661,11 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       ],
     ],
     [
-      'a field the round trip would move to the other slot',
+      'a field the round trip would move to the other slot, as an expression holding a backslash and no opener',
       oneNodeDoc('serviceTask', {
         attrs: 'operaton:class="com.example.W"',
         children: extensionElements(
-          '<operaton:field name="to"><operaton:expression>Hello ${name}</operaton:expression></operaton:field>',
+          '<operaton:field name="to"><operaton:expression>a\\b</operaton:expression></operaton:field>',
         ),
       }),
       [['T', 'extensionAttribute', READ]],
