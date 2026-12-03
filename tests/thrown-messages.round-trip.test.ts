@@ -53,7 +53,7 @@ const NAMELESS_ROOT_WARNING = {
   category: 'unreferencedRoot',
   message:
     "message root 'M_Blank' has no name and was not imported\n" +
-    'note: without a name it cannot be keyed or represented in the script',
+    'note: the script refers to it by its name',
 };
 
 const DANGLING_WARNING = {
@@ -61,7 +61,7 @@ const DANGLING_WARNING = {
   category: 'unmappedConstruct',
   message:
     "the thrown message's reference 'M_Missing' was not imported\n" +
-    'note: Operaton never reads the reference of a thrown message',
+    'note: Operaton ignores it on a thrown message',
 };
 
 describe('a thrown message without a name', () => {

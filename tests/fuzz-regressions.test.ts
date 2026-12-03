@@ -3032,15 +3032,15 @@ const elidedEndWarnings = (end: string): PrintWarning[] => [
     category: 'droppedEdge',
     message:
       `a route into '${end}' was left out of the script\n` +
-      'note: the route has no form in the script, so this part of the script is unstructured\n' +
-      `help: start hand-repair at the marker comment where it belonged, which refers to '${end}'`,
+      'note: the script has no form for this route\n' +
+      `help: hand-repair at the marker comment that refers to '${end}'`,
   },
   {
     elementId: end,
     category: 'refusedStatement',
     message:
-      `step '${end}' has a name the script keeps for the names it derives itself\n` +
-      'note: the printed script draws an error there when it is read back\n' +
+      `step '${end}' matches a reserved id pattern\n` +
+      'note: the printed script draws an error there\n' +
       'help: rename the step in the model and print it again',
   },
 ];
@@ -3079,7 +3079,7 @@ it.each<
   user A
   end EndEvent_p
   start B condition(c)
-  // unstructured region: hand-repair required (dropped edge into EndEvent_p)
+  // unstructured region: hand-repair required (route into 'EndEvent_p' left out)
 }
 `,
   ],
@@ -3109,7 +3109,7 @@ it.each<
   }
   end EndEvent_onboarding
   start Start18 condition(order.paid)
-  // unstructured region: hand-repair required (dropped edge into EndEvent_onboarding)
+  // unstructured region: hand-repair required (route into 'EndEvent_onboarding' left out)
 }
 `,
   ],

@@ -154,7 +154,7 @@ export async function irToXml(
   const { warnings } = await createModdle().fromXML(xml);
   if (warnings.length > 0) {
     throw new Error(
-      `IR to XML produced a document bpmn-moddle cannot re-read: ${warnings[0]!.message}`,
+      `irToXml produced a document bpmn-moddle cannot read back: ${warnings[0]!.message}`,
     );
   }
 
@@ -338,7 +338,7 @@ function resolveActivityRefs(
     const target = byId.get(activityRef);
     if (target === undefined) {
       throw new Error(
-        `A compensation throw in process "${processElement.id}" targets "${activityRef}", which that process does not hold.`,
+        `a compensation throw in process '${processElement.id}' targets '${activityRef}', which that process does not hold`,
       );
     }
     definition.activityRef = target;
@@ -548,9 +548,9 @@ function mergeDeclaration(
     (message !== undefined && (known.thrownWithout || thrownWithout))
   ) {
     const shown = (text: string | undefined): string =>
-      text === undefined ? 'no message' : `"${text}"`;
+      text === undefined ? 'no message' : `'${text}'`;
     throw new Error(
-      `Error code "${decl.code}" is declared with different messages: ${shown(known.decl.message)} and ${shown(decl.message)}.`,
+      `error code '${decl.code}' is declared with different messages: ${shown(known.decl.message)} and ${shown(decl.message)}`,
     );
   }
   byCode.set(decl.code, {
@@ -1120,7 +1120,7 @@ function createFlowNode(
     default: {
       const exhaustive: never = node;
       throw new Error(
-        `Unhandled FlowElement kind: ${JSON.stringify(exhaustive)}`,
+        `unhandled FlowElement kind: ${JSON.stringify(exhaustive)}`,
       );
     }
   }
@@ -1508,7 +1508,7 @@ function buildIoValueElement(
       });
     default: {
       const exhaustive: never = value;
-      throw new Error(`Unhandled IoValue kind: ${JSON.stringify(exhaustive)}`);
+      throw new Error(`unhandled IoValue kind: ${JSON.stringify(exhaustive)}`);
     }
   }
 }
@@ -1851,14 +1851,14 @@ function attachDefaultFlows(
     if (defaultFlowId === undefined) continue;
     if ('loop' in node && repeats(node.loop)) {
       throw new Error(
-        `${node.kind} "${node.id}" is repeated and declares default flow "${defaultFlowId}", which the engine can never take.`,
+        `${node.kind} '${node.id}' is repeated and declares default flow '${defaultFlowId}', which Operaton can never take`,
       );
     }
     const owner = requireById(flowNodeById, node.id);
     const defaultFlow = sequenceFlowById.get(defaultFlowId);
     if (defaultFlow === undefined) {
       throw new Error(
-        `${node.kind} "${node.id}" declares default flow "${defaultFlowId}" that does not exist.`,
+        `${node.kind} '${node.id}' declares default flow '${defaultFlowId}', which does not exist`,
       );
     }
     owner.default = defaultFlow;
@@ -1876,7 +1876,7 @@ function attachBoundaryHosts(
     const host = flowNodeById.get(node.attachedToRef);
     if (host === undefined) {
       throw new Error(
-        `BoundaryEvent "${node.id}" is attached to "${node.attachedToRef}", which is not a flow element of this container.`,
+        `boundary event '${node.id}' is attached to '${node.attachedToRef}', which is not a flow element of this container`,
       );
     }
     boundaryElement.attachedToRef = host;
@@ -1904,7 +1904,7 @@ function pairCompensationHandlers(
     const handler = container.flowElements.find((el) => el.id === handlerId);
     if (handler === undefined || !isActivity(handler)) {
       throw new Error(
-        `BoundaryEvent "${node.id}" refers to compensation handler "${handlerId}", which is not an activity of this container.`,
+        `boundary event '${node.id}' refers to compensation handler '${handlerId}', which is not an activity of this container`,
       );
     }
     const flow = container.sequenceFlows.find(
@@ -1912,7 +1912,7 @@ function pairCompensationHandlers(
     );
     if (flow !== undefined) {
       throw new Error(
-        `Compensation handler "${handlerId}" has sequence flow "${flow.id}", which the engine refuses.`,
+        `compensation handler '${handlerId}' has sequence flow '${flow.id}', which Operaton refuses`,
       );
     }
     const handlerElement = requireById(flowNodeById, handlerId);
@@ -1932,9 +1932,7 @@ function pairCompensationHandlers(
 function requireById<T>(map: Map<string, T>, id: string): T {
   const value = map.get(id);
   if (value === undefined) {
-    throw new Error(
-      `Internal error: no moddle element registered for id "${id}".`,
-    );
+    throw new Error(`no moddle element registered for id '${id}'`);
   }
   return value;
 }

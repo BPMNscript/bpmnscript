@@ -79,23 +79,12 @@ export const SERVICE_TASK_FORM_ATTRIBUTES = formatPlainWordList(
   'and',
 );
 
-function formLines(
-  forms: readonly (readonly [prose: string, attributes: string])[],
-): readonly string[] {
-  return [
-    `help: the supported forms are ${formatPlainWordList(
-      forms.map(([prose, attributes]) => `${prose} (${attributes})`),
-    )}`,
-  ];
-}
-
-/** Closes a refusal of the execution form itself, not of a setting beside it. */
-export const SERVICE_TASK_FORM_LINES = formLines(SERVICE_TASK_FORMS);
-
-/** A thrown message takes the code and external forms, the first four rows. */
-export const THROWN_MESSAGE_FORM_LINES = formLines(
-  SERVICE_TASK_FORMS.slice(0, 4),
-);
+/**
+ * Closes a refusal of the execution form itself, not of a setting beside it.
+ * It names the forms a service task and a thrown message share.
+ */
+export const SERVICE_TASK_FORM_HELP =
+  "help: set 'operaton:class', 'operaton:expression', 'operaton:delegateExpression', or an external 'operaton:topic'";
 
 /**
  * Operaton applies the same mandatory-discriminator rule to every tag its
@@ -141,14 +130,12 @@ export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
   }
 }
 
-const REGISTERED_VALIDATOR_NAMES = formatWordList(
-  FORM_CONSTRAINT_NAMES.filter((name) => name !== 'validator'),
-  'and',
-);
-
 /** Closes a refusal of the constraint's name, not of its config or count. */
 export const FORM_CONSTRAINT_NAME_LINES: readonly string[] = [
-  `note: Operaton registers ${REGISTERED_VALIDATOR_NAMES}, reads a custom validator class or expression off 'validator', and fails the deployment on any other name`,
+  `note: Operaton accepts only ${formatWordList([
+    ...FORM_CONSTRAINT_NAMES.filter((name) => name !== 'validator'),
+    'validator',
+  ])} and refuses to deploy any other name`,
 ];
 
 export class UnsupportedFormFieldConstraintError extends UnsupportedConstructError {
@@ -173,8 +160,7 @@ export class UnsupportedFormFieldConstraintError extends UnsupportedConstructErr
 }
 
 export const SUPPORTED_KINDS_MESSAGE =
-  'note: BPMNscript imports events, tasks, exclusive, parallel, inclusive and event-based gateways, ' +
-  'embedded subprocesses, attempt blocks, call activities and sequence flows';
+  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and every gateway but the complex gateway';
 
 export class UnsupportedElementError extends UnsupportedConstructError {
   declare readonly qname: string;
@@ -191,7 +177,7 @@ export class UnsupportedElementError extends UnsupportedConstructError {
 }
 
 export const VARIABLE_NAME_RULE =
-  'BPMNscript writes a variable name in backticks when the plain form cannot spell it, and a name with a line break has no spelling';
+  'BPMNscript cannot spell a name with a line break, even in backticks';
 
 /**
  * The engine reads and writes a variable under its exact name, and the script
@@ -218,18 +204,19 @@ export class UnsupportedCallActivityError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `call activity '${elementId}' cannot be imported: ${detail}`,
-      [
-        ...notes,
-        "help: name a 'calledElement', and map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'",
-      ],
-      { elementId, detail },
-    );
+    super(`call activity '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 
-type EventPosition = 'start' | 'end' | 'intermediate throw' | 'boundary';
+type EventPosition =
+  | 'start'
+  | 'event subprocess start'
+  | 'end'
+  | 'intermediate throw'
+  | 'boundary';
 
 export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -242,8 +229,7 @@ export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
     definitionType: string,
   ) {
     super(
-      `${eventKind} event '${elementId}' carries an unsupported ` +
-        `${friendlyEventDefinition(definitionType)} definition '${definitionType}'`,
+      `${eventKind} event '${elementId}' carries an unsupported ${friendlyEventDefinition(definitionType)} definition '${definitionType}'`,
       supportedKindsLines(eventKind),
       { elementId, eventKind, definitionType },
     );
@@ -263,10 +249,11 @@ const END_EVENT_TRIGGERS = [
   ...THROW_TRIGGERS,
 ];
 
-export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${formatWordList(HANDLER_START_TRIGGERS)} trigger on its single start event`;
+export const HANDLER_TRIGGER_NOTE =
+  'note: an event subprocess has one start event with one trigger';
 
 export const THROW_CODE_HELP =
-  'help: give a throw or emit the code or name its kind requires, and a compensation at most the step it undoes';
+  'help: refer the throw to a root that declares a code';
 
 export class UnsupportedEventFeatureError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -412,9 +399,8 @@ export class UnsupportedGatewayShapeError extends UnsupportedConstructError {
     detail: string,
     kind: 'exclusive' | 'parallel' = 'exclusive',
     lines: readonly string[] = [
-      `note: Operaton fails the deployment with "${detail}", so no running process exists to write back`,
-      'help: give every route but the fallback a condition, and name the ' +
-        "fallback in the gateway's 'default'",
+      `note: Operaton refuses to deploy it ("${detail}")`,
+      "help: give every outgoing flow but the default a condition, and name the default in 'default'",
     ],
   ) {
     super(`${kind} gateway '${elementId}' cannot be imported`, lines, {
@@ -458,20 +444,23 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
   switch (eventKind) {
     case 'start':
       return [
-        `note: a plain start event carries no definition, a process's start supports ${formatWordList(START_TRIGGERS)}, ` +
-          `and an event handler's start supports ${formatWordList(HANDLER_START_TRIGGERS)}`,
+        `note: a process start supports ${formatWordList(START_TRIGGERS)}`,
+      ];
+    case 'event subprocess start':
+      return [
+        `note: an event subprocess start supports ${formatWordList(HANDLER_START_TRIGGERS)}`,
       ];
     case 'end':
       return [
-        `note: a typed end event supports ${formatWordList(END_EVENT_TRIGGERS)}, ` +
-          "plus 'cancel' inside a block that can be given up",
+        `note: a typed end event supports ${formatWordList(END_EVENT_TRIGGERS)}, plus 'cancel' inside a transaction`,
       ];
     case 'intermediate throw':
-      return [`note: an emit supports ${formatWordList(EMIT_TRIGGERS)}`];
+      return [
+        `note: an intermediate throw event supports ${formatWordList(EMIT_TRIGGERS)}`,
+      ];
     case 'boundary':
       return [
-        `note: a boundary event supports ${formatWordList(BOUNDARY_TRIGGERS_BUT_CANCEL)}, ` +
-          "plus 'cancel' on a block that can be given up",
+        `note: a boundary event supports ${formatWordList(BOUNDARY_TRIGGERS_BUT_CANCEL)}, plus 'cancel' on a transaction`,
       ];
   }
 }

@@ -287,8 +287,8 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ["warning: script task 'T' has an unsupported language tag 'cobol'"],
       [
         carriedAsWritten(
-          "script on 'T' names the language 'cobol', which BPMNscript has no fence alias for\n" +
-            'note: it was imported as written, and the printed script draws a warning there',
+          "script language 'cobol' on 'T' was imported as written\n" +
+            'note: BPMNscript has no fence alias for it',
         ),
       ],
     ],
@@ -317,7 +317,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       [
         carriedAsWritten(
           "an 'operaton:executionListener' on 'T' has 'expression=\"\"'\n" +
-            'note: Operaton evaluates the empty text rather than refusing it, and the rebuilt document carries it',
+            'note: Operaton evaluates the empty text and does nothing',
         ),
       ],
     ],
@@ -340,8 +340,8 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ],
       [
         carriedAsWritten(
-          "the engine cannot use default 'yes' on form field 'ok' of 'T' as written\n" +
-            'note: Operaton reads this text as false on every render of the form, so the printed script draws a warning at the field',
+          "default 'yes' on form field 'ok' of 'T' cannot be used by Operaton\n" +
+            'note: Operaton reads this text as false whenever it renders the form',
         ),
       ],
     ],
@@ -360,12 +360,12 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           elementId: 'T',
           category: 'rewritten' as const,
           message:
-            `injected field '${name}' on 'T' is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n` +
-            'note: the engine injects the same text either way',
+            `injected field '${name}' on 'T' was imported as a 'stringValue' attribute\n` +
+            'note: Operaton injects the same text either way',
         })),
         carriedAsWritten(
-          "shell field 'wait' on 'T' is 'TRUE', which the engine reads as false\n" +
-            "note: Operaton compares it with 'true' case-sensitively, and the printed script draws a warning at the field",
+          "shell field 'wait' on 'T' is 'TRUE', which Operaton reads as false\n" +
+            'note: Operaton reads only a lowercase "true" as true',
         ),
       ],
     ],
@@ -494,7 +494,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
               category: 'extensionAttribute',
               message:
                 "form reference on start 'MS' was not imported\n" +
-                "note: Operaton opens a start form only on the process's default start",
+                "note: Operaton shows a start form only on the process's own start",
             },
           ],
         ] as const,
@@ -542,7 +542,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           category: 'extensionAttribute',
           message:
             "setting 'class' on 'T' was not imported\n" +
-            "note: it has no effect alongside 'operaton:connector'",
+            "note: Operaton ignores it beside 'operaton:connector'",
         },
       ],
     ],
@@ -656,7 +656,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       'a number default that is not an integer',
       oneStep('T', userTaskForm('T', field('n', 'long', 'defaultValue="abc"'))),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'n' has the default 'abc', which the engine cannot use",
+      "the Operaton extension content on 'T' cannot be imported: form field 'n' has the default 'abc', which Operaton cannot use",
     ],
     [
       'an ISO date default on a date field with no pattern',
@@ -665,7 +665,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         userTaskForm('T', field('d', 'date', 'defaultValue="2026-01-31"')),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'd' has the default '2026-01-31', which the engine cannot use",
+      "the Operaton extension content on 'T' cannot be imported: form field 'd' has the default '2026-01-31', which Operaton cannot use",
     ],
     [
       'a due date that is literal text',
@@ -734,7 +734,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'e' has the default 'gold', which the engine cannot use",
+      "the Operaton extension content on 'T' cannot be imported: form field 'e' has the default 'gold', which Operaton cannot use",
     ],
     [
       'a follow-up date that is literal text',
@@ -817,7 +817,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
 const REWRITTEN = (id: string) => ({
   elementId: id,
   category: 'rewritten',
-  message: `'#{' on '${id}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+  message: `'#{' on '${id}' was imported as '\${'\nnote: Operaton evaluates both openers the same way`,
 });
 
 describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is reported under expression-parse-trees', () => {
@@ -1097,13 +1097,13 @@ describe('an empty attribute the engine reads as present', () => {
     [
       'an excluded async job of an async timer catch is reported, since one value governs both jobs',
       timerCatch('operaton:asyncAfter="true" operaton:exclusive="false"'),
-      ["'operaton:exclusive=\"false\"' on the event 'Ev' was dropped"],
+      ["'operaton:exclusive=\"false\"' on event 'Ev' was not imported"],
     ],
     [
       'a non-exclusive timer job on an async timer catch is reported',
       timerCatch('operaton:asyncAfter="true"', 'operaton:exclusive="false"'),
       [
-        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also governs its async job in the rebuilt process",
+        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also sets its async job in the rebuilt process",
       ],
     ],
   ] as const)('%s', async (_title, xml, outcome) => {
@@ -1208,7 +1208,7 @@ const openerWarnings = (body: string) =>
           elementId: 'F_G_Big',
           category: 'rewritten',
           message:
-            "'#{' on 'F_G_Big' is written back as '${'\n" +
+            "'#{' on 'F_G_Big' was imported as '${'\n" +
             'note: Operaton evaluates both openers the same way',
         },
       ]
@@ -1254,9 +1254,9 @@ describe('a flow named after its #{...} condition keeps its name through the rou
     expect(run.importWarnings.map((w) => w.message)).toEqual([
       ...openerWarnings(body).map((w) => w.message),
       `name '${label}' on the flow 'F_G_Big' was not imported\n` +
-        `note: the script has no label for a flow, and the rebuilt document names it by its condition ('${
+        `note: the script has no label for a flow, so the rebuilt flow is named '${
           body.startsWith('#') ? 'v == true' : 'order["div"]'
-        }')`,
+        }'`,
     ]);
   });
 });

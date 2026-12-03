@@ -11,20 +11,22 @@ export const EMPTY_INPUT_MESSAGE = 'the file is empty';
 
 export const NO_PROCESS_MESSAGE = 'the file has no process';
 
-function describeRoot(xml: string): string {
+/** Names the root a document has where a BPMN document has `bpmn:definitions`. */
+export function wrongRootDetail(xml: string): string | undefined {
   const tag = /<([\w:]+)/.exec(xml)?.[1];
-  if (tag === undefined) return '';
+  if (tag === undefined) return undefined;
   // Not one regex: a greedy `[^>]*` lands on the root's last xmlns, not the
   // one for its own prefix.
   const colon = tag.indexOf(':');
   const decl = colon === -1 ? 'xmlns' : `xmlns:${tag.slice(0, colon)}`;
   const uri = new RegExp(`<${tag}[^>]*?\\s${decl}="([^"]+)"`).exec(xml)?.[1];
-  const declared =
-    uri === undefined ? '' : `, and the file declares '${decl}=${uri}'`;
-  return (
-    `\nnote: the root element is '<${tag}>'${declared}, ` +
-    `where BPMN expects '<bpmn:definitions>' in the namespace '${BPMN_NAMESPACE}'`
-  );
+  const found = uri === undefined ? '' : ` in '${uri}'`;
+  return `expected '<bpmn:definitions>' in '${BPMN_NAMESPACE}', found '<${tag}>'${found}`;
+}
+
+function describeRoot(xml: string): string {
+  const detail = wrongRootDetail(xml);
+  return detail === undefined ? '' : `\nnote: ${detail}`;
 }
 
 function printablePreview(text: string): string {

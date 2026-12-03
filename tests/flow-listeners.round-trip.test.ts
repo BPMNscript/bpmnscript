@@ -253,7 +253,7 @@ const IDS_ORDER: NormalizationName[][] = [
 ];
 
 const REWRITTEN_EVENT =
-  "listener on flow 'F2' is written back with the event 'take'";
+  "listener on flow 'F2' was imported with the event 'take'";
 const REWRITTEN_NAMESPACE =
   "the file's 'camunda' namespace was read as the 'operaton' namespace";
 
@@ -455,7 +455,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       [
         'F6',
         'droppedSetting',
-        "listeners on flow 'F6' were not written to the script",
+        "listeners on flow 'F6' were left out of the script",
       ],
     ]);
     expect(linesMatching(run.source, /on take/)).toEqual([]);

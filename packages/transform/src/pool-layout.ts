@@ -114,7 +114,7 @@ async function adoptLayout(
     const target = byId.get(di.bpmnElement?.id);
     if (target === undefined) {
       throw new Error(
-        `The layout of process "${processElement.id}" draws "${di.bpmnElement?.id}", which the process does not hold.`,
+        `the layout of process '${processElement.id}' draws '${di.bpmnElement?.id}', which the process does not hold`,
       );
     }
     di.bpmnElement = target;

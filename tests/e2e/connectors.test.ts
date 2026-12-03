@@ -239,7 +239,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
           category: 'extensionAttribute',
           message:
             "setting 'class' on 'ReadVersion' was not imported\n" +
-            "note: it has no effect alongside 'operaton:connector'",
+            "note: Operaton ignores it beside 'operaton:connector'",
         },
       ]);
       const rebuilt = (await rebuildThroughDsl(SHADOWED_CLASS)).xml;

@@ -86,8 +86,8 @@ function executedCommands(): string[] {
 }
 
 const DROPPED = (id: string): string =>
-  `condition '\${ok}' on the route out of '${id}' was dropped\n` +
-  'note: when the condition is false, Operaton stops the original process with an error';
+  `condition '\${ok}' on the route out of '${id}' was left out of the script\n` +
+  'note: Operaton stops with an error when it is false, while the rebuilt process continues';
 
 type Expected = {
   info?: string[];
@@ -155,10 +155,10 @@ describe('conversion commands: what the author is shown', () => {
         ],
         output: [
           'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
-          "  condition '${ok}' on the route out of 'CheckStock' was dropped\n" +
-            '    note: when the condition is false, Operaton stops the original process with an error',
-          "  condition '${ok}' on the route out of 'ReserveGoods' was dropped\n" +
-            '    note: when the condition is false, Operaton stops the original process with an error',
+          "  condition '${ok}' on the route out of 'CheckStock' was left out of the script\n" +
+            '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
+          "  condition '${ok}' on the route out of 'ReserveGoods' was left out of the script\n" +
+            '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
           'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
           '  line 3: bad default\n    note: it is not an integer',
         ],
@@ -175,7 +175,7 @@ describe('conversion commands: what the author is shown', () => {
         kind: 'unsupported',
         message:
           "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\n" +
-          "note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
+          'note: Operaton refuses to deploy it unless it is WSDL and the WSDL importer is installed',
       },
       {
         error: [
@@ -185,7 +185,7 @@ describe('conversion commands: what the author is shown', () => {
         output: [
           'BPMNscript: "example.bpmn" cannot be decompiled: ' +
             "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'",
-          "  note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
+          '  note: Operaton refuses to deploy it unless it is WSDL and the WSDL importer is installed',
         ],
         returns: undefined,
       },

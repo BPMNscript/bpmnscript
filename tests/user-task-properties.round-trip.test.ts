@@ -95,9 +95,7 @@ describe('a user task property declaration keeps its id, type and engine setting
       'a type the script has no word for is written back as any',
       property('id="Property_6" name="count" operaton:type="long"'),
       ['var count: any (id: "Property_6")'],
-      [
-        "the type 'long' of property 'count' on 'Review' is written back as 'any'",
-      ],
+      ["the type 'long' of property 'count' on 'Review' was imported as 'any'"],
       ['<bpmn:property id="Property_6" name="count" operaton:type="any" />'],
     ],
     [

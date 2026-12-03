@@ -15,7 +15,7 @@ export const camundaAliasWarning = (elementId: string): ImportWarning => ({
   category: 'rewritten',
   message:
     "the file's 'camunda' namespace was read as the 'operaton' namespace\n" +
-    "note: Operaton falls back to the 'camunda' URI wherever the 'operaton' spelling is absent, and the rebuilt document carries 'operaton:' alone",
+    "note: Operaton reads both spellings the same, and the rebuilt process uses 'operaton:'",
 });
 
 export interface ImportFirst {

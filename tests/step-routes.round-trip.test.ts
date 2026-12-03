@@ -608,7 +608,7 @@ describe('what the comparison still normalizes once routes sit on the step', () 
         '  var b: any',
         '  start S',
         '  service Check(expression: "${run}")',
-        '  // unstructured region: hand-repair required (split Check degraded to jumps; was inclusive)',
+        "  // unstructured region: hand-repair required (split 'Check' printed as jumps, was inclusive)",
         '  if (a == 1) {',
         '    goto Small',
         '  } else if (b == 2) {',

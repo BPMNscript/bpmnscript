@@ -159,7 +159,7 @@ describe('irToXml: document', () => {
       minimalProcess([
         { kind: 'inclusiveGateway', id: 'Fork', defaultFlowId: 'F_absent' },
       ]),
-      'inclusiveGateway "Fork" declares default flow "F_absent"',
+      "inclusiveGateway 'Fork' declares default flow 'F_absent'",
     ],
     [
       'a default flow on a repeated step, which the engine can never take',
@@ -171,7 +171,7 @@ describe('irToXml: document', () => {
           defaultFlowId: 'F',
         },
       ]),
-      'userTask "T" is repeated and declares default flow "F", which the engine can never take.',
+      "userTask 'T' is repeated and declares default flow 'F', which Operaton can never take",
     ],
     [
       'a boundary event whose host sits inside a sub-process',
@@ -179,7 +179,7 @@ describe('irToXml: document', () => {
         chainedSub('Sub', [{ kind: 'userTask', id: 'Host' }]),
         boundaryEvent('Boundary_Host_x', 'Host', messageDef('Ping')),
       ]),
-      'BoundaryEvent "Boundary_Host_x" is attached to "Host", which is not a flow element of this container.',
+      "boundary event 'Boundary_Host_x' is attached to 'Host', which is not a flow element of this container",
     ],
     [
       'a compensation handler with a sequence flow',
@@ -195,7 +195,7 @@ describe('irToXml: document', () => {
         ],
         [edge('Undo', 'E', { id: 'F_undo' })],
       ),
-      'Compensation handler "Undo" has sequence flow "F_undo", which the engine refuses.',
+      "compensation handler 'Undo' has sequence flow 'F_undo', which Operaton refuses",
     ],
     [
       "a compensation handler outside the boundary's container",
@@ -207,7 +207,7 @@ describe('irToXml: document', () => {
           compensationHandler: 'Undo',
         },
       ]),
-      'BoundaryEvent "B" refers to compensation handler "Undo", which is not an activity of this container.',
+      "boundary event 'B' refers to compensation handler 'Undo', which is not an activity of this container",
     ],
     [
       'a compensation handler that is an event',
@@ -219,7 +219,7 @@ describe('irToXml: document', () => {
           compensationHandler: 'Undo',
         },
       ]),
-      'BoundaryEvent "B" refers to compensation handler "Undo", which is not an activity of this container.',
+      "boundary event 'B' refers to compensation handler 'Undo', which is not an activity of this container",
     ],
     [
       'a compensation throw targeting nothing in its process',
@@ -229,7 +229,7 @@ describe('irToXml: document', () => {
           activityRef: 'Absent',
         }),
       ]),
-      'A compensation throw in process "p" targets "Absent", which that process does not hold.',
+      "a compensation throw in process 'p' targets 'Absent', which that process does not hold",
     ],
   ])('refuses %s', async (_title, ir, message) => {
     await expect(irToXml([ir])).rejects.toThrow(message);
@@ -934,8 +934,8 @@ describe('irToXml: several processes', () => {
   });
 
   it.each([
-    ['another message', '(message: "refused")', '"refused" and "declined"'],
-    ['no message', '', 'no message and "declined"'],
+    ['another message', '(message: "refused")', "'refused' and 'declined'"],
+    ['no message', '', "no message and 'declined'"],
   ])(
     'refuses one error code declared with %s in another process',
     async (_title, declaration, messages) => {
@@ -946,7 +946,7 @@ describe('irToXml: several processes', () => {
       await expect(
         irToXml([await parseIr(other), await parseIr(billing)]),
       ).rejects.toThrow(
-        `Error code "DECLINED" is declared with different messages: ${messages}.`,
+        `error code 'DECLINED' is declared with different messages: ${messages}`,
       );
     },
   );

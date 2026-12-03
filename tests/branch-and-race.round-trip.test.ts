@@ -295,7 +295,7 @@ it('prints a fork fallback only it reaches beside an if (true) the script accept
       elementId: 'Gateway_1_fork',
       category: 'defaultFlow',
       message: [
-        "the fallback of gateway 'Gateway_1_fork' was not written",
+        "the fallback of gateway 'Gateway_1_fork' was left out of the script",
         'note: a branch without a condition always runs, so the fallback never does',
       ].join('\n'),
     },

@@ -1786,7 +1786,7 @@ describe('irToDsl: routes leaving a loop beside the two it is built from', () =>
 describe('irToDsl: a loop head whose exit is listed before its route into the body', () => {
   // The engine tests the exit first, which `while (c)` cannot say, so the loop
   // stays unfolded and its back edge becomes the hand-repair marker.
-  const marker = `${UNSTRUCTURED_MARKER} (dropped edge into L)`;
+  const marker = `${UNSTRUCTURED_MARKER} (route into 'L' left out)`;
   it.each<[title: string, exits: SequenceFlow[], body: string[]]>([
     [
       'an exit listed first keeps its place ahead of the body',
@@ -1885,7 +1885,7 @@ describe('irToDsl: a loop route with no condition listed before a conditioned on
     }
     return trace;
   };
-  const marker = `${UNSTRUCTURED_MARKER} (dropped edge into L)`;
+  const marker = `${UNSTRUCTURED_MARKER} (route into 'L' left out)`;
 
   it.each<
     [
@@ -2689,7 +2689,7 @@ describe('irToDsl: whether a synthesized terminal prints', () => {
         expect(dsl).not.toContain(`${side} ${id}`);
         expect(dsl).not.toContain(`goto ${id}`);
         if ('name' in payload) expect(dsl).not.toContain(payload.name);
-        expect(dsl).toContain(`${UNSTRUCTURED_MARKER} (dropped edge into`);
+        expect(dsl).toContain(`${UNSTRUCTURED_MARKER} (route into '`);
       } else {
         expect(dsl).toContain(expected);
         expect(dsl).toContain(`goto ${id}`);
@@ -3242,10 +3242,10 @@ describe('irToDsl: prose comes back byte for byte', () => {
 
 // `never` holds a neighbouring report's phrase, keeping two reports apart.
 const REPORT = {
-  label: { category: 'label', says: ['block structure'] },
+  label: { category: 'label', says: ['no statement in the script'] },
   documentation: {
     category: 'documentation',
-    says: ['block structure', 'carries it'],
+    says: ['no statement in the script', 'carry it'],
     never: ['label'],
   },
   refusedStatement: {
@@ -3258,7 +3258,7 @@ const REPORT = {
   },
   degradedSplit: {
     category: 'degradedSplit',
-    says: ['leaves as a jump', 'runs at most one branch'],
+    says: ['was printed as jumps', 'runs at most one branch'],
   },
   emptySplit: {
     category: 'degradedSplit',
@@ -3266,16 +3266,12 @@ const REPORT = {
   },
   crossBranchJump: {
     category: 'refusedStatement',
-    says: ['crosses', 'draws an error'],
+    says: ['enters a branch', 'draws an error'],
     never: ['rename the step'],
   },
   raceCondition: {
     category: 'droppedCondition',
-    says: [
-      'on a branch of',
-      'takes the first to resolve',
-      'the run is the same without it',
-    ],
+    says: ['on a branch of event-based gateway', 'Operaton ignores conditions'],
     never: ['stops with an error'],
   },
   droppedFlowCondition: {
@@ -3289,22 +3285,22 @@ const REPORT = {
   },
   unweighedBranch: {
     category: 'droppedCondition',
-    says: ['takes every route', 'the run is the same without it'],
+    says: ['on a branch of parallel gateway', 'Operaton ignores conditions'],
     never: ['stops the run'],
   },
   forkFallbackCondition: {
     category: 'defaultFlow',
-    says: ['on the fallback', 'the run is the same without it'],
+    says: ['on the fallback', 'Operaton ignores the condition'],
     never: ['stops the run'],
   },
   choiceFallbackCondition: {
     category: 'defaultFlow',
     says: ['on the fallback', 'refuses to deploy'],
-    never: ['the run is the same without it'],
+    never: ['Operaton ignores'],
   },
   droppedFallback: {
     category: 'defaultFlow',
-    says: ['fallback of gateway', 'was not written', 'never does'],
+    says: ['fallback of gateway', 'was left out of the script', 'never does'],
   },
   droppedRoutes: {
     category: 'droppedEdge',
@@ -3316,11 +3312,11 @@ const REPORT = {
   },
   droppedSetting: {
     category: 'droppedSetting',
-    says: ['engine settings', 'block structure', 'runs without them'],
+    says: ['engine settings', 'no statement in the script'],
   },
   droppedListener: {
     category: 'droppedSetting',
-    says: ['listeners on gateway', 'block structure', 'runs without them'],
+    says: ['listeners on gateway', 'no statement in the script'],
     never: ['engine settings'],
   },
 } as const satisfies Record<
@@ -3445,7 +3441,7 @@ describe('warnings: edges with no form in the script', () => {
     const ring = printDsl([ir]);
 
     expect(ring.source).toContain(
-      `${UNSTRUCTURED_MARKER} (dropped edge into Ring1)`,
+      `${UNSTRUCTURED_MARKER} (route into 'Ring1' left out)`,
     );
     expect(ring.source).not.toContain('goto Ring');
     // The ring is reached from the jump and again from the closing sweep.
@@ -3520,10 +3516,10 @@ describe('irToDsl: a split degraded to jumps keeps its conditions on them', () =
     const { source, warnings } = printDsl([ir]);
 
     expect(source).toContain(
-      `${UNSTRUCTURED_MARKER} (split Race degraded to jumps; was event-based)`,
+      `${UNSTRUCTURED_MARKER} (split 'Race' printed as jumps, was event-based)`,
     );
     expect(source).toContain(
-      `${UNSTRUCTURED_MARKER} (split C1 degraded to jumps; was parallel)`,
+      `${UNSTRUCTURED_MARKER} (split 'C1' printed as jumps, was parallel)`,
     );
     expectReports(warnings, ['degradedSplit', 'Race'], ['degradedSplit', 'C1']);
     await printed(ir);
@@ -3535,12 +3531,12 @@ describe('irToDsl: a split with no route out', () => {
     [
       'a parallel split ends the run there, as the script does',
       'parallelGateway',
-      'ends the run here',
+      'inside a fork the join never completes',
     ],
     [
       'an inclusive split stops the model with an error',
       'inclusiveGateway',
-      'stops the run with an error',
+      'stops the run here with an error',
     ],
     [
       'a wait with nothing to wait for holds the model forever',
@@ -3619,8 +3615,8 @@ describe('irToDsl: a parallel join with no route out', () => {
         elementId: 'J',
         category: 'degradedSplit',
         message:
-          "parallel gateway 'J' has no route out, and the script goes on after the block it joins\n" +
-          "note: the engine ends the path at 'J', so the run is the same only where the rebuilt path ends right after the block, with no enclosing join waiting for it",
+          "parallel gateway 'J' has no route out, but the printed script goes on after its block\n" +
+          'note: Operaton ends the path there, so the run differs unless nothing follows the block',
       },
     ]);
     await printed(ir);
@@ -3717,7 +3713,7 @@ describe('irToDsl: a split that routes back into itself', () => {
       gateway('G'),
       [edge('G', 'G'), edge('G', 'A', { condition: '${go}' })],
       '  if (true) {\n' +
-        `    ${UNSTRUCTURED_MARKER} (dropped edge into G)\n` +
+        `    ${UNSTRUCTURED_MARKER} (route into 'G' left out)\n` +
         '  } else if (go) {\n' +
         '  }\n',
       [['droppedEdge', 'G']],
@@ -3730,7 +3726,7 @@ describe('irToDsl: a split that routes back into itself', () => {
         edge('G', 'A', { id: 'F_on' }),
       ],
       '  if (again) {\n' +
-        `    ${UNSTRUCTURED_MARKER} (dropped edge into G)\n` +
+        `    ${UNSTRUCTURED_MARKER} (route into 'G' left out)\n` +
         '  }\n',
       [['droppedEdge', 'G']],
     ],
@@ -4189,7 +4185,7 @@ describe('irToDsl: an event sub-process a flow edge leads into', () => {
       [edge('S', 'H')],
     );
 
-    expect(() => printDsl([ir])).toThrow(/flow edge/);
+    expect(() => printDsl([ir])).toThrow(/reached through a flow/);
   });
 });
 
@@ -4285,7 +4281,7 @@ describe('warnings: a condition the script has nowhere to write', () => {
     const { source, warnings } = printDsl([ir]);
 
     expect(source).not.toContain('goto A');
-    expect(source).toContain('(dropped edge into A)');
+    expect(source).toContain("(route into 'A' left out)");
     expect(bodyOf(source)).not.toContain('approved');
     expectReports(
       warnings,
@@ -4653,14 +4649,14 @@ describe('a route the engine never takes', () => {
     elementId: id,
     category: 'droppedEdge',
     message:
-      `routes after the unconditioned route of gateway '${id}' were not written\n` +
+      `routes after the unconditioned route of gateway '${id}' were left out of the script\n` +
       'note: Operaton takes the first route without a condition, so the routes after it never run',
   });
   const droppedFallback = (id: string): PrintWarning => ({
     elementId: id,
     category: 'defaultFlow',
     message:
-      `the fallback of gateway '${id}' was not written\n` +
+      `the fallback of gateway '${id}' was left out of the script\n` +
       'note: a branch without a condition always runs, so the fallback never does',
   });
   // No branch carries a condition, so the rebuilt block joins as a parallel one.
@@ -4669,14 +4665,14 @@ describe('a route the engine never takes', () => {
     category: 'changedJoin',
     message:
       `inclusive gateway '${id}' was printed as the join of a 'parallel' block\n` +
-      `note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where '${id}' goes on`,
+      'note: the rebuilt join waits for every branch and can wait forever when a boundary event leads one away',
   });
   const plainWait = (id: string): PrintWarning => ({
     elementId: id,
     category: 'foldedGateway',
     message:
-      `gateway '${id}' with one branch was written as a plain wait\n` +
-      'note: an instance waiting there shows the event as its current step, where the original shows the gateway',
+      `gateway '${id}' with one branch was printed as a plain wait\n` +
+      'note: a waiting instance shows the event as its current step instead of the gateway',
   });
 
   // `A` runs before the gateway, so a route back to it is reached without that route.
@@ -5939,7 +5935,7 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     expect(source).toContain('while (again) {');
     expectReports(warnings, ['degradedSplit', 'Review']);
     expect(warnings[0]!.message.split('\n')[0]).toBe(
-      "element 'Review' was printed as jumps and its split was lost",
+      "element 'Review' was printed as jumps",
     );
     await printed(ir);
   });
@@ -6113,9 +6109,9 @@ describe('irToDsl: race', () => {
     expect(source).toBe(
       'process p {\n' +
         '  start S\n' +
-        `  ${UNSTRUCTURED_MARKER} (split Gateway_p_1_race degraded to jumps; was event-based)\n` +
+        `  ${UNSTRUCTURED_MARKER} (split 'Gateway_p_1_race' printed as jumps, was event-based)\n` +
         '  if (true) {\n' +
-        `    ${UNSTRUCTURED_MARKER} (dropped edge into Catch_p_1_b0)\n` +
+        `    ${UNSTRUCTURED_MARKER} (route into 'Catch_p_1_b0' left out)\n` +
         '  } else {\n' +
         '    goto Chase\n' +
         '  }\n' +
@@ -7180,8 +7176,8 @@ describe('irToDsl: script conditions', () => {
         elementId: 'Split',
         category: 'defaultFlow',
         message:
-          "condition 'b\\n  && c' on the fallback of exclusive gateway 'Split' was dropped\n" +
-          'note: an exclusive gateway takes one route, and the engine refuses to deploy one whose fallback is weighed, so the original process does not deploy, while the rebuilt one deploys and runs',
+          "condition 'b\\n  && c' on the fallback of exclusive gateway 'Split' was left out of the script\n" +
+          'note: Operaton refuses to deploy a fallback with a condition, so only the rebuilt process deploys',
       },
     ]);
   });
@@ -7709,8 +7705,8 @@ x = 1\`\`\`
     elementId: flowId,
     category: 'droppedSetting',
     message:
-      `listeners on flow '${flowId}' were not written to the script\n` +
-      'note: the script has no block where this flow starts, so the process runs without them',
+      `listeners on flow '${flowId}' were left out of the script\n` +
+      'note: the script has no block where this flow starts',
   });
 
   it.each([
@@ -7836,8 +7832,8 @@ x = 1\`\`\`
           elementId: 'M',
           category: 'skippedJoin',
           message:
-            "a jump was printed past gateway 'M' and its join was lost\n" +
-            "note: each route jumps to 'B' without waiting, so 'B' and what follows run once per route instead of once",
+            "a jump was printed past join 'M'\n" +
+            "note: each route jumps to 'B' without waiting, so 'B' runs once per route",
         },
         unplaced('Joined'),
       ],

@@ -300,7 +300,7 @@ function nestedBuilder(parent: Builder): Builder {
 export function astToIr(model: Model): BpmnDocument {
   const [first, ...rest] = model.processes;
   if (!first) {
-    throw new Error('astToIr: the model contains no process definitions.');
+    throw new Error('astToIr: the model contains no process definitions');
   }
   const taken = new Set([
     ...model.processes.flatMap((process) => process.name ?? []),
@@ -696,7 +696,7 @@ function lowerElement(builder: Builder, stmt: Statement, x: string): Frontier {
     return lowerIntermediateCatch(builder, stmt, x);
   }
   throw new Error(
-    `astToIr: unexpected statement type '${(stmt as { $type: string }).$type}'.`,
+    `astToIr: unexpected statement type '${(stmt as { $type: string }).$type}'`,
   );
 }
 
@@ -811,7 +811,7 @@ function toVarType(type: string): VarType {
   const mapped = VAR_TYPES.find((t) => t === type);
   if (mapped === undefined) {
     throw new Error(
-      `astToIr: unsupported var type '${type}' (expected ${formatPlainWordList(VAR_TYPES)}).`,
+      `astToIr: unsupported var type '${type}', expected ${formatPlainWordList(VAR_TYPES)}`,
     );
   }
   return mapped;
@@ -925,7 +925,7 @@ function toFormFieldType(type: string): FormFieldType {
   const mapped = FORM_FIELD_TYPES.find((t) => t === type);
   if (mapped === undefined) {
     throw new Error(
-      `astToIr: unsupported form field type '${type}' (expected ${formatPlainWordList(FORM_FIELD_TYPES)}).`,
+      `astToIr: unsupported form field type '${type}', expected ${formatPlainWordList(FORM_FIELD_TYPES)}`,
     );
   }
   return mapped;
@@ -1135,7 +1135,7 @@ function toDecisionResultMapping(mapping: string) {
   const mapped = DECISION_RESULT_MAPPINGS.find((m) => m === mapping);
   if (mapped === undefined) {
     throw new Error(
-      `astToIr: unsupported decision result mapping '${mapping}' (expected ${formatPlainWordList(DECISION_RESULT_MAPPINGS)}).`,
+      `astToIr: unsupported decision result mapping '${mapping}', expected ${formatPlainWordList(DECISION_RESULT_MAPPINGS)}`,
     );
   }
   return mapped;

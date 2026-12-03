@@ -75,7 +75,7 @@ An empty or blank id is an import refusal, and a validator error, because the pl
 An id holding `${` draws a warning in the editor, because the plug-in looks the id up by its literal text and a reader used to expressions in a `topic` expects an evaluation.
 The validator and importer accept any other id and leave unknown ids to the engine.
 
-An implementation attribute beside a connector is dropped on import with one warning per attribute, in the shape every shadowed binding gets: `setting 'class' on '<id>' was not imported`, with the note that it has no effect alongside `operaton:connector`.
+An implementation attribute beside a connector is dropped on import with one warning per attribute, in the shape every shadowed binding gets: `setting 'class' on '<id>' was not imported`, with the note that Operaton ignores it beside `operaton:connector`.
 The plug-in replaces the behaviour the attribute built on every engine that reads the connector at all, so the warning carries no flag for a setting the engine reads.
 A decision reference is the one exception, because `parseDmnBusinessRuleTask` makes the step its own scope and the plug-in keeps that scope.
 Its warning carries the flag unless the step's own mapping makes the step a scope as well, which holds on a step that is not repeated.
