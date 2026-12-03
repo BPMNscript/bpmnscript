@@ -9,8 +9,9 @@ Write executable business processes as text, compile them to BPMN 2.0 XML, and r
 
 BPMNscript is a textual language for executable BPMN 2.0 processes.
 Its compiler writes standard BPMN 2.0 XML with a generated diagram, which [Operaton](https://operaton.org/) deploys and any BPMN modeler opens.
-It also reads an existing `.bpmn` file back into a script, and the [round-trip results](#round-trip-results) show how often the rebuild runs on Operaton the same way as the original.
-Steps run in the order you write them, so there are no sequence flows to draw and no layout to maintain, and a process lives in git next to the code it calls, with diffs, completion and compile-time checks.
+It also reads an existing `.bpmn` file back into a script, and the [round-trip results](#round-trip-results) show how often the rebuild matches the original in everything Operaton reads.
+Steps run in the order you write them, so there are no sequence flows to draw and no layout to maintain.
+A process lives in git next to the code it calls, with diffs, completion and compile-time checks.
 
 An invoice over 1,000 needs a senior approval, and a Java delegate approves the rest:
 
@@ -32,13 +33,14 @@ process invoice-approval {
 ```
 
 `bpmns build` compiles it to an executable process with a start form, two user tasks, a service task, and an exclusive split and join with the condition and a default flow, laid out as a diagram.
-Across the 35 example programs, the XML without its diagram is a median 6.68 times as long as the source ([notation report](https://github.com/BPMNscript/validation/blob/main/results/notation/report.md)).
+Across the 35 example programs, counted in non-whitespace characters, the XML without its diagram and collaboration is a median 6.68 times as long as the source ([notation report](https://github.com/BPMNscript/validation/blob/main/results/notation/report.md)).
 
 ## Round-trip results
 
 The [validation](https://github.com/BPMNscript/validation) repository measures v0.3.0 on three sets.
 Each model is imported, printed as BPMNscript, compiled back to XML and compared with the original (a generated program is compiled first), and the models of the first two sets are deployed to Operaton 2.1.0 on both sides.
-A model passes when Operaton runs the rebuild the same way as the original and the import dropped nothing Operaton reads, so every refusal, divergence and crash counts against the rate.
+A model passes when the comparison finds the rebuild equivalent to the original in what Operaton reads, up to the tolerances the reports list, and the import dropped nothing Operaton reads.
+Every refusal, divergence and crash counts against the rate.
 
 | Set                                                                                                                | Models |         Passed |
 | ------------------------------------------------------------------------------------------------------------------ | -----: | -------------: |
@@ -103,10 +105,12 @@ Control flow uses structured statements (`if`, `while`, `parallel`, `goto`), and
 The [language reference](packages/language/README.md) lists every statement, the BPMN element it compiles to, and the settings it takes.
 The [examples](examples/README.md) cover one construct or combination each.
 
-## Round-tripping
+## Importing BPMN
 
-BPMN can express more than BPMNscript has a form for, and a decompile warns or refuses whenever that would change what a process runs ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)).
+BPMN can express more than BPMNscript has a form for, and a decompile is designed to warn or refuse whenever that would change what a process runs ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)).
+The [corpus report](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md) counts the divergences that slipped through without a warning.
 It refuses a construct the language can't express or Operaton can't run, drops content BPMNscript doesn't carry (such as a lane or a text annotation) with a warning per item, and warns about every construct it imports in a changed form.
+Engine settings a modeler tunes on a step, such as async continuations, listeners, input/output parameters and forms, import without a warning.
 Diagram coordinates are discarded, since every compile generates the layout again.
 The [import contract](packages/transform/README.md#the-import-contract) lists every refusal and warning, and [BPMN coverage](docs/bpmn-coverage.md) shows what happens to each BPMN element.
 
