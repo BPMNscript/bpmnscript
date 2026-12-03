@@ -739,12 +739,14 @@ async function drawn(xml: string): Promise<string[]> {
   ];
 }
 
+// Parsed once at load: walking every source takes longer than a test timeout under load.
+const SPELLED = SOURCES.flatMap(spelledMessages);
+
 describe('every diagnostic has a short lowercase headline without a final period, then at most one short note and help line, plain wording, and no engine method name', () => {
   it('in every message the sources spell', () => {
-    const spelled = SOURCES.flatMap(spelledMessages);
-    expect(spelled.length).toBeGreaterThan(500);
+    expect(SPELLED.length).toBeGreaterThan(500);
     expect(
-      spelled.flatMap(({ at, message }) => {
+      SPELLED.flatMap(({ at, message }) => {
         const fault = shapeFault(message);
         return fault === undefined ? [] : [`${at}: ${fault}`];
       }),

@@ -39,7 +39,7 @@ export async function buildAction(
   if (!extensions.includes(path.extname(resolvedInput))) {
     fail(
       2,
-      `error: expected a file with one of these extensions: ${extensions.join(', ')}\n` +
+      `${fileName}: error: expected a file with one of these extensions: ${extensions.join(', ')}\n` +
         "  help: decompile a .bpmn file with 'bpmns parse'",
     );
   }
@@ -86,7 +86,7 @@ export async function buildAction(
     // Operaton deploys the document without a diagram.
     xml = err.xml;
     warn(
-      `warning: the file was written without a diagram\n  note: ${err.message}`,
+      `${fileName}: warning: the file was written without a diagram\n  note: ${err.message}`,
     );
   }
 

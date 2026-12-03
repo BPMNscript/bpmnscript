@@ -589,7 +589,8 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'order.txt',
       VALID_DSL,
       2,
-      'error: expected a file with one of these extensions: .bpmnscript\n' +
+      (inputPath) =>
+        `${inputPath}: error: expected a file with one of these extensions: .bpmnscript\n` +
         "  help: decompile a .bpmn file with 'bpmns parse'",
     ),
     refusedFile(

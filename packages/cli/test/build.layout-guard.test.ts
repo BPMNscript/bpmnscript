@@ -15,7 +15,7 @@ describe('bpmns build: layoutProcess guard', () => {
 
     expect(run.exit).toBeUndefined();
     expect(run.stderr).toEqual([
-      'warning: the file was written without a diagram\n' +
+      '<dir>/input.bpmnscript: warning: the file was written without a diagram\n' +
         "  note: 'bpmn-auto-layout' failed to lay out the process: Cannot set properties of undefined",
     ]);
     expect(run.output).toBeDefined();

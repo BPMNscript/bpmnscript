@@ -10,6 +10,7 @@ import {
   CONDITION_TRIGGER_KEYS,
   CONDITIONAL_VARIABLE_EVENTS,
   CONDITIONAL_VARIABLE_EVENTS_LIST,
+  nestsTemplate,
   VARIABLE_EVENTS_KEY,
   VARIABLE_NAME_KEY,
   visibleEntry,
@@ -63,7 +64,7 @@ import {
   TYPE_BINDING_VALUES,
   USER_TASK_VERBATIM_KEYS,
   variableEventEntries,
-  withoutStringLiterals,
+  withArticle,
 } from '@bpmn-script/language';
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
@@ -2767,7 +2768,7 @@ function attachDefaultFlows(
     if (defaultFlowId === undefined) continue;
     const index = flowElements.findIndex((fe) => fe.id === child.id);
     const mapped = flowElements[index];
-    if (mapped === undefined || !isActivity(mapped)) continue;
+    if (mapped === undefined || !hasActivityNoun(mapped)) continue;
     const routes = sequenceFlows.some(
       (sf) => sf.id === defaultFlowId && sf.sourceRef === mapped.id,
     );
@@ -2997,7 +2998,7 @@ function withRepetition(
   child: ModdleElement,
   warnings: ImportWarning[],
 ): FlowElement {
-  if (!isActivity(mapped)) return mapped;
+  if (!hasActivityNoun(mapped)) return mapped;
   const loop = readLoopCharacteristics(child, mapped.id, warnings);
   return loop === undefined ? mapped : { ...mapped, loop };
 }
@@ -3016,7 +3017,7 @@ const ACTIVITY_NOUNS = {
 type ActivityKind = keyof typeof ACTIVITY_NOUNS;
 type ActivityElement = Extract<FlowElement, { kind: ActivityKind }>;
 
-const isActivity = (el: FlowElement): el is ActivityElement =>
+const hasActivityNoun = (el: FlowElement): el is ActivityElement =>
   Object.hasOwn(ACTIVITY_NOUNS, el.kind);
 
 /** One IR kind covers three tags. */
@@ -3042,10 +3043,6 @@ function activityNoun(host: ActivityElement): string {
   return ACTIVITY_NOUNS[host.kind];
 }
 
-/** `u` opens only `user task`. */
-const withArticle = (noun: string): string =>
-  `${/^[aeio]/i.test(noun) ? 'an' : 'a'} ${noun}`;
-
 /**
  * The hosts `BpmnParse.parseBoundaryEvents` allows an escalation boundary on.
  */
@@ -3067,7 +3064,7 @@ function checkBoundaryEventHosts(
 ): void {
   const activityById = new Map<string, ActivityElement>();
   for (const el of flowElements) {
-    if (isActivity(el)) {
+    if (hasActivityNoun(el)) {
       activityById.set(el.id, el);
     }
   }
@@ -8075,11 +8072,6 @@ function openerRewriteWarning(
     category: 'rewritten',
     message: `'#{' on '${elementId}' was imported as '\${'\nnote: Operaton evaluates both openers the same way`,
   };
-}
-
-/** A second opener before the first template closes, outside any string literal. */
-function nestsTemplate(text: string): boolean {
-  return /[$#]\{[^}]*[$#]\{/.test(withoutStringLiterals(text));
 }
 
 function conditionTypeRefusal(
