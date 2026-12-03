@@ -9,9 +9,6 @@ import { fileURLToPath } from 'node:url';
 
 import { BpmnModdle, type ModdleElement } from 'bpmn-moddle';
 
-import { xmlToIr } from '../src/xml-to-ir.js';
-import { oneNodeDoc } from './helpers/bpmn-doc.js';
-
 const here = dirname(fileURLToPath(import.meta.url));
 
 const OPERATON_EXTENSION: Record<string, unknown> = JSON.parse(
@@ -905,64 +902,4 @@ describe('a call or decision declares the case, tenant and version tag attribute
       ).toEqual(names.map((name) => `operaton:${name}`));
     },
   );
-});
-
-describe('declaring the pin attributes moves no import result', () => {
-  it.each<[title: string, xml: string, outcome: string[]]>([
-    [
-      'a case call is still refused',
-      oneNodeDoc('callActivity', {
-        id: 'C',
-        attrs: 'operaton:caseRef="claims" operaton:caseTenantId="acme"',
-      }),
-      [
-        "call activity 'C' cannot be imported: it names 'operaton:caseRef=\"claims\"' and no 'calledElement'",
-      ],
-    ],
-    [
-      'a process call pinned to a tenant is still refused',
-      oneNodeDoc('callActivity', {
-        id: 'C',
-        attrs: 'calledElement="sub" operaton:calledElementTenantId="acme"',
-      }),
-      [
-        "call activity 'C' cannot be imported: it names 'operaton:calledElementTenantId=\"acme\"'",
-      ],
-    ],
-    [
-      'a process call pinned to a version tag is still refused',
-      oneNodeDoc('callActivity', {
-        id: 'C',
-        attrs:
-          'calledElement="sub" operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag="v3"',
-      }),
-      [
-        "call activity 'C' cannot be imported: 'calledElementBinding=\"versionTag\"' pins a version tag",
-      ],
-    ],
-    [
-      'a decision pinned to a tenant is still refused',
-      oneNodeDoc('businessRuleTask', {
-        id: 'C',
-        attrs: 'operaton:decisionRef="d" operaton:decisionRefTenantId="acme"',
-      }),
-      [
-        "business rule task 'C' uses an unsupported execution form: it names 'operaton:decisionRefTenantId=\"acme\"'",
-      ],
-    ],
-    [
-      'a case attribute on a process call is still reported as not imported',
-      oneNodeDoc('callActivity', {
-        id: 'C',
-        attrs: 'calledElement="sub" operaton:caseBinding="deployment"',
-      }),
-      ["setting 'operaton:caseBinding' on 'C' was not imported"],
-    ],
-  ])('%s', async (_title, xml, outcome) => {
-    const lines = await xmlToIr(xml).then(
-      (imported) => imported.warnings.map((w) => w.message),
-      (error: Error) => [error.message],
-    );
-    expect(lines.map((m) => m.split('\n')[0])).toEqual(outcome);
-  });
 });

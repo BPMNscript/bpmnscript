@@ -76,8 +76,10 @@ import {
   START_TRIGGERS,
   STARTABLE_KEY,
   TASK_PRIORITY_KEY,
+  TENANT_KEY,
   TYPE_BINDING_KEY,
   TYPE_BINDING_VALUES,
+  VERSION_TAG_KEY,
   caughtBindingsOf,
   declaredCodeOf,
   settingsOf,
@@ -147,6 +149,7 @@ import type {
 import type {
   BpmnDocument,
   BpmnProcess,
+  CallableBinding,
   CallVariableMapper,
   CallVariableMapping,
   CatchEventDefinition,
@@ -886,10 +889,6 @@ function codeBinding(attrs: KeyValueAttr[]): CodeBinding | undefined {
 /** A binding block with no key; the validator reports it. */
 const NO_BINDING: CodeBinding = { kind: 'class', className: '' };
 
-/**
- * A thrown message reads {@link writtenBinding} alone: its block takes no
- * request or response lines for a connector.
- */
 function serviceTaskBinding(
   attrs: KeyValueAttr[],
   params: AstIoParameter[],
@@ -991,7 +990,8 @@ function businessRuleBinding(
     kind: 'decision',
     decisionRef,
     ...defined({
-      binding: versionBinding(attrs),
+      binding: callableBinding(attrs),
+      tenantId: elAttrValue(attrs, TENANT_KEY),
       mapDecisionResult:
         mapping === undefined ? undefined : toDecisionResultMapping(mapping),
     }),
@@ -1505,7 +1505,8 @@ function thrownMessageBinding(
   if (def.kind !== 'message') {
     return {};
   }
-  const binding = writtenBinding(settingsOf(stmt.items));
+  const attrs = settingsOf(stmt.items);
+  const binding = writtenBinding(attrs) ?? connectorBinding(attrs, stmt.params);
   return binding === undefined
     ? {}
     : { binding: withDeclaredFields(binding, stmt.params) };
@@ -1680,16 +1681,21 @@ function namedTriggerDefinition(
 
 function lowerCallActivity(builder: Builder, stmt: AstCallActivity): Frontier {
   const settings = settingsOf(stmt.items);
-  const calledElement = attrValue(settings, 'process') ?? '';
+  const processKey = attrValue(settings, 'process');
+  const caseKey = attrValue(settings, 'case');
   const { inMappings, outMappings } = lowerCallMappings(stmt.mappings);
 
   builder.flowElements.push({
     kind: 'callActivity',
     id: stmt.name,
     ...namedAttrs(stmt),
-    calledElement,
+    calledElement: processKey ?? caseKey ?? '',
+    ...(processKey === undefined && caseKey !== undefined
+      ? { calls: 'case' as const }
+      : {}),
     ...defined({
-      binding: versionBinding(settings),
+      binding: callableBinding(settings),
+      tenantId: elAttrValue(settings, TENANT_KEY),
       businessKey: elAttrValue(settings, 'businessKey'),
       mapper: callVariableMapper(settings),
     }),
@@ -1720,11 +1726,18 @@ function callVariableMapper(
   return undefined;
 }
 
-/** `version` wins over a stray `binding` (the pair is a validator error). */
-function versionBinding(attrs: KeyValueAttr[]): VersionBinding | undefined {
+/**
+ * `version` and `versionTag` each select their own binding, and win over a
+ * stray `binding` (the combination is a validator error).
+ */
+function callableBinding(attrs: KeyValueAttr[]): CallableBinding | undefined {
   const versionAttr = attrs.find((a) => a.key === 'version');
   if (versionAttr !== undefined) {
     return { kind: 'version', version: numericOrElValue(versionAttr.value) };
+  }
+  const versionTag = elAttrValue(attrs, VERSION_TAG_KEY);
+  if (versionTag !== undefined) {
+    return { kind: 'versionTag', versionTag };
   }
   return bindingMode(attrs);
 }

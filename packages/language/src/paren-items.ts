@@ -221,10 +221,13 @@ export function declaredCodeOf(decl: CodeDecl): string | undefined {
     (item) => item.key === EVENT_CODE_FIELD,
   );
   if (setting === undefined) return decl.name;
-  if (!isLiteralString(setting.value) || setting.value.value.length === 0) {
-    return undefined;
-  }
-  return setting.value.value;
+  // A leading `${` parses as a raw template; a code is plain text either way.
+  const text = isLiteralString(setting.value)
+    ? setting.value.value
+    : isRawExpr(setting.value)
+      ? setting.value.raw
+      : undefined;
+  return text === undefined || text.length === 0 ? undefined : text;
 }
 
 /** A code reads back as the same text a quoted one would; a condition is no text. */

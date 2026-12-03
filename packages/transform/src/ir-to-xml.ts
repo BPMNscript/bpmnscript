@@ -658,8 +658,8 @@ function definitionAttrs(
       }
       return attrs;
     }
-    // Operaton reads a thrown message's binding, its fields included, and a
-    // thrown signal's payload off the definition element.
+    // Operaton reads a thrown message's binding, its fields and its connector,
+    // and a thrown signal's payload, off the definition element.
     case 'message':
       return {
         ...(def.messageName === undefined
@@ -672,9 +672,14 @@ function definitionAttrs(
           moddle,
           owner.binding === undefined
             ? []
-            : codeBindingFields(owner.binding).map((field) =>
-                buildField(moddle, field),
-              ),
+            : [
+                ...codeBindingFields(owner.binding).map((field) =>
+                  buildField(moddle, field),
+                ),
+                ...(owner.binding.kind === 'connector'
+                  ? [buildConnector(moddle, owner.binding)]
+                  : []),
+              ],
         ),
       };
     case 'signal':
