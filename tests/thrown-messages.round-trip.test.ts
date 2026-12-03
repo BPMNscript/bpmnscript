@@ -3,36 +3,27 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
-import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { compareDocuments } from './helpers/model-equivalence.js';
+import { endThrow, midThrow } from './helpers/bpmn-doc.js';
 import {
-  parseToAst,
-  printDsl,
-  onlyProcess,
-  roundTripTwice,
-  validate,
-} from './helpers/pipeline.js';
+  MINTED,
+  rebuild,
+  summaryOf,
+  validationOf,
+} from './helpers/modeler-rebuild.js';
+import { roundTripTwice, validate } from './helpers/pipeline.js';
 import { messageRoots } from './helpers/xml-query.js';
 
 const NAMELESS_ROOT = '  <bpmn:message id="M_Blank" />\n';
 
-const endThrow = (attrs: string, roots = ''): string =>
-  bpmnDoc(
-    '    <bpmn:startEvent id="S" />\n' +
-      `    <bpmn:endEvent id="T"><bpmn:messageEventDefinition ${attrs} /></bpmn:endEvent>\n` +
-      '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />',
+const messageEnd = (attrs: string, roots = ''): string =>
+  endThrow(
+    `<bpmn:endEvent id="T"><bpmn:messageEventDefinition ${attrs} /></bpmn:endEvent>`,
     roots,
   );
 
-const midThrow = (attrs: string): string =>
-  bpmnDoc(
-    '    <bpmn:startEvent id="S" />\n' +
-      `    <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition ${attrs} /></bpmn:intermediateThrowEvent>\n` +
-      '    <bpmn:endEvent id="E" />\n' +
-      '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />\n' +
-      '    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />',
+const messageThrow = (attrs: string): string =>
+  midThrow(
+    `<bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition ${attrs} /></bpmn:intermediateThrowEvent>`,
   );
 
 const asCamunda = (xml: string): string =>
@@ -77,35 +68,35 @@ describe('a thrown message without a name', () => {
   it.each([
     [
       'a message end sent by a class',
-      endThrow('operaton:class="com.example.Send"'),
+      messageEnd('operaton:class="com.example.Send"'),
       printOf('throw message T(class: "com.example.Send")'),
       [],
       [],
     ],
     [
       'a message end sent by a delegate expression',
-      endThrow('operaton:delegateExpression="${sender}"'),
+      messageEnd('operaton:delegateExpression="${sender}"'),
       printOf('throw message T(delegate: "${sender}")'),
       [],
       [],
     ],
     [
       'an intermediate throw sent by an expression',
-      midThrow('operaton:expression="${send()}"'),
+      messageThrow('operaton:expression="${send()}"'),
       printOf('emit message T(expression: "${send()}")', 'end E'),
       [],
       [],
     ],
     [
       'a message end sent by an external task',
-      endThrow('operaton:type="external" operaton:topic="notify"'),
+      messageEnd('operaton:type="external" operaton:topic="notify"'),
       printOf('throw message T(topic: "notify")'),
       [],
       [],
     ],
     [
       'an intermediate throw without an implementation',
-      midThrow(''),
+      messageThrow(''),
       printOf('emit message T', 'end E'),
       [],
       [UNBOUND],
@@ -113,7 +104,7 @@ describe('a thrown message without a name', () => {
     [
       "a message end referring to a nameless root, in the 'camunda' spelling",
       asCamunda(
-        endThrow(
+        messageEnd(
           'messageRef="M_Blank" operaton:class="com.example.Send"',
           NAMELESS_ROOT,
         ),
@@ -124,7 +115,7 @@ describe('a thrown message without a name', () => {
     ],
     [
       'an intermediate throw with a dangling reference',
-      midThrow('messageRef="M_Missing"'),
+      messageThrow('messageRef="M_Missing"'),
       printOf('emit message T', 'end E'),
       [DANGLING_WARNING],
       [UNBOUND],
@@ -132,18 +123,17 @@ describe('a thrown message without a name', () => {
   ])(
     'round-trips to the same model, with only the warnings its source earns: %s',
     async (_title, xml, expectedPrint, warnings, diagnostics) => {
-      const original = await xmlToIr(xml);
-      const dsl = printDsl(onlyProcess(original.processes));
-      const compiled = await irToXml(astToIr(await parseToAst(dsl)));
-      const rebuilt = await xmlToIr(compiled);
+      const run = await rebuild(xml);
 
       expect({
-        warnings: original.warnings,
-        print: dsl,
-        diagnostics: (await validate(dsl)).diagnostics.map((d) => d.message),
-        roots: messageRoots(compiled),
-        messageRefs: compiled.match(/messageRef=/g),
-        level: compareDocuments(original.processes, rebuilt.processes).level,
+        warnings: run.importWarnings,
+        print: run.source,
+        diagnostics: (await validate(run.source)).diagnostics.map(
+          (d) => d.message,
+        ),
+        roots: messageRoots(run.rebuiltXml),
+        messageRefs: run.rebuiltXml.match(/messageRef=/g),
+        level: run.comparison.level,
       }).toEqual({
         warnings,
         print: expectedPrint,
@@ -182,3 +172,93 @@ describe('a thrown message without a name', () => {
     },
   );
 });
+
+// A thrown message can run a connector, the way a service task does: the
+// connector id, its request lines and its response lines sit on the message
+// definition of an intermediate throw or a message end event.
+const CONNECTOR =
+  '<bpmn:extensionElements><operaton:connector>' +
+  '<operaton:connectorId>http-connector</operaton:connectorId>' +
+  '<operaton:inputOutput>' +
+  '<operaton:inputParameter name="url">https://example.com/hooks/shipped</operaton:inputParameter>' +
+  '<operaton:inputParameter name="method">POST</operaton:inputParameter>' +
+  '<operaton:outputParameter name="status">${statusCode}</operaton:outputParameter>' +
+  '</operaton:inputOutput></operaton:connector></bpmn:extensionElements>';
+
+const definition = `<bpmn:messageEventDefinition messageRef="Msg_Shipped">${CONNECTOR}</bpmn:messageEventDefinition>`;
+
+const ROOTS = '  <bpmn:message id="Msg_Shipped" name="Shipped" />\n';
+
+const BLOCK = [
+  '    request url = "https://example.com/hooks/shipped"',
+  '    request method = "POST"',
+  '    response status = "${statusCode}"',
+  '  }',
+];
+
+/** The connector of the document as its id, then `[request or response, name, value]`. */
+const connectorOf = (xml: string): [string, string, string, string][] =>
+  [
+    ...xml.matchAll(
+      /<operaton:connectorId>([^<]*)<\/operaton:connectorId>|<operaton:(input|output)Parameter name="([^"]+)">([^<]*)</g,
+    ),
+  ].map((m) =>
+    m[1] !== undefined
+      ? ['connector', '', '', m[1]]
+      : [m[2] === 'input' ? 'request' : 'response', m[3]!, '', m[4]!],
+  ) as [string, string, string, string][];
+
+// Red when the importer refuses the connector on a message definition, the
+// printer leaves its lines out (the source then throws a bare message), or the
+// compile drops it: the rebuilt document has no connector, or another one.
+it.each<[title: string, xml: string, printed: string[]]>([
+  [
+    'an intermediate message throw',
+    midThrow(
+      `<bpmn:intermediateThrowEvent id="Step">${definition}</bpmn:intermediateThrowEvent>`,
+      ROOTS,
+    ),
+    ['  emit message Step("Shipped", connector: "http-connector") {', ...BLOCK],
+  ],
+  [
+    'a message end event',
+    endThrow(`<bpmn:endEvent id="Step">${definition}</bpmn:endEvent>`, ROOTS),
+    [
+      '  throw message Step("Shipped", connector: "http-connector") {',
+      ...BLOCK,
+    ],
+  ],
+])(
+  '%s with a connector round trips as the same model',
+  async (_title, xml, printed) => {
+    const run = await rebuild(xml);
+
+    expect({
+      importWarnings: run.importWarnings,
+      printed: run.source
+        .split('\n')
+        .filter(
+          (l) =>
+            /^ {2}(emit|throw) /.test(l) ||
+            /^ {4}(request|response) /.test(l) ||
+            l === '  }',
+        ),
+      printWarnings: run.printWarnings,
+      validation: await validationOf(run.source),
+      connector: connectorOf(run.rebuiltXml),
+      comparison: summaryOf(run),
+    }).toEqual({
+      importWarnings: [],
+      printed,
+      printWarnings: [],
+      validation: [],
+      connector: [
+        ['connector', '', '', 'http-connector'],
+        ['request', 'url', '', 'https://example.com/hooks/shipped'],
+        ['request', 'method', '', 'POST'],
+        ['response', 'status', '', '${statusCode}'],
+      ],
+      comparison: ['same', MINTED, []],
+    });
+  },
+);

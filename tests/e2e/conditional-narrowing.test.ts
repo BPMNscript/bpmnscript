@@ -7,19 +7,20 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import {
   DEPLOY_TIMEOUT_MS,
   SKIP_DOCKER as SKIP,
 } from '../helpers/e2e-fixture.js';
-import type { HistoricActivityInstance } from '../helpers/engine-rest.js';
+import type {
+  HistoricActivityInstance,
+  Variant,
+} from '../helpers/engine-rest.js';
 import {
   activeTaskKeys,
   definitionByKey,
-  deployFiles,
+  deployBoth,
   engineGet,
   evaluateStartConditions,
   historicActivities,
@@ -28,25 +29,9 @@ import {
   waitFor,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const definitions = (body: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/conditional-narrowing">
-${body}
-</bpmn:definitions>
-`;
-
-const processXml = (key: string, elements: string): string =>
-  `  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>`;
-
-const flow = (from: string, to: string): string =>
-  `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}" />`;
+import { flow } from '../helpers/bpmn-doc.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 const conditionOf = (expression: string, attributes: string): string =>
   `<bpmn:conditionalEventDefinition ${attributes}>
@@ -55,10 +40,8 @@ const conditionOf = (expression: string, attributes: string): string =>
 
 // The boundary's condition reads `other`, but only a change of `trigger`
 // re-evaluates it.
-const NAMED_BOUNDARY = definitions(
-  processXml(
-    'narrowing-boundary',
-    `    <bpmn:startEvent id="Start" />
+const NAMED_BOUNDARY = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:userTask id="Review" name="Review" />
     <bpmn:boundaryEvent id="Escalate" name="Escalate" attachedToRef="Review" cancelActivity="true">
       ${conditionOf('${other == true}', 'operaton:variableName="trigger"')}
@@ -68,13 +51,12 @@ const NAMED_BOUNDARY = definitions(
 ${flow('Start', 'Review')}
 ${flow('Review', 'Done')}
 ${flow('Escalate', 'Escalated')}`,
-  ),
+  '',
+  'narrowing-boundary',
 );
 
-const UPDATE_ONLY_SUBPROCESS = definitions(
-  processXml(
-    'narrowing-subprocess',
-    `    <bpmn:startEvent id="Start" />
+const UPDATE_ONLY_SUBPROCESS = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:userTask id="Hold" name="Hold" />
     <bpmn:endEvent id="End" />
     <bpmn:subProcess id="Watch" name="Watch" triggeredByEvent="true">
@@ -86,28 +68,19 @@ const UPDATE_ONLY_SUBPROCESS = definitions(
     </bpmn:subProcess>
 ${flow('Start', 'Hold')}
 ${flow('Hold', 'End')}`,
-  ),
+  '',
+  'narrowing-subprocess',
 );
 
-const NAMED_START = definitions(
-  processXml(
-    'narrowing-start',
-    `    <bpmn:startEvent id="Start" name="Start">
+const NAMED_START = modelerDoc(
+  `    <bpmn:startEvent id="Start" name="Start">
       ${conditionOf('${true}', 'operaton:variableName="go"')}
     </bpmn:startEvent>
     <bpmn:endEvent id="End" name="End" />
 ${flow('Start', 'End')}`,
-  ),
+  '',
+  'narrowing-start',
 );
-
-async function rebuild(xml: string): Promise<{ dsl: string; xml: string }> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return { dsl, xml: await irToXml(astToIr(await parseToAst(dsl))) };
-}
 
 describe.skipIf(SKIP)(
   'E2E: a conditional event narrowed to a variable name and variable events behaves the same after the round trip',
@@ -118,28 +91,14 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     }, DEPLOY_TIMEOUT_MS);
 
-    // Deploys the hand-written XML and its rebuild one after the other (the
-    // second becomes the latest version of the key) and runs the journey
-    // against each.
     async function both<T>(
       key: string,
       xml: string,
       expectedSetting: string,
       run: () => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml);
-      expect(rebuilt.dsl).toContain(expectedSetting);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', rebuilt.xml],
-      ] as const) {
-        await deployFiles(fixture, `${key}-${variant}`, {
-          [`${key}-${variant}.bpmn`]: source,
-        });
-        results[variant] = await run();
-      }
-      return results;
+    ): Promise<Record<Variant, T>> {
+      expect((await rebuildThroughDsl(xml)).dsl).toContain(expectedSetting);
+      return deployBoth(fixture, key, xml, run);
     }
 
     // Element types rather than ids or names: the rebuild derives its own.

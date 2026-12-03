@@ -3,14 +3,14 @@
 // every position Operaton reads one.
 
 import { describe, it, expect } from 'vitest';
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
 import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 import type { ImportWarning } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { compareDocuments } from './helpers/model-equivalence.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import { validationOf } from './helpers/modeler-rebuild.js';
+import { parseToAst, printDsl } from './helpers/pipeline.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 
 const rt = roundTripFixture('script-resources', {
@@ -87,7 +87,7 @@ interface Row {
   xml: string;
   importWarnings: ImportWarning[];
   /** Severity and headline of every diagnostic on the printed source. */
-  diagnostics: [severity: string, headline: string][];
+  diagnostics: string[];
   /** Every path the original writes, in document order. */
   resources: string[];
 }
@@ -209,7 +209,7 @@ const ROWS: Row[] = [
       '    <bpmn:scriptTask id="T" scriptFormat="groovy" operaton:resource="deployment://quote.groovy"><bpmn:script>price = 1</bpmn:script></bpmn:scriptTask>',
     ),
     importWarnings: [BESIDE_PATH],
-    diagnostics: [['warning', 'script body never runs beside a path']],
+    diagnostics: ['warning: script body never runs beside a path'],
     resources: ['deployment://quote.groovy'],
   },
   {
@@ -229,7 +229,7 @@ const ROWS: Row[] = [
           "note: a juel script loads the file named exactly '#{scriptPath}'",
       },
     ],
-    diagnostics: [['warning', 'a juel script never evaluates its path']],
+    diagnostics: ['warning: a juel script never evaluates its path'],
     resources: ['#{scriptPath}'],
   },
 ];
@@ -252,12 +252,6 @@ const TWO_PROCESSES = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-const diagnosticLines = async (source: string) =>
-  (await validate(source)).diagnostics.map((d) => [
-    d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
-    Diagnostic.getMessageString(d).split('\n')[0],
-  ]);
-
 describe('a model with loaded scripts round-trips equivalent with nothing dropped that Operaton reads', () => {
   it.each([
     ...ROWS,
@@ -271,10 +265,9 @@ describe('a model with loaded scripts round-trips equivalent with nothing droppe
   ])('$title', async ({ xml, importWarnings, diagnostics, resources }) => {
     const imported = await xmlToIr(xml);
     expect(imported.warnings).toEqual(importWarnings);
-    expect(imported.warnings.some((w) => w.engineReads === true)).toBe(false);
 
     const printed = irToDsl(imported.processes).source;
-    expect(await diagnosticLines(printed)).toEqual(diagnostics);
+    expect(await validationOf(printed)).toEqual(diagnostics);
 
     const rebuiltXml = await irToXml(astToIr(await parseToAst(printed)));
     expect(resourcesIn(rebuiltXml)).toEqual(resources);

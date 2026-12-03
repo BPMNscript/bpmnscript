@@ -160,6 +160,7 @@ import {
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
   CALL_TARGET_KEYS,
+  CALLABLE_VERSION_KEYS,
   TENANT_KEY,
   VERSION_TAG_KEY,
   MAPPING_DIRECTIONS,
@@ -190,6 +191,7 @@ import {
   GATEWAY_JOIN_LISTENER_EVENTS,
   gatewayListenerEventsFor,
   GATEWAY_LISTENER_EVENTS,
+  HISTORY_TIME_TO_LIVE,
   HISTORY_TIME_TO_LIVE_NONE,
   LABEL_KEY,
   engineSpellings,
@@ -215,7 +217,7 @@ import {
   FORM_FIELD_TYPES,
   FORM_PROPERTIES_WORD,
   FORM_PROPERTY_SETTING_KEYS,
-  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_TYPES,
   FORM_PROPERTY_VARIABLE_KEY,
   formatPlainWordList,
   formatWordList,
@@ -284,6 +286,10 @@ import {
   VARIABLE_DECLARATION_KEYS,
   declarationSourceWithoutDst,
   DECLARATION_WITHOUT_DST_NOTE,
+  CASE_CALL_MAPPER_NOTE,
+  ONE_UNDO_BLOCK_NOTE,
+  COMPENSATION_HANDLER_BOUNDARY_NOTE,
+  FAILS_EVERY_RUN_NOTE,
   declarationLinkWithoutSrc,
   DECLARATION_LINK_WITHOUT_SRC_NOTE,
 } from './vocabulary.js';
@@ -520,10 +526,6 @@ const FORM_FIELD_SETTING_KEY_SET: ReadonlySet<string> = new Set(
 const FORM_PROPERTY_SETTING_KEY_SET: ReadonlySet<string> = new Set(
   FORM_PROPERTY_SETTING_KEYS,
 );
-const FORM_PROPERTY_TYPES: readonly string[] = [
-  ...FORM_FIELD_TYPES,
-  FORM_PROPERTY_UNTYPED,
-];
 const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   GATEWAY_JOIN_LISTENER_EVENTS,
 );
@@ -707,7 +709,7 @@ export const MAPPING_WHEN_MESSAGE = diagnosticText(
 );
 
 /** `ExternalTaskEntity.errorEventDefinitionMatches` accepts only a result equal to `Boolean.TRUE`. */
-export const MAPPING_STRING_MESSAGE = diagnosticText(
+const MAPPING_STRING_MESSAGE = diagnosticText(
   'string in error mapping never matches',
   `help: write an expression, e.g. \`${ERROR_MAPPING_WHEN} code == "DECLINED"\``,
 );
@@ -774,7 +776,7 @@ export const CALL_TARGET_BOTH_MESSAGE = diagnosticText(
 export const caseCallMapperMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no effect on a call to a case`,
-    'note: Operaton runs no mapper on a case call',
+    CASE_CALL_MAPPER_NOTE,
   );
 
 export const CASE_VERSION_TAG_MESSAGE = diagnosticText(
@@ -805,7 +807,7 @@ export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
 export const NO_HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
   'this process deploys only on an engine that sets a default time to live or does not enforce one',
   "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default",
-  `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default or does not enforce one`,
+  `help: write a duration such as 'historyTimeToLive: "${HISTORY_TIME_TO_LIVE}"' unless the target engine sets a default or does not enforce one`,
 );
 
 export const VERSION_TAG_LITERAL_MESSAGE = diagnosticText(
@@ -832,13 +834,13 @@ export const headerLiteralMessage = (key: string) =>
 
 const NARROWING_KEY_NOTE = 'note: only a condition trigger takes it';
 
-export const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
+const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
   `setting '${VARIABLE_NAME_KEY}' is empty`,
   "help: leave it out to evaluate on every variable's change",
 );
 
 /** `opener` is the prefix as written, `$` or `#`. */
-export const variableNameTemplateMessage = (opener: string) =>
+const variableNameTemplateMessage = (opener: string) =>
   diagnosticText(
     `setting '${VARIABLE_NAME_KEY}' holds a "${opener}{...}" template, which the engine never evaluates`,
     'note: the engine compares the name as written, so the template text itself is the name',
@@ -851,18 +853,18 @@ export const conditionSettingShapeMessage = (key: string) =>
     'help: put the value in quotes',
   );
 
-export const EMPTY_VARIABLE_EVENTS_MESSAGE = diagnosticText(
+const EMPTY_VARIABLE_EVENTS_MESSAGE = diagnosticText(
   `setting '${VARIABLE_EVENTS_KEY}' is empty`,
   'help: leave it out to evaluate on every kind of change',
 );
 
-export const variableEventMessage = (entry: string) =>
+const variableEventMessage = (entry: string) =>
   `variable event '${visibleEntry(entry)}' is not one of ${CONDITIONAL_VARIABLE_EVENTS_LIST}`;
 
-export const EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE =
+const EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE =
   'the variable event list has an empty entry from a stray comma';
 
-export const VARIABLE_EVENTS_ON_START_MESSAGE = diagnosticText(
+const VARIABLE_EVENTS_ON_START_MESSAGE = diagnosticText(
   `setting '${VARIABLE_EVENTS_KEY}' has no effect on a process start`,
   `note: the start condition is evaluated without a variable change, so only '${VARIABLE_NAME_KEY}' applies`,
 );
@@ -1223,65 +1225,59 @@ export const unknownFormFieldSettingMessage = (id: string, key: string) =>
 const formBlockLabel = (form: FormBlock): string =>
   form.kind === FORM_PROPERTIES_WORD ? `form ${FORM_PROPERTIES_WORD}` : 'form';
 
-export const unknownFormBlockMessage = (word: string) =>
+const unknownFormBlockMessage = (word: string) =>
   diagnosticText(
     `unknown form block '${word}'`,
     `help: write 'form { }' or 'form ${FORM_PROPERTIES_WORD} { }'`,
   );
 
-export const secondFormBlockMessage = (description: string, label: string) =>
+const secondFormBlockMessage = (description: string, label: string) =>
   diagnosticText(
     `${description} has a second '${label}' block`,
     `note: it may declare one '${label}' block at most`,
   );
 
-export const formBlockHostMessage = (description: string, label: string) =>
+const formBlockHostMessage = (description: string, label: string) =>
   diagnosticText(
     `${description} cannot declare a '${label}' block`,
     'note: forms belong on start events and user tasks',
   );
 
-export const formPropertyTypeMessage = (id: string, type: string) =>
+const formPropertyTypeMessage = (id: string, type: string) =>
   diagnosticText(
     `form property '${id}' has type '${type}', which a form cannot use`,
     `help: use ${formatPlainWordList(FORM_PROPERTY_TYPES)}`,
   );
 
-export const formPropertySettingsOnlyMessage = (id: string, text: string) =>
+const formPropertySettingsOnlyMessage = (id: string, text: string) =>
   `'${text}' in form property '${id}' is not a 'key: value' setting`;
 
-export const unknownFormPropertySettingMessage = (id: string, key: string) =>
+const unknownFormPropertySettingMessage = (id: string, key: string) =>
   diagnosticText(
     `unknown form property setting '${key}' on '${id}'`,
     `help: write ${formatWordList(FORM_PROPERTY_SETTING_KEYS)}`,
   );
 
-export const formPropertyPatternMisfitMessage = (id: string, type: string) =>
+const formPropertyPatternMisfitMessage = (id: string, type: string) =>
   diagnosticText(
     `setting 'pattern' does not fit the ${type} form property '${id}'`,
     "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type",
   );
 
-export const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
+const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
   "setting 'variable' is not a quoted name or a bare word",
   'note: the engine reads it as text and never evaluates it',
   `help: write 'variable: "name"'`,
 );
 
 /** The `key: value` text slot every quoted-string setting shares. */
-export const textValueShapeMessage = (key: string) =>
+const textValueShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not a quoted string or a "\${...}" expression`,
     'help: put the value in quotes',
   );
 
-export const formPropertyValuesMessage = (id: string, type: string) =>
-  diagnosticText(
-    `the ${type} form property '${id}' cannot take value lines`,
-    "note: value lines belong on an 'enum' form property",
-  );
-
-export const formPropertyMemberMessage = (id: string, direction: string) =>
+const formPropertyMemberMessage = (id: string, direction: string) =>
   diagnosticText(
     `form property '${id}' cannot take '${direction}' lines`,
     direction === PROPERTY_DIRECTION
@@ -1289,7 +1285,7 @@ export const formPropertyMemberMessage = (id: string, direction: string) =>
       : "note: its block takes value lines on an 'enum' form property alone",
   );
 
-export const duplicateFormPropertyMessage = (id: string) =>
+const duplicateFormPropertyMessage = (id: string) =>
   `duplicate form property '${id}'`;
 
 export const constraintMisfitMessage = (
@@ -1348,10 +1344,14 @@ export const VALIDATOR_EMPTY_MESSAGE = diagnosticText(
   'help: name the class or the expression it resolves',
 );
 
-export const valuesOnNonEnumMessage = (field: FormField) =>
+export const valuesOnNonEnumMessage = (
+  type: string,
+  id: string,
+  noun: 'field' | 'form property' = 'field',
+) =>
   diagnosticText(
-    `the ${field.type} field '${field.id}' cannot take value lines`,
-    "note: value lines belong on an 'enum' field",
+    `the ${type} ${noun} '${id}' cannot take value lines`,
+    `note: value lines belong on an 'enum' ${noun}`,
   );
 
 export const emptyEnumMessage = (id: string) =>
@@ -1725,24 +1725,21 @@ export const START_AFTER_IMPLICIT_START_MESSAGE = diagnosticText(
   'help: open the body with this start, or give it a message, signal, or condition trigger',
 );
 
-export function anotherProcessNamedMessage(name: string | undefined): string {
+function anotherProcessNamedMessage(name: string | undefined): string {
   return diagnosticText(
     `another process in this file is named '${name}'`,
     'note: the compiled file can hold only one element with that id',
   );
 }
 
-export function stepNameUsedInProcessMessage(
-  name: string,
-  process: string,
-): string {
+function stepNameUsedInProcessMessage(name: string, process: string): string {
   return diagnosticText(
     `step name '${name}' is already used in process '${process}'`,
     'note: the compiled file can hold only one element with that id',
   );
 }
 
-export function stepNameEqualsProcessMessage(name: string): string {
+function stepNameEqualsProcessMessage(name: string): string {
   return diagnosticText(
     `step name '${name}' equals the id of process '${name}'`,
     'note: the compiled file can hold only one element with that id',
@@ -1755,7 +1752,7 @@ type NameSubject = 'statement' | 'process' | 'property';
 const subjectNoun = (subject: NameSubject): string =>
   subject === 'property' ? 'property id' : `${subject} name`;
 
-export function mintedTerminalMessage(
+function mintedTerminalMessage(
   name: string,
   role: 'start' | 'end',
   container: string,
@@ -1774,21 +1771,21 @@ function reservedNameMessage(name: string, subject: NameSubject): string {
   );
 }
 
-export function propertyIdUsedMessage(id: string): string {
+function propertyIdUsedMessage(id: string): string {
   return diagnosticText(
     `property id '${id}' is already used in this file`,
     'note: the compiled file can hold only one element with that id',
   );
 }
 
-export function duplicateLinkCatchMessage(name: string): string {
+function duplicateLinkCatchMessage(name: string): string {
   return diagnosticText(
     `another 'await link("${name}")' already catches this link`,
     'note: the engine keeps one catch per link name in the whole file, even across subprocesses',
   );
 }
 
-export function anotherProcessStartsOnMessageMessage(name: string): string {
+function anotherProcessStartsOnMessageMessage(name: string): string {
   return diagnosticText(
     `another process in this file starts on message "${name}"`,
     'note: Operaton refuses to deploy two message starts of one name',
@@ -1796,7 +1793,7 @@ export function anotherProcessStartsOnMessageMessage(name: string): string {
 }
 
 /** `other` is what the earlier process declares, against a message this declaration writes or leaves out. */
-export function errorCodeMessageClashMessage(
+function errorCodeMessageClashMessage(
   code: string,
   process: string,
   other: 'another message' | 'a message' | 'no message',
@@ -1807,10 +1804,7 @@ export function errorCodeMessageClashMessage(
   );
 }
 
-export function processNameShapedLikeIdMessage(
-  name: string,
-  process: string,
-): string {
+function processNameShapedLikeIdMessage(name: string, process: string): string {
   return diagnosticText(
     `process name '${name}' has the shape of an id generated inside process '${process}'`,
     'help: choose another name',
@@ -1888,12 +1882,6 @@ export const STOP_AFTER_ROUTES_MESSAGE = diagnosticText(
   "'stop' follows a step with routes",
   'note: the routes leave the step itself, and an empty route has no step of its own to end',
   "help: write 'stop' after the last step of each branch that should end",
-);
-
-export const STOP_LOOP_TAIL_MESSAGE = diagnosticText(
-  "'stop' ends the body of a loop",
-  'note: the loop could never repeat',
-  "help: write 'stop' inside an 'if' in the body, or after the loop",
 );
 
 export const ROUTES_NO_CONDITION_MESSAGE = diagnosticText(
@@ -2160,7 +2148,7 @@ export const COMPENSATION_PLACEMENT_MESSAGE = diagnosticText(
 export function twoUndoBlocksMessage(step: string): string {
   return diagnosticText(
     `'${step}' has two undo blocks`,
-    'note: Operaton allows one undo block per step',
+    ONE_UNDO_BLOCK_NOTE,
     'help: merge them into one undo block',
   );
 }
@@ -2178,7 +2166,7 @@ export const GOTO_UNDO_STEP_MESSAGE = diagnosticText(
 
 export const UNDO_STEP_HOST_MESSAGE = diagnosticText(
   'an undo step cannot host a handler',
-  'note: Operaton cannot attach a boundary event to a compensation handler',
+  COMPENSATION_HANDLER_BOUNDARY_NOTE,
 );
 
 // The target compiles to `activityRef`, which holds an activity id.
@@ -2228,7 +2216,7 @@ export const loopJoinKeyMessage = (key: string, description: string) =>
     `help: write '${HEAD_KEY_BY_JOIN_KEY[key]}'`,
   );
 
-export const loopJoinListenerMessage = (event: string, description: string) =>
+const loopJoinListenerMessage = (event: string, description: string) =>
   diagnosticText(
     `listener event '${event}' is not valid on ${description}`,
     'note: a loop has one gateway',
@@ -2236,8 +2224,7 @@ export const loopJoinListenerMessage = (event: string, description: string) =>
   );
 
 /** Operaton reads `start` and `end` listeners on a gateway, and nothing else in the block lowers. */
-export const GATEWAY_MEMBER_MESSAGE =
-  "a gateway's member block holds listeners only";
+const GATEWAY_MEMBER_MESSAGE = "a gateway's member block holds listeners only";
 
 export const refusedHeadKeyMessage = (
   key: string,
@@ -2258,7 +2245,7 @@ export const prunedJoinMessage = (description: string, key: string) =>
     prunedJoinNote(description, 'set'),
   );
 
-export const prunedJoinListenerMessage = (description: string, event: string) =>
+const prunedJoinListenerMessage = (description: string, event: string) =>
   diagnosticText(
     `listener 'on ${event}' has no effect`,
     prunedJoinNote(description, 'run on'),
@@ -2676,18 +2663,19 @@ function duplicateKey(
 function forEachDuplicate<T>(
   items: Iterable<T>,
   key: (item: T) => string | undefined,
-  onDuplicate: (item: T) => void,
+  onDuplicate: (item: T, first: T) => void,
 ): void {
-  const seen = new Set<string>();
+  const seen = new Map<string, T>();
   for (const item of items) {
     const k = key(item);
     if (k === undefined) {
       continue;
     }
-    if (seen.has(k)) {
-      onDuplicate(item);
+    const first = seen.get(k);
+    if (first !== undefined) {
+      onDuplicate(item, first);
     } else {
-      seen.add(k);
+      seen.set(k, item);
     }
   }
 }
@@ -3204,7 +3192,9 @@ export class BpmnScriptValidator {
             scan(blockStatements(block));
           }
         }
-        if (statementTerminates(stmt)) {
+        // An end the parser could not finish is a recovery guess, so the
+        // steps after it keep their flow.
+        if (statementTerminates(stmt) && !isNamelessEnd(stmt)) {
           reachable = false;
         }
       }
@@ -3444,16 +3434,22 @@ export class BpmnScriptValidator {
   ): void {
     if (process.name === undefined) return;
 
+    // A handler is never a `goto` target, so a clash with one is only an id clash.
     forEachDuplicate(
       named,
       (node) => node.name,
-      (node) =>
+      (node, first) =>
         accept(
           'error',
-          diagnosticText(
-            `step name '${node.name}' is already used by another step in process '${process.name}'`,
-            `note: 'goto ${printName(node.name)}' would be ambiguous`,
-          ),
+          isOnHandler(node) || isOnHandler(first)
+            ? diagnosticText(
+                `name '${node.name}' is already used in process '${process.name}'`,
+                'note: the compiled file can hold only one element with that id',
+              )
+            : diagnosticText(
+                `step name '${node.name}' is already used by another step in process '${process.name}'`,
+                `note: 'goto ${printName(node.name)}' would be ambiguous`,
+              ),
           { node, property: 'name' },
         ),
     );
@@ -4274,9 +4270,11 @@ export class BpmnScriptValidator {
         );
       } else {
         for (const value of field.values) {
-          accept('error', formPropertyValuesMessage(field.id, field.type), {
-            node: value,
-          });
+          accept(
+            'error',
+            valuesOnNonEnumMessage(field.type, field.id, 'form property'),
+            { node: value },
+          );
         }
       }
       for (const param of field.params) {
@@ -4348,7 +4346,9 @@ export class BpmnScriptValidator {
     const isEnum = field.type === 'enum';
     if (!isEnum) {
       for (const value of field.values) {
-        accept('error', valuesOnNonEnumMessage(field), { node: value });
+        accept('error', valuesOnNonEnumMessage(field.type, field.id), {
+          node: value,
+        });
       }
     } else if (field.values.length === 0) {
       accept('warning', emptyEnumMessage(field.id), {
@@ -5459,10 +5459,6 @@ export class BpmnScriptValidator {
         accept('error', STOP_AFTER_ROUTES_MESSAGE, { node: stmt });
       }
     }
-    const last = siblings.findLast((sibling) => !isOnHandler(sibling));
-    if (last === stmt && isWhileStatement(container.$container)) {
-      accept('error', STOP_LOOP_TAIL_MESSAGE, { node: stmt });
-    }
   };
 
   /**
@@ -5601,6 +5597,7 @@ export class BpmnScriptValidator {
       );
     });
     this.checkFallbackBranch(stmt, accept);
+    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
     this.checkRouteTails(stmt, accept);
   };
 
@@ -5609,7 +5606,6 @@ export class BpmnScriptValidator {
     stmt: ParallelStatement,
     accept: ValidationAcceptor,
   ): void {
-    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
     for (const branch of stmt.branches) {
       const last = blockStatements(branch.body).findLast(
         (s) => !isOnHandler(s),
@@ -5832,7 +5828,7 @@ export class BpmnScriptValidator {
   ): void {
     const settings = settingsOf(owner.items);
     const find = (key: string) => settings.find((a) => a.key === key);
-    const clashing = ['binding', 'version', VERSION_TAG_KEY].filter(
+    const clashing = CALLABLE_VERSION_KEYS.filter(
       (key) => find(key) !== undefined,
     );
     if (clashing.includes(VERSION_TAG_KEY) && clashing.length > 1) {
@@ -6788,35 +6784,34 @@ function mintsTerminal(
 
 const FENCE = '`'.repeat(3);
 
-export const SCRIPT_RESOURCE_WORD_MESSAGE = diagnosticText(
+const SCRIPT_RESOURCE_WORD_MESSAGE = diagnosticText(
   `expected '${SCRIPT_RESOURCE_WORD}' between the script and its path`,
   `help: write ${FENCE}groovy${FENCE} ${SCRIPT_RESOURCE_WORD} "classpath://script.groovy"`,
 );
-export const SCRIPT_PATH_EMPTY_MESSAGE = diagnosticText(
+const SCRIPT_PATH_EMPTY_MESSAGE = diagnosticText(
   'script path is empty',
   'help: write a classpath:// or deployment:// path, or put the script in the fence',
 );
-export const unknownScriptSchemeMessage = (scheme: string): string =>
+const unknownScriptSchemeMessage = (scheme: string): string =>
   diagnosticText(
     `unknown script path scheme '${scheme}://'`,
     `note: Operaton loads only ${SCRIPT_RESOURCE_SCHEMES.map((s) => `${s}://`).join(' and ')} paths`,
   );
-export const SCRIPT_BODY_BESIDE_PATH_MESSAGE = diagnosticText(
+const SCRIPT_BODY_BESIDE_PATH_MESSAGE = diagnosticText(
   'script body never runs beside a path',
   'note: Operaton runs the file in its place',
 );
-export const JUEL_SCRIPT_PATH_MESSAGE = diagnosticText(
+const JUEL_SCRIPT_PATH_MESSAGE = diagnosticText(
   'a juel script never evaluates its path',
   'note: Operaton loads the file named exactly this text',
 );
 
 // `ScriptCondition.evaluate` fails on the null an empty script returns.
-export const EMPTY_CONDITION_SCRIPT_MESSAGE = diagnosticText(
+const EMPTY_CONDITION_SCRIPT_MESSAGE = diagnosticText(
   "this condition's script is empty",
-  'note: Operaton fails the run whenever it evaluates it',
+  FAILS_EVERY_RUN_NOTE,
 );
-export const SCRIPT_OUTSIDE_CONDITION_MESSAGE =
-  "only 'condition(...)' takes a script";
+const SCRIPT_OUTSIDE_CONDITION_MESSAGE = "only 'condition(...)' takes a script";
 
 /**
  * A script counts only as the first item, the one place the validator admits
@@ -7112,7 +7107,7 @@ export function catchTriggerMessage(word: string): string {
  * What a boundary event may attach to: the named statements minus the events,
  * an intermediate catch included.
  */
-export function isActivityStatement(stmt: Statement): boolean {
+function isActivityStatement(stmt: Statement): boolean {
   return (
     isNamedStatement(stmt) &&
     !isOnHandler(stmt) &&
@@ -7837,6 +7832,10 @@ function checkUndoBlockBody(
   if (offender !== undefined) {
     accept('error', UNDO_BLOCK_ONE_STEP_MESSAGE, { node: offender });
   }
+}
+
+function isNamelessEnd(stmt: Statement): boolean {
+  return isEndEvent(stmt) && !stmt.name;
 }
 
 function statementListOf(handler: OnHandler): Statement[] {

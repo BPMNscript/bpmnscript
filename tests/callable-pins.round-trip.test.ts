@@ -6,6 +6,7 @@
 import { expect, it } from 'vitest';
 
 import {
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -29,8 +30,6 @@ const decision = (attributes: string): string =>
 
 const cross = (attribute: string, kind: 'case' | 'process'): string =>
   `setting '${attribute}' on 'Step' was not imported\nnote: Operaton does not read it on a ${kind} call`;
-
-const MINTED = [['synthesized-ids'], ['derived-name']];
 
 // Red when the importer drops or refuses a pin, the printer leaves a setting
 // out of the call or decide line, or the compiler stops writing the attribute.
@@ -56,6 +55,12 @@ it.each<
       'operaton:caseVersion': '2',
       'operaton:caseTenantId': 'acme',
     },
+  ],
+  [
+    'a case call with no pin',
+    call('operaton:caseRef="claim-review"'),
+    '  call Step(case: "claim-review")',
+    { id: 'Step', 'operaton:caseRef': 'claim-review' },
   ],
   [
     'a case call bound to the deployment, with no tenant',
@@ -105,6 +110,19 @@ it.each<
       'operaton:decisionRefBinding': 'versionTag',
       'operaton:decisionRefVersionTag': 'v3',
       'operaton:decisionRefTenantId': 'acme',
+      'operaton:resultVariable': 'score',
+    },
+  ],
+  [
+    'a decision bound to its latest version',
+    decision(
+      'operaton:decisionRef="risk-score" operaton:decisionRefBinding="latest" operaton:resultVariable="score"',
+    ),
+    '  decide Step(decision: "risk-score", binding: latest, resultVariable: "score")',
+    {
+      id: 'Step',
+      'operaton:decisionRef': 'risk-score',
+      'operaton:decisionRefBinding': 'latest',
       'operaton:resultVariable': 'score',
     },
   ],

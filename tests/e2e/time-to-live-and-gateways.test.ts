@@ -6,8 +6,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import { startEngine } from '../fixtures/engine.js';
@@ -17,36 +15,16 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   definitionByKey,
+  deployBoth,
   deployFiles,
   engineAt,
   gatewayActivities,
-  historicVariables,
-  waitUntilFinished,
+  runToEnd,
+  variablesAfterRun,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const definitions = (body: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/time-to-live-and-gateways">
-${body}
-</bpmn:definitions>
-`;
-
-// `historyTimeToLive` is left out when `ttl` is undefined, which is the
-// process the journeys are about.
-const processXml = (key: string, elements: string, ttl?: string): string =>
-  `  <bpmn:process id="${key}" isExecutable="true"${ttl === undefined ? '' : ` operaton:historyTimeToLive="${ttl}"`}>
-${elements}
-  </bpmn:process>`;
-
-const flow = (from: string, to: string, condition?: string): string =>
-  condition === undefined
-    ? `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}" />`
-    : `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${condition}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>`;
+import { bpmnDoc, flow } from '../helpers/bpmn-doc.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 const listener = (event: string, expression: string): string =>
   `      <bpmn:extensionElements>
@@ -62,11 +40,17 @@ const PLAIN = `    <bpmn:startEvent id="Start" />
 ${flow('Start', 'Work')}
 ${flow('Work', 'End')}`;
 
+// `PLAIN` without a history time to live, the process the journeys are about,
+// or with `ttl`.
+const plain = (key: string, ttl?: string): string =>
+  bpmnDoc(PLAIN, '', key).replace(
+    ' operaton:historyTimeToLive="P30D"',
+    ttl === undefined ? '' : ` operaton:historyTimeToLive="${ttl}"`,
+  );
+
 // Named exclusive split and join, then a named parallel fork and join.
-const NAMED_GATEWAYS = definitions(
-  processXml(
-    'named-gateways',
-    `    <bpmn:startEvent id="Start" />
+const NAMED_GATEWAYS = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:exclusiveGateway id="Split" name="Large amount?" default="Flow_Split_Small" />
     ${task('Large', 'Review')}
     ${task('Small', 'Approve')}
@@ -87,16 +71,14 @@ ${flow('Fork', 'Right')}
 ${flow('Left', 'Join')}
 ${flow('Right', 'Join')}
 ${flow('Join', 'End')}`,
-    'P1D',
-  ),
+  '',
+  'named-gateways',
 );
 
 // A start listener on the exclusive split and an end listener on the parallel
 // join, each recording that it ran.
-const LISTENED_GATEWAYS = definitions(
-  processXml(
-    'listened-gateways',
-    `    <bpmn:startEvent id="Start" />
+const LISTENED_GATEWAYS = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:exclusiveGateway id="Split" default="Flow_Split_Small">
 ${listener('start', "${execution.setVariable('splitStarted', amount)}")}
     </bpmn:exclusiveGateway>
@@ -121,33 +103,9 @@ ${flow('Fork', 'Right')}
 ${flow('Left', 'Join')}
 ${flow('Right', 'Join')}
 ${flow('Join', 'End')}`,
-    'P1D',
-  ),
+  '',
+  'listened-gateways',
 );
-
-async function rebuild(xml: string): Promise<{ dsl: string; xml: string }> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return { dsl, xml: await irToXml(astToIr(await parseToAst(dsl))) };
-}
-
-// A script holding `historyTimeToLive: none` draws the validator's
-// no-history-time-to-live warning, so `rebuild` asserts on errors only.
-const variantsOf = async (
-  xml: string,
-): Promise<{
-  dsl: string;
-  sources: Record<'original' | 'rebuilt', string>;
-}> => {
-  const rebuilt = await rebuild(xml);
-  return {
-    dsl: rebuilt.dsl,
-    sources: { original: xml, rebuilt: rebuilt.xml },
-  };
-};
 
 describe.skipIf(SKIP)(
   'E2E: history time to live and gateway names and listeners behave the same after the round trip',
@@ -174,49 +132,15 @@ describe.skipIf(SKIP)(
       await stopRelaxed?.();
     });
 
-    // Deploys the hand-written XML and its rebuild, each under its own key so
-    // they coexist, and runs the journey against each.
-    async function both<T>(
-      fixture: FixtureAdapter,
-      key: string,
-      xml: string,
-      run: (deployedKey: string) => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const { sources } = await variantsOf(xml);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const variant of ['original', 'rebuilt'] as const) {
-        const deployedKey = `${key}-${variant}`;
-        const source = sources[variant].replace(
-          `<bpmn:process id="${key}"`,
-          `<bpmn:process id="${deployedKey}"`,
-        );
-        await deployFiles(fixture, deployedKey, {
-          [`${deployedKey}.bpmn`]: source,
-        });
-        results[variant] = await run(deployedKey);
-      }
-      return results;
-    }
-
-    async function runToEnd(
-      fixture: FixtureAdapter,
-      key: string,
-      variables: Record<string, unknown>,
-    ): Promise<string> {
-      const { processInstanceId } = await fixture.startProcess(key, variables);
-      expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
-      return processInstanceId;
-    }
-
     it(
       'a process without a history time to live stays without one after the round trip',
       async () => {
-        const absent = definitions(processXml('ttl-absent', PLAIN));
-        const control = definitions(processXml('ttl-control', PLAIN, 'P5D'));
+        const absent = plain('ttl-absent');
+        const control = plain('ttl-control', 'P5D');
         const read = (key: string) => definitionByKey(relaxed, key);
         const ttls = async (key: string, xml: string) => {
-          const outcomes = await both(relaxed, key, xml, async (deployed) => ({
-            historyTimeToLive: (await read(deployed)).historyTimeToLive,
+          const outcomes = await deployBoth(relaxed, key, xml, async () => ({
+            historyTimeToLive: (await read(key)).historyTimeToLive,
           }));
           return [
             outcomes.original.historyTimeToLive,
@@ -232,9 +156,10 @@ describe.skipIf(SKIP)(
     it(
       'on an engine that enforces a time to live, the original and the rebuild without one are refused alike',
       async () => {
-        const xml = definitions(processXml('ttl-refused', PLAIN));
-        const { dsl, sources } = await variantsOf(xml);
-        expect(dsl).toContain('historyTimeToLive: none');
+        const xml = plain('ttl-refused');
+        const rebuilt = await rebuildThroughDsl(xml);
+        expect(rebuilt.dsl).toContain('historyTimeToLive: none');
+        const sources = { original: xml, rebuilt: rebuilt.xml };
         const refusals = await Promise.all(
           (['original', 'rebuilt'] as const).map((variant) =>
             deployFiles(shared, `ttl-refused-${variant}`, {
@@ -253,14 +178,14 @@ describe.skipIf(SKIP)(
     it(
       'gateway names reach the history after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
           shared,
           'named-gateways',
           NAMED_GATEWAYS,
-          async (key) =>
+          async () =>
             gatewayActivities(
               shared,
-              await runToEnd(shared, key, { amount: 150 }),
+              await runToEnd(shared, 'named-gateways', { amount: 150 }),
             ),
         );
         const expected = [
@@ -279,19 +204,11 @@ describe.skipIf(SKIP)(
     it(
       'gateway listeners run after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
           shared,
           'listened-gateways',
           LISTENED_GATEWAYS,
-          async (key) => {
-            const id = await runToEnd(shared, key, { amount: 150 });
-            return Object.fromEntries(
-              (await historicVariables(shared, id)).map((v) => [
-                v.name,
-                v.value,
-              ]),
-            );
-          },
+          () => variablesAfterRun(shared, 'listened-gateways', { amount: 150 }),
         );
         const expected = { amount: 150, splitStarted: 150, joinEnded: true };
         expect(outcomes).toEqual({ original: expected, rebuilt: expected });

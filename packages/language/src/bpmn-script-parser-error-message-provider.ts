@@ -15,6 +15,7 @@ import {
   DECLARED_CODE_TRIGGERS,
   diagnosticText,
   ELSE_FAIL_WORD,
+  EXECUTION_LISTENER_EVENTS,
   formatPlainWordList,
   formatWordList,
   IO_DIRECTIONS,
@@ -22,7 +23,7 @@ import {
 } from './vocabulary.js';
 
 const ID_TOKEN_NAME = 'ID';
-const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
+export const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
 const EOF_TOKEN_NAME = 'EOF';
 const ELSE_KEYWORD = 'else';
 
@@ -168,6 +169,15 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     }
     if (expected.name === ID_TOKEN_NAME) {
       if (options.previous.image === ELSE_KEYWORD) return ELSE_FOLLOWER_MESSAGE;
+      // The process's own listeners parse only ahead of the first statement,
+      // so after one `on start` or `on end` opens a handler.
+      if (
+        rule === 'OnHandler' &&
+        options.previous.image === 'on' &&
+        (EXECUTION_LISTENER_EVENTS as readonly string[]).includes(actual.image)
+      ) {
+        return processListenerPlacementMessage(actual.image);
+      }
       if (this.isReservedWord(actual.tokenType.name)) {
         return reservedWordMessage(actual.image);
       }
@@ -286,9 +296,9 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
   }
 }
 
-const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
+export const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
   'a script cannot stand here',
-  "note: only a flow condition and 'condition(...)' take a script in place of an expression",
+  "note: only a flow condition, 'condition(...)' and a parameter value take a script in place of an expression",
 );
 
 const VAR_PLACEMENT_MESSAGE = diagnosticText(
@@ -296,6 +306,13 @@ const VAR_PLACEMENT_MESSAGE = diagnosticText(
   'note: declarations come before the first step of the process',
   'help: move it above the first statement',
 );
+
+export function processListenerPlacementMessage(event: string): string {
+  return diagnosticText(
+    `a process listener 'on ${event}' comes after the first step`,
+    'help: move it above the first step',
+  );
+}
 
 const REPEAT_CLAUSE_PLACEMENT_MESSAGE = diagnosticText(
   "a repeat clause ('for ...') follows a statement that does not take one",

@@ -64,7 +64,7 @@ process claim-handling {
 }
 ```
 
-A call names what it starts with exactly one of `process` and `case`, and the validator refuses a call with both or neither.
+A call states what it starts with exactly one of `process` and `case`, and the validator refuses a call with both or neither.
 The IR keeps the key in `calledElement` and adds `calls?: 'case'` to a `CallActivity`, so a process call is unchanged and no reader of `calledElement` changes type.
 `binding`, `version`, `tenant`, `businessKey`, `in` and `out` work on a case call as on a process call, and the compiler writes the binding attributes under their `case` names.
 A case call with a `mapper` or `mapperDelegate` is an error, since the engine never reads one there, and so is a case call with `versionTag`, since the engine has no lookup of a case by tag.

@@ -5,9 +5,9 @@ import { ir as parseIr } from './helpers/parse.js';
 import {
   createModdle,
   irToXml,
-  HISTORY_TIME_TO_LIVE,
   SERVICE_TASK_LIKE_TAG,
 } from '../src/ir-to-xml.js';
+import { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 import {
   around,
   boundaryEvent,
@@ -572,15 +572,6 @@ describe('irToXml: pins on a call or decision', () => {
 
   it.each<[title: string, node: FlowElement, written: Record<string, string>]>([
     [
-      'a process call pinned to a version tag writes the binding and the tag',
-      call({ binding: { kind: 'versionTag', versionTag: 'v3' } }),
-      {
-        calledElement: 'target',
-        calledElementBinding: 'versionTag',
-        calledElementVersionTag: 'v3',
-      },
-    ],
-    [
       'a process call with a tenant and a deployment binding writes both',
       call({ binding: { kind: 'deployment' }, tenantId: '${tenantId}' }),
       {
@@ -590,44 +581,12 @@ describe('irToXml: pins on a call or decision', () => {
       },
     ],
     [
-      'a case call writes caseRef in place of calledElement, with its binding, version and tenant',
-      call({
-        calls: 'case',
-        binding: { kind: 'version', version: '2' },
-        tenantId: 'acme',
-      }),
-      {
-        caseRef: 'target',
-        caseBinding: 'version',
-        caseVersion: '2',
-        caseTenantId: 'acme',
-      },
-    ],
-    [
-      'a case call with no pin writes caseRef alone',
-      call({ calls: 'case' }),
-      { caseRef: 'target' },
-    ],
-    [
       'a case call never writes a version tag',
       call({
         calls: 'case',
         binding: { kind: 'versionTag', versionTag: 'v3' },
       }),
       { caseRef: 'target' },
-    ],
-    [
-      'a decision with a tenant and a version tag writes both beside its binding',
-      decision({
-        binding: { kind: 'versionTag', versionTag: 'v3' },
-        tenantId: 'acme',
-      }),
-      {
-        decisionRef: 'target',
-        decisionRefBinding: 'versionTag',
-        decisionRefVersionTag: 'v3',
-        decisionRefTenantId: 'acme',
-      },
     ],
     [
       'a decision with a tenant alone writes no binding',
@@ -3117,7 +3076,7 @@ describe('irToXml: a leading opener in a plain-text slot is literal text', () =>
           `process P${header === '' ? '' : `(${header})`} { ${decl} user A }`,
         ),
       ]);
-      expect(xml.match(expected)).not.toBeNull();
+      expect(xml).toMatch(expected);
     },
   );
 });

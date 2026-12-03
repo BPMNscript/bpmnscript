@@ -12,6 +12,7 @@ import {
   isSetting,
   type Model,
 } from './generated/ast.js';
+import { CALL_TARGET_KEYS } from './vocabulary.js';
 
 type DefinitionArgs = Parameters<DefaultDefinitionProvider['getDefinition']>;
 
@@ -47,7 +48,7 @@ export class BpmnScriptDefinitionProvider extends DefaultDefinitionProvider {
       leaf === undefined ||
       !isLiteralString(literal) ||
       !isSetting(setting) ||
-      setting.key !== 'process' ||
+      setting.key !== CALL_TARGET_KEYS[0] ||
       !isCallActivity(setting.$container)
     ) {
       return undefined;

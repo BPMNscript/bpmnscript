@@ -6,7 +6,10 @@
 // deploys into the default tenant, so each query, message and signal below
 // that is not already pinned to an instance says `withoutTenantId`.
 
+import { expect } from 'vitest';
+
 import type { ActiveTask, FixtureAdapter } from '../fixtures/index.js';
+import { rebuildThroughDsl } from './pipeline.js';
 
 export async function assertOk(
   response: Response,
@@ -293,6 +296,18 @@ export async function historicVariables(
   );
 }
 
+export async function variablesOf(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<Record<string, unknown>> {
+  return Object.fromEntries(
+    (await historicVariables(fixture, processInstanceId)).map((v) => [
+      v.name,
+      v.value,
+    ]),
+  );
+}
+
 export interface HistoricActivityInstance {
   activityId: string;
   activityName: string | null;
@@ -421,6 +436,64 @@ export async function waitUntilFinished(
     timeoutMs,
   );
   return !running;
+}
+
+/** Starts `key`, asserts the instance ends and returns its id. */
+export async function runToEnd(
+  fixture: FixtureAdapter,
+  key: string,
+  variables: Record<string, unknown> = {},
+): Promise<string> {
+  const { processInstanceId } = await fixture.startProcess(key, variables);
+  expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
+  return processInstanceId;
+}
+
+export async function variablesAfterRun(
+  fixture: FixtureAdapter,
+  key: string,
+  variables: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  return variablesOf(fixture, await runToEnd(fixture, key, variables));
+}
+
+export type Variant = 'original' | 'rebuilt';
+
+export const same = <T>(expected: T): Record<Variant, T> => ({
+  original: expected,
+  rebuilt: expected,
+});
+
+// Both variants carry the same process key and a key starts its latest
+// version, so `run` reaches the variant deployed just before it. Deploying the
+// rebuild also replaces the original's start subscriptions, so a signal or
+// message start never reaches both. A variant whose deployment holds no
+// definition for `key` would let `run` start the other variant's, so each
+// deployment must hold exactly that one definition.
+export async function deployBoth<T>(
+  fixture: FixtureAdapter,
+  key: string,
+  xml: string,
+  run: (variant: Variant) => Promise<T>,
+  files: Readonly<Record<string, string>> = {},
+): Promise<Record<Variant, T>> {
+  const sources = {
+    original: xml,
+    rebuilt: (await rebuildThroughDsl(xml)).xml,
+  };
+  const results = {} as Record<Variant, T>;
+  for (const variant of ['original', 'rebuilt'] as const) {
+    const deploymentId = await deployFiles(fixture, `${key}-${variant}`, {
+      [`${key}.bpmn`]: sources[variant],
+      ...files,
+    });
+    expect(
+      (await deploymentDefinitions(fixture, deploymentId)).map((d) => d.key),
+      `${variant} deployment`,
+    ).toEqual([key]);
+    results[variant] = await run(variant);
+  }
+  return results;
 }
 
 export async function waitForTasks(

@@ -66,11 +66,32 @@ export async function composePools(
     top += height + GAP;
   }
 
+  return diagramOf(moddle, collaboration, planeElement);
+}
+
+/** The single-process diagram, under the ids `bpmn-auto-layout` gives it. */
+export async function processDiagram(
+  moddle: BpmnModdleInstance,
+  processElement: ModdleElement,
+  laidOut: string,
+): Promise<ModdleElement> {
+  return diagramOf(
+    moddle,
+    processElement,
+    await adoptLayout(moddle, processElement, laidOut),
+  );
+}
+
+function diagramOf(
+  moddle: BpmnModdleInstance,
+  bpmnElement: ModdleElement,
+  planeElement: ModdleElement[],
+): ModdleElement {
   return moddle.create('bpmndi:BPMNDiagram', {
-    id: `BPMNDiagram_${collaboration.id}`,
+    id: `BPMNDiagram_${bpmnElement.id}`,
     plane: moddle.create('bpmndi:BPMNPlane', {
-      id: `BPMNPlane_${collaboration.id}`,
-      bpmnElement: collaboration,
+      id: `BPMNPlane_${bpmnElement.id}`,
+      bpmnElement,
       planeElement,
     }),
   });
@@ -80,7 +101,7 @@ export async function composePools(
  * The DI elements of `laidOut`, a document whose first diagram lays out a copy
  * of `processElement`, rebound by id onto `processElement`'s own elements.
  */
-export async function adoptLayout(
+async function adoptLayout(
   moddle: BpmnModdleInstance,
   processElement: ModdleElement,
   laidOut: string,

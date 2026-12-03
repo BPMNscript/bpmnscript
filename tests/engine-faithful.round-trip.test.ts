@@ -3,13 +3,9 @@
 // are refused. Each fixture is the smallest document that holds the shape.
 
 import { describe, it, expect } from 'vitest';
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
 import {
-  astToIr,
   ElementFailsEveryRunError,
-  irToXml,
-  LayoutError,
   UnsupportedErrorMappingError,
   UnsupportedEventFeatureError,
   UnsupportedExtensionFormError,
@@ -19,13 +15,7 @@ import {
 } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { compareModels } from './helpers/model-equivalence.js';
-import {
-  onlyProcess,
-  parseToAst,
-  printDsl,
-  validate,
-} from './helpers/pipeline.js';
+import { rebuild, validationOf } from './helpers/modeler-rebuild.js';
 
 const START_END_FLOWS = (id: string) =>
   `    <bpmn:sequenceFlow id="Flow_S_${id}" sourceRef="S" targetRef="${id}" />\n` +
@@ -39,6 +29,12 @@ const oneStep = (id: string, element: string) =>
       '    <bpmn:endEvent id="E" />\n' +
       START_END_FLOWS(id),
   );
+
+const carriedAsWritten = (message: string) => ({
+  elementId: 'T',
+  category: 'carriedAsWritten' as const,
+  message,
+});
 
 const withProcessAttrs = (xml: string, attrs: string) =>
   xml.replace('<bpmn:process id="p"', `<bpmn:process id="p" ${attrs}`);
@@ -85,11 +81,8 @@ const startToEnd = (startAttrs = '', startChildren = '', leading = '') =>
       '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />',
   );
 
-const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
 const MESSAGE_ROOT = '  <bpmn:message id="M" name="m" />\n';
 
-const io = (params: string) =>
-  extension(`<operaton:inputOutput>${params}</operaton:inputOutput>`);
 const inputParam = (name: string, value: string) =>
   `<operaton:inputParameter name="${name}">${value}</operaton:inputParameter>`;
 const outputParam = (name: string, value: string) =>
@@ -104,13 +97,6 @@ const intermediate = (element: string, roots: string) =>
       START_END_FLOWS('Ev'),
     roots,
   );
-
-const keyForm = extension(
-  '<operaton:formData businessKey="key">' +
-    field('key', 'string') +
-    field('note', 'string') +
-    '</operaton:formData>',
-);
 
 const connector = (id: string, params = '') =>
   `<operaton:connector><operaton:connectorId>${id}</operaton:connectorId>` +
@@ -282,32 +268,6 @@ const SCRIPT_CONDITION_SHAPES = [
   ],
 ] as const;
 
-/** Imports, prints, validates, rebuilds through the XML writer and compares. */
-async function carried(xml: string) {
-  const {
-    processes: [ir],
-    warnings,
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  const { diagnostics } = await validate(dsl);
-  const rebuilt = astToIr(await parseToAst(dsl));
-  const rebuiltXml = await irToXml(rebuilt).catch((e: unknown) => {
-    if (e instanceof LayoutError) return e.xml;
-    throw e;
-  });
-  const reimported = onlyProcess((await xmlToIr(rebuiltXml)).processes);
-  return {
-    dsl,
-    rebuiltXml,
-    warnings,
-    diagnostics: diagnostics.map((d) => [
-      d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
-      Diagnostic.getMessageString(d).split('\n')[0],
-    ]),
-    comparison: compareModels(ir, reimported),
-  };
-}
-
 describe('shapes the engine deploys and runs import clean and rebuild an equivalent model', () => {
   it.each([
     [
@@ -324,7 +284,13 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'T',
         '<bpmn:scriptTask id="T" scriptFormat="cobol"><bpmn:script>MOVE 1 TO X</bpmn:script></bpmn:scriptTask>',
       ),
-      [['warning', "script task 'T' has an unsupported language tag 'cobol'"]],
+      ["warning: script task 'T' has an unsupported language tag 'cobol'"],
+      [
+        carriedAsWritten(
+          "script on 'T' names the language 'cobol', which BPMNscript has no fence alias for\n" +
+            'note: it was imported as written, and the printed script draws a warning there',
+        ),
+      ],
     ],
     [
       'a form field typed twice',
@@ -338,10 +304,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           '    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />',
       ),
       [
-        [
-          'warning',
-          "form field 'x' is typed 'number', but 'x' is already declared as 'string'",
-        ],
+        "warning: form field 'x' is typed 'number', but 'x' is already declared as 'string'",
       ],
     ],
     [
@@ -350,7 +313,13 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'T',
         `<bpmn:serviceTask id="T" operaton:class="com.example.Svc">${extension('<operaton:executionListener event="start" expression="" />')}</bpmn:serviceTask>`,
       ),
-      [['warning', "setting 'expression' is empty"]],
+      ["warning: setting 'expression' is empty"],
+      [
+        carriedAsWritten(
+          "an 'operaton:executionListener' on 'T' has 'expression=\"\"'\n" +
+            'note: Operaton evaluates the empty text rather than refusing it, and the rebuilt document carries it',
+        ),
+      ],
     ],
     [
       'a duplicate call-activity mapping target',
@@ -358,7 +327,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'T',
         `<bpmn:callActivity id="T" calledElement="sub">${extension('<operaton:in source="a" target="x" /><operaton:in source="b" target="x" />')}</bpmn:callActivity>`,
       ),
-      [['warning', "duplicate 'in' mapping target 'x'"]],
+      ["warning: duplicate 'in' mapping target 'x'"],
     ],
     [
       'a boolean form default other than true or false',
@@ -367,10 +336,13 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         userTaskForm('T', field('ok', 'boolean', 'defaultValue="yes"')),
       ),
       [
-        [
-          'warning',
-          'the default "yes" of boolean field \'ok\' is not "true" or "false"',
-        ],
+        'warning: the default "yes" of boolean field \'ok\' is not "true" or "false"',
+      ],
+      [
+        carriedAsWritten(
+          "the engine cannot use default 'yes' on form field 'ok' of 'T' as written\n" +
+            'note: Operaton reads this text as false on every render of the form, so the printed script draws a warning at the field',
+        ),
       ],
     ],
     [
@@ -382,7 +354,20 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
             '<operaton:field name="wait"><operaton:string>TRUE</operaton:string></operaton:field>',
         )}</bpmn:serviceTask>`,
       ),
-      [['warning', 'field \'wait\' on a shell task is not "true" or "false"']],
+      ['warning: field \'wait\' on a shell task is not "true" or "false"'],
+      [
+        ...['command', 'wait'].map((name) => ({
+          elementId: 'T',
+          category: 'rewritten' as const,
+          message:
+            `injected field '${name}' on 'T' is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n` +
+            'note: the engine injects the same text either way',
+        })),
+        carriedAsWritten(
+          "shell field 'wait' on 'T' is 'TRUE', which the engine reads as false\n" +
+            "note: Operaton compares it with 'true' case-sensitively, and the printed script draws a warning at the field",
+        ),
+      ],
     ],
     [
       'two catch-all error handlers in one scope',
@@ -396,10 +381,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           errorHandler('H2', '<bpmn:errorEventDefinition id="d2" />'),
       ),
       [
-        [
-          'warning',
-          "another 'on error' handler already catches every event of this kind on scope 'p'",
-        ],
+        "warning: another 'on error' handler already catches every event of this kind on scope 'p'",
       ],
     ],
     [
@@ -433,10 +415,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       'a string variable compared with a number',
       branching(userTaskForm('A', field('s', 'string')), '${s &lt; 3}'),
       [
-        [
-          'warning',
-          "variable 's' of type 'string' is compared with a number using '<'",
-        ],
+        "warning: variable 's' of type 'string' is compared with a number using '<'",
       ],
     ],
     [
@@ -446,10 +425,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'operaton:candidateStarterUsers="${starters}"',
       ),
       [
-        [
-          'warning',
-          'setting \'candidateStarterUsers\' holds a "${...}" template, which the engine never evaluates',
-        ],
+        'warning: setting \'candidateStarterUsers\' holds a "${...}" template, which the engine never evaluates',
       ],
     ],
     [
@@ -466,39 +442,6 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       [],
     ],
     [
-      'process listeners: a class with an injected field, an expression and a script',
-      startToEnd(
-        '',
-        '',
-        `    ${extension(
-          '<operaton:executionListener event="start" class="com.example.Audit"><operaton:field name="level" stringValue="info" /></operaton:executionListener>' +
-            '<operaton:executionListener event="end" expression="${audit.done(execution)}" />' +
-            '<operaton:executionListener event="start"><operaton:script scriptFormat="groovy">println 1</operaton:script></operaton:executionListener>',
-        )}\n`,
-      ),
-      [],
-    ],
-    [
-      'process priorities, a number and an expression',
-      withProcessAttrs(
-        startToEnd(),
-        'operaton:jobPriority="10" operaton:taskPriority="${priority}"',
-      ),
-      [],
-    ],
-    [
-      'a form key on the start',
-      startToEnd('operaton:formKey="embedded:app:forms/start.html"'),
-      [],
-    ],
-    [
-      'a form reference pinned to a version on the start',
-      startToEnd(
-        'operaton:formRef="start-form" operaton:formRefBinding="version" operaton:formRefVersion="3"',
-      ),
-      [],
-    ],
-    [
       'a form key on a message start beside a plain start, which never shows it',
       bpmnDoc(
         '    <bpmn:startEvent id="S" />\n' +
@@ -508,7 +451,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           '    <bpmn:sequenceFlow id="F2" sourceRef="MS" targetRef="E" />',
         MESSAGE_ROOT,
       ),
-      [['warning', 'this start form is never shown']],
+      ['warning: this start form is never shown'],
     ],
     [
       'a form key beside a form reference with a version beside a latest binding on a message start beside a plain start, which Operaton ignores',
@@ -521,8 +464,8 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         MESSAGE_ROOT,
       ),
       [
-        ['warning', 'this start form is never shown'],
-        ['warning', 'this start form is never shown'],
+        'warning: this start form is never shown',
+        'warning: this start form is never shown',
       ],
     ],
     ...(
@@ -545,6 +488,15 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
             MESSAGE_ROOT,
           ),
           [],
+          [
+            {
+              elementId: 'MS',
+              category: 'extensionAttribute',
+              message:
+                "form reference on start 'MS' was not imported\n" +
+                "note: Operaton opens a start form only on the process's default start",
+            },
+          ],
         ] as const,
     ),
     ...(
@@ -584,6 +536,15 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         `<bpmn:serviceTask id="T" operaton:class="com.example.Svc">${extension(connector('http-connector'))}</bpmn:serviceTask>`,
       ),
       [],
+      [
+        {
+          elementId: 'T',
+          category: 'extensionAttribute',
+          message:
+            "setting 'class' on 'T' was not imported\n" +
+            "note: it has no effect alongside 'operaton:connector'",
+        },
+      ],
     ],
     [
       'a connector id written as an expression, which the Connect plugin looks up as written',
@@ -591,84 +552,27 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'T',
         `<bpmn:serviceTask id="T">${extension(connector('${connectorName}'))}</bpmn:serviceTask>`,
       ),
-      [['warning', 'connector id is never evaluated']],
+      ['warning: connector id is never evaluated'],
     ],
     ...CONNECTOR_SHAPES.map(
       ([title, element]) => [title, oneStep('T', element), []] as const,
     ),
-    [
-      'a business key field on the start form and on a user task form',
-      bpmnDoc(
-        `    <bpmn:startEvent id="S">${keyForm}</bpmn:startEvent>\n` +
-          `    <bpmn:userTask id="T">${keyForm}</bpmn:userTask>\n` +
-          '    <bpmn:endEvent id="E" />\n' +
-          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />\n' +
-          '    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="E" />',
-      ),
-      [],
-    ],
-    [
-      'an end event input',
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          `    <bpmn:endEvent id="E">${io(inputParam('a', '1'))}</bpmn:endEvent>\n` +
-          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />',
-      ),
-      [],
-    ],
-    [
-      'an intermediate signal throw input and output',
-      intermediate(
-        `<bpmn:intermediateThrowEvent id="Ev">${io(inputParam('a', '1') + outputParam('b', '2'))}<bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateThrowEvent>`,
-        SIGNAL_ROOT,
-      ),
-      [],
-    ],
-    [
-      'an intermediate message catch output',
-      intermediate(
-        `<bpmn:intermediateCatchEvent id="Ev">${io(outputParam('b', '2'))}<bpmn:messageEventDefinition messageRef="M" /></bpmn:intermediateCatchEvent>`,
-        MESSAGE_ROOT,
-      ),
-      [],
-    ],
     ...SCRIPT_CONDITION_SHAPES.map(([title, xml]) => [title, xml, []] as const),
-  ] as const)('%s', async (_title, xml, expectedWarnings) => {
-    const run = await carried(xml);
-    expect(run.warnings.filter((w) => w.engineReads === true)).toEqual([]);
-    expect(run.diagnostics).toEqual(expectedWarnings);
-    expect(run.comparison.differences).toEqual([]);
-    expect(run.comparison.level).toBe('same');
-  });
-
-  it('a race-branch catch input rebuilds the same model up to the ids a race mints', async () => {
-    const run = await carried(
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          '    <bpmn:eventBasedGateway id="G" />\n' +
-          `    <bpmn:intermediateCatchEvent id="Left">${io(inputParam('seed', '1'))}<bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateCatchEvent>\n` +
-          '    <bpmn:intermediateCatchEvent id="Right"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>\n' +
-          '    <bpmn:endEvent id="E1" />\n' +
-          '    <bpmn:endEvent id="E2" />\n' +
-          '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="G" />\n' +
-          '    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="Left" />\n' +
-          '    <bpmn:sequenceFlow id="F3" sourceRef="G" targetRef="Right" />\n' +
-          '    <bpmn:sequenceFlow id="F4" sourceRef="Left" targetRef="E1" />\n' +
-          '    <bpmn:sequenceFlow id="F5" sourceRef="Right" targetRef="E2" />',
-        SIGNAL_ROOT,
-      ),
-    );
-    expect([run.warnings, run.diagnostics]).toEqual([[], []]);
-    expect([
-      run.comparison.level,
-      run.comparison.normalizations.map((n) => n.names),
-      run.comparison.differences,
-    ]).toEqual([
-      'canonical',
-      [['synthesized-ids'], ['element-order'], ['derived-name']],
-      [],
-    ]);
-  });
+  ] as const)(
+    '%s',
+    async (
+      _title,
+      xml,
+      expectedWarnings,
+      importWarnings: readonly object[] = [],
+    ) => {
+      const run = await rebuild(xml);
+      expect(run.importWarnings).toEqual(importWarnings);
+      expect(await validationOf(run.source)).toEqual(expectedWarnings);
+      expect(run.comparison.differences).toEqual([]);
+      expect(run.comparison.level).toBe('same');
+    },
+  );
 });
 
 const flowCondition = (body: string) =>
@@ -972,10 +876,10 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
       ['expression-parse-trees', 'derived-name'],
     ],
   ] as const)('%s', async (_title, xml, line, rebuilt, owner, names) => {
-    const run = await carried(xml);
-    expect(run.warnings).toEqual([REWRITTEN(owner)]);
-    expect(run.dsl.split('\n').map((l) => l.trim())).toContain(line);
-    expect(run.diagnostics).toEqual([]);
+    const run = await rebuild(xml);
+    expect(run.importWarnings).toEqual([REWRITTEN(owner)]);
+    expect(run.source.split('\n').map((l) => l.trim())).toContain(line);
+    expect(await validationOf(run.source)).toEqual([]);
     expect(run.rebuiltXml).toContain(rebuilt);
     expect(run.comparison.differences).toEqual([]);
     expect(run.comparison.normalizations.flatMap((n) => n.names)).toEqual(
@@ -984,11 +888,11 @@ describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is 
   });
 
   it('declares the variables the body reads', async () => {
-    const run = await carried(
+    const run = await rebuild(
       branching('<bpmn:userTask id="A" />', '#{amount &gt; 1 &amp;&amp; paid}'),
     );
     expect(
-      run.dsl.split('\n').filter((l) => l.trim().startsWith('var ')),
+      run.source.split('\n').filter((l) => l.trim().startsWith('var ')),
     ).toEqual(['  var amount: any', '  var paid: any']);
   });
 });
@@ -1020,13 +924,13 @@ describe('a hyphen between JUEL names is a subtraction and round-trips as one', 
       [],
     ],
   ] as const)('%s', async (_title, condition, head, vars) => {
-    const run = await carried(branching('<bpmn:userTask id="A" />', condition));
-    const lines = run.dsl.split('\n');
+    const run = await rebuild(branching('<bpmn:userTask id="A" />', condition));
+    const lines = run.source.split('\n');
     expect(
       lines.map((l) => l.trim()).filter((l) => l.startsWith('if (')),
     ).toEqual([head]);
     expect(lines.filter((l) => l.trim().startsWith('var '))).toEqual(vars);
-    expect(run.diagnostics).toEqual([]);
+    expect(await validationOf(run.source)).toEqual([]);
     expect(run.comparison.differences).toEqual([]);
   });
 });
@@ -1203,8 +1107,8 @@ describe('an empty attribute the engine reads as present', () => {
       ],
     ],
   ] as const)('%s', async (_title, xml, outcome) => {
-    const run = await carried(xml);
-    const engineRead = run.warnings
+    const run = await rebuild(xml);
+    const engineRead = run.importWarnings
       .filter((w) => w.engineReads === true)
       .map((w) => w.message.split('\n')[0]);
     if (typeof outcome === 'string') {
@@ -1245,8 +1149,8 @@ describe('the name the compiler derives from an id', () => {
       '<bpmn:process id="p"',
       `<bpmn:process id="p"${name && ' name="P"'}`,
     );
-    const run = await carried(xml);
-    expect(run.dsl).toBe(
+    const run = await rebuild(xml);
+    expect(run.source).toBe(
       'process p {\n  start S\n  user approveOrder\n  end E\n}\n',
     );
     expect(run.comparison.level).toBe('same');
@@ -1285,9 +1189,9 @@ describe('a JUEL literal keeps the value the engine reads through the round trip
       'if ("${s == \'a\\\\\\"b\'}") {',
     ],
   ] as const)('%s', async (_title, condition, head) => {
-    const run = await carried(branching('<bpmn:userTask id="A" />', condition));
+    const run = await rebuild(branching('<bpmn:userTask id="A" />', condition));
     expect(
-      run.dsl
+      run.source
         .split('\n')
         .map((l) => l.trim())
         .filter((l) => l.startsWith('if (')),
@@ -1295,6 +1199,20 @@ describe('a JUEL literal keeps the value the engine reads through the round trip
     expect(run.comparison.differences).toEqual([]);
   });
 });
+
+// A `#{` condition draws this warning beside any label warning.
+const openerWarnings = (body: string) =>
+  body.startsWith('#')
+    ? [
+        {
+          elementId: 'F_G_Big',
+          category: 'rewritten',
+          message:
+            "'#{' on 'F_G_Big' is written back as '${'\n" +
+            'note: Operaton evaluates both openers the same way',
+        },
+      ]
+    : [];
 
 describe('a flow named after its #{...} condition keeps its name through the round trip', () => {
   it.each([
@@ -1314,8 +1232,8 @@ describe('a flow named after its #{...} condition keeps its name through the rou
       'id="F_G_Big" ',
       `id="F_G_Big" name="${label}" `,
     );
-    const run = await carried(xml);
-    expect(run.warnings.filter((w) => w.category === 'label')).toEqual([]);
+    const run = await rebuild(xml);
+    expect(run.importWarnings).toEqual(openerWarnings(body));
     expect(run.rebuiltXml).toContain(`name="${label}"`);
   });
 
@@ -1332,10 +1250,9 @@ describe('a flow named after its #{...} condition keeps its name through the rou
       'id="F_G_Big" ',
       `id="F_G_Big" name="${label}" `,
     );
-    const run = await carried(xml);
-    expect(
-      run.warnings.filter((w) => w.category === 'label').map((w) => w.message),
-    ).toEqual([
+    const run = await rebuild(xml);
+    expect(run.importWarnings.map((w) => w.message)).toEqual([
+      ...openerWarnings(body).map((w) => w.message),
       `name '${label}' on the flow 'F_G_Big' was not imported\n` +
         `note: the script has no label for a flow, and the rebuilt document names it by its condition ('${
           body.startsWith('#') ? 'v == true' : 'order["div"]'
@@ -1351,15 +1268,15 @@ describe('a bare error mapping round-trips as a literal string', () => {
     ['braces without an opener', '{a < 4}'],
     ['an empty body', ''],
   ] as const)('%s', async (_title, body) => {
-    const run = await carried(
+    const run = await rebuild(
       errorMappingDoc(`expression="${body.replace('<', '&lt;')}"`),
     );
-    expect(run.warnings).toEqual([]);
-    expect(run.dsl.split('\n').map((l) => l.trim())).toContain(
+    expect(run.importWarnings).toEqual([]);
+    expect(run.source.split('\n').map((l) => l.trim())).toContain(
       `error DECLINED when "${body}"`,
     );
-    expect(run.diagnostics).toEqual([
-      ['warning', 'string in error mapping never matches'],
+    expect(await validationOf(run.source)).toEqual([
+      'warning: string in error mapping never matches',
     ]);
     expect(
       /errorRef="[^"]*" expression="([^"]*)"/
@@ -1373,7 +1290,7 @@ describe('a bare error mapping round-trips as a literal string', () => {
 
 describe('enum value ids that are keywords or dotted round-trip', () => {
   it('an enum field with the ids true and _1.10 and a default on the dotted one rebuilds equal', async () => {
-    const run = await carried(
+    const run = await rebuild(
       oneStep(
         'T',
         userTaskForm(
@@ -1387,7 +1304,7 @@ describe('enum value ids that are keywords or dotted round-trip', () => {
         ),
       ),
     );
-    expect(run.diagnostics).toEqual([]);
+    expect(await validationOf(run.source)).toEqual([]);
     expect(run.comparison.level).toBe('same');
     expect(
       [...run.rebuiltXml.matchAll(/<operaton:value id="([^"]*)"/g)].map(

@@ -6,44 +6,21 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 import type { ImportWarning } from '@bpmn-script/transform';
 
-import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { compareModels } from './helpers/model-equivalence.js';
-import type { NormalizationName } from './helpers/model-equivalence.js';
+import { endThrow, midThrow } from './helpers/bpmn-doc.js';
 import {
-  onlyProcess,
-  parseToAst,
-  printDsl,
-  roundTripTwice,
-  validate,
-} from './helpers/pipeline.js';
+  MINTED,
+  rebuild,
+  summaryOf,
+  validationOf,
+} from './helpers/modeler-rebuild.js';
+import { roundTripTwice, validate } from './helpers/pipeline.js';
 
 const SIGNAL_ROOT = '  <bpmn:signal id="Sig" name="sig" />\n';
 
 const extension = (children: string): string =>
   `<bpmn:extensionElements>${children}</bpmn:extensionElements>`;
-
-/** `S -> Ev -> E`, where `Ev` is the given intermediate throw. */
-const midThrow = (element: string, roots = ''): string =>
-  bpmnDoc(
-    '    <bpmn:startEvent id="S" />\n' +
-      `    ${element}\n` +
-      '    <bpmn:endEvent id="E" />\n' +
-      '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />\n' +
-      '    <bpmn:sequenceFlow id="F2" sourceRef="Ev" targetRef="E" />',
-    roots,
-  );
-
-/** `S -> Ev`, where `Ev` is the given end event. */
-const endThrow = (element: string, roots = ''): string =>
-  bpmnDoc(
-    '    <bpmn:startEvent id="S" />\n' +
-      `    ${element}\n` +
-      '    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Ev" />',
-    roots,
-  );
 
 const signalThrow = (tag: string, attrs: string, payload: string): string =>
   `<bpmn:${tag} id="Ev"><bpmn:signalEventDefinition signalRef="Sig"${attrs}>` +
@@ -91,21 +68,14 @@ function writtenBack(xml: string, tag: string, id = 'Ev'): string[] {
 }
 
 async function roundTripOf(xml: string, writtenTag: string) {
-  const imported = await xmlToIr(xml);
-  const ir = onlyProcess(imported.processes);
-  const dsl = printDsl(ir);
-  const { diagnostics } = await validate(dsl);
-  const rebuiltXml = await irToXml(astToIr(await parseToAst(dsl)));
-  const reimported = await xmlToIr(rebuiltXml);
-  const comparison = compareModels(ir, onlyProcess(reimported.processes));
+  const run = await rebuild(xml);
   return {
-    warnings: imported.warnings,
-    print: dsl,
-    diagnostics: diagnostics.map((d) => d.message),
-    writtenBack: writtenBack(rebuiltXml, writtenTag),
-    reimportWarnings: reimported.warnings,
-    level: comparison.level,
-    normalizations: comparison.normalizations.map((n) => n.names),
+    warnings: run.importWarnings,
+    print: run.source,
+    diagnostics: await validationOf(run.source),
+    writtenBack: writtenBack(run.rebuiltXml, writtenTag),
+    reimportWarnings: run.reimportWarnings,
+    comparison: summaryOf(run),
   };
 }
 
@@ -117,10 +87,6 @@ type Row = readonly [
   writtenBack: string[],
 ];
 
-// The rebuilt document mints its own flow and signal ids and names each
-// element after its id, which the comparison bridges.
-const BRIDGED: NormalizationName[][] = [['synthesized-ids'], ['derived-name']];
-
 async function expectCarried(
   [, xml, warnings, print, written]: Row,
   writtenTag: string,
@@ -131,8 +97,9 @@ async function expectCarried(
     diagnostics: [],
     writtenBack: written,
     reimportWarnings: [],
-    level: 'same',
-    normalizations: BRIDGED,
+    // The rebuild mints its own flow and signal ids and names each element
+    // after its id.
+    comparison: ['same', MINTED, []],
   });
 }
 

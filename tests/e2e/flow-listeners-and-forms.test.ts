@@ -7,8 +7,6 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import {
@@ -17,29 +15,16 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   correlateMessage,
-  deployFiles,
-  historicVariables,
+  deployBoth,
+  same,
   submitTaskForm,
   taskScope,
+  variablesAfterRun,
+  variablesOf,
   waitForTaskId,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const definitions = (body: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/flow-listeners-and-forms">
-${body}
-</bpmn:definitions>
-`;
-
-const processXml = (key: string, elements: string): string =>
-  `  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>`;
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
 
 // A flow that runs each listener expression on `take`, in the order given.
 const flow = (
@@ -72,10 +57,8 @@ const task = (id: string): string =>
 // Take listeners on the flow out of the start, two in order on the flow into
 // the split, and one each on the exclusive split's conditional branch and its
 // default.
-const STEP_AND_BRANCH_LISTENERS = definitions(
-  processXml(
-    'take-step-and-branch',
-    `    <bpmn:startEvent id="Start" />
+const STEP_AND_BRANCH_LISTENERS = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
 ${task('Prepare')}
     <bpmn:exclusiveGateway id="Split" default="Flow_Split_Small" />
 ${task('Large')}
@@ -92,15 +75,13 @@ ${flow('Split', 'Large', { listeners: [mark('tookLarge')], condition: '${amount 
 ${flow('Split', 'Small', { listeners: [mark('tookSmall')] })}
 ${flow('Large', 'End', {})}
 ${flow('Small', 'End', {})}`,
-  ),
+  '',
+  'take-step-and-branch',
 );
 
 // The message boundary's out-flow carries a listener the ordinary route
 // lacks.
-const BOUNDARY_LISTENER = definitions(
-  `  <bpmn:message id="Msg_Escalate" name="take-boundary-escalate" />
-${processXml(
-  'take-boundary',
+const BOUNDARY_LISTENER = modelerDoc(
   `    <bpmn:startEvent id="Start" />
     <bpmn:userTask id="Review" name="Review" />
     <bpmn:boundaryEvent id="Escalate" attachedToRef="Review" cancelActivity="true">
@@ -111,15 +92,14 @@ ${processXml(
 ${flow('Start', 'Review', {})}
 ${flow('Review', 'Done', {})}
 ${flow('Escalate', 'Escalated', { listeners: [mark('tookEscalation')] })}`,
-)}`,
+  '  <bpmn:message id="Msg_Escalate" name="take-boundary-escalate" />\n',
+  'take-boundary',
 );
 
 // `copied` reads an expression and `amountCopy` a variable, each written onto
 // the task's own scope when it starts. The second task declares nothing.
-const DECLARED_PROPERTIES = definitions(
-  processXml(
-    'declared-properties',
-    `    <bpmn:startEvent id="Start" />
+const DECLARED_PROPERTIES = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:userTask id="Review" name="Review">
       <bpmn:property id="Prop_copied" name="copied" operaton:dst="copied" operaton:srcExpr="\${amount + 1}" />
       <bpmn:property id="Prop_amountCopy" name="amountCopy" operaton:dst="amountCopy" operaton:src="amount" />
@@ -129,16 +109,15 @@ const DECLARED_PROPERTIES = definitions(
 ${flow('Start', 'Review', {})}
 ${flow('Review', 'Plain', {})}
 ${flow('Plain', 'End', {})}`,
-  ),
+  '',
+  'declared-properties',
 );
 
 // `locked` is not writable and has a default; `name` and `plan` are required,
 // `note` has a default and `nick` writes to another variable. The REST API
 // does not list form properties, so readability has no journey here.
-const FORM_PROPERTIES = definitions(
-  processXml(
-    'form-properties',
-    `    <bpmn:startEvent id="Start" />
+const FORM_PROPERTIES = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:userTask id="Fill" name="Fill">
       <bpmn:extensionElements>
         <operaton:formProperty id="name" name="Name" type="string" required="true" />
@@ -154,32 +133,23 @@ const FORM_PROPERTIES = definitions(
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Fill', {})}
 ${flow('Fill', 'End', {})}`,
-  ),
+  '',
+  'form-properties',
 );
 
 // The script body holds a run of three backticks, which a plain fence cannot
 // carry.
-const FENCED_SCRIPT = definitions(
-  processXml(
-    'fenced-script',
-    `    <bpmn:startEvent id="Start" />
+const FENCED_SCRIPT = modelerDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:scriptTask id="Mark" name="Mark" scriptFormat="groovy">
       <bpmn:script>execution.setVariable('fenced', '\`\`\`')</bpmn:script>
     </bpmn:scriptTask>
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Mark', {})}
 ${flow('Mark', 'End', {})}`,
-  ),
+  '',
+  'fenced-script',
 );
-
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
 
 describe.skipIf(SKIP)(
   'E2E: take listeners, task properties and form properties behave the same after the round trip',
@@ -190,63 +160,20 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     });
 
-    // Deploys the hand-written XML and its rebuild, each under its own key so
-    // they coexist, and runs the journey against each.
-    async function both<T>(
-      key: string,
-      xml: string,
-      run: (deployedKey: string) => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const sources = { original: xml, rebuilt: await rebuild(xml) };
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const variant of ['original', 'rebuilt'] as const) {
-        const deployedKey = `${key}-${variant}`;
-        const source = sources[variant].replace(
-          `<bpmn:process id="${key}"`,
-          `<bpmn:process id="${deployedKey}"`,
-        );
-        await deployFiles(fixture, deployedKey, {
-          [`${deployedKey}.bpmn`]: source,
-        });
-        results[variant] = await run(deployedKey);
-      }
-      return results;
-    }
-
-    const same = <T>(expected: T): Record<'original' | 'rebuilt', T> => ({
-      original: expected,
-      rebuilt: expected,
-    });
-
-    async function variablesOf(
-      processInstanceId: string,
-    ): Promise<Record<string, unknown>> {
-      return Object.fromEntries(
-        (await historicVariables(fixture, processInstanceId)).map((v) => [
-          v.name,
-          v.value,
-        ]),
-      );
-    }
-
-    async function runToEnd(
-      key: string,
-      variables: Record<string, unknown>,
-    ): Promise<Record<string, unknown>> {
-      const { processInstanceId } = await fixture.startProcess(key, variables);
-      expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
-      return variablesOf(processInstanceId);
-    }
-
     it(
       'take listeners on a step flow, an exclusive branch and its default run in order on their own route after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'take-step-and-branch',
           STEP_AND_BRANCH_LISTENERS,
-          async (key) => ({
-            large: await runToEnd(key, { amount: 150 }),
-            small: await runToEnd(key, { amount: 50 }),
+          async () => ({
+            large: await variablesAfterRun(fixture, 'take-step-and-branch', {
+              amount: 150,
+            }),
+            small: await variablesAfterRun(fixture, 'take-step-and-branch', {
+              amount: 50,
+            }),
           }),
         );
         expect(outcomes).toEqual(
@@ -272,18 +199,22 @@ describe.skipIf(SKIP)(
     it(
       'a take listener on a boundary handler flow runs only when the boundary fires after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'take-boundary',
           BOUNDARY_LISTENER,
-          async (key) => {
+          async () => {
             const run = async (finish: (id: string) => Promise<void>) => {
-              const { processInstanceId } = await fixture.startProcess(key, {});
+              const { processInstanceId } = await fixture.startProcess(
+                'take-boundary',
+                {},
+              );
               await waitForTaskId(fixture, processInstanceId, 'Review');
               await finish(processInstanceId);
               expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
                 true,
               );
-              return variablesOf(processInstanceId);
+              return variablesOf(fixture, processInstanceId);
             };
             return {
               escalated: await run((id) =>
@@ -307,13 +238,17 @@ describe.skipIf(SKIP)(
     it(
       'a user task that declares properties runs in a scope of its own holding the declared values, and one without does not, after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'declared-properties',
           DECLARED_PROPERTIES,
-          async (key) => {
-            const { processInstanceId } = await fixture.startProcess(key, {
-              amount: 150,
-            });
+          async () => {
+            const { processInstanceId } = await fixture.startProcess(
+              'declared-properties',
+              {
+                amount: 150,
+              },
+            );
             const review = await taskScope(
               fixture,
               await waitForTaskId(fixture, processInstanceId, 'Review'),
@@ -344,12 +279,16 @@ describe.skipIf(SKIP)(
     it(
       'form properties keep their writable, required, default, enum and variable rules after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'form-properties',
           FORM_PROPERTIES,
-          async (key) => {
+          async () => {
             const start = async () => {
-              const { processInstanceId } = await fixture.startProcess(key, {});
+              const { processInstanceId } = await fixture.startProcess(
+                'form-properties',
+                {},
+              );
               return {
                 processInstanceId,
                 taskId: await waitForTaskId(fixture, processInstanceId, 'Fill'),
@@ -385,7 +324,7 @@ describe.skipIf(SKIP)(
                 plan: 'basic',
                 locked: 'x',
               }),
-              written: await variablesOf(processInstanceId),
+              written: await variablesOf(fixture, processInstanceId),
             };
           },
         );
@@ -411,8 +350,11 @@ describe.skipIf(SKIP)(
     it(
       'a script body holding three backticks deploys and runs after the round trip',
       async () => {
-        const outcomes = await both('fenced-script', FENCED_SCRIPT, (key) =>
-          runToEnd(key, {}),
+        const outcomes = await deployBoth(
+          fixture,
+          'fenced-script',
+          FENCED_SCRIPT,
+          () => variablesAfterRun(fixture, 'fenced-script'),
         );
         expect(outcomes).toEqual(same({ fenced: '```' }));
       },

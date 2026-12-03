@@ -18,22 +18,22 @@ What is open is everything else: what the two attributes spell on the authoring 
 
 ## Decision Drivers
 
-- The honest import contract (ADR-0012) reserves a refusal for loss that changes execution, and the engine runs a declared mapping and a delegate alike.
-- An injected field is legal on a `class` or a `delegate` binding, a rule about binding words that stays keyed on a word alone only while no other binding spells itself with them (ADR-0018).
-- The one bracket shape (ADR-0011) puts a setting that describes the element in the parens and a list with members of its own in the braces.
-- An illegal combination should be unrepresentable in the IR's type rather than merely checked for, the convention ADR-0021 set for engine attributes.
+- The honest import contract ([ADR-0012](0012-honest-bpmn-import.md)) reserves a refusal for loss that changes execution, and the engine runs a declared mapping and a delegate alike.
+- An injected field is legal on a `class` or a `delegate` binding, a rule about binding words that stays keyed on a word alone only while no other binding spells itself with them ([ADR-0018](0018-forms-and-field-injection.md)).
+- The one bracket shape ([ADR-0011](0011-structured-grammar-one-bracket-shape.md)) puts a setting that describes the element in the parens and a list with members of its own in the braces.
+- An illegal combination should be unrepresentable in the IR's type rather than merely checked for, the convention [ADR-0021](0021-operaton-engine-attributes-as-named-ir-fields.md) set for engine attributes.
 - Operaton resolves a document setting both attributes with an if/else-if in `BpmnParse.parseCallActivity`: the class wins and the delegate expression is dropped with no diagnostic.
 
 ## Considered Options
 
 - `mapper` for the class and `mapperDelegate` for the expression: the field rule stays a rule about the words `class` and `delegate`, true at every site that states it, at the price of two words describing a Java binding without using either word the surface uses for one everywhere else.
 - `class` and `delegate`, the words a service task's own bindings use: they match the Java shape and the attribute names the engine reads, but a call activity's variable mapping receives no field list, so the field rule would have to name an element as well as a word at each of the seven sites that state it, `FIELD_HOSTS_MESSAGE` included.
-- A setting in the call's parens: a variable mapping describes the call itself and has no members, which is the line ADR-0011 draws, and the offer order, the printed order, and the completion snippet all come from one row.
+- A setting in the call's parens: a variable mapping describes the call itself and has no members, which is the line [ADR-0011](0011-structured-grammar-one-bracket-shape.md) draws, and the offer order, the printed order, and the completion snippet all come from one row.
   A long call then carries the binding and the mappings in two different brackets.
-- A member of the call's brace block, beside its `in` and `out` mappings: it would sit beside the mappings the delegate computes, but the braces hold lists whose members repeat, where a call names one mapping delegate or none, and it would need a grammar rule where a setting key needs none.
+- A member of the call's brace block, beside its `in` and `out` mappings: it would sit beside the mappings the delegate computes, but the braces hold lists whose members repeat, where a call has one mapping delegate or none, and it would need a grammar rule where a setting key needs none.
 - A `CallVariableMapper` of its own, tagged `class` or `delegateExpression`: the two attributes Operaton reads are exactly the two tags, so a third spelling cannot be constructed and no slot is unreachable, at the price of a second class-or-expression union in the IR.
-- The `CodeBinding` a service task and both listener kinds already carry: a call activity's delegate would be written the way a service task's is, but its `expression` member has no attribute to lower to and its `fields` slot would be present and always empty.
-- An author-time error, and on import the class with a warning naming the dropped delegate: the author is told at the one moment a choice is still open and the import keeps what the engine keeps, at the price of two hops answering the same question differently.
+- The `CodeBinding` a service task and both listener kinds carry: a call activity's delegate would be written the way a service task's is, but its `expression` member has no attribute to lower to and its `fields` slot would be present and always empty.
+- An author-time error, and on import the class with a warning about the dropped delegate: the author is told at the one moment a choice is still open and the import keeps what the engine keeps, at the price of two hops answering the same question differently.
 - Mirroring the engine on both hops, taking the class in silence: one rule covers both directions, and it reproduces a silent drop on the hop where a diagnostic costs nothing.
 
 ## Decision Outcome
@@ -42,9 +42,9 @@ Chosen: `mapper` and `mapperDelegate` in the parens, carried by a `CallVariableM
 
 A variable mapping delegate has the Java shape of a `class` or a `delegate` binding and none of its behaviour, because Operaton hands it no field list: `instantiateDelegateClass` constructs the delegate with a null field-declaration list, and `ClassDelegateUtil.applyFieldDeclaration` returns without setting anything when the list is null.
 Spelling it with those two words would make every site that states the field rule false at once and re-key the rule from which word to which word on which element.
-A distinct word is the honest one anyway: on a service task `class` names what runs, while here the delegate names what computes the data crossing the process boundary.
+A distinct word is the honest one anyway: on a service task `class` selects what runs, while here the delegate selects what computes the data crossing the process boundary.
 
-A variable mapping is one setting on the call rather than a list with members of its own, so it goes where ADR-0011 puts a setting, and that one row is the whole authoring surface: the grammar already accepts any identifier as a setting key, completion derives its offer from the element's own keys, and the printer prints in the same order.
+A variable mapping is one setting on the call rather than a list with members of its own, so it goes where [ADR-0011](0011-structured-grammar-one-bracket-shape.md) puts a setting, and that one row is the whole authoring surface: the grammar accepts any identifier as a setting key, completion derives its offer from the element's own keys, and the printer prints in the same order.
 
 The IR carries a `CallVariableMapper` tagged `class` or `delegateExpression` rather than reusing `CodeBinding`, on two counts the engine decides.
 `CodeBinding`'s `expression` member has no counterpart on a call activity, because Operaton reads exactly two attributes there and declares no `operaton:variableMappingExpression`, so reusing the type would admit a third spelling that a hand-written validator rule then has to refuse.
@@ -53,11 +53,11 @@ Its `fields` slot would be present and always empty, since that slot exists for 
 A call to a case reads `operaton:in`, `operaton:out` and the business key the same way, so its `in` and `out` lines map as they do on a call to a process.
 `parseCallActivity` reads neither mapper attribute there, which leaves a case call no mapper ([ADR-0043](0043-what-a-call-or-decision-step-pins.md)).
 Two spellings on one call is an author-time error, delegated to `checkAtMostOneBinding` so the sentence is the one every other exclusive pair on the surface prints.
-Import cannot refuse the same shape: Operaton deploys and runs the document with the class, so under ADR-0012 there is no execution loss to refuse for, and the import takes the class and reports the dropped delegate as shadowed.
+Import cannot refuse the same shape: Operaton deploys and runs the document with the class, so under [ADR-0012](0012-honest-bpmn-import.md) there is no execution loss to refuse for, and the import takes the class and reports the dropped delegate as shadowed.
 There is no rule between a mapper and the call's `in` and `out` mappings, because the engine runs both.
 The round-trip fixture therefore authors a mapper beside an `in` and an `out` mapping rather than alone, and a reader who adds an exclusivity rule turns it red.
 
-Either spelling names an implementation of Operaton's `DelegateVariableMapping`, whose two methods are `mapInputVariables(DelegateExecution, VariableMap)` and `mapOutputVariables(DelegateExecution, VariableScope)`.
+Either spelling refers to an implementation of Operaton's `DelegateVariableMapping`, whose two methods are `mapInputVariables(DelegateExecution, VariableMap)` and `mapOutputVariables(DelegateExecution, VariableScope)`.
 Nothing on the authoring or the import hop can check that the named class implements it, since `resolveDelegateClass` and `instantiateDelegateClass` resolve the class when the call executes rather than when the document deploys.
 
 ### Consequences
@@ -78,6 +78,6 @@ The import table in `packages/transform/test/xml-to-ir.test.ts` pins a delegate 
 
 ## More Information
 
-Related decisions: ADR-0008 (the Operaton moddle extension fork, which declares both attributes, without which moddle drops them on write).
-ADR-0018 (the field rule this spelling keeps keyed on a word alone).
-ADR-0021 (engine attributes as named IR fields, the precedent `CallVariableMapper` extends).
+Related decisions: [ADR-0008](0008-fork-camunda-moddle-extension.md) (the Operaton moddle extension fork, which declares both attributes, without which moddle drops them on write).
+[ADR-0018](0018-forms-and-field-injection.md) (the field rule this spelling keeps keyed on a word alone).
+[ADR-0021](0021-operaton-engine-attributes-as-named-ir-fields.md) (engine attributes as named IR fields, the precedent `CallVariableMapper` extends).

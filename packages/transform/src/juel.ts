@@ -37,7 +37,7 @@ export type JuelNode =
 
 export type Accessor = { prop: string } | { index: JuelNode };
 
-export type BinaryOp =
+type BinaryOp =
   | '||'
   | '&&'
   | '=='
@@ -53,7 +53,7 @@ export type BinaryOp =
   | '%';
 
 /** Raw `text` is the body without its wrapper; `open` is the wrapper's first char (`$` if none). */
-export type ExprResult =
+type ExprResult =
   | { kind: 'structured'; expr: JuelNode }
   | { kind: 'raw'; text: string; open: '$' | '#' };
 

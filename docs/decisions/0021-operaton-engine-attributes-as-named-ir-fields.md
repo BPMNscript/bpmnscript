@@ -22,31 +22,31 @@ Where should these settings live in the IR, under what names, which elements can
 
 ## Decision Drivers
 
-- The IR's shape and its no-vendor-prefix naming convention (ADR-0007), which twenty fields arriving at once have to fit rather than amend.
+- The IR's shape and its no-vendor-prefix naming convention ([ADR-0007](0007-intermediate-representation-ast-bpmn.md)), which twenty fields arriving at once have to fit rather than amend.
 - The validator checks attribute keys against element kind, and round-trip idempotence compares IR against IR, so a carried setting has to be a typed field a structural comparison can see, not opaque text.
 - Three settings are not flat: an input or output parameter's value can be a list, a map, or an inline script, and a listener carries an event plus one of four bindings.
-- A setting the script writes must reach the job it names, and the surface keeps one `exclusive` key per statement rather than one key per job an element may create.
+- A setting the script writes must reach the job it is written for, and the surface keeps one `exclusive` key per statement rather than one key per job an element may create.
 - Every gateway is still synthesized and matched back, so a setting cannot cost a gateway its textual anonymity.
-- The one bracket shape already holds scalar settings in a parens, and a join gateway sits beside its split under one statement, so the two need told-apart spellings inside one parens rather than a second parens.
+- The one bracket shape holds scalar settings in a parens, and a join gateway sits beside its split under one statement, so the two need told-apart spellings inside one parens rather than a second parens.
 - The import contract: what changes execution is refused, what does not is carried or warned, and nothing drops in silence.
 
 ## Considered Options
 
-- Named vendor-neutral fields on the IR node, which extend what the IR already does for `assignee`, `formKey`, and the service-task binding and let the type system do the validation work, since a listener's binding is a tagged union of four variants and one with two bindings or none cannot be constructed.
+- Named vendor-neutral fields on the IR node, which extend what the IR does for `assignee`, `formKey`, and the service-task binding and let the type system do the validation work, since a listener's binding is a tagged union of four variants and one with two bindings or none cannot be constructed.
   A setting nobody has named yet is not carried, so keeping up with the engine means editing code rather than widening a container.
 - A generic extension bag keyed by qualified attribute name, filled from import and written back verbatim, which would carry every Operaton attribute at once, including ones nobody has looked at, but implies an untyped DSL surface where any key compiles and a typo produces an attribute the engine never reads and never complains about.
-- Openly `operaton:`-prefixed field names such as `operatonAsyncBefore`, which would show a reader which fields are BPMN's own and leave room for a second engine, but contradict the naming rule already set (ADR-0007), since `assignee`, `formKey`, and the service-task binding are engine settings under plain names, so a prefix means renaming them or keeping two conventions in one file.
-- A gateway's settings in a parens on the statement head, the join's under a `join`-prefixed spelling, reusing the bracket shape every element already has at no grammar cost beyond a settings slot on five statement rules and putting the join's setting next to the split's, at the price of ten keys a reader tells apart by prefix alone.
+- Openly `operaton:`-prefixed field names such as `operatonAsyncBefore`, which would show a reader which fields are BPMN's own and leave room for a second engine, but contradict the naming rule set ([ADR-0007](0007-intermediate-representation-ast-bpmn.md)), since `assignee`, `formKey`, and the service-task binding are engine settings under plain names, so a prefix means renaming them or keeping two conventions in one file.
+- A gateway's settings in a parens on the statement head, the join's under a `join`-prefixed spelling, reusing the bracket shape every element has at no grammar cost beyond a settings slot on five statement rules and putting the join's setting next to the split's, at the price of ten keys a reader tells apart by prefix alone.
 - A second parens for the join gateway, which would need no prefix, but puts two adjacent parens on a statement head, a shape nothing else in the grammar has, and leaves the second one empty on `while`.
 - A `gateway` keyword introducing an authored gateway that carries a setting the way any other named element does, which reserves a word for an element the grammar deliberately keeps unauthored, and an authored gateway gains an id, stops eliding, and breaks the restructurer's round trip.
 - Each timer job setting written on the element the engine reads it from, so the documented spelling runs as written with no new key and no warning, at the price of the lock being written in two places on a timer carrier with an async flag, the one shape that can disagree with itself.
-- A warning on a host-less timer handler's job settings, pointing the author at an explicit `start` inside the body, which leaves a documented spelling unable to reach the job it names and answers with a warning.
-- A second surface key for the timer job's lock, beside the one for the continuation job, which spends a key on a distinction the element the engine reads already makes, and would put one lock key per job on every statement.
+- A warning on a host-less timer handler's job settings, pointing the author at an explicit `start` inside the body, which leaves a documented spelling unable to reach the job it is written for and answers with a warning.
+- A second surface key for the timer job's lock, beside the one for the continuation job, which spends a key on a distinction the element the engine reads makes, and would put one lock key per job on every statement.
 
 ## Decision Outcome
 
 Chosen options: named vendor-neutral fields on the IR node, a gateway's settings in a parens on the statement head, and each timer job setting written on the element the engine reads it from.
-The IR already carries `assignee`, `formKey`, and the service-task and call-activity bindings under plain names, so the naming extends a precedent rather than amending one.
+The IR carries `assignee`, `formKey`, and the service-task and call-activity bindings under plain names, so the naming extends a precedent rather than amending one.
 
 Each setting becomes an optional field on the IR node that owns it, named for what it means rather than how it serializes, so the retry cycle is `retryCycle`, not `failedJobRetryTimeCycle`.
 Flow-node settings group into one mixin and input/output into a second, `IoMapped`, and the values inside them are tagged unions, so an illegal combination is unrepresentable: `JobSettings` carries the five job settings alone, and `EngineAttributes` is the wider mixin that adds listeners, carried by every flow node, gateways included.
@@ -55,7 +55,7 @@ The naming rule holds at the boundary: values are stored under plain names, and 
 The engine reads the five off a gateway as it does off an activity.
 `BpmnParse.parseExclusiveGateway`, `parseInclusiveGateway`, `parseParallelGateway`, and `parseEventBasedGateway` each call `parseAsynchronousContinuationForActivity` for `asyncBefore`, `asyncAfter`, and `exclusive`, and `createActivityOnScope` for `jobPriority` through `parsePriority`, while `DefaultFailedJobParseListener.parseActivity` reads the retry cycle the same way.
 A gateway has no textual identity to hang an attribute on, so its five settings are authored in a parens on the head of the statement that synthesizes it, the split's under their plain spelling and the join's under `join` plus the spelling.
-One parens rather than two, because a statement already reads as one construct, and a second parens would ask an author to place a setting on a gateway they cannot see or name.
+One parens rather than two, because a statement reads as one construct, and a second parens would ask an author to place a setting on a gateway they cannot see or name.
 A gateway's label and execution listeners follow the same split and `join` spelling ([ADR-0040](0040-what-a-synthesized-gateway-carries.md)).
 
 `parseEventBasedGateway` refuses `asyncAfter` on the gateway it deploys, so a multi-branch `await` head refuses the same setting and an import carrying it throws `UnsupportedEventFeatureError` rather than importing a document that never deployed.
@@ -82,7 +82,7 @@ Input and output parameters reach the event kinds that create an activity for th
 `BpmnParse.parseActivityInputOutput` reads an `operaton:inputOutput` off an intermediate throw, an intermediate catch and an end event, so `emit`, `await` and a branch of `await { }` take `input` and `output` lines in their attribute block, and `end` and `throw` take `input` alone, since `BpmnParse.checkActivityOutputParameterSupported` fails the deployment on an output parameter on an end event.
 The IR types make that visible: `EndEvent` carries `inputParameters` and an `outputParameters?: never`, while `IntermediateThrowEvent` and `IntermediateCatchEvent` extend `IoMapped`.
 A branch's parameters sit in the attribute block between the head and the body, `signal("L") { input seed = "1" } { user LeftTask }`, and lower to the extension elements of the catch event the branch creates.
-A parameter on `emit link` draws a warning and is left out of the XML, since Operaton creates no activity for a link throw, and a parameter on `await link` is an error, since a link catch carries no mapping in BPMNscript (ADR-0030).
+A parameter on `emit link` draws a warning and is left out of the XML, since Operaton creates no activity for a link throw, and a parameter on `await link` is an error, since a link catch carries no mapping in BPMNscript ([ADR-0030](0030-link-events-for-import-round-trip-symmetry.md)).
 An imported document that carries an output parameter on an end event is refused, and a mapping on either link event is dropped with a warning.
 
 ### Consequences
@@ -114,4 +114,4 @@ The validator table in `packages/language/test/validating.test.ts` also pins the
 Each field's serialized form is documented beside its declaration in `packages/transform/src/ir/types.ts`, where the five job settings sit beside `JobSettings`, and the prefix is applied only in `packages/transform/src/ir-to-xml.ts`.
 The join spellings are derived by `joinSettingKey` into `GATEWAY_JOIN_KEYS` and the statements that take them are listed at `GATEWAY_STATEMENT_RULES`, both in `packages/language/src/vocabulary.ts`.
 The timer behaviour was read from `BpmnParse.parseTimer`, `BpmnParse.parseAsynchronousContinuation`, `BpmnParse.createActivityOnScope` and `DefaultFailedJobParseListener.parseStartEvent`.
-ADR-0007 sets the IR shape and the naming rule this decision applies.
+[ADR-0007](0007-intermediate-representation-ast-bpmn.md) sets the IR shape and the naming rule this decision applies.

@@ -9,8 +9,6 @@
 
 import type { BpmnModdleInstance, ModdleElement } from 'bpmn-moddle';
 
-import { adoptLayout } from './pool-layout.js';
-
 export function holdsAssociations(container: ModdleElement): boolean {
   return containersOf(container).some(
     (each) => (each.artifacts ?? []).length > 0,
@@ -61,22 +59,6 @@ export async function layoutInputXml(
   } finally {
     for (const undo of restore.reverse()) undo();
   }
-}
-
-/** The single-process diagram, under the ids `bpmn-auto-layout` gives it. */
-export async function processDiagram(
-  moddle: BpmnModdleInstance,
-  processElement: ModdleElement,
-  laidOut: string,
-): Promise<ModdleElement> {
-  return moddle.create('bpmndi:BPMNDiagram', {
-    id: `BPMNDiagram_${processElement.id}`,
-    plane: moddle.create('bpmndi:BPMNPlane', {
-      id: `BPMNPlane_${processElement.id}`,
-      bpmnElement: processElement,
-      planeElement: await adoptLayout(moddle, processElement, laidOut),
-    }),
-  });
 }
 
 function containersOf(container: ModdleElement): ModdleElement[] {

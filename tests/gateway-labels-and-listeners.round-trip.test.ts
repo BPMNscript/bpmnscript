@@ -5,22 +5,18 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  astToIr,
-  irToDsl,
-  irToXml,
-  LayoutError,
-  xmlToIr,
-  type PrintWarningCategory,
-} from '@bpmn-script/transform';
+import type { PrintWarningCategory } from '@bpmn-script/transform';
 
-import { bpmnDoc } from './helpers/bpmn-doc.js';
-import {
-  compareModels,
-  type ModelComparison,
-  type NormalizationName,
+import type {
+  ModelComparison,
+  NormalizationName,
 } from './helpers/model-equivalence.js';
-import { onlyProcess, parseToAst, validate } from './helpers/pipeline.js';
+import {
+  modelerDoc,
+  rebuild,
+  summaryOf,
+  validationOf,
+} from './helpers/modeler-rebuild.js';
 
 const flow = (id: string, from: string, to: string, condition?: string) =>
   condition === undefined
@@ -56,14 +52,11 @@ const task = (id: string, name: string) =>
 const START = '    <bpmn:startEvent id="StartEvent_1" name="Claim filed" />\n';
 const END = '    <bpmn:endEvent id="Event_End" name="Claim closed" />\n';
 
-// The xsi prefix the modeler writes on every formal expression.
 const doc = (body: string, roots = '') =>
-  bpmnDoc(body, roots)
-    .replace(
-      'xmlns:bpmn=',
-      'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmn=',
-    )
-    .replace('<bpmn:process id="p"', '<bpmn:process id="p" name="Claims"');
+  modelerDoc(body, roots).replace(
+    '<bpmn:process id="p"',
+    '<bpmn:process id="p" name="Claims"',
+  );
 
 const IF = doc(
   START +
@@ -191,26 +184,6 @@ const PASS_THROUGH = doc(
     flow('Flow_3', 'Work', 'Event_End'),
 );
 
-async function rebuild(xml: string) {
-  const imported = await xmlToIr(xml);
-  const printed = irToDsl(imported.processes);
-  const rebuilt = astToIr(await parseToAst(printed.source));
-  const rebuiltXml = await irToXml(rebuilt).catch((e: unknown) => {
-    if (e instanceof LayoutError) return e.xml;
-    throw e;
-  });
-  const reimported = await xmlToIr(rebuiltXml);
-  return {
-    importWarnings: imported.warnings,
-    source: printed.source,
-    printWarnings: printed.warnings,
-    comparison: compareModels(
-      onlyProcess(imported.processes),
-      onlyProcess(reimported.processes),
-    ),
-  };
-}
-
 // What every modeler document needs, its gateways' labels and listeners aside:
 // its own ids, and its own element order.
 const MODELER_IDS_AND_ORDER: NormalizationName[][] = [
@@ -277,11 +250,7 @@ describe('gateway labels and listeners round-trip without an exception', () => {
     expect(run.printWarnings.map((w) => [w.elementId, w.category])).toEqual(
       printWarnings,
     );
-    expect((await validate(run.source)).diagnostics).toEqual([]);
-    expect([
-      run.comparison.level,
-      run.comparison.normalizations.map((n) => n.names),
-      run.comparison.differences,
-    ]).toEqual([level, normalizations, []]);
+    expect(await validationOf(run.source)).toEqual([]);
+    expect(summaryOf(run)).toEqual([level, normalizations, []]);
   });
 });

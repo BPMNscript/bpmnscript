@@ -5,10 +5,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { xmlToIr } from '@bpmn-script/transform';
-
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { rebuild, summaryOf, validationOf } from './helpers/modeler-rebuild.js';
+import {
+  MINTED,
+  rebuild,
+  summaryOf,
+  validationOf,
+} from './helpers/modeler-rebuild.js';
 
 const body = [
   '    <bpmn:startEvent id="S" />',
@@ -33,11 +36,8 @@ const withLineEnds = (ending: string) => bpmnDoc(body.join(ending));
 
 describe('a document written with CRLF line ends', () => {
   it('round-trips as the engine reads it, and the rebuild carries LF', async () => {
-    const crlf = withLineEnds('\r\n');
-    const run = await rebuild(crlf);
-    const { processes } = await xmlToIr(crlf);
+    const run = await rebuild(withLineEnds('\r\n'));
 
-    expect(JSON.stringify(processes)).not.toContain('\\r');
     expect(run.importWarnings).toEqual([]);
     expect(run.source).toBe(
       [
@@ -55,10 +55,6 @@ describe('a document written with CRLF line ends', () => {
     );
     expect(await validationOf(run.source)).toEqual([]);
     expect(run.rebuiltXml).not.toContain('\r');
-    expect(summaryOf(run)).toEqual([
-      'same',
-      [['synthesized-ids'], ['derived-name']],
-      [],
-    ]);
+    expect(summaryOf(run)).toEqual(['same', MINTED, []]);
   });
 });

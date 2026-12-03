@@ -179,6 +179,15 @@ export function eventIdentities(container: FlowContainer): EventIdentities {
 
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 
+/** The Operaton form type each field type writes. */
+export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {
+  string: 'string',
+  number: 'long',
+  boolean: 'boolean',
+  date: 'date',
+  enum: 'enum',
+};
+
 export type FormConstraintName = (typeof FORM_CONSTRAINT_NAMES)[number];
 
 /** `label` is the `operaton:value`'s `name` attribute. */
@@ -848,6 +857,43 @@ const GATEWAY_KINDS: Record<Gateway['kind'], true> = {
 
 export function isGateway(el: FlowElement): el is Gateway {
   return el.kind in GATEWAY_KINDS;
+}
+
+/** The event sub-process an `on` handler lowers to. */
+export function isHandler(el: FlowElement): el is SubProcess {
+  return el.kind === 'subProcess' && el.triggeredByEvent === true;
+}
+
+/**
+ * Tasks, calls and embedded sub-processes: the kinds `BpmnParse` can mark
+ * `isForCompensation`, and the ones that carry routes and a derived name.
+ */
+export function isActivity(el: FlowElement): el is Extract<
+  FlowElement,
+  {
+    kind:
+      | 'userTask'
+      | 'serviceTask'
+      | 'scriptTask'
+      | 'task'
+      | 'receiveTask'
+      | 'callActivity'
+      | 'subProcess';
+  }
+> {
+  switch (el.kind) {
+    case 'userTask':
+    case 'serviceTask':
+    case 'scriptTask':
+    case 'task':
+    case 'receiveTask':
+    case 'callActivity':
+      return true;
+    case 'subProcess':
+      return !isHandler(el);
+    default:
+      return false;
+  }
 }
 
 export function gatewayDefaultFlowId(gateway: Gateway): string | undefined {

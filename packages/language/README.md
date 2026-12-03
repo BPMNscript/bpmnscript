@@ -76,7 +76,7 @@ A process that only catches the code may leave the message out.
 
 A name is ASCII: a letter or `_`, then letters, digits and `_`, with single hyphens allowed between such runs (`invoice-approval`, never `Review-`).
 A name that form cannot spell, such as a keyword or `Task.1`, is written in backticks: `` user `Task.1` ``, `` goto `end` ``.
-The backticks are not part of the name, so `` `Review` `` and `Review` are one name, and a backslash takes the next character literally, so `` `a\`b` `` names ``a`b``.
+The backticks are not part of the name, so `` `Review` `` and `Review` are one name, and a backslash takes the next character literally, so `` `a\`b` `` spells ``a`b``.
 A step's name becomes its BPMN id, so even in backticks it holds only letters, digits, `_`, `-` and `.`, starting with a letter or `_`.
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
@@ -257,7 +257,7 @@ A `user` task is a step a person performs in Tasklist.
   Text holding a `"${...}"` template is evaluated before it is read, so `"2026-${month}-01"` is accepted.
 - `priority` is an integer or an expression yielding one.
   `"high"` would deploy and then fail every instance.
-- `formKey` or `formRef` names a form deployed elsewhere, never both.
+- `formKey` or `formRef` refers to a form deployed elsewhere, never both.
   `formRef` also needs `binding: latest`, `binding: deployment`, or `version: <n>` beside it, since the engine refuses a form reference it cannot resolve a version for, and `binding` or `version` without a `formRef` is an error.
   A `start` takes the same four keys, see [Forms](#forms).
 
@@ -285,7 +285,7 @@ A task with such a line runs in a scope execution of its own, and each line sets
 `src` copies the process variable it refers to, and fails the start when that variable is absent.
 `srcExpr` writes the value of its expression instead, `link` repeats the copy `src` makes, and `linkExpr` evaluates as `srcExpr` does.
 The write goes where any variable write goes: to an existing variable of that name, and otherwise to the outermost scope, usually the process instance, so the value outlives the task.
-A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` or `dstExpr` is an error, since the engine fails it when the task starts.
+A line that sets `src`, `srcExpr`, `link` or `linkExpr` without a `dst` is an error, since the engine fails it when the task starts.
 A `link` with no `src` is an error as well, since it copies the variable `src` refers to.
 A name goes in backticks when the plain form cannot spell it, such as a keyword or a name with a space.
 The engine copies nothing back when the task ends, so `dstExpr` has no effect, and it never reads the type.
@@ -328,9 +328,9 @@ process gym-membership {
 }
 ```
 
-A `start` also names a form deployed elsewhere with `formKey` or `formRef`, with the keys and rules a `user` task has.
+A `start` also refers to a form deployed elsewhere with `formKey` or `formRef`, with the keys and rules a `user` task has.
 The engine opens a start form on the process's default start only, its plain or timer start, so the same keys on another start of the process body draw a warning, and on a start inside a subprocess an error.
-On those other starts the binding rule and the rule against naming a form both ways give way to that warning, and the compiler writes the reference as authored.
+On those other starts the binding rule and the rule against referring to a form both ways give way to that warning, and the compiler writes the reference as authored.
 
 ```bpmnscript
 process claim-intake {
@@ -453,7 +453,7 @@ A `service` task takes exactly one of six bindings, which say what runs it ([ADR
 Quoted text under `delegate` is an error, since it resolves to no delegate, quoted text under `expression` draws a warning, since it evaluates to itself and runs nothing, and a template under `class` is an error, since a class name is never evaluated.
 An empty binding value is an error.
 
-`resultVariable` names the variable the return value is stored in, and only an `expression` binding writes it.
+`resultVariable` is the variable the return value is stored in, and only an `expression` binding writes it.
 Beside `class` or `delegate` it is an error, since the engine refuses to deploy the combination.
 Beside `topic` or `type` it deploys and is never written, so it draws a warning.
 
@@ -498,7 +498,7 @@ A mail task needs `to` and one of `text` or `html`, and `cc` and `bcc` satisfy n
 
 A shell task needs `command`.
 `arg1` to `arg5` are positional arguments appended after it in order, unset ones skipped, and `directory` sets the working directory, which defaults to the engine process's own.
-`outputVariable` names the variable that receives the command's stdout and `errorCodeVariable` the one that receives its exit code.
+`outputVariable` is the variable that receives the command's stdout and `errorCodeVariable` the one that receives its exit code.
 Every shell field is a quoted literal, never an expression, and the flags `wait`, `redirectError`, and `cleanEnv` are `"true"` or `"false"`.
 Any other spelling of a flag draws a warning, since the engine compares the text with `"true"` and reads the rest as false.
 
@@ -614,9 +614,10 @@ A `retryCycle` the engine cannot read is dropped at deployment rather than refus
 The job exists only when `asyncBefore` or `asyncAfter` is set, so `exclusive`, `jobPriority`, or `retryCycle` without one of them configures nothing and draws a warning.
 Two cases are exempt.
 A timer catch creates its own job, so the three settings apply to it directly.
-A process's signal start, an `await signal`, and a signal branch of an `await { }` take `jobPriority` alone without an async flag, since the engine prices their subscription job with it; a signal handler or boundary keeps the warning.
+A process's signal start, an `await signal`, and a signal branch of an `await { }` take `jobPriority` alone without an async flag, since the engine prices their subscription job with it.
+A signal handler or boundary keeps the warning.
 
-Each element owns further keys on top, and any other key is an error naming the element:
+Each element owns further keys on top, and any other key is an error that states the element:
 
 | Element                                | Keys it owns                                                                                                                                                                                  |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -682,11 +683,12 @@ A value is an expression, a `[ ... ]` list, a `{ key: value }` map, or a fenced 
 A map key is a name or a quoted string.
 Entries keep their written order, and a name may repeat across the two directions but not within one.
 An empty or blank string as a value, a list item, or a map value draws a warning, because the engine trims it and reads it as absent.
-A repeated step can't map an `output`, since the engine refuses that combination; an `input` is fine.
+A repeated step can't map an `output`, since the engine refuses that combination.
+An `input` is fine.
 
 ### Field injection
 
-`field <name> = <value>` sets a property on the Java object a step's binding names: the `class`, the object a `delegate` resolves to, or the mail or shell behaviour of a `type` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
+`field <name> = <value>` sets a property on the Java object a step's binding refers to: the `class`, the object a `delegate` resolves to, or the mail or shell behaviour of a `type` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 The value is a quoted string, injected as is, or a `"${...}"` expression, evaluated on each invocation.
 A string with an opener anywhere is an expression, so `field subject = "Hello ${name}"` hands the class the text with the variable filled in, as Operaton evaluates text around a template.
 A string whose every opener is escaped, `\${` or `\#{`, is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
@@ -735,7 +737,7 @@ process card-payment {
 ```
 
 Each of the three is an error on any other binding, and on a `throw message` or `emit message` bound with `topic`.
-A mapping headed by a word other than `error`, missing its `when`, or naming an undeclared code is an error.
+A mapping headed by a word other than `error`, missing its `when`, or referring to an undeclared code is an error.
 A quoted string as the condition, such as `error GATEWAY_DOWN when "true"`, draws a warning, since the engine matches a mapping only when its condition evaluates to true and a string never does.
 
 ### Listeners
@@ -799,7 +801,6 @@ process order-check {
 ```
 
 Several lines run in the order written, and a take listener takes the bindings, script and fields of any other listener.
-A branch holding take lines and no step still draws the empty-branch warning.
 A take line is an error on `end`, `throw`, and an undo block or step, which no flow leaves, in a gateway's member block or the braces of `parallel` and `await { }`, after a statement, and at the head of a sub-process, handler or race branch body.
 Four flows have no place for one: the flow out of a join, a loop's exit, the flow from `await { }` into a catch, and any flow of a step with several outgoing flows.
 A script printed from a file with a listener on such a flow leaves it out with a warning.
@@ -922,7 +923,7 @@ These combinations are errors:
 - an `else` branch beside a branch with no condition, since that branch always runs and the `else` never would,
 - a second `else` branch, or an `else` on a statement with no conditioned branch,
 - `else fail` on a statement with no conditioned branch, beside an unconditioned branch, or beside an `else` branch,
-- in a statement with no condition on any branch, a branch whose last step has [routes](#routes-on-a-step) that send more than one flow into the join, since a parallel join waits for one arrival from each branch.
+- in a statement with no condition on any branch, a branch whose last step has [routes](#routes-on-a-step) that send more than one flow into the join, since the join waits for an arrival on each incoming flow, and a route not taken never arrives.
   End each route with `stop` or `end`, put a step after the routes, or give a branch a condition, which makes the join inclusive.
 
 ### Conditions that run a script
@@ -1021,7 +1022,8 @@ process order-fulfillment {
 }
 ```
 
-A bare value in these parens is an error, and so is a `join` key or a `join` listener on a loop, which has one gateway; the message names the plain spelling.
+A bare value in these parens is an error, and so is a `join` key or a `join` listener on a loop, which has one gateway.
+The message states the plain spelling.
 `await { }` refuses `asyncAfter`, which the engine refuses on that gateway, so it goes on a branch's trigger instead.
 A `join` key or listener on a statement whose branches all end their own path draws a warning, since the join is never reached.
 A brace right after a `parallel` listener belongs to that listener whenever it can, so an empty bare first branch follows a listener written with `{}`: `on start(class: "x") {}`.
@@ -1038,7 +1040,8 @@ Its body uses the same statements as a process body, including another `subproce
 ### Call activities
 
 `call X(process: "<id>") { }` starts another process and waits for it to finish ([ADR-0019](../../docs/decisions/0019-a-call-activitys-variable-mapping.md)).
-In the braces, `in target = source` passes a value into it and `out target = source` reads one back, the left side naming the variable in the receiving process; `in x` and `out x` copy a variable under its own name, and `in *` and `out *` copy every variable.
+In the braces, `in target = source` passes a value into it and `out target = source` reads one back, the left side being the variable in the receiving process.
+`in x` and `out x` copy a variable under its own name, and `in *` and `out *` copy every variable.
 A name the plain form cannot spell goes in backticks on either side, as in ``in `Content-Type` = `a.b` ``, and the compiled attribute holds the bare text.
 `in local x = y` reads from or writes to variables of the call step itself rather than the whole process, which is mostly useful for imported diagrams.
 A mapping repeated within one direction draws a warning, since the engine applies each in order and the later one wins.
@@ -1050,7 +1053,7 @@ Without it the call uses the caller's own tenant, and beside `binding: deploymen
 `businessKey: "<value>"` sets the started instance's business key.
 
 `case: "<key>"` in place of `process` starts a case and waits for it ([ADR-0043](../../docs/decisions/0043-what-a-call-or-decision-step-pins.md)).
-A call names exactly one of `process` and `case`.
+A call sets exactly one of `process` and `case`.
 `binding`, `version`, `tenant`, `businessKey` and the `in` and `out` lines work as on a process call.
 A case call with a `mapper` or `mapperDelegate` is an error, since the engine runs no mapper there, and so is `versionTag`, since the engine finds no case by a version tag.
 
@@ -1066,7 +1069,7 @@ process claim-handling {
 }
 ```
 
-`mapper: "<class>"` or `mapperDelegate: "${bean}"` names an implementation of Operaton's `DelegateVariableMapping`, valued like `class` and `delegate` on a service task.
+`mapper: "<class>"` or `mapperDelegate: "${bean}"` refers to an implementation of Operaton's `DelegateVariableMapping`, valued like `class` and `delegate` on a service task.
 It runs after the declared `in` and `out` mappings and adds to them.
 Writing both is an error, and a `call` carries no `field`, since the engine injects none into a mapper.
 
@@ -1097,13 +1100,15 @@ A `for` clause between an activity's name and its parens runs it several times, 
 | `for 3 each line in lines` | three times, run `n` seeing element `n` of `lines`                 |
 
 A literal count is a non-negative whole number, quoted or not, and a bare name or a `"${...}"` expression is left to the engine.
-A collection written as a plain name is the process variable of that name; anything else is a quoted expression, so `for each line in "${order.lines}"` reads a property.
+A collection written as a plain name is the process variable of that name.
+Anything else is a quoted expression, so `for each line in "${order.lines}"` reads a property.
 The element is a variable name, so one the plain form cannot spell goes in backticks: ``user Approve for each `user` in users`` or ``for each `${invoice}` in invoices``.
 
 The runs happen at once unless `sequentially` orders them one after another.
 `until (condition)` cancels the runs still outstanding once the condition holds.
 The condition can read `nrOfInstances`, `nrOfActiveInstances`, and `nrOfCompletedInstances`, kept for the repetition as a whole, and `loopCounter`, the index of the current run, which the run's body and its `input` parameters can read too.
-A sequential repetition checks the condition after each run; a parallel one checks it whenever any run ends, with `loopCounter` naming that run.
+A sequential repetition checks the condition after each run.
+A parallel one checks it whenever any run ends, with `loopCounter` identifying that run.
 These four and the element name need no `var`.
 
 ```bpmnscript
@@ -1121,7 +1126,7 @@ process invoice-batch {
 
 On a repeated step, `asyncBefore`, `asyncAfter`, `exclusive`, and `retryCycle` configure one job around the whole repetition.
 `runAsyncBefore`, `runAsyncAfter`, `runExclusive`, and `runRetryCycle`, in the same parens, configure a job for each run instead.
-There is no `runJobPriority`: `jobPriority` already prices each run's job, and the whole-repetition job takes the process's priority.
+There is no `runJobPriority`: `jobPriority` prices each run's job, and the whole-repetition job takes the process's priority.
 `runExclusive` and `runRetryCycle` need `runAsyncBefore` or `runAsyncAfter` beside them, and so does `jobPriority` on a repeated step, or they configure nothing and draw a warning.
 A `run*` key on a step without a `for` clause is an error.
 
@@ -1166,8 +1171,9 @@ A second `on error` handler for one code draws a warning, since the engine sorts
 `throw <trigger>` raises an event and ends the current path, and `emit <trigger>` raises it and continues.
 `emit link` is the one emit that ends its path, see [Link events](#link-events).
 
-An error or escalation code is declared at the top of the process body, beside the `var` declarations, as `error CODE(message: "text")` or `escalation CODE`, and every throw, catch, and [error mapping](#external-task-extras) names it ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md)).
-`message` is the text a thrown error carries; an escalation has none.
+An error or escalation code is declared at the top of the process body, beside the `var` declarations, as `error CODE(message: "text")` or `escalation CODE`, and every throw, catch, and [error mapping](#external-task-extras) refers to it ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md)).
+`message` is the text a thrown error carries.
+An escalation has none.
 The engine evaluates it when the error is thrown, so `message: "Declined: ${reason}"` carries the variable's value, and a `\${` keeps an opener as text ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A code that isn't name-shaped goes on the declaration as `code: "..."`, so every use site is a plain name.
 
@@ -1188,7 +1194,8 @@ What each trigger means:
 - `error` and `escalation` are plain catch blocks.
   An escalation only travels up within its own guarded scope.
 - `message` is received by correlation on its name, by a handler, a message start, an `await`, or a `receive` task.
-  `throw message` and `emit message` send one only when they carry a `class`, `expression`, `delegate`, `topic`, or `connector` binding; without one the event only shows in the diagram, which draws a warning.
+  `throw message` and `emit message` send one only when they carry a `class`, `expression`, `delegate`, `topic`, or `connector` binding.
+  Without one the event only shows in the diagram, which draws a warning.
   Their name is optional, as in `throw message Done(class: "com.example.Send")`, because the engine reads only the implementation of a thrown message.
   An empty name `""` is an error, so a missing name has one spelling.
   Every position that catches a message needs its name: a handler, a message start, an `await`, and a boundary.
@@ -1197,7 +1204,8 @@ What each trigger means:
 - `signal` is a broadcast: `emit signal("Name")` notifies every catch anywhere waiting on that name.
   A thrown signal can carry a payload, written as below.
 - `timer` reads its form from the parens: `"PT1H"` is a duration, `at: "2026-08-01T09:00:00"` a fixed moment, `every: "R/PT10M"` a cycle, see [Timers](#timers).
-  The clock starts when the guarded scope starts, and an interrupting `every` fires once, since firing ends the scope, so it draws a warning; `alongside` keeps it firing.
+  The clock starts when the guarded scope starts, and an interrupting `every` fires once, since firing ends the scope, so it draws a warning.
+  `alongside` keeps it firing.
 - `condition` is checked when the guarded scope starts, and again whenever a variable it reads changes.
 - `compensation` is the undo block of a subprocess or of one step, see [Undoing finished work](#undoing-finished-work).
 - `cancel` gives up an `attempt` block, see [Giving a block of work up](#giving-a-block-of-work-up).
@@ -1223,7 +1231,8 @@ process order-shipping {
 }
 ```
 
-Two handlers that register the same catch on one scope are an error; for a message or a signal, a handler inside a block and one attached to that block share the scope.
+Two handlers that register the same catch on one scope are an error.
+For a message or a signal, a handler inside a block and one attached to that block share the scope.
 So is an escalation catch-all beside a coded escalation catch on the same scope.
 
 ### Timers
@@ -1291,7 +1300,8 @@ The host is an activity: a `user`, `service`, `script`, `step`, `send`, `receive
 Anything else, an `await` included, is an error.
 An escalation attaches only to a `subprocess`, an `attempt`, a `call`, or a `user` task, and a cancel only to an `attempt`.
 Every trigger but `link` can attach, and `cancel` has to.
-`alongside` lets the host run on beside the handler; without it the host is cancelled when the trigger fires.
+`alongside` lets the host run on beside the handler.
+Without it the host is cancelled when the trigger fires.
 
 A hosted body ends where its last statement ends and never falls through to what follows the host, since a non-interrupting boundary would otherwise run the rest of the process twice.
 Rejoin the main flow with a `goto`, as above.
@@ -1360,7 +1370,7 @@ An undo block runs only for a step or sub-process that completed, in two cases: 
 Without a target, `throw compensation` undoes the enclosing scope's completed work newest first and ends the path, and `emit compensation` waits for the undo and continues.
 `throw compensation(BookCar)` and `emit compensation(BookCar)` undo that one step.
 A named emit writes the name first: `emit compensation Undo(BookCar)`.
-The target is a step of the block holding the throw, or, for a throw inside a host-less undo block, also of the block around it, and resolves like a `goto` target.
+The target is a step of the block holding the throw, or, for a throw inside a host-less handler, also of the block around it, and resolves like a `goto` target.
 The undo step of a repeated step can't be a target, since Operaton parses it inside the repetition.
 
 A step or sub-process has one undo block.
@@ -1388,7 +1398,7 @@ process invoice-intake {
 ```
 
 The awaitable triggers are `message`, `timer`, `signal`, `condition`, and [`link`](#link-events), with the same payloads as on `on`.
-`await error`, `await escalation`, and `await compensation` are errors naming the legal words, and `await cancel` points at `end X cancel` and `on X: cancel` instead.
+`await error`, `await escalation`, and `await compensation` are errors listing the legal words, and `await cancel` points at `end X cancel` and `on X: cancel` instead.
 An `await` takes no host, binding, `alongside`, or body.
 An optional name between the trigger and the payload, `await message Paid("Paid")`, makes it a `goto` target ([ADR-0026](../../docs/decisions/0026-intermediate-catch-events.md)).
 
@@ -1421,12 +1431,14 @@ Both ends sit in one container, as with `goto`, and an `emit link` can't reach i
 
 These are errors: an `emit link` with no catch, a `throw link`, a `goto` onto a link catch, `link` heading a branch of `await { }`, and an engine setting or listener on `emit link`, where the engine creates nothing to run it.
 An `await link` that nothing emits is a warning, since an imported diagram may carry one.
-Write `goto` to jump in your own source; `link` exists so that a diagram carrying one imports and compiles back to the same two events ([ADR-0030](../../docs/decisions/0030-link-events-for-import-round-trip-symmetry.md)).
+Write `goto` to jump in your own source.
+`link` exists so that a diagram carrying one imports and compiles back to the same two events ([ADR-0030](../../docs/decisions/0030-link-events-for-import-round-trip-symmetry.md)).
 
 ### Waiting on several triggers at once
 
 `await { }` with two or more branches waits on every trigger at once and continues down whichever fires first, as an event-based gateway.
-Each branch is a trigger, its payload and settings, and a body; it carries no name, and `link` can't head one.
+Each branch is a trigger, its payload and settings, and a body.
+It carries no name, and `link` can't head one.
 For a single trigger, write a plain `await`.
 
 ```bpmnscript
@@ -1515,7 +1527,8 @@ process stock-alert {
 ```
 
 A branch ending in `terminate` never reaches the join, so the join waits only for the branches that do.
-`terminate` and `cancel` are the two triggers an `end` carries; any other is an error, since every other kind is raised with `throw`.
+`terminate` and `cancel` are the two triggers an `end` carries.
+Any other is an error, since every other kind is raised with `throw`.
 
 `stop` ends one path where it stands and writes no element ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
 The step before it has no outgoing flow, which the engine ends exactly as it ends a path at an `end`, and the history records no end event.
@@ -1592,12 +1605,14 @@ process seat-booking {
 ```
 
 Giving the block up runs the undo blocks of the steps inside it that had finished, newest first, then the handler.
-Here `HoldSeat` has an undo block, so the seat is released before the apology; `ChargeCard` has none, so nothing reverses it.
+Here `HoldSeat` has an undo block, so the seat is released before the apology.
+`ChargeCard` has none, so nothing reverses it.
 An enclosing scope keeps whatever it finished before the block started.
 An `attempt` is not a database transaction: a charge taken or a message sent is reversed only by the undo blocks you write.
 
 A cancel end gives up the block whose container it is in.
-An `if`, a loop, a `parallel` or `await` branch inside the block, and a handler attached to one of its steps are still the block; a nested `subprocess`, a host-less handler, and the process are not, so a cancel end there is an error.
+An `if`, a loop, a `parallel` or `await` branch inside the block, and a handler attached to one of its steps are still the block.
+A nested `subprocess`, a host-less handler, and the process are not, so a cancel end there is an error.
 A host-less `on cancel` is an error, and so is a cancel handler on anything but an `attempt`.
 
 A cancel end in a block with no cancel handler deploys and then fails when a run reaches it, and a cancel handler on a block nothing gives up can never run, so either half without the other draws a warning.
@@ -1605,19 +1620,20 @@ An `attempt` with neither is an ordinary block of work.
 
 ## Reserved words
 
-These words are keywords and can't be used as a plain name; write a step's name in backticks and a variable as `"${...}"`:
+These words are keywords and can't be used as a plain name.
+Write a step's name in backticks and a variable as `"${...}"`:
 
 `alongside` `any` `attempt` `await` `boolean` `call` `date` `decide` `do` `each` `else` `emit` `end` `false` `for` `form` `goto` `if` `in` `json` `local` `null` `number` `on` `out` `parallel` `process` `receive` `script` `send` `sequentially` `service` `start` `step` `stop` `string` `subprocess` `then` `throw` `true` `until` `user` `var` `while`
 
-Everything else is an ordinary name that has a special meaning only in position: the trigger words, `terminate`, `fail`, the timer particles `after`, `at`, and `every`, the binding fields `code` and `message`, the form type `enum`, the member words `input`, `output`, `field`, and `property`, `when`, every setting key, and every listener event but `start` and `end`.
+Everything else is an ordinary name that has a special meaning only in position: the trigger words, `terminate`, `fail`, the timer particles `after`, `at`, and `every`, the binding fields `code` and `message`, the form type `enum`, the member words `input`, `output`, `field`, and `property`, `when`, `from` after a script fence, `properties` after `form`, every setting key, and every listener event but `start` and `end`.
 So `var message: string`, `var timer: number`, and a step named `every` are all legal, and the editor highlights and completes these words only where they carry meaning.
-Using a reserved word as a name, as in `if (date > deadline)`, is an error that names the word and suggests the `"${...}"` form.
+Using a reserved word as a name, as in `if (date > deadline)`, is an error that states the word and suggests the `"${...}"` form.
 
 ## Diagnostics
 
 The validator reports errors, which stop `build`, and warnings, which don't.
-A message names the problem and, where it can, the fix: `emit error` points at `throw error`, and an unknown key names the element it is not valid on.
-Most rules mirror a check Operaton makes when it deploys or runs a process, so the mistake shows in the editor instead of in the engine ([ADR-0013](../../docs/decisions/0013-validator-mirrors-parse-time-rules.md)); [`src/bpmn-script-validator.ts`](src/bpmn-script-validator.ts) holds the exact rules and wording.
+A message states the problem and, where it can, the fix: `emit error` points at `throw error`, and an unknown key states the element it is not valid on.
+Most rules mirror a check Operaton makes when it deploys or runs a process, so the mistake shows in the editor instead of in the engine ([ADR-0013](../../docs/decisions/0013-validator-mirrors-parse-time-rules.md)). [`src/bpmn-script-validator.ts`](src/bpmn-script-validator.ts) holds the exact rules and wording.
 
 Each rule is described with the construct it governs:
 
@@ -1637,7 +1653,7 @@ Each rule is described with the construct it governs:
 | triggers, handlers, timers, starts, links                 | [Events](#events)                                                                |
 | reserved words                                            | [Reserved words](#reserved-words)                                                |
 
-A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error naming the legal choices.
+A trigger word outside the set its verb accepts, or a payload that doesn't fit its trigger, is an error listing the legal choices.
 
 ## Public API
 
@@ -1672,7 +1688,7 @@ npm test
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/bpmn-script.langium`                          | Grammar definition                                                                                                                                                                                     |
 | `src/vocabulary.ts`                                | The trigger words, listener events, and attribute keys each element owns                                                                                                                               |
-| `src/bpmn-script-validator.ts`                     | AST-level validator; source of truth for the diagnostics                                                                                                                                               |
+| `src/bpmn-script-validator.ts`                     | AST-level validator. Source of truth for the diagnostics                                                                                                                                               |
 | `src/bpmn-script-document-validator.ts`            | Drops the link failure of a variable reference, since only a code position has a scope to resolve in                                                                                                   |
 | `src/paren-items.ts`                               | Readers over an element's parens: the payload, the keyed settings, and the flags                                                                                                                       |
 | `src/bpmn-script-scope-provider.ts`                | Resolves `goto` targets and a hosted handler's `host` within the enclosing container only                                                                                                              |
@@ -1691,4 +1707,4 @@ npm test
 | `src/index.ts`                                     | Package re-exports                                                                                                                                                                                     |
 | `src/generated/`                                   | Langium-generated files (git-ignored, rebuilt by `npm run build`)                                                                                                                                      |
 | `textmate-postprocess.mjs`                         | Runs after `langium generate`: gives a hyphenated name its color back and adds a scope for numbers and operators                                                                                       |
-| `syntaxes/`                                        | TextMate grammar (git-ignored, generated by `langium generate` and adjusted by `textmate-postprocess.mjs`); `packages/extension` layers an injection grammar over it for code inside a fenced script   |
+| `syntaxes/`                                        | TextMate grammar (git-ignored, generated by `langium generate` and adjusted by `textmate-postprocess.mjs`). `packages/extension` layers an injection grammar over it for code inside a fenced script   |

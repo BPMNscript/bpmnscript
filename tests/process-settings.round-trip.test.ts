@@ -1,14 +1,13 @@
 import { describe, it, expect } from 'vitest';
 
 import { NO_HISTORY_TIME_TO_LIVE_MESSAGE } from '@bpmn-script/language';
-import { astToIr, irToXml, LayoutError, xmlToIr } from '@bpmn-script/transform';
+import { xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { compareModels } from './helpers/model-equivalence.js';
+import { rebuild, summaryOf } from './helpers/modeler-rebuild.js';
 import { normalizeIr } from './helpers/normalize-ir.js';
 import {
   onlyProcess,
-  parseToAst,
   printDsl,
   roundTrip,
   validate,
@@ -62,27 +61,6 @@ const between = (element: string, roots: string) =>
       '    <bpmn:sequenceFlow id="Flow_Ev_E" sourceRef="Ev" targetRef="E" />',
     roots,
   );
-
-async function rebuild(xml: string) {
-  const imported = await xmlToIr(xml);
-  const dsl = printDsl(onlyProcess(imported.processes));
-  const rebuilt = onlyProcess(astToIr(await parseToAst(dsl)));
-  const rebuiltXml = await irToXml([rebuilt]).catch((e: unknown) => {
-    if (e instanceof LayoutError) return e.xml;
-    throw e;
-  });
-  const reimported = await xmlToIr(rebuiltXml);
-  return {
-    warnings: imported.warnings,
-    dsl,
-    rebuiltXml,
-    secondDsl: printDsl(onlyProcess(reimported.processes)),
-    comparison: compareModels(
-      onlyProcess(imported.processes),
-      onlyProcess(reimported.processes),
-    ),
-  };
-}
 
 describe('each carried setting survives an XML-first round trip with the same model', () => {
   it.each([
@@ -194,21 +172,14 @@ describe('each carried setting survives an XML-first round trip with the same mo
     ],
   ])('%s', async (_title, xml, fragments) => {
     const run = await rebuild(xml);
-    expect(run.warnings).toEqual([]);
-    expect((await validate(run.dsl)).diagnostics).toEqual([]);
+    expect(run.importWarnings).toEqual([]);
+    expect((await validate(run.source)).diagnostics).toEqual([]);
     // Every original here leaves the process unnamed.
-    expect({
-      ...run.comparison,
-      normalizations: run.comparison.normalizations.map((n) => n.names),
-    }).toEqual({
-      level: 'same',
-      normalizations: [['derived-name']],
-      differences: [],
-    });
+    expect(summaryOf(run)).toEqual(['same', [['derived-name']], []]);
     expect(
       fragments.filter((fragment) => !run.rebuiltXml.includes(fragment)),
     ).toEqual([]);
-    expect(run.secondDsl).toBe(run.dsl);
+    expect(run.secondSource).toBe(run.source);
   });
 
   it('a race-branch catch input rebuilds canonically, differing in minted ids and element order only', async () => {
@@ -228,12 +199,9 @@ describe('each carried setting survives an XML-first round trip with the same mo
         SIGNAL_ROOT,
       ),
     );
-    expect(run.warnings).toEqual([]);
-    expect([
-      run.comparison.level,
-      run.comparison.normalizations.map((n) => n.names),
-      run.comparison.differences,
-    ]).toEqual([
+    expect(run.importWarnings).toEqual([]);
+    expect((await validate(run.source)).diagnostics).toEqual([]);
+    expect(summaryOf(run)).toEqual([
       'canonical',
       [['synthesized-ids'], ['element-order'], ['derived-name']],
       [],
@@ -241,7 +209,7 @@ describe('each carried setting survives an XML-first round trip with the same mo
     expect(run.rebuiltXml).toContain(
       '<operaton:inputParameter name="seed">1</operaton:inputParameter>',
     );
-    expect(run.secondDsl).toBe(run.dsl);
+    expect(run.secondSource).toBe(run.source);
   });
 });
 
@@ -249,12 +217,12 @@ it('a process without a history time to live round-trips without one', async () 
   const run = await rebuild(
     startToEnd().replace(' operaton:historyTimeToLive="P30D"', ' name="Order"'),
   );
-  expect(run.warnings).toEqual([]);
-  expect(run.dsl.split('\n')[0]).toBe(
+  expect(run.importWarnings).toEqual([]);
+  expect(run.source.split('\n')[0]).toBe(
     'process p(label: "Order", historyTimeToLive: none) {',
   );
   expect(
-    (await validate(run.dsl)).diagnostics.map((d) =>
+    (await validate(run.source)).diagnostics.map((d) =>
       typeof d.message === 'string' ? d.message : d.message.value,
     ),
   ).toEqual([NO_HISTORY_TIME_TO_LIVE_MESSAGE]);
@@ -264,7 +232,7 @@ it('a process without a history time to live round-trips without one', async () 
     differences: [],
   });
   expect(run.rebuiltXml).not.toContain('historyTimeToLive');
-  expect(run.secondDsl).toBe(run.dsl);
+  expect(run.secondSource).toBe(run.source);
 });
 
 it('a start form reference pinned to a version survives both directions', async () => {

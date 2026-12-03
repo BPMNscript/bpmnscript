@@ -39,7 +39,7 @@ Gateway synthesis (`astToIr`) and structural recovery (`irToDsl`) both operate o
 Because both directions share it, the round-trip is verified against one representation rather than two.
 
 Portability across execution engines is a non-goal.
-The project targets Operaton (ADR-0008), so the IR is not abstracted for other engines.
+The project targets Operaton ([ADR-0008](0008-fork-camunda-moddle-extension.md)), so the IR is not abstracted for other engines.
 It models the semantics Operaton executes under field names that carry no vendor prefix, with attributes that vary only at serialization, such as `targetNamespace`, attached at the IR-to-XML boundary rather than stored in the IR.
 
 ### Consequences

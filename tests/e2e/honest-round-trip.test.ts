@@ -6,16 +6,12 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import type { FixtureAdapter } from '../fixtures/index.js';
 import { startFixture } from '../fixtures/index.js';
 import { SKIP_DOCKER as SKIP } from '../helpers/e2e-fixture.js';
 import {
+  deployBoth,
   externalTasksOf,
   failExternalTask,
   fetchAndLock,
@@ -25,21 +21,12 @@ import {
   waitFor,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = resolve(__dirname, '../../out/honest-round-trip');
-
-const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/honest"`;
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 const ROUTED_KEY = 'honest-routed';
-const ROUTED_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-  <bpmn:process id="${ROUTED_KEY}" isExecutable="true" operaton:historyTimeToLive="P1D">
-    <bpmn:startEvent id="Received" />
+const ROUTED_BPMN = modelerDoc(
+  `    <bpmn:startEvent id="Received" />
     <bpmn:exclusiveGateway id="Size" />
     <bpmn:endEvent id="Large" />
     <bpmn:endEvent id="Small" />
@@ -49,10 +36,10 @@ const ROUTED_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="Flow_Small" sourceRef="Size" targetRef="Small">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">#{amount &lt;= 100}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-  </bpmn:process>
-</bpmn:definitions>
-`;
+    </bpmn:sequenceFlow>`,
+  '',
+  ROUTED_KEY,
+);
 
 // An external task with one error mapping and an error boundary. `declared`
 // adds the bpmn:error the boundary refers to; without it the reference is
@@ -63,10 +50,8 @@ function mappedTask(
   declared: boolean,
 ): { key: string; topic: string; xml: string } {
   const topic = `${key}-topic`;
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-${declared ? '  <bpmn:error id="Err_Declined" name="Declined" errorCode="Declined" />\n' : ''}  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-    <bpmn:startEvent id="Placed" />
+  const xml = modelerDoc(
+    `    <bpmn:startEvent id="Placed" />
     <bpmn:serviceTask id="Charge" operaton:type="external" operaton:topic="${topic}">
       <bpmn:extensionElements>
         <operaton:errorEventDefinition id="Mapping_1" errorRef="${declared ? 'Err_Declined' : 'Declined'}" expression="${mapping}" />
@@ -79,20 +64,13 @@ ${declared ? '  <bpmn:error id="Err_Declined" name="Declined" errorCode="Decline
     <bpmn:endEvent id="Refused" />
     <bpmn:sequenceFlow id="Flow_1" sourceRef="Placed" targetRef="Charge" />
     <bpmn:sequenceFlow id="Flow_2" sourceRef="Charge" targetRef="Charged" />
-    <bpmn:sequenceFlow id="Flow_3" sourceRef="OnDeclined" targetRef="Refused" />
-  </bpmn:process>
-</bpmn:definitions>
-`;
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="OnDeclined" targetRef="Refused" />`,
+    declared
+      ? '  <bpmn:error id="Err_Declined" name="Declined" errorCode="Declined" />\n'
+      : '',
+    key,
+  );
   return { key, topic, xml };
-}
-
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
 }
 
 describe.skipIf(SKIP)(
@@ -102,16 +80,7 @@ describe.skipIf(SKIP)(
 
     beforeAll(() => {
       fixture = startFixture();
-      mkdirSync(OUT_DIR, { recursive: true });
     });
-
-    async function deploy(xml: string, name: string): Promise<void> {
-      const xmlPath = resolve(OUT_DIR, `${name}.bpmn`);
-      mkdirSync(dirname(xmlPath), { recursive: true });
-      writeFileSync(xmlPath, xml);
-      const { deploymentId } = await fixture.deploy(xmlPath, name);
-      expect(deploymentId).toBeTruthy();
-    }
 
     async function visited(processInstanceId: string): Promise<string[]> {
       const activities = await waitFor(
@@ -122,31 +91,35 @@ describe.skipIf(SKIP)(
     }
 
     it('a process routed by #{...} conditions takes the same route after the round trip', async () => {
-      const rebuilt = await rebuild(ROUTED_BPMN);
+      const rebuilt = (await rebuildThroughDsl(ROUTED_BPMN)).xml;
       expect(rebuilt).not.toContain('#{');
       expect(rebuilt).toContain('${');
 
-      const routes: Record<string, Record<number, string[]>> = {};
-      for (const [variant, xml] of [
-        ['original', ROUTED_BPMN],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        await deploy(xml, `${ROUTED_KEY}-${variant}`);
-        routes[variant] = {};
-        for (const amount of [150, 50]) {
-          const { processInstanceId } = await fixture.startProcess(ROUTED_KEY, {
-            amount,
-          });
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          // The rebuild writes the exclusive split as its own gateway pair, so
-          // the route is read off the end events.
-          routes[variant][amount] = (await visited(processInstanceId)).filter(
-            (id) => id === 'Large' || id === 'Small',
-          );
-        }
-      }
+      const routes = await deployBoth(
+        fixture,
+        ROUTED_KEY,
+        ROUTED_BPMN,
+        async () => {
+          const route: Record<number, string[]> = {};
+          for (const amount of [150, 50]) {
+            const { processInstanceId } = await fixture.startProcess(
+              ROUTED_KEY,
+              {
+                amount,
+              },
+            );
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            // The rebuild writes the exclusive split as its own gateway pair, so
+            // the route is read off the end events.
+            route[amount] = (await visited(processInstanceId)).filter(
+              (id) => id === 'Large' || id === 'Small',
+            );
+          }
+          return route;
+        },
+      );
 
       expect(routes['original']).toEqual({
         150: ['Large'],
@@ -190,19 +163,14 @@ describe.skipIf(SKIP)(
       async ({ mapping, declared, route, rebuiltMapping }) => {
         const key = `honest-${randomUUID().slice(0, 8)}`;
         const { topic, xml } = mappedTask(key, mapping, declared);
-        const rebuilt = await rebuild(xml);
+        const rebuilt = (await rebuildThroughDsl(xml)).xml;
         expect(rebuilt).toMatch(rebuiltMapping);
         // The original has the declaration only when the journey says so; the
         // rebuild always has it.
         expect(xml.includes('<bpmn:error ')).toBe(declared);
         expect(rebuilt).toContain('<bpmn:error ');
 
-        const outcomes: Record<string, unknown> = {};
-        for (const [variant, source] of [
-          ['original', xml],
-          ['rebuilt', rebuilt],
-        ] as const) {
-          await deploy(source, `${key}-${variant}`);
+        const outcomes = await deployBoth(fixture, key, xml, async () => {
           const businessKey = randomUUID();
           const processInstanceId = await startWithBusinessKey(
             fixture,
@@ -219,26 +187,25 @@ describe.skipIf(SKIP)(
             expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
               true,
             );
-            outcomes[variant] = {
+            return {
               // The rebuild names its own boundary id, so the route is read
               // off the end events; only the boundary leads to Refused.
               ends: (await visited(processInstanceId)).filter(
                 (id) => id === 'Charged' || id === 'Refused',
               ),
             };
-          } else {
-            const incidents = await waitFor(
-              () => incidentsOf(fixture, processInstanceId),
-              (list) => list.length > 0,
-            );
-            outcomes[variant] = {
-              incidents: incidents.map((i) => [i.incidentType, i.activityId]),
-              tasks: (await externalTasksOf(fixture, processInstanceId)).map(
-                (t) => [t.topicName, t.retries],
-              ),
-            };
           }
-        }
+          const incidents = await waitFor(
+            () => incidentsOf(fixture, processInstanceId),
+            (list) => list.length > 0,
+          );
+          return {
+            incidents: incidents.map((i) => [i.incidentType, i.activityId]),
+            tasks: (await externalTasksOf(fixture, processInstanceId)).map(
+              (t) => [t.topicName, t.retries],
+            ),
+          };
+        });
 
         expect(outcomes['original']).toEqual(
           route === 'boundary'

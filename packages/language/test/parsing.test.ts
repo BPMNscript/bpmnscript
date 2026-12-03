@@ -558,14 +558,62 @@ describe('Parsing - gateway settings', () => {
     ],
   ])('parsing %s writes nothing to the console', async (_title, statement) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const fresh = parseHelper<Model>(
         createBpmnScriptServices(EmptyFileSystem).BpmnScript,
       );
       await fresh(`process p { ${statement} }`);
-      expect(log.mock.calls).toEqual([]);
+      expect([...log.mock.calls, ...warn.mock.calls]).toEqual([]);
     } finally {
       log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  // The lookahead's message shape, as chevrotain-allstar builds it.
+  const ambiguity = (production: string, rule: string, prefix = 'on, ID') =>
+    `Ambiguous Alternatives Detected: <0, 1> in <${production}> inside <${rule}\u200b> Rule,\n` +
+    `<${prefix}> may appears as a prefix path in all these alternatives.`;
+
+  test.each([
+    [
+      'the head take loop of a block stays silent',
+      ambiguity('MANY1', 'Block'),
+      false,
+    ],
+    [
+      'the listener-or-handler choice of a block stays silent',
+      ambiguity('OR1', 'Block'),
+      false,
+    ],
+    [
+      'another decision of a block is reported',
+      ambiguity('OR2', 'Block'),
+      true,
+    ],
+    [
+      'the same decision of a block on a line not opening with on is reported',
+      ambiguity('OR1', 'Block', 'ID, ID'),
+      true,
+    ],
+    [
+      'a decision of another rule is reported',
+      ambiguity('OR1', 'Process'),
+      true,
+    ],
+  ])('a lookahead ambiguity: %s', (_title, message, reported) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // The strategy keeps the callback in a private field.
+      const strategy = createBpmnScriptServices(EmptyFileSystem).BpmnScript
+        .parser.ParserConfig?.lookaheadStrategy as unknown as {
+        logging: (message: string) => void;
+      };
+      strategy.logging(message);
+      expect(warn.mock.calls).toEqual(reported ? [[message]] : []);
+    } finally {
+      warn.mockRestore();
     }
   });
 
@@ -1517,6 +1565,11 @@ describe('Parsing - sources the parser rejects', () => {
 }`,
       [VAR_PLACEMENT_GUIDANCE],
     ],
+    [
+      "a boundary handler on 'end' is a reserved trigger, not a misplaced listener",
+      `process p {\n  start S\n  on S: end { }\n  end E\n}`,
+      [reservedWord('end'), "expected a name after 'end'"],
+    ],
     ...(
       [
         ['a start', `start S for each line in lines`],
@@ -2117,7 +2170,7 @@ describe('Parsing - a script loaded from a file', () => {
 
 const SCRIPT_HERE =
   'a script cannot stand here\n' +
-  "note: only a flow condition and 'condition(...)' take a script in place of an expression";
+  "note: only a flow condition, 'condition(...)' and a parameter value take a script in place of an expression";
 
 describe('Parsing - a condition is an expression or a fenced script', () => {
   type Locate = (process: Model['processes'][number]) => unknown;

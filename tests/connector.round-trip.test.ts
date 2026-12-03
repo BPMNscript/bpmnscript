@@ -2,7 +2,6 @@
 // whole loop holds: import, print, validate, compile, export, import, compare.
 
 import { describe, it, expect } from 'vitest';
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
 import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 import type { ImportWarning, ServiceTaskBinding } from '@bpmn-script/transform';
@@ -11,12 +10,8 @@ import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { camundaAliasWarning } from './helpers/import-first.js';
 import { compareModels } from './helpers/model-equivalence.js';
 import { bindingOf } from './helpers/ir-query.js';
-import {
-  onlyProcess,
-  parseToAst,
-  printDsl,
-  validate,
-} from './helpers/pipeline.js';
+import { validationOf } from './helpers/modeler-rebuild.js';
+import { onlyProcess, parseToAst, printDsl } from './helpers/pipeline.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 
 const rt = roundTripFixture('connector', {
@@ -163,12 +158,6 @@ const JAVASCRIPT_RESPONSE: ServiceTaskBinding = {
   ],
 };
 
-const diagnosticLines = async (dsl: string) =>
-  (await validate(dsl)).diagnostics.map((d) => [
-    d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
-    Diagnostic.getMessageString(d).split('\n')[0],
-  ]);
-
 describe('a connector in a hand-written document round-trips with nothing dropped that Operaton reads', () => {
   it.each([
     [
@@ -225,12 +214,7 @@ describe('a connector in a hand-written document round-trips with nothing droppe
             'note: the connector writes no result variable, and it was imported as written, so the printed script draws a warning at the step',
         },
       ],
-      [
-        [
-          'warning',
-          "setting 'resultVariable' has no effect beside 'connector'",
-        ],
-      ],
+      ["warning: setting 'resultVariable' has no effect beside 'connector'"],
       'same',
       [CONNECTOR_ONLY, CONNECTOR_ONLY],
     ],
@@ -255,7 +239,7 @@ describe('a connector in a hand-written document round-trips with nothing droppe
       );
       const comparison = compareModels(ir, reimported);
       expect(warnings).toEqual(importWarnings);
-      expect(await diagnosticLines(dsl)).toEqual(diagnostics);
+      expect(await validationOf(dsl)).toEqual(diagnostics);
       expect(bindingOf(ir, 'T')).toEqual(imported);
       expect(bindingOf(reimported, 'T')).toEqual(rebuilt);
       expect(comparison.differences).toEqual([]);

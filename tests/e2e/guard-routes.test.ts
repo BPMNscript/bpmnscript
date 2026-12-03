@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import { astToIr, irToXml } from '@bpmn-script/transform';
 
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
@@ -20,57 +20,49 @@ import {
 import {
   activityIdsByStart,
   attemptStart,
+  deployBoth,
   deployFiles,
   historicInstances,
   waitForTaskKeys,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const definitions = (key: string, elements: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/guard-routes">
-  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>
-</bpmn:definitions>
-`;
-
-const flow = (id: string, from: string, to: string, condition = ''): string =>
-  condition === ''
-    ? `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}" />`
-    : `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${condition}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>`;
+import type { Variant } from '../helpers/engine-rest.js';
+import { flow } from '../helpers/bpmn-doc.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import {
+  parseToAst,
+  rebuildThroughDsl,
+  validationErrors,
+} from '../helpers/pipeline.js';
 
 // The step's only flow carries the condition.
-const STEP_GUARD = definitions(
-  'guard-step',
+const STEP_GUARD = modelerDoc(
   `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Check" operaton:expression="\${true}" />
     <bpmn:userTask id="Review" />
     <bpmn:endEvent id="End" />
-${flow('F1', 'Start', 'Check')}
-${flow('F2', 'Check', 'Review', '${ok}')}
-${flow('F3', 'Review', 'End')}`,
+${flow('Start', 'Check')}
+${flow('Check', 'Review', '${ok}')}
+${flow('Review', 'End')}`,
+  '',
+  'guard-step',
 );
 
 // An exclusive gateway after the step has a back route and an exit, both
 // conditioned and neither the default.
-const LOOP_GUARD = definitions(
-  'guard-loop',
+const LOOP_GUARD = modelerDoc(
   `    <bpmn:startEvent id="Start" />
     <bpmn:scriptTask id="Count" scriptFormat="groovy">
       <bpmn:script>execution.setVariable('n', n + 1)</bpmn:script>
     </bpmn:scriptTask>
     <bpmn:exclusiveGateway id="Again" />
     <bpmn:endEvent id="End" />
-${flow('F1', 'Start', 'Count')}
-${flow('F2', 'Count', 'Again')}
-${flow('F3', 'Again', 'Count', '${n &lt; 2}')}
-${flow('F4', 'Again', 'End', '${n == 2}')}`,
+${flow('Start', 'Count')}
+${flow('Count', 'Again')}
+${flow('Again', 'Count', '${n &lt; 2}')}
+${flow('Again', 'End', '${n == 2}')}`,
+  '',
+  'guard-loop',
 );
 
 const DIRECT_SOURCE = `process guard-direct {
@@ -90,16 +82,6 @@ const DIRECT_SOURCE = `process guard-direct {
 const NO_FLOW_FROM_STEP = 'ENGINE-02006';
 const NO_FLOW_FROM_SPLIT = 'ENGINE-02004';
 
-async function rebuild(xml: string, printed: RegExp): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  expect(dsl).toMatch(printed);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 describe.skipIf(SKIP)(
   'E2E: a conditioned only route stops the run as the original does',
   () => {
@@ -113,20 +95,10 @@ describe.skipIf(SKIP)(
       key: string,
       xml: string,
       printed: RegExp,
-      run: (variant: 'original' | 'rebuilt') => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml, printed);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        await deployFiles(fixture, `${key}-${variant}`, {
-          [`${key}.bpmn`]: source,
-        });
-        results[variant] = await run(variant);
-      }
-      return results;
+      run: () => Promise<T>,
+    ): Promise<Record<Variant, T>> {
+      expect((await rebuildThroughDsl(xml)).dsl).toMatch(printed);
+      return deployBoth(fixture, key, xml, run);
     }
 
     // Starts the key and reports where the run stopped: the open user tasks,

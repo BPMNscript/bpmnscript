@@ -59,18 +59,25 @@ export type BpmnScriptAddedServices = {
 
 export type BpmnScriptServices = LangiumServices & BpmnScriptAddedServices;
 
+/** Both open at an `on` line; Langium suffixes rule names with a zero-width space. */
+const KNOWN_BLOCK_AMBIGUITY =
+  /> in <(?:MANY1|OR1)> inside <Block\u200b*> Rule,\n<on, /;
+
 /**
  * `Block` settles two ambiguities by taking the first alternative that fits
  * (a head take line, and `on take(...) { field f = "v" }` after a statement),
  * and the default lookahead logs each choice to the console on every parse
- * that meets it. Only the default
+ * that meets it. Those two stay silent and any other ambiguity is a warning.
+ * Only the default
  * strategy gets Langium's `incomplete` flag, the completion parser's guessing
  * at the end of partial input, so the completion parser is built with its own.
  */
 function quietLookahead(incomplete: boolean) {
   return {
     lookaheadStrategy: new LLStarLookaheadStrategy({
-      logging: () => undefined,
+      logging: (message: string) => {
+        if (!KNOWN_BLOCK_AMBIGUITY.test(message)) console.warn(message);
+      },
       incomplete,
     }),
   };

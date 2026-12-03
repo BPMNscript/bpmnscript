@@ -6,11 +6,6 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import type { FixtureAdapter } from '../fixtures/index.js';
 import { startFixture } from '../fixtures/index.js';
@@ -21,6 +16,7 @@ import {
 import {
   completeExternalTask,
   correlateMessage,
+  deployBoth,
   eventSubscriptions,
   fetchAndLock,
   historicVariables,
@@ -31,13 +27,10 @@ import {
   startFormOf,
   startWithBusinessKey,
   submitStartForm,
+  variablesOf,
   waitFor,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = resolve(__dirname, '../../out/process-settings');
 
 const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
@@ -51,15 +44,6 @@ ${extra}${process}
 `;
 }
 
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 function uniqueKey(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
 }
@@ -71,37 +55,7 @@ describe.skipIf(SKIP)(
 
     beforeAll(() => {
       fixture = startFixture();
-      mkdirSync(OUT_DIR, { recursive: true });
     });
-
-    async function deploy(xml: string, name: string): Promise<void> {
-      const xmlPath = resolve(OUT_DIR, `${name}.bpmn`);
-      writeFileSync(xmlPath, xml);
-      const { deploymentId } = await fixture.deploy(xmlPath, name);
-      expect(deploymentId).toBeTruthy();
-    }
-
-    // Runs `observe` against the original, then against the rebuild, each
-    // freshly deployed. Returns both observations and the rebuilt XML.
-    async function observeBoth<T>(
-      key: string,
-      xml: string,
-      observe: (variant: 'original' | 'rebuilt') => Promise<T>,
-    ): Promise<{ original: T; rebuilt: T; rebuiltXml: string }> {
-      const rebuiltXml = await rebuild(xml);
-      await deploy(xml, `${key}-original`);
-      const original = await observe('original');
-      await deploy(rebuiltXml, `${key}-rebuilt`);
-      const rebuilt = await observe('rebuilt');
-      return { original, rebuilt, rebuiltXml };
-    }
-
-    async function variablesOf(
-      processInstanceId: string,
-    ): Promise<Record<string, unknown>> {
-      const variables = await historicVariables(fixture, processInstanceId);
-      return Object.fromEntries(variables.map((v) => [v.name, v.value]));
-    }
 
     async function typesOf(
       processInstanceId: string,
@@ -127,16 +81,21 @@ describe.skipIf(SKIP)(
     <bpmn:sequenceFlow id="Flow_1" sourceRef="Opened" targetRef="Closed" />
   </bpmn:process>`);
 
-        const { original, rebuilt } = await observeBoth(key, xml, async () => {
-          const { processInstanceId } = await fixture.startProcess(key);
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          return waitFor(
-            () => variablesOf(processInstanceId),
-            (variables) => 'finished' in variables,
-          );
-        });
+        const { original, rebuilt } = await deployBoth(
+          fixture,
+          key,
+          xml,
+          async () => {
+            const { processInstanceId } = await fixture.startProcess(key);
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return waitFor(
+              () => variablesOf(fixture, processInstanceId),
+              (variables) => 'finished' in variables,
+            );
+          },
+        );
 
         expect(original).toEqual({ began: 'yes', finished: 'yes' });
         expect(rebuilt).toEqual(original);
@@ -172,8 +131,12 @@ describe.skipIf(SKIP)(
 
         const forms: Record<string, unknown> = {};
         for (const [key, xml] of cases) {
-          const { original, rebuilt } = await observeBoth(key, xml, async () =>
-            startFormOf(fixture, await latestDefinitionId(fixture, key)),
+          const { original, rebuilt } = await deployBoth(
+            fixture,
+            key,
+            xml,
+            async () =>
+              startFormOf(fixture, await latestDefinitionId(fixture, key)),
           );
           expect(rebuilt).toEqual(original);
           forms[key] = original;
@@ -209,14 +172,19 @@ describe.skipIf(SKIP)(
     <bpmn:sequenceFlow id="Flow_2" sourceRef="Review" targetRef="Closed" />
   </bpmn:process>`);
 
-        const { original, rebuilt } = await observeBoth(key, xml, async () => {
-          const processInstanceId = await submitStartForm(
-            fixture,
-            await latestDefinitionId(fixture, key),
-            { orderNo: '100', quantity: '5' },
-          );
-          return typesOf(processInstanceId);
-        });
+        const { original, rebuilt } = await deployBoth(
+          fixture,
+          key,
+          xml,
+          async () => {
+            const processInstanceId = await submitStartForm(
+              fixture,
+              await latestDefinitionId(fixture, key),
+              { orderNo: '100', quantity: '5' },
+            );
+            return typesOf(processInstanceId);
+          },
+        );
 
         // The form service converts every field it handles to the field's
         // type and skips the business key field, so that one keeps the string
@@ -244,36 +212,41 @@ describe.skipIf(SKIP)(
     <bpmn:sequenceFlow id="Flow_2" sourceRef="Ship" targetRef="Closed" />
   </bpmn:process>`);
 
-        const { original, rebuilt } = await observeBoth(key, xml, async () => {
-          // A suspended definition holds the job still, so its priority can
-          // be read before the executor runs it.
-          const definitions = await jobDefinitionsFor(fixture, key, 'Ship');
-          for (const definition of definitions) {
-            await setJobDefinitionSuspended(fixture, definition.id, true);
-          }
-          const businessKey = randomUUID();
-          const processInstanceId = await startWithBusinessKey(
-            fixture,
-            key,
-            businessKey,
-          );
-          const jobs = await waitFor(
-            () => jobsOfInstance(fixture, processInstanceId),
-            (list) => list.length > 0,
-          );
-          for (const definition of definitions) {
-            await setJobDefinitionSuspended(fixture, definition.id, false);
-          }
-          const task = await fetchAndLock(fixture, topic, businessKey);
-          await completeExternalTask(fixture, task.id);
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          return {
-            jobPriorities: jobs.map((job) => job.priority),
-            externalTaskPriority: task.priority,
-          };
-        });
+        const { original, rebuilt } = await deployBoth(
+          fixture,
+          key,
+          xml,
+          async () => {
+            // A suspended definition holds the job still, so its priority can
+            // be read before the executor runs it.
+            const definitions = await jobDefinitionsFor(fixture, key, 'Ship');
+            for (const definition of definitions) {
+              await setJobDefinitionSuspended(fixture, definition.id, true);
+            }
+            const businessKey = randomUUID();
+            const processInstanceId = await startWithBusinessKey(
+              fixture,
+              key,
+              businessKey,
+            );
+            const jobs = await waitFor(
+              () => jobsOfInstance(fixture, processInstanceId),
+              (list) => list.length > 0,
+            );
+            for (const definition of definitions) {
+              await setJobDefinitionSuspended(fixture, definition.id, false);
+            }
+            const task = await fetchAndLock(fixture, topic, businessKey);
+            await completeExternalTask(fixture, task.id);
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return {
+              jobPriorities: jobs.map((job) => job.priority),
+              externalTaskPriority: task.priority,
+            };
+          },
+        );
 
         expect(original).toEqual({
           jobPriorities: [7],
@@ -319,18 +292,23 @@ describe.skipIf(SKIP)(
 `,
         );
 
-        const { original, rebuilt } = await observeBoth(key, xml, async () => {
-          const { processInstanceId } = await fixture.startProcess(key);
-          await waitFor(
-            () => eventSubscriptions(fixture, processInstanceId),
-            (subscriptions) => subscriptions.length > 0,
-          );
-          await correlateMessage(fixture, message, processInstanceId);
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          return variablesOf(processInstanceId);
-        });
+        const { original, rebuilt } = await deployBoth(
+          fixture,
+          key,
+          xml,
+          async () => {
+            const { processInstanceId } = await fixture.startProcess(key);
+            await waitFor(
+              () => eventSubscriptions(fixture, processInstanceId),
+              (subscriptions) => subscriptions.length > 0,
+            );
+            await correlateMessage(fixture, message, processInstanceId);
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return variablesOf(fixture, processInstanceId);
+          },
+        );
 
         // History keeps the throw's own input variable beside the two outputs.
         expect(original).toEqual({

@@ -107,8 +107,7 @@ describe.skipIf(SKIP)('E2E: every golden, fixture and example deploys', () => {
         );
         return;
       }
-      const { deploymentId } = await fixture.deploy(xmlPath, name, name);
-      expect(deploymentId).toBeTruthy();
+      await fixture.deploy(xmlPath, name, name);
     },
     60_000,
   );
@@ -130,8 +129,7 @@ describe.skipIf(SKIP)('E2E: every golden, fixture and example deploys', () => {
       writeFileSync(rebuiltPath, rebuilt);
 
       const name = `${key}-rebuilt`;
-      const { deploymentId } = await fixture.deploy(rebuiltPath, name, name);
-      expect(deploymentId).toBeTruthy();
+      await fixture.deploy(rebuiltPath, name, name);
     },
     60_000,
   );

@@ -115,13 +115,14 @@ import {
   FORM_FIELD_TYPES,
   FORM_PROPERTIES_WORD,
   FORM_PROPERTY_SETTING_KEYS,
-  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_TYPES,
   gatewayStatementRuleOf,
   HANDLER_START_TRIGGERS,
   INPUT_DIRECTION,
   GATEWAY_HEAD_KEYS,
   GATEWAY_JOIN_KEYS,
   gatewayListenerEventsFor,
+  HISTORY_TIME_TO_LIVE,
   HISTORY_TIME_TO_LIVE_NONE,
   isPlainName,
   LABEL_KEY,
@@ -336,7 +337,7 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   // A signal throw is synchronous unless written, so only `true` is worth scaffolding.
   async: 'async: true',
   versionTag: 'versionTag: "${1:1.0.0}"',
-  historyTimeToLive: 'historyTimeToLive: "${1:P30D}"',
+  historyTimeToLive: `historyTimeToLive: "\${1:${HISTORY_TIME_TO_LIVE}}"`,
   candidateStarterUsers: 'candidateStarterUsers: "${1:demo,manager}"',
   candidateStarterGroups: 'candidateStarterGroups: "${1:adjusters}"',
   isStartableInTasklist: 'isStartableInTasklist: ${1|false,true|}',
@@ -1052,9 +1053,7 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
         this.acceptWords(
           context,
           acceptor,
-          inFormProperties(typedField)
-            ? [...FORM_FIELD_TYPES, FORM_PROPERTY_UNTYPED]
-            : FORM_FIELD_TYPES,
+          inFormProperties(typedField) ? FORM_PROPERTY_TYPES : FORM_FIELD_TYPES,
           'BPMNscript form type',
         );
       }

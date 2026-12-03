@@ -92,7 +92,7 @@ fragment OptionalRoutes:
 // into it, so there `on take(...) { field f = "v" }` is a listener with a
 // field: where both readings fit the same tokens, the parser takes the first
 // loop. After a statement the same line is a handler. The lookahead would log
-// both choices as ambiguities on every parse; the module turns that off.
+// both choices as ambiguities on every parse; the module keeps those two silent.
 // Folding the head loop into the second would remove the first ambiguity but
 // changes how an unfinished `on` there recovers, which completion reads.
 Block:

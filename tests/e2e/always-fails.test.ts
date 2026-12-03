@@ -26,18 +26,10 @@ import {
   waitForTaskKeys,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
 
 const model = (key: string, elements: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/always-fails">
-  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>
-</bpmn:definitions>
-`;
+  modelerDoc(elements, '', key);
 
 const flow = (id: string, from: string, to: string, body?: string): string =>
   body === undefined

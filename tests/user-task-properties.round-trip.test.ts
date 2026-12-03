@@ -4,12 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type {
-  ModelComparison,
-  NormalizationName,
-} from './helpers/model-equivalence.js';
+import type { ModelComparison } from './helpers/model-equivalence.js';
 import {
   linesMatching,
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -31,8 +29,6 @@ const withProperties = (properties: string, siblings = '') =>
 
 const headline = (w: { message: string }) => w.message.split('\n')[0];
 const propertyTags = (xml: string) => xml.match(/<bpmn:property [^>]*>/g) ?? [];
-
-const IDS: NormalizationName[][] = [['synthesized-ids'], ['derived-name']];
 
 describe('a user task property declaration keeps its id, type and engine settings through the round trip', () => {
   it.each<
@@ -126,7 +122,11 @@ describe('a user task property declaration keeps its id, type and engine setting
     expect(linesMatching(run.source, /^\s*var /)).toEqual(printed);
     expect(await validationOf(run.source)).toEqual([]);
     expect(propertyTags(run.rebuiltXml)).toEqual(written);
-    expect(summaryOf(run)).toEqual(['same' satisfies ModelComparison, IDS, []]);
+    expect(summaryOf(run)).toEqual([
+      'same' satisfies ModelComparison,
+      MINTED,
+      [],
+    ]);
   });
 
   it('the modeler placeholder next to its data input association keeps the property and reports no engine-read drop', async () => {

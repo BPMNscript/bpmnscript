@@ -4,13 +4,7 @@
 
 import { Diagnostic } from 'vscode-languageserver-types';
 
-import {
-  astToIr,
-  irToDsl,
-  irToXml,
-  LayoutError,
-  xmlToIr,
-} from '@bpmn-script/transform';
+import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './bpmn-doc.js';
 import {
@@ -21,27 +15,33 @@ import {
 import { onlyProcess, parseToAst, validate } from './pipeline.js';
 
 /** A modeler document with the `xsi` prefix its formal expressions use. */
-export function modelerDoc(body: string, roots = ''): string {
-  return bpmnDoc(body, roots).replace(
+export function modelerDoc(body: string, roots = '', key = 'p'): string {
+  return bpmnDoc(body, roots, key).replace(
     'xmlns:bpmn=',
     'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmn=',
   );
 }
 
+/** What a modeler document leaves to the rebuild: element ids and derived names. */
+export const MINTED: NormalizationName[][] = [
+  ['synthesized-ids'],
+  ['derived-name'],
+];
+
+// `secondSource` prints the reimport, catching a value that drifts only on
+// the second print.
 export async function rebuild(xml: string) {
   const imported = await xmlToIr(xml);
   const printed = irToDsl(imported.processes);
-  const rebuilt = astToIr(await parseToAst(printed.source));
-  const rebuiltXml = await irToXml(rebuilt).catch((e: unknown) => {
-    if (e instanceof LayoutError) return e.xml;
-    throw e;
-  });
+  const rebuiltXml = await irToXml(astToIr(await parseToAst(printed.source)));
   const reimported = await xmlToIr(rebuiltXml);
   return {
     importWarnings: imported.warnings,
     source: printed.source,
     printWarnings: printed.warnings,
     rebuiltXml,
+    reimportWarnings: reimported.warnings,
+    secondSource: irToDsl(reimported.processes).source,
     comparison: compareModels(
       onlyProcess(imported.processes),
       onlyProcess(reimported.processes),

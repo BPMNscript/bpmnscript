@@ -35,7 +35,7 @@ import {
   textValue,
   timerDef,
 } from './helpers/ir-fixtures.js';
-import { ir, parse, validate } from './helpers/parse.js';
+import { ir, parse } from './helpers/parse.js';
 
 // Round trips pin valid lowering; this file keeps synthesized ids, fallbacks on rejected source and silent normalizations.
 
@@ -991,10 +991,11 @@ describe('astToIr: flow take listeners', () => {
 
 describe('astToIr: user task property declarations', () => {
   // Rows go red when the lowering stops reading `vars`, drops a key from the
-  // settings list, or reorders the lines.
+  // settings list, reorders the lines, or writes an empty list.
   it('var lines of a user task compile to its declarations in the order written, settings as text', async () => {
     await expectLowering(
       [
+        ['', undefined],
         ['var amount: number', [{ name: 'amount', type: 'number' }]],
         [
           'var a: string (id: "Property_1")\n var b: json (id: Prop_2, src: orders, srcExpr: "${order.address}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}")',
@@ -1019,19 +1020,6 @@ describe('astToIr: user task property declarations', () => {
         const node = byId(process, 'A');
         return node.kind === 'userTask' ? node.variableDeclarations : undefined;
       },
-    );
-  });
-
-  it('the validator accepts the var lines the compiler reads', async () => {
-    const { diagnostics } = await validate(
-      'process P { user A { var b: json (id: Prop_2, src: orders, srcExpr: "${o}", dst: "x", dstExpr: "${y}", link: z, linkExpr: "${w}") } }',
-    );
-    expect(diagnostics).toEqual([]);
-  });
-
-  it('a user task without var lines carries no declarations', async () => {
-    expect(byId(await ir('process P { user A }'), 'A')).not.toHaveProperty(
-      'variableDeclarations',
     );
   });
 });
@@ -1149,77 +1137,12 @@ describe('astToIr: connector bindings', () => {
       (process) => byId(process, 'Call'),
     );
   });
-
-  it('a call or a decision compiles the pins it writes: case key, version, version tag and tenant', async () => {
-    const call = (id: string, ...fields: object[]) => ({
-      kind: 'callActivity',
-      id,
-      ...Object.assign({}, ...fields),
-    });
-    const decision = (binding: object) => ({
-      kind: 'serviceTask',
-      id: 'C',
-      element: 'businessRule',
-      resultVariable: 'score',
-      binding: { kind: 'decision', decisionRef: 'risk', ...binding },
-    });
-    await expectLowering(
-      [
-        [
-          'call C(case: "claims")',
-          call('C', { calledElement: 'claims', calls: 'case' }),
-        ],
-        [
-          'call C(case: "claims", binding: deployment, tenant: "acme")',
-          call('C', {
-            calledElement: 'claims',
-            calls: 'case',
-            binding: { kind: 'deployment' },
-            tenantId: 'acme',
-          }),
-        ],
-        [
-          'call C(case: "claims", version: 2)',
-          call('C', {
-            calledElement: 'claims',
-            calls: 'case',
-            binding: { kind: 'version', version: '2' },
-          }),
-        ],
-        [
-          'call C(process: "billing", versionTag: "2024.1", tenant: "${tenantId}")',
-          call('C', {
-            calledElement: 'billing',
-            binding: { kind: 'versionTag', versionTag: '2024.1' },
-            tenantId: '${tenantId}',
-          }),
-        ],
-        [
-          'decide C(decision: "risk", versionTag: "v3", tenant: "acme", resultVariable: "score")',
-          decision({
-            binding: { kind: 'versionTag', versionTag: 'v3' },
-            tenantId: 'acme',
-          }),
-        ],
-        [
-          'decide C(decision: "risk", binding: latest, resultVariable: "score")',
-          decision({ binding: { kind: 'latest' } }),
-        ],
-      ],
-      (written) => `process P { start S ${written} }`,
-      (process) => byId(process, 'C'),
-    );
-  });
 });
 
 describe('astToIr: thrown signal payloads', () => {
   it('a thrown signal compiles its async flag, business key and in mappings onto its definition', async () => {
     await expectLowering(
       [
-        [
-          'emit signal Sent("S", async: true, businessKey: "${bk}")',
-          { ...signalDef('S'), async: true, businessKey: '${bk}' },
-        ],
         ['throw signal Sent("S", async: false)', signalDef('S')],
         [
           'throw signal Sent("S") { in a  in b = a  in total = amount + tax  in local c = a  in *  in local * }',
@@ -1237,14 +1160,6 @@ describe('astToIr: thrown signal payloads', () => {
               { kind: 'all' },
               { kind: 'all', local: true },
             ],
-          },
-        ],
-        [
-          'emit signal Sent("S", businessKey: "${bk}") { in * }',
-          {
-            ...signalDef('S'),
-            businessKey: '${bk}',
-            inMappings: [{ kind: 'all' }],
           },
         ],
       ],

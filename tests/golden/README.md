@@ -18,7 +18,7 @@ A few stand alone as inputs for one direction only.
 | `compensation-steps.{bpmnscript,bpmn}` | Per-step undo blocks, with a targeted and an untargeted compensation throw               |
 | `boundary-events.{bpmnscript,bpmn}`    | Host-attached handlers, every boundary trigger but `cancel`                              |
 | `intermediate-catch.{bpmnscript,bpmn}` | `await` on the four triggers a token blocks on and continues past                        |
-| `engine-attributes.{bpmnscript,bpmn}`  | The flat engine settings, and both ways of naming a form                                 |
+| `engine-attributes.{bpmnscript,bpmn}`  | The flat engine settings, and both ways of referring to a form                           |
 | `input-output.{bpmnscript,bpmn}`       | `operaton:inputOutput` in all four value forms                                           |
 | `listeners.{bpmnscript,bpmn}`          | Both listener kinds, take listeners on a step and a parallel branch, and field injection |
 | `event-positions.{bpmnscript,bpmn}`    | A message start, `emit`/`throw message`, and a terminate end                             |
@@ -213,7 +213,7 @@ Contract: the four event definitions, their order, and the absence of any `name`
 A motor-claim settlement narrative carrying the flat engine settings, the ones whose value is a single scalar.
 `versionTag`, `historyTimeToLive`, `candidateStarterUsers`, `candidateStarterGroups`, and `isStartableInTasklist` sit on the process header, `initiator` on the start, and `asyncBefore`, `asyncAfter`, `exclusive`, `jobPriority`, and `retryCycle` are spread across a start, an end, a user task, a service task, a script task, a subprocess, a call, an `await`, an `emit`, and both handler forms.
 Five of the seven keys a user task owns (`assignee`, `formKey`, `candidateGroups`, `candidateUsers`, `priority`) sit together on one task, and `resultVariable` on both a service and a script task.
-`TriageClaim` names its form with `formKey` and `ApprovePayout` with a `formRef` pinned to a version, so both ways of naming a form sit in one artifact on separate tasks, which is the only way they can appear together: Operaton refuses to deploy a user task carrying both.
+`TriageClaim` refers to its form with `formKey` and `ApprovePayout` with a `formRef` pinned to a version, so both ways of referring to a form sit in one artifact on separate tasks, which is the only way they can appear together: Operaton refuses to deploy a user task carrying both.
 The mechanics branch of the inspection `parallel` ends at a `stop`, so only the bodywork branch reaches `InspectionReported` and no join is drawn.
 The header's `historyTimeToLive` is `P90D` rather than the `P30D` the compiler writes for a script that sets none, because the printer leaves that value out of the script and the fixture would otherwise pin nothing.
 
@@ -234,7 +234,7 @@ A process exercising the `operaton:inputOutput` block in all four value forms, a
 The scalar and the inline script each appear in both directions.
 As a parameter's own value the list is only ever an input and the map only ever an output, and each of the two structured forms nests inside the other.
 The call carries its own `in`/`out` variable mappings beside its parameters, so one artifact pins the two mechanisms as distinct: a variable mapping crosses the process boundary into the callee, a parameter binds a value into the activity's own execution scope.
-A second call names a case (`case:`) pinned to a version in a tenant, so a case call and its tenant sit beside the process call.
+A second call refers to a case (`case:`) pinned to a version in a tenant, so a case call and its tenant sit beside the process call.
 The `on message` handler at the end carries no parameter: it lowers to an event sub-process, which `BpmnParse.checkActivityInputOutputSupported` refuses a mapping on ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
 Contract: the parameter names and their declaration order per direction, each value's form, the `scriptFormat` on each inline script, and the call's variable mappings serialized beside the `operaton:inputOutput` block rather than inside it.
@@ -268,18 +268,18 @@ Contract: one `bpmn:Message` root per distinct name in first-appearance order (`
 ## `task-kinds.{bpmnscript,bpmn}`
 
 An order-settlement narrative carrying the four activity statements the engine routes through a tag of their own.
-A `step` the engine records and passes straight through, a `send` bound to a Java class, a `receive` naming the message it waits for beside a second naming none, and four `decide` steps covering the bindings a decision step takes.
+A `step` the engine records and passes straight through, a `send` bound to a Java class, a `receive` that refers to the message it waits for beside a second that refers to none, and four `decide` steps covering the bindings a decision step takes.
 `RateRisk` pins a decision table with `binding = latest` and maps its result into a `resultVariable`, `ChooseCarrier` falls through to a code binding, `PriceShipping` pins `version = 3`, and `CheckCustoms` pins a version tag in a tenant, so the version forms and the result mapping sit in one artifact.
 `ChooseCarrier` also leaves through two routes written on the step itself (`then`), a condition and an `else`, with no gateway behind them.
 An `emit message` carrying a class sits mid-flow, so a message throw the path continues past is frozen beside the one that ends the path.
-The closing `throw message` carries a class, so the message end names the code that publishes it instead of parsing as a none end.
-That message end and the receive task name the same message, which is what makes the derived root one shared root rather than one per kind.
-The emit names a second and derives a root of its own.
+The closing `throw message` carries a class, so the message end refers to the code that publishes it instead of parsing as a none end.
+That message end and the receive task refer to the same message, which is what makes the derived root one shared root rather than one per kind.
+The emit refers to a second and derives a root of its own.
 
 Contract:
 
 - a `bpmn:task`, a `bpmn:sendTask`, two `bpmn:receiveTask`, three `bpmn:businessRuleTask`, and one `bpmn:intermediateThrowEvent` element
-- two `bpmn:Message` roots, `PaymentSettled` ahead of `PickingSlotReady`, the first referenced by both the receive task's `messageRef` and the message end's, with no `messageRef` at all on the receive task that names no message
+- two `bpmn:Message` roots, `PaymentSettled` ahead of `PickingSlotReady`, the first referenced by both the receive task's `messageRef` and the message end's, with no `messageRef` at all on the receive task that refers to no message
 - the four DMN attributes `operaton:decisionRef`, `operaton:decisionRefBinding`, `operaton:decisionRefVersion`, and `operaton:mapDecisionResult`
 - the `operaton:class` on the intermediate throw's and on the message end's `bpmn:messageEventDefinition`
 - every authored id
@@ -300,7 +300,7 @@ The repeated statements are:
 
 A repeated statement takes its job settings in two positions: its own `asyncBefore` and `retryCycle` make one job around the repetition as a whole, and the `run*` keys make one job per run, because `BpmnParse.parseAsynchronousContinuationForActivity` reads the loop element's own async settings onto each run.
 `WarmPricing` carries both, so the pair pins the step's settings on the task tag beside the run settings on the loop element, and `DispatchParcels` carries the step's alone.
-Every collection variable is declared in the process header, and the decompiler writes a declaration back for each collection a clause names bare, since a bare `operaton:collection` is the name of a process variable the engine requires to exist.
+Every collection variable is declared in the process header, and the decompiler writes a declaration back for each collection a clause reads bare, since a bare `operaton:collection` is the name of a process variable the engine requires to exist.
 
 Contract:
 
@@ -320,12 +320,12 @@ A guard on the declined charge ends that path with `end BookingAbandoned cancel(
 An `on BookAndPay: error` handler sits on the same block, so the artifact pins that a block taking a cancel handler still takes the handlers it always took.
 A second `attempt` block repeats over the seat rows, sets `asyncBefore`, and mentions cancel nowhere, so a block nothing gives up is frozen beside the one that is.
 It sits inside an ordinary `subprocess`, which nests the two heads inside one another both ways round.
-The collection the repeat clause names bare is declared in the header.
+The collection the repeat clause reads bare is declared in the header.
 
 Contract:
 
 - the `attempt` blocks on `bpmn:transaction` and the ordinary ones on `bpmn:subProcess`
-- the `bpmn:cancelEventDefinition` on an end event inside the transaction and on a boundary event whose `attachedToRef` names that transaction, both of them bare
+- the `bpmn:cancelEventDefinition` on an end event inside the transaction and on a boundary event whose `attachedToRef` refers to that transaction, both of them bare
 - the error boundary on the same host
 - the `triggeredByEvent` undo block nested inside the block a cancel end gives up
 - `bpmn:multiInstanceLoopCharacteristics` and `operaton:asyncBefore` written on the second transaction tag
@@ -338,9 +338,9 @@ An order-handling narrative carrying every shape a `parallel` block takes and bo
 The first `parallel` closes with an `else`, and every sibling of that `else` carries a condition, because a branch carrying none always runs and would leave the fallback nothing to pick up.
 The second drops the `else` and leaves a branch unheaded, and the third heads nothing at all.
 A condition on any branch makes the fork and the join `bpmn:inclusiveGateway`, so the first two blocks freeze one such pair each, while the third stays the `bpmn:parallelGateway` pair a `parallel` has always produced.
-An inclusive fork names a default flow only where the engine can take it.
-With an `else` the default points at that branch, and with every branch conditioned it runs straight to the join, because a gateway whose every branch is conditioned and which names none deploys, runs, and then throws a stuck execution the first time no condition holds.
-The second block leaves a branch unheaded, and that branch runs every time, so its fork names no default at all.
+An inclusive fork has a default flow only where the engine can take it.
+With an `else` the default points at that branch, and with every branch conditioned it runs straight to the join, because a gateway whose every branch is conditioned and which has none deploys, runs, and then throws a stuck execution the first time no condition holds.
+The second block leaves a branch unheaded, and that branch runs every time, so its fork has no default at all.
 Both races open on `await {`: the first weighs a settled payment against a three-day timer whose branch carries `asyncBefore`, the second the restocking signal against a condition on the order, so all four triggers a branch can wait on sit in one artifact.
 A plain `await` follows the two, so both forms of the keyword are frozen side by side.
 
@@ -351,7 +351,7 @@ The gateway, its catch events, and the merge are all elided on print, each of th
 Contract:
 
 - two `bpmn:inclusiveGateway` pairs and one `bpmn:parallelGateway` pair, each a `_fork` and a `_join`
-- exactly one `default` attribute, naming the flow into the `else` branch
+- exactly one `default` attribute, referring to the flow into the `else` branch
 - one `bpmn:eventBasedGateway` per race, each with one unconditioned flow per catch event and an exclusive merge
 - every authored id
 
@@ -418,8 +418,8 @@ Contract:
 ## `forms.{bpmnscript,bpmn}`
 
 A gym-membership narrative carrying every extension a form field takes, spread over a start form and a task form so one artifact exercises both carriers.
-`Applied`'s form covers a string field with three built-in constraints (`required`, `minlength`, `maxlength`), a date field pinning its `pattern`, an `enum` field naming two labelled values and one bare value beside a `property` line, and a plain boolean default.
-`ConfirmPayment`'s form covers a number field bounded by `min`/`max`, a string field naming a custom `validator` class, a `readonly` string field carrying two `property` lines, and a required boolean field the `if` below reads.
+`Applied`'s form covers a string field with three built-in constraints (`required`, `minlength`, `maxlength`), a date field pinning its `pattern`, an `enum` field with two labelled values and one bare value beside a `property` line, and a plain boolean default.
+`ConfirmPayment`'s form covers a number field bounded by `min`/`max`, a string field with a custom `validator` class, a `readonly` string field carrying two `property` lines, and a required boolean field the `if` below reads.
 Every constraint sits on the type its validator accepts, the bounds on a `number` or a `string` field alone and the flags and `validator` on any type, because the engine deploys a mismatch and fails every submission rather than refusing the deployment.
 
 Contract:
@@ -430,8 +430,8 @@ Contract:
 ## `process-settings.{bpmnscript,bpmn}`
 
 An order-intake process carrying the settings that sit on the process, on a start, on a form and on an event, one of each in a single artifact.
-The header names a numeric `jobPriority` and an expression `taskPriority`, and two process listeners register on `start` and `end`, the first a class binding with an injected field and the second an inline script.
-The start names a `formKey` beside a form whose `customerNumber` field is the business key, and the user task's form marks `orderNumber` the same way.
+The header sets a numeric `jobPriority` and an expression `taskPriority`, and two process listeners register on `start` and `end`, the first a class binding with an injected field and the second an inline script.
+The start sets a `formKey` beside a form whose `customerNumber` field is the business key, and the user task's form marks `orderNumber` the same way.
 An `emit signal` maps one input and one output, a plain `await message` maps an output, the first branch of the `await` race maps an input, and the closing end maps an input.
 The second branch of the race stays plain, so a race with and without a mapping is pinned in one place.
 
@@ -440,7 +440,7 @@ Contract:
 - the `jobPriority` and `taskPriority` attributes on the process
 - the two `operaton:executionListener` children of the process's `extensionElements`, in authored order, with the field and the script verbatim
 - `formKey` on the start
-- `businessKey` on each `operaton:formData`, naming the field the flag sits on
+- `businessKey` on each `operaton:formData`, referring to the field the flag sits on
 - the `operaton:inputOutput` element on the throw, the catch and the race branch's catch event, and on the end
 
 `tests/process-settings.round-trip.test.ts` also round-trips each setting from hand-written XML and a start form reference by version, which the artifact leaves out because a start takes either a key or a reference.
@@ -448,9 +448,9 @@ Contract:
 ## `external-task.{bpmnscript,bpmn}`
 
 A card-payment narrative carrying every extra a step handed to an external worker takes, spread over the three task kinds that bind to a topic.
-`ChargeCard` is a `service` task naming a numeric `taskPriority`, two `property` lines the worker fetches with the task, and two `error ... when` mappings in the order they raise.
-`SendReceipt` is a `send` task naming an expression `taskPriority` and one `property` line.
-`RateFraud` is a `decide` task naming one mapping, so a mapping outside the service tag is pinned too.
+`ChargeCard` is a `service` task with a numeric `taskPriority`, two `property` lines the worker fetches with the task, and two `error ... when` mappings in the order they raise.
+`SendReceipt` is a `send` task with an expression `taskPriority` and one `property` line.
+`RateFraud` is a `decide` task with one mapping, so a mapping outside the service tag is pinned too.
 `PAYMENT_DECLINED` is caught by a handler attached to `ChargeCard` and `GATEWAY_DOWN` by a process-wide one, so the artifact carries a code a handler uses beside one only the mappings raise.
 Every mapping condition is written structured rather than as a raw `"${...}"` string, since a raw string prints back structured and the IR compared after the round trip would differ.
 
@@ -499,7 +499,7 @@ Contract:
 An incident-report narrative binding the two behaviours Operaton builds itself, `type: "mail"` and `type: "shell"`, spread over the three tags that take the binding.
 `RateSeverity` is a `decide` step running a shell command and nothing else, the one field `BpmnParse.validateFieldDeclarationsForShell` requires.
 `PageOnCall` is a `send` task running a shell command with an argument, the variables its output and exit code land in, and `wait = "true"`, spelled the one way `ShellActivityBehavior.readFields` reads as true.
-`MailOnCall` is a `service` task naming `to`, `cc`, a `subject` expression, a `text` literal and an `html` expression, so both value slots a field takes sit on one task.
+`MailOnCall` is a `service` task setting `to`, `cc`, a `subject` expression, a `text` literal and an `html` expression, so both value slots a field takes sit on one task.
 
 Contract:
 
@@ -526,7 +526,7 @@ Contract:
 
 The approve-review loop of an invoice process, the shape every approve-or-rework loop drawn by hand takes and the one the Operaton invoice example is built around.
 An invoice is approved or sent back for review, and a review that clarifies it goes round again, so the loop is a `do ... while` whose head is the "clarified" decision.
-The split inside the loop body carries a condition on both routes, `approved` leaving the loop by `goto` for the bank transfer and `!approved` staying in it for the review call, and the chain names no `else`.
+The split inside the loop body carries a condition on both routes, `approved` leaving the loop by `goto` for the bank transfer and `!approved` staying in it for the review call, and the chain has no `else`.
 The route leaving the loop puts that split's immediate post-dominator outside the loop, so the split has no join of its own, and with no unconditioned route it has no guard clause either.
 The printer continues it at the loop gateway instead, so the review call prints inside the loop and only the leaving route is a jump.
 The two condition variables are declared as `var` lines, an exception to the form-field rule: the IR does not carry them, so the restructured DSL declares them again as `var x: any`, the type a read alone can say.

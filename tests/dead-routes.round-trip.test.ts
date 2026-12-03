@@ -210,11 +210,16 @@ describe("a route Operaton never takes after an exclusive gateway's first route 
       bpmnDoc(
         [
           '    <bpmn:startEvent id="S" />',
+          '    <bpmn:parallelGateway id="P" />',
           '    <bpmn:exclusiveGateway id="G" />',
           '    <bpmn:userTask id="A" />',
+          '    <bpmn:userTask id="B" />',
           '    <bpmn:parallelGateway id="J" />',
           '    <bpmn:endEvent id="E" />',
-          flow('F1', 'S', 'G'),
+          flow('F0', 'S', 'P'),
+          flow('F1', 'P', 'G'),
+          flow('F6', 'P', 'B'),
+          flow('F7', 'B', 'J'),
           flow('F2', 'G', 'A'),
           flow('F3', 'G', 'J', '${x}'),
           flow('F4', 'A', 'J'),

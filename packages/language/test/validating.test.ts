@@ -169,7 +169,6 @@ import {
   SIGNAL_IN_ONLY_MESSAGE,
   STOP_AFTER_ROUTES_MESSAGE,
   STOP_FIRST_MESSAGE,
-  STOP_LOOP_TAIL_MESSAGE,
   stopAfterCompoundMessage,
   THROW_FIELD_BINDINGS,
   selfAttachedHostMessage,
@@ -302,7 +301,7 @@ const constraintMisfit = (
 const patternMisfit = (id: string, type: string) =>
   patternMisfitMessage(formField(id, type));
 const valuesOnNonEnum = (id: string, type: string) =>
-  valuesOnNonEnumMessage(formField(id, type));
+  valuesOnNonEnumMessage(type, id);
 
 const typeMismatch = (
   name: string,
@@ -348,6 +347,9 @@ const duplicateVariable = (name: string, process: string) =>
 const duplicateStepName = (name: string, process: string) =>
   `step name '${name}' is already used by another step in process '${process}'\n` +
   `note: 'goto ${name}' would be ambiguous`;
+const duplicateHandlerName = (name: string, process: string) =>
+  `name '${name}' is already used in process '${process}'\n` +
+  'note: the compiled file can hold only one element with that id';
 const stepNameEqualsProcess = (name: string) =>
   `step name '${name}' equals the process id\n` +
   'note: the compiled document can hold only one element with that id';
@@ -1664,6 +1666,36 @@ const EMPTY_CONDITION_SCRIPT =
   "this condition's script is empty\n" +
   'note: Operaton fails the run whenever it evaluates it';
 const SCRIPT_OUTSIDE_CONDITION = "only 'condition(...)' takes a script";
+const SCRIPT_OUT_OF_PLACE =
+  'a script cannot stand here\n' +
+  "note: only a flow condition, 'condition(...)' and a parameter value take a script in place of an expression";
+
+describe('Validation - a script after a colon', () => {
+  const fence = `${FENCE}groovy x${FENCE}`;
+  test.each([
+    {
+      title: 'as the value of a setting it is one error on the fence',
+      source: `process p { user T(assignee: ${fence}) }`,
+      named: [],
+    },
+    {
+      title: 'after a step name it keeps the errors on the name',
+      source: `process p { user A user A: ${fence} }`,
+      named: [['A: ', duplicateStepName('A', 'p')]],
+    },
+  ])('$title', async ({ source, named }) => {
+    expect(await placedDiagnosticsOf(source)).toEqual([
+      [rangeOf(source, fence), SCRIPT_OUT_OF_PLACE],
+      ...named.map(([before, message]) => [
+        {
+          start: { line: 0, character: source.indexOf(before) },
+          end: { line: 0, character: source.indexOf(before) + 1 },
+        },
+        message,
+      ]),
+    ]);
+  });
+});
 
 checks('Validation - a script condition', [
   ...CONDITION_POSITIONS.flatMap(([title, at]): Case[] => [
@@ -2385,13 +2417,13 @@ checks("Validation - 'stop'", [
     [UNREACHABLE],
   ]),
   [
-    'a stop ending a while body keeps the loop from repeating, a do body already says so',
+    'a stop may end a while body, while a do body that always stops can never repeat',
     `process p {
   var c: boolean
   while (c) { user A stop }
   do { user B stop } while (c)
 }`,
-    [STOP_LOOP_TAIL_MESSAGE, DEAD_LOOP_MESSAGE],
+    [DEAD_LOOP_MESSAGE],
   ],
   [
     'a stop at the end of a branch inside a loop is not the loop tail',
@@ -2578,6 +2610,36 @@ checks('Validation - routes that end a parallel branch', [
     [],
   ]),
 ]);
+
+// The compiler puts an exclusive merge in front of a fork entered more than
+// once, so each route reaching it starts the branches once.
+checks(
+  'Validation - routes directly before a parallel',
+  (
+    [
+      [
+        'two routes carry on',
+        `${ROUTES_STEP} then { if (c) { user X } else { user Y } } parallel { { user D } { user F } }`,
+      ],
+      [
+        'an empty route sits beside one that carries on',
+        `${ROUTES_STEP} then { if (c) { } else { user Y } } parallel { { user D } { user F } }`,
+      ],
+      [
+        'the routes and the parallel sit in an if branch',
+        `if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } parallel { { user D } { user F } } } else { user Q }`,
+      ],
+      [
+        'nested routes and the parallel sit in a subprocess body',
+        `subprocess Sub { ${ROUTES_STEP} then { if (c) { service E(class: "a.B") then { if (c) { user X } else { user Y } } } else { user Z stop } } parallel { { user D } { user F } } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `routes directly before an unconditioned parallel are clean when ${title}`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [],
+  ]),
+);
 
 checks('Validation - parallel branch heads', [
   [
@@ -4829,9 +4891,11 @@ checks('Validation - named event handlers', [
     [gotoHandlerMessage('H')],
   ],
   [
-    'a handler name is a step name: unique in the file, an engine id, and not a minted form',
+    'a handler name shares the id space of steps: unique in the file, an engine id, and not a minted form',
     `process p {
   user Dup
+  subprocess S { user X on error Early { user G } }
+  user Early
   on error Dup { user B }
   on message Twice("M") { user C }
   on signal Twice("S") { user D }
@@ -4841,8 +4905,9 @@ checks('Validation - named event handlers', [
     [
       reservedName('EventSubProcess_1'),
       notAnEngineId('a b'),
-      duplicateStepName('Dup', 'p'),
-      duplicateStepName('Twice', 'p'),
+      duplicateHandlerName('Early', 'p'),
+      duplicateHandlerName('Dup', 'p'),
+      duplicateHandlerName('Twice', 'p'),
     ],
   ],
   [
@@ -6335,6 +6400,50 @@ const handlerParsedFromListener = (event: string) => [
   notValidOn('class', 'an event handler'),
   processListenerEventMessage(event),
 ];
+
+const listenerPlacement = (event: string) =>
+  `a process listener 'on ${event}' comes after the first step\n` +
+  'help: move it above the first step';
+
+checks(
+  'Validation - a process listener after the first step',
+  (
+    [
+      ['end', 'with parens', '(class: "x.L")'],
+      ['end', 'with nothing after it', ''],
+      ['start', 'with parens', '(class: "x.L")'],
+      ['start', 'with a script', ` ${FENCE}groovy x${FENCE}`],
+      ['end', 'with a parameter block', '(class: "x.L") { field a = "1" }'],
+      [
+        'start',
+        'with parens and a block of steps',
+        '(class: "x.L") { user Q }',
+      ],
+      ['end', 'with a block of steps', ' { user Q }'],
+      [
+        'end',
+        'with a script and a block of steps',
+        ` ${FENCE}groovy x${FENCE} { user Q }`,
+      ],
+    ] as const
+  ).map(([event, title, rest]): Case => [
+    `'on ${event}' ${title} after the first step draws only the placement error`,
+    `process p {\n  start S\n  on ${event}${rest}\n  user A\n  end E\n}`,
+    [listenerPlacement(event)],
+  ]),
+);
+
+test('a misplaced process listener whose parameter block fails inside keeps the errors that follow', async () => {
+  expect(
+    await diagnosticsOf(
+      'process p {\n  user A\n  on end(class: "x.L") { field a = }\n  user B\n}\nproces q {\n}',
+    ),
+  ).toEqual([
+    listenerPlacement('end'),
+    "expected a value after '='",
+    "unexpected 'proces' outside any process",
+  ]);
+});
 
 describe('Validation - process listeners', () => {
   test.each<Case>([

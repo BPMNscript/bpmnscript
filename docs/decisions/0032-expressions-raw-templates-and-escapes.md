@@ -19,7 +19,7 @@ How is a raw template read, printed and nested, and how does a structured slot p
 - Operaton reads `${` and `#{` the same way, in `Scanner.isEvalStart` and everywhere above it, so a raw template keeps either opener and a structured slot may spell the body with the one the grammar writes bare.
 - A condition, a count or an error mapping that stays in the JUEL subset should read as DSL in the editor, with type checks and hover, whichever opener the source used.
 - A backslash has no meaning outside a string literal in JUEL, where `Scanner.nextEval` refuses one as an invalid character.
-- A message name the engine evaluates is a shape ADR-0012 carries rather than refuses.
+- A message name the engine evaluates is a shape [ADR-0012](0012-honest-bpmn-import.md) carries rather than refuses.
 
 ## Considered Options
 
@@ -78,5 +78,5 @@ A message start keeps its refusal, since the engine rejects an expression there.
 
 The `renderExpression` table in `packages/language/test/parsing.test.ts` pins the converter's read, both openers and the nested splice, and `packages/transform/test/juel.test.ts` re-parses every printed raw fallback through the grammar and asserts the body it reads back.
 `packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, the table of structured slots that print bare or keep the text, the composite conditions that rebuild unchanged, and the absence of a declaration for a variable read only inside a printed `#{...}` body.
-`packages/transform/test/named-handlers-and-field-templates.test.ts` pins a field value with text around a template, both openers, the escaped opener and the print of each, and `tests/event-handler-names.round-trip.test.ts` round-trips them.
+`packages/transform/test/named-handlers-and-field-templates.test.ts` pins a field value with text around a template, both openers, the escaped opener and the print of each, and `tests/template-fields.round-trip.test.ts` round-trips them.
 `packages/transform/test/xml-to-ir.test.ts` pins the refused expression name on a message start, and its table of condition bodies across the four slots pins which composites import and which are refused.

@@ -2,7 +2,7 @@
 
 Each file in this directory records one design decision behind BPMNscript: the problem, the options weighed, the choice, and what it costs.
 Every record follows the MADR shape in [adr-template.md](adr-template.md), and states the decision as it stands today.
-Where a record names what the engine does, that behaviour was read from Operaton 2.1.0.
+Where a record states what the engine does, that behaviour was read from Operaton 2.1.0.
 The syntax a record mentions is taught in full in the [language reference](../../packages/language/README.md).
 
 | Number                                                                 | Title                                                                                  | Status   |

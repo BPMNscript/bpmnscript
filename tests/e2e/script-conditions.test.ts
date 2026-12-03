@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import { astToIr, irToXml } from '@bpmn-script/transform';
 
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
@@ -16,28 +16,22 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   activityIdsByStart,
+  deployBoth,
   deployFiles,
   setProcessVariable,
   waitForTaskId,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
+import type { Variant } from '../helpers/engine-rest.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import {
+  parseToAst,
+  rebuildThroughDsl,
+  validationErrors,
+} from '../helpers/pipeline.js';
 
-const NAMESPACES = `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/script-conditions"`;
-
-const process = (
-  key: string,
-  body: string,
-): string => `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${body}
-  </bpmn:process>
-</bpmn:definitions>
-`;
+const process = (key: string, body: string): string =>
+  modelerDoc(body, '', key);
 
 const condition = (
   attributes: string,
@@ -98,15 +92,6 @@ const FENCED = `process cond-fenced {
 }
 `;
 
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 describe.skipIf(SKIP)(
   'E2E: a script condition routes the same after the round trip',
   () => {
@@ -116,28 +101,15 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     }, DEPLOY_TIMEOUT_MS);
 
-    // Deploys the original and the rebuild in turn (files beside the process,
-    // when a condition loads one) and returns what `run` observed for each.
+    // Files sit beside the process when a condition loads one.
     async function both<T>(
       key: string,
       xml: string,
       files: Record<string, string>,
       run: () => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml);
-      expect(rebuilt).toMatch(/language="groovy"/);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        await deployFiles(fixture, `${key}-${variant}`, {
-          [`${key}.bpmn`]: source,
-          ...files,
-        });
-        results[variant] = await run();
-      }
-      return results;
+    ): Promise<Record<Variant, T>> {
+      expect((await rebuildThroughDsl(xml)).xml).toMatch(/language="groovy"/);
+      return deployBoth(fixture, key, xml, run, files);
     }
 
     // The rebuild regenerates the ids of gateways and boundary events, so a

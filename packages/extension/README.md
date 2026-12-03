@@ -42,8 +42,8 @@ A decompile returns the warnings from both `xmlToIr` and `irToDsl` in one list.
 `conversion.ts` is the VS Code adapter around it, and it behaves as follows:
 
 - The source is the command's argument, otherwise the active editor, and an unsaved editor's text is used as it stands.
-- A file with the wrong extension for the command is refused, and the message names the command that takes it.
-- A validation failure opens the Problems panel, where the language server already shows the diagnostics.
+- A file with the wrong extension for the command is refused, and the message states the command that takes it.
+- A validation failure opens the Problems panel, where the language server shows the diagnostics.
 - The output goes next to the source with the extension swapped.
   An existing file is overwritten only after you confirm, and the output opens when written.
 - A compile whose diagram can't be drawn still writes the file and shows a warning.

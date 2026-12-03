@@ -63,8 +63,14 @@ export function formatPlainWordList(
   return `${words.slice(0, -1).join(', ')}, ${conjunction} ${words[words.length - 1]}`;
 }
 
-export function formatWordList(words: readonly string[]): string {
-  return formatPlainWordList(words.map((w) => `'${w}'`));
+export function formatWordList(
+  words: readonly string[],
+  conjunction: 'or' | 'and' = 'or',
+): string {
+  return formatPlainWordList(
+    words.map((w) => `'${w}'`),
+    conjunction,
+  );
 }
 
 /**
@@ -85,6 +91,16 @@ export function diagnosticText(
 export const COMPENSATION_REACH_NOTE =
   'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it';
 
+/** Engine facts both the validator and the importer state. */
+export const CASE_CALL_MAPPER_NOTE =
+  'note: Operaton runs no mapper on a case call';
+export const ONE_UNDO_BLOCK_NOTE =
+  'note: Operaton allows one undo block per step';
+export const COMPENSATION_HANDLER_BOUNDARY_NOTE =
+  'note: Operaton cannot attach a boundary event to a compensation handler';
+export const FAILS_EVERY_RUN_NOTE =
+  'note: Operaton fails the run whenever it evaluates it';
+
 /** The flags that create a continuation job. */
 export const ASYNC_FLAG_KEYS = ['asyncBefore', 'asyncAfter'] as const;
 
@@ -102,7 +118,7 @@ export type TimerJobKey = (typeof TIMER_JOB_KEYS)[number];
 export type EngineKey = (typeof ASYNC_FLAG_KEYS)[number] | TimerJobKey;
 
 /** Read with a case-sensitive `"true"` comparison; any other text deploys as off. */
-export const BOOLEAN_ENGINE_KEYS: readonly EngineKey[] = [
+const BOOLEAN_ENGINE_KEYS: readonly EngineKey[] = [
   ...ASYNC_FLAG_KEYS,
   'exclusive',
 ];
@@ -369,11 +385,16 @@ export const VERSION_TAG_KEY = 'versionTag';
  */
 export const TENANT_KEY = 'tenant';
 
-/** What a call or a decision step pins about the definition it runs, in print order. */
-export const CALLABLE_PIN_KEYS: readonly string[] = [
+/** The keys that choose which version of a definition a call or a decision step runs. */
+export const CALLABLE_VERSION_KEYS: readonly string[] = [
   'binding',
   'version',
   VERSION_TAG_KEY,
+];
+
+/** What a call or a decision step pins about the definition it runs, in print order. */
+const CALLABLE_PIN_KEYS: readonly string[] = [
+  ...CALLABLE_VERSION_KEYS,
   TENANT_KEY,
 ];
 
@@ -469,6 +490,12 @@ export const PROCESS_ENGINE_HEADER_KEYS = [
  */
 export const HISTORY_TIME_TO_LIVE_NONE = 'none';
 
+/**
+ * The compiler writes it for a script without the setting, and the printer
+ * omits exactly this value.
+ */
+export const HISTORY_TIME_TO_LIVE = 'P30D';
+
 /** The one header setting that takes a boolean rather than text. */
 export const STARTABLE_KEY = 'isStartableInTasklist';
 
@@ -519,7 +546,7 @@ export const USER_TASK_PRIORITY_KEY = 'priority';
  * A user task's or a start's form, by key or by deployed form reference, in
  * print order. `binding` and `version` qualify `formRef` alone.
  */
-export const FORM_REFERENCE_KEYS = [
+const FORM_REFERENCE_KEYS = [
   'formKey',
   'formRef',
   'binding',
@@ -589,6 +616,9 @@ export const ELSE_FAIL_WORD = 'fail';
  * words reads it back.
  */
 export const STEP_ROUTES_WORD = 'then';
+
+/** Ends the path of the step before it and writes no element. */
+export const STOP_WORD = 'stop';
 
 export type TimerKind = 'duration' | 'date' | 'cycle';
 
@@ -706,7 +736,7 @@ export const VARIABLE_DECLARATION_KEYS = [
 ] as const;
 
 /** The settings that start the variable, each of which writes the variable `dst` names. */
-export const VARIABLE_DECLARATION_SOURCE_KEYS = [
+const VARIABLE_DECLARATION_SOURCE_KEYS = [
   'src',
   'srcExpr',
   'link',
@@ -845,7 +875,7 @@ export const ID_TERMINAL: RegExp = terminalNamed('ID');
 
 export const QUOTED_NAME_TERMINAL: RegExp = terminalNamed('QUOTED_NAME');
 
-export const ID_TEXT = new RegExp(`^${ID_TERMINAL.source}$`, ID_TERMINAL.flags);
+const ID_TEXT = new RegExp(`^${ID_TERMINAL.source}$`, ID_TERMINAL.flags);
 
 /** Lexes as `ID` rather than a keyword, so a `Name` needs no backticks. */
 export function isPlainName(text: string): boolean {
@@ -1043,6 +1073,11 @@ export const FORM_PROPERTY_SETTING_KEYS: readonly string[] = [
 /** The type of a form property that writes no `type`, which the engine allows there alone. */
 export const FORM_PROPERTY_UNTYPED: VarType = 'any';
 
+export const FORM_PROPERTY_TYPES: readonly string[] = [
+  ...FORM_FIELD_TYPES,
+  FORM_PROPERTY_UNTYPED,
+];
+
 export const FORM_PROPERTY_TRUE: readonly string[] = [
   'true',
   'enabled',
@@ -1135,13 +1170,6 @@ export interface TriggerPayloadRule {
   /** Whether the trigger may open a host-less handler (an event sub-process). */
   readonly hostless: boolean;
   /**
-   * Whether a boundary may attach to a named host-less handler. The engine
-   * takes a boundary on any activity at its level, an event sub-process
-   * included; `cancel` belongs to a transaction alone, and compensation on an
-   * event sub-process is unverified.
-   */
-  readonly handlerHost: boolean;
-  /**
    * Whether a `throw` or `emit` takes a step as its positional value, raising
    * the event for that step alone (`activityRef`). A catch never takes one.
    */
@@ -1157,7 +1185,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   escalation: {
@@ -1168,7 +1195,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   message: {
@@ -1179,7 +1205,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   signal: {
@@ -1190,7 +1215,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   timer: {
@@ -1201,7 +1225,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   condition: {
@@ -1212,7 +1235,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
-    handlerHost: true,
     stepTarget: false,
   },
   compensation: {
@@ -1223,7 +1245,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: true,
-    handlerHost: false,
     stepTarget: true,
   },
   cancel: {
@@ -1234,7 +1255,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: false,
-    handlerHost: false,
     stepTarget: false,
   },
   // The engine's link table is keyed by name alone, so a link opens no handler.
@@ -1246,7 +1266,6 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: false,
     hostless: false,
-    handlerHost: false,
     stepTarget: false,
   },
 } satisfies Record<(typeof ON_TRIGGERS)[number] | 'link', TriggerPayloadRule>;
@@ -1321,7 +1340,7 @@ export function isFenceTag(language: string): boolean {
  * of exactly as many, one rule for the lexer, the Monarch and TextMate
  * grammars and the split below.
  */
-export const FENCE_MIN_LENGTH = 3;
+const FENCE_MIN_LENGTH = 3;
 
 /**
  * The shortest fence no run of backticks in the code would close. A body
@@ -1529,6 +1548,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
   }),
   BusinessRuleTask: withKeys({
     description: 'a decision step',
+    ...SERVICE_TASK_LIKE,
     own: [
       ...LABEL_KEYS,
       ...BUSINESS_RULE_BINDING_KEYS,
@@ -1536,11 +1556,6 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
       'resultVariable',
       TASK_PRIORITY_KEY,
     ],
-    repeats: true,
-    parameters: true,
-    fields: true,
-    externalExtras: true,
-    connector: true,
   }),
   SubProcess: withKeys({
     description: 'a subprocess',
@@ -1609,7 +1624,7 @@ export const PROCESS_BLOCK_RULE: AttributeBlockRule = {
   keys: new Set(PROCESS_HEADER_KEYS),
 };
 
-export interface GatewayStatementRule {
+interface GatewayStatementRule {
   readonly description: string;
   /** A synthesized join gateway beside the split; a loop is one gateway with a back-edge. */
   readonly join: boolean;

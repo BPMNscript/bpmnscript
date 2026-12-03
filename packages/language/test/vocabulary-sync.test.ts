@@ -30,7 +30,7 @@ import {
   DECISION_MODIFIER_KEYS,
   reservedWordsOf,
   STEP_ROUTES_WORD,
-  TRIGGER_PAYLOAD,
+  STOP_WORD,
 } from '@bpmn-script/language';
 
 const TEXTMATE_GRAMMAR = fileURLToPath(
@@ -101,30 +101,13 @@ describe('lists that must not drift apart', () => {
     expect(words).toEqual([...EXECUTION_LISTENER_EVENTS]);
   });
 
-  test('the routes word and `stop` are grammar keywords, and a handler hosts every boundary trigger but compensation and cancel', () => {
+  test('the routes word and `stop` are grammar keywords', () => {
     const reserved = reservedWordsOf(
       createBpmnScriptServices(EmptyFileSystem).BpmnScript.Grammar,
     );
-    expect({
-      keywords: [STEP_ROUTES_WORD, 'stop'].filter((word) => reserved.has(word)),
-      handlerHosts: Object.entries(TRIGGER_PAYLOAD)
-        .filter(([, rule]) => rule.handlerHost)
-        .map(([word]) => word),
-      boundaries: Object.entries(TRIGGER_PAYLOAD)
-        .filter(([, rule]) => rule.boundary && !rule.handlerHost)
-        .map(([word]) => word),
-    }).toEqual({
-      keywords: ['then', 'stop'],
-      handlerHosts: [
-        'error',
-        'escalation',
-        'message',
-        'signal',
-        'timer',
-        'condition',
-      ],
-      boundaries: ['compensation', 'cancel'],
-    });
+    expect(
+      [STEP_ROUTES_WORD, STOP_WORD].filter((word) => reserved.has(word)),
+    ).toEqual(['then', 'stop']);
   });
 
   test('the completion provider names datatype rules the grammar has', () => {

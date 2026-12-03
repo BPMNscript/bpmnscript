@@ -8,7 +8,7 @@ Terms that show up across the READMEs, the ADRs, and the code.
   The standard for describing business workflows as diagrams of tasks, gateways, and events.
   BPMNscript compiles to BPMN 2.0 XML.
 - DMN: Decision Model and Notation, the companion standard for decision tables.
-  A `decide` step names a deployed table by its key and reads back what it returns.
+  A `decide` step refers to a deployed table by its key and reads back what it returns.
   The `.dmn` artifact itself is authored and deployed outside this tool.
 - Operaton: the process engine this project targets.
   It loads a BPMN file and executes the workflow it describes.

@@ -32,6 +32,7 @@ import {
   FLOW_LISTENER_EVENT,
   formFieldVariableType,
   formPropertyVariableSource,
+  HISTORY_TIME_TO_LIVE,
   HISTORY_TIME_TO_LIVE_NONE,
   isPlainName,
   INPUT_DIRECTION,
@@ -39,6 +40,7 @@ import {
   printName,
   joinSettingKey,
   LABEL_KEY,
+  STOP_WORD,
   isNonBooleanType,
   LOOP_VARIABLES,
   nonBooleanShape,
@@ -59,6 +61,7 @@ import {
   USER_TASK_SETTING_KEYS,
   USER_TASK_VERBATIM_KEYS,
   VALUE_DOCUMENTATION_KEYS,
+  VERSION_TAG_KEY,
   VARIABLE_DECLARATION_EXPRESSION_KEYS,
   VARIABLE_DECLARATION_KEYS,
   VARIABLE_EVENTS_KEY,
@@ -105,7 +108,9 @@ import {
   conditionSource,
   eventIdentities,
   gatewayDefaultFlowId,
+  isActivity,
   isGateway,
+  isHandler,
   repeats,
   splitTimerJobSettings,
 } from './ir/types.js';
@@ -120,9 +125,9 @@ import {
   THROW_EVENT_PREFIX,
 } from './synthesize-ids.js';
 import { oneLine } from './errors.js';
-import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
+import { derivedName } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
-import { changesAJoin } from './route-semantics.js';
+import { changesAJoin, linkPairs } from './route-semantics.js';
 import {
   bareExpression,
   escapeQuoted,
@@ -131,7 +136,7 @@ import {
   renderRawFallback,
 } from './juel.js';
 
-export const INDENT = '  ';
+const INDENT = '  ';
 
 /**
  * One entry per line, except a fenced script body: indenting inside the fence
@@ -260,7 +265,7 @@ function printProcess(
 
   const declarations = [
     ...codes.lines.map((line) => INDENT + line),
-    ...variableDecls(process),
+    ...variableDecls(process, names.types),
   ];
 
   // Above the declarations, an `on start` line never sits right over the
@@ -290,27 +295,30 @@ function withoutUnreachable<T extends FlowContainer>(
   container: T,
   warnings: PrintWarning[],
 ): T {
+  const dead = unreachableIds(container);
+  for (const id of dead) warnings.push(unreachableWarning(id));
+  return {
+    ...container,
+    flowElements: container.flowElements
+      .filter((el) => !dead.has(el.id))
+      .map((el) =>
+        el.kind === 'subProcess' ? withoutUnreachable(el, warnings) : el,
+      ),
+    sequenceFlows: container.sequenceFlows.filter(
+      (f) => !dead.has(f.sourceRef) && !dead.has(f.targetRef),
+    ),
+  };
+}
+
+/** The ids of the container's own elements the printer leaves out as unreachable. */
+export function unreachableIds(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+): Set<string> {
   const { next, lead } = flowGraph(
     container.flowElements,
     container.sequenceFlows,
   );
-  const linkName = (el: FlowElement): string | undefined =>
-    'eventDefinition' in el && el.eventDefinition?.kind === 'link'
-      ? el.eventDefinition.linkName
-      : undefined;
-  for (const el of container.flowElements) {
-    if (el.kind !== 'intermediateThrowEvent' || linkName(el) === undefined) {
-      continue;
-    }
-    for (const other of container.flowElements) {
-      if (
-        other.kind === 'intermediateCatchEvent' &&
-        linkName(other) === linkName(el)
-      ) {
-        lead(el.id, other.id);
-      }
-    }
-  }
+  for (const [from, to] of linkPairs(container.flowElements)) lead(from, to);
   // An undo step has no flow in: it runs only through its boundary's association.
   for (const el of container.flowElements) {
     if (isBoundary(el) && el.compensationHandler !== undefined) {
@@ -331,21 +339,9 @@ function withoutUnreachable<T extends FlowContainer>(
     )
     .map((el) => el.id);
   const live = closure(entries, (n) => next.get(n) ?? []);
-  const dead = new Set(
+  return new Set(
     container.flowElements.map((el) => el.id).filter((id) => !live.has(id)),
   );
-  for (const id of dead) warnings.push(unreachableWarning(id));
-  return {
-    ...container,
-    flowElements: container.flowElements
-      .filter((el) => !dead.has(el.id))
-      .map((el) =>
-        el.kind === 'subProcess' ? withoutUnreachable(el, warnings) : el,
-      ),
-    sequenceFlows: container.sequenceFlows.filter(
-      (f) => !dead.has(f.sourceRef) && !dead.has(f.targetRef),
-    ),
-  };
 }
 
 function unreachableWarning(elementId: string): PrintWarning {
@@ -571,8 +567,11 @@ function warnRefusedStatements(
   startTriggerSuppressed = false,
 ): void {
   for (const el of container.flowElements) {
+    // A printed start opens its block, which then mints no start, so the
+    // minted start's name is free there.
     if (
       !isElidedOnPrint(el, container, startTriggerSuppressed) &&
+      !(el.kind === 'startEvent' && isMintedStartId(el.id, container.id)) &&
       isReservedName(el.id, container.id)
     ) {
       warnings.push(reservedNameWarning(el.id));
@@ -661,9 +660,9 @@ function neverTakenRoutes(
 /**
  * Drops the routes `neverTakenRoutes` finds, with a warning per gateway, where
  * every step behind them is also reached without them: a step reached only
- * through such a route would otherwise vanish from the print. A route a
- * parallel gateway counts on, or that is a step's only way to an inclusive
- * one, stays (`changesAJoin`).
+ * through such a route would otherwise vanish from the print. A route a join
+ * counts on, or that is a step's only way to an inclusive gateway, stays
+ * (`changesAJoin`).
  */
 function withoutNeverTakenRoutes(
   container: FlowContainer,
@@ -895,6 +894,10 @@ class Emitter {
       const seen = new Set<string>();
       for (let n: string | undefined = from; n !== undefined;) {
         if (n === split || seen.has(n)) return undefined;
+        // The routes already meet at a step entered from several flows.
+        if (!this.isGatewayId(n) && this.cfg.incoming(n).length > 1) {
+          return undefined;
+        }
         seen.add(n);
         const closes = owner.get(n);
         if (isMerge(n) && (closes === undefined || !nests(split, closes))) {
@@ -1790,7 +1793,11 @@ class Emitter {
     // Model routes: a construct may hand down an empty leftover list.
     if (isGateway(el) && this.routesOut(id).length === 0) {
       this.emittedNodes.add(id);
-      this.warnings.push(emptySplitWarning(el.kind, id));
+      this.warnings.push(
+        el.kind === 'parallelGateway' && this.cfg.incoming(id).length > 1
+          ? deadEndJoinWarning(id)
+          : emptySplitWarning(el.kind, id),
+      );
       return STOP;
     }
 
@@ -3662,9 +3669,6 @@ class Emitter {
 
 const STOP = Symbol('stop');
 
-/** Ends the path of the step before it and writes no element. */
-const STOP_WORD = 'stop';
-
 /**
  * A step's flows printed as routes on it: `join` is where they meet again,
  * and `inline` prints each route's own chain in its branch when they never do.
@@ -3675,35 +3679,6 @@ interface RoutePlan {
   fallbackId: string | undefined;
   join: string | undefined;
   inline: boolean;
-}
-
-/** The elements that carry routes: every activity, whose engine behaviour they are. */
-function isActivity(el: FlowElement): el is Extract<
-  FlowElement,
-  {
-    kind:
-      | 'userTask'
-      | 'serviceTask'
-      | 'scriptTask'
-      | 'task'
-      | 'receiveTask'
-      | 'callActivity'
-      | 'subProcess';
-  }
-> {
-  switch (el.kind) {
-    case 'userTask':
-    case 'serviceTask':
-    case 'scriptTask':
-    case 'task':
-    case 'receiveTask':
-    case 'callActivity':
-      return true;
-    case 'subProcess':
-      return !isHandler(el);
-    default:
-      return false;
-  }
 }
 
 type ForkKind = 'parallelGateway' | 'inclusiveGateway';
@@ -3863,6 +3838,22 @@ function skippedJoinWarning(joinId: string, target: string): PrintWarning {
     message:
       `a jump was printed past gateway '${joinId}' and its join was lost\n` +
       `note: each route jumps to '${target}' without waiting, so '${target}' and what follows run once per route instead of once`,
+  };
+}
+
+/**
+ * The join prints as its block's, and the script has no statement that ends
+ * the path right after a block (`stop` there is refused), so the path goes on
+ * to whatever follows. Operaton leaves the join along no flow, which ends the
+ * path.
+ */
+function deadEndJoinWarning(id: string): PrintWarning {
+  return {
+    elementId: id,
+    category: 'degradedSplit',
+    message:
+      `parallel gateway '${id}' has no route out, and the script goes on after the block it joins\n` +
+      `note: the engine ends the path at '${id}', so the run is the same only where the rebuilt path ends right after the block, with no enclosing join waiting for it`,
   };
 }
 
@@ -4147,12 +4138,6 @@ function buildProcessHeader(process: BpmnProcess, names: PrintNames): string {
   return `process ${printName(process.id)}${parens(settings)} {`;
 }
 
-function isHandler(
-  el: FlowElement,
-): el is Extract<FlowElement, { kind: 'subProcess' }> {
-  return el.kind === 'subProcess' && el.triggeredByEvent === true;
-}
-
 /**
  * Link throws whose catch prints right behind them. The compiler lowers
  * `emit link("X")  await link("X")` in a branch as a dead-end throw and an
@@ -4367,12 +4352,25 @@ export function isElidedOnPrint(
 ): boolean {
   switch (el.kind) {
     case 'startEvent':
+      // A process or sub-process with no other statement keeps its start,
+      // since the validator refuses one with no steps; an `on` handler may be
+      // empty. Every start but the first plain one prints.
       return (
         container.flowElements.find(
           (s) =>
             s.kind === 'startEvent' &&
             isPlainUnnamed(s, container, startTriggerSuppressed),
-        )?.id === el.id
+        )?.id === el.id &&
+        (startTriggerSuppressed ||
+          container.flowElements.some(
+            (other) =>
+              other !== el &&
+              !(
+                ['endEvent', 'boundaryEvent', 'subProcess'].includes(
+                  other.kind,
+                ) && isElidedOnPrint(other, container, startTriggerSuppressed)
+              ),
+          ))
       );
     case 'endEvent':
       if (!isSynthesizedTerminalId(el.id, el.kind, container)) return false;
@@ -5362,7 +5360,7 @@ function versionBindingSetting(binding: CallableBinding): string {
     case 'version':
       return setting('version', renderNumericValue(binding.version));
     case 'versionTag':
-      return setting('versionTag', quote(binding.versionTag));
+      return setting(VERSION_TAG_KEY, quote(binding.versionTag));
     default: {
       const exhaustive: never = binding;
       throw new Error(
@@ -5506,7 +5504,7 @@ function namedSettings(el: (FlowElement | BpmnProcess) & Named): string[] {
   return [
     ...(el.name === undefined || el.name === derivedName(el)
       ? []
-      : [setting('label', quoteLiteral(el.name))]),
+      : [setting(LABEL_KEY, quoteLiteral(el.name))]),
     ...quotedSetting(DOCUMENTATION_KEY, el.documentation),
   ];
 }
@@ -5599,13 +5597,16 @@ function codeDeclarations(process: BpmnProcess): {
 
 /**
  * BPMN has no declarations, so every bare variable read gets `var <name>: any`,
- * minus what the validator's `DefaultVariableSymbolProvider` already types.
- * Sorted by name, since restructuring reorders statements.
+ * minus what the validator's `DefaultVariableSymbolProvider` already types and
+ * what `types` already declares. Sorted by name, since restructuring reorders
+ * statements.
  */
-function variableDecls(process: BpmnProcess): string[] {
+function variableDecls(
+  process: BpmnProcess,
+  types: ReadonlyMap<string, VarType>,
+): string[] {
   const reads = new Set<string>();
-  const typed = new Set<string>();
-  let anyRepeats = false;
+  const typed = new Set(types.keys());
 
   // A script's code is not JUEL and declares no variable.
   const read = (body: ConditionValue | undefined, exempt?: string): void => {
@@ -5629,29 +5630,7 @@ function variableDecls(process: BpmnProcess): string[] {
 
   const walk = (container: FlowContainer): void => {
     for (const el of container.flowElements) {
-      if ('formFields' in el) {
-        for (const field of el.formFields ?? []) typed.add(field.id);
-      }
-      if ('formProperties' in el) {
-        for (const property of el.formProperties ?? []) {
-          const source = formPropertyVariableSource(
-            property.variable !== undefined,
-            property.expression !== undefined,
-          );
-          const declared =
-            source === 'variable' ? property.variable : property.id;
-          if (source !== undefined && declared !== undefined) {
-            typed.add(declared);
-          }
-        }
-      }
       const def = 'eventDefinition' in el ? el.eventDefinition : undefined;
-      if (def?.kind === 'error' || def?.kind === 'escalation') {
-        if (def.codeVariable !== undefined) typed.add(def.codeVariable);
-        if ('messageVariable' in def && def.messageVariable !== undefined) {
-          typed.add(def.messageVariable);
-        }
-      }
       if ('inputParameters' in el || 'outputParameters' in el) {
         for (const param of el.inputParameters ?? []) typed.add(param.name);
         for (const param of el.outputParameters ?? []) typed.add(param.name);
@@ -5664,7 +5643,6 @@ function variableDecls(process: BpmnProcess): string[] {
       }
       const loop = 'loop' in el ? el.loop : undefined;
       if (repeats(loop)) {
-        anyRepeats = true;
         if (loop.elementVariable !== undefined) typed.add(loop.elementVariable);
         read(loop.cardinality);
         if (loop.collection !== undefined && isPlainName(loop.collection)) {
@@ -5685,8 +5663,6 @@ function variableDecls(process: BpmnProcess): string[] {
     for (const flow of container.sequenceFlows) read(flow.conditionExpression);
   };
   walk(process);
-
-  if (anyRepeats) for (const name of LOOP_VARIABLES) typed.add(name);
   return [...reads]
     .filter((name) => !typed.has(name))
     .sort()

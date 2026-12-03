@@ -11,7 +11,7 @@ import {
   xmlToIr,
 } from '../src/xml-to-ir.js';
 import type { ImportWarning } from '../src/xml-to-ir.js';
-import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
+import { irToXml } from '../src/ir-to-xml.js';
 import { irToDsl } from '../src/ir-to-dsl.js';
 import {
   ALWAYS_FAILING_SHAPES,
@@ -48,7 +48,10 @@ import type {
   ServiceTaskBinding,
 } from '../src/ir/types.js';
 import { eachElement, isGateway } from '../src/ir/types.js';
-import { formPropertyBoolean } from '@bpmn-script/language';
+import {
+  formPropertyBoolean,
+  HISTORY_TIME_TO_LIVE,
+} from '@bpmn-script/language';
 import { expectRefusal } from './helpers/expect-refusal.js';
 import {
   boundaryEvent,
@@ -3129,32 +3132,6 @@ describe('xmlToIr: undeclared operaton extension element residual', () => {
 describe('xmlToIr: line ends', () => {
   it.each([
     {
-      title: 'CRLF in a script task body imports as LF',
-      tag: 'scriptTask',
-      attrs: 'scriptFormat="javascript"',
-      children: '<bpmn:script>a = 1;\r\nb = 2;</bpmn:script>',
-      pick: (n: Record<string, unknown>) => n.code,
-      expected: 'a = 1;\nb = 2;',
-    },
-    {
-      title: 'CRLF in a text input parameter imports as LF',
-      tag: 'serviceTask',
-      attrs: 'operaton:class="org.A"',
-      children: extensionElements(
-        '<operaton:inputOutput><operaton:inputParameter name="p">x\r\ny</operaton:inputParameter></operaton:inputOutput>',
-      ),
-      pick: (n: Record<string, unknown>) => n.inputParameters,
-      expected: [ioParam('p', textValue('x\ny'))],
-    },
-    {
-      title: 'CRLF in documentation imports as LF',
-      tag: 'userTask',
-      attrs: '',
-      children: '<bpmn:documentation>one\r\ntwo</bpmn:documentation>',
-      pick: (n: Record<string, unknown>) => n.documentation,
-      expected: 'one\ntwo',
-    },
-    {
       title: 'a lone CR in a script task body imports as LF',
       tag: 'scriptTask',
       attrs: 'scriptFormat="javascript"',
@@ -3189,9 +3166,11 @@ describe('xmlToIr: line ends', () => {
     const messages = async (xml: string) =>
       (await xmlToIr(xml)).warnings.map((w) => w.message);
 
-    const expected = await messages(lf);
-    expect(expected).toHaveLength(1);
-    expect(expected[0]).toContain('at line ');
+    const expected = [
+      'engine-specific configuration (operaton:unknownSetting at line 8) was not imported\n' +
+        'note: it could not be attributed to a specific step',
+    ];
+    expect(await messages(lf)).toEqual(expected);
     expect(await messages(lf.replaceAll('\n', '\r\n'))).toEqual(expected);
     expect(await messages(lf.replaceAll('\n', '\r'))).toEqual(expected);
   });
@@ -3335,8 +3314,10 @@ ${KINDS.filter(([tag]) => tag.endsWith('Gateway'))
       warnings,
     } = await xmlToIr(
       bpmnDoc`    <bpmn:startEvent id="StartEvent_p">${doc('Where it begins.')}</bpmn:startEvent>
+    <bpmn:userTask id="T" />
     <bpmn:endEvent id="EndEvent_p">${doc('Where it stops.')}</bpmn:endEvent>
-    <bpmn:sequenceFlow id="F1" sourceRef="StartEvent_p" targetRef="EndEvent_p" />`,
+    <bpmn:sequenceFlow id="F1" sourceRef="StartEvent_p" targetRef="T" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T" targetRef="EndEvent_p" />`,
     );
     expect(documented(ir)).toEqual([
       ['StartEvent_p', 'Where it begins.'],
@@ -5560,6 +5541,22 @@ describe('xmlToIr: compensation import', () => {
       "its compensation target 'BookCar' is a repeated step written after it",
       [
         "note: Operaton reads the throw first and then finds only the repetition of 'BookCar', so Operaton refuses to deploy it (\"Invalid attribute value for 'activityRef': no activity with id 'BookCar' in scope 'null'\")",
+      ],
+    ],
+    [
+      'an event handler throw whose target is unreachable',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    ${errorHandler(
+      '<bpmn:endEvent id="Undo"><bpmn:compensateEventDefinition activityRef="BookCar" /></bpmn:endEvent>',
+    )}
+    ${CAR}
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="E" />
+    <bpmn:sequenceFlow id="F2" sourceRef="BookCar" targetRef="E" />`,
+      'Undo',
+      "its compensation target 'BookCar' is unreachable",
+      [
+        'note: the script leaves out an unreachable step, so the throw would refer to a step it does not hold',
       ],
     ],
     [
@@ -13203,5 +13200,119 @@ ${body}
     await expectEventRefusal(xml, 'S', detail, [
       "note: BPMNscript matches it to a root id as written, and Operaton refuses a reference it cannot resolve through the document's namespace declarations",
     ]);
+  });
+});
+
+describe('xmlToIr: a parallel join that only one token can reach', () => {
+  // `ParallelGatewayActivityBehavior` fires only once a token waits on every
+  // incoming flow, so a join behind nothing that splits a token waits forever.
+  const joinDoc = (head: string, flows: string): string =>
+    operatonDoc`    <bpmn:startEvent id="S" />
+    ${head}
+    <bpmn:task id="A" />
+    <bpmn:task id="B" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="fA" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="fB" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="fJ" sourceRef="J" targetRef="E" />
+${flows}`;
+  const flow = (id: string, from: string, to: string, condition?: string) =>
+    condition === undefined
+      ? `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}" />`
+      : `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}"><bpmn:conditionExpression>${condition}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+  it.each<[title: string, head: string, flows: string[]]>([
+    [
+      'the join of an exclusive split',
+      '',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B'),
+      ],
+    ],
+    [
+      'a join of an exclusive split that forks again',
+      '<bpmn:task id="C" />',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B'),
+        flow('f3', 'J', 'C'),
+      ],
+    ],
+  ])('refuses %s', async (_title, head, flows) => {
+    const e = await expectRefusal<UnsupportedGatewayShapeError>(
+      xmlToIr(
+        joinDoc(
+          `<bpmn:exclusiveGateway id="X" default="f2" />${head}`,
+          flows.join('\n'),
+        ),
+      ),
+      UnsupportedGatewayShapeError,
+      'it waits for a token on each of its 2 incoming flows',
+    );
+    expect([e.elementId, e.message]).toEqual([
+      'J',
+      "parallel gateway 'J' cannot be imported\n" +
+        'note: it waits for a token on each of its 2 incoming flows, and at most one reaches it, so Operaton keeps the run waiting there forever\n' +
+        'help: join the routes with an exclusive gateway if the run is meant to go on',
+    ]);
+  });
+
+  it.each<[title: string, head: string, flows: string[]]>([
+    [
+      'a parallel fork',
+      '<bpmn:parallelGateway id="X" />',
+      [flow('f0', 'S', 'X'), flow('f1', 'X', 'A'), flow('f2', 'X', 'B')],
+    ],
+    [
+      'a parallel fork, the join forking again,',
+      '<bpmn:parallelGateway id="X" /><bpmn:task id="C" />',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A'),
+        flow('f2', 'X', 'B'),
+        flow('f3', 'J', 'C'),
+      ],
+    ],
+    [
+      'a step whose routes can both be taken',
+      '<bpmn:task id="X" />',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B', '${b}'),
+      ],
+    ],
+    [
+      'an exclusive split behind a fork whose two tokens meet ahead of it',
+      '<bpmn:parallelGateway id="F" /><bpmn:task id="T1" /><bpmn:task id="T2" /><bpmn:exclusiveGateway id="X" />',
+      [
+        flow('f0', 'S', 'F'),
+        flow('f3', 'F', 'T1'),
+        flow('f4', 'F', 'T2'),
+        flow('f5', 'T1', 'X'),
+        flow('f6', 'T2', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B', '${!a}'),
+      ],
+    ],
+    [
+      'an unreachable exclusive split, which the print leaves out,',
+      '<bpmn:exclusiveGateway id="X" />',
+      [
+        flow('f0', 'S', 'E'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B', '${!a}'),
+      ],
+    ],
+  ])('imports a join that %s feeds', async (_title, head, flows) => {
+    const {
+      processes: [process],
+    } = await xmlToIr(joinDoc(head, flows.join('\n')));
+    expect(process!.flowElements.find((el) => el.id === 'J')?.kind).toBe(
+      'parallelGateway',
+    );
   });
 });

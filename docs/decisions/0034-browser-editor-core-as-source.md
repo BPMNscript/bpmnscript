@@ -17,7 +17,7 @@ How is the core shared?
 
 - One Monaco and VS Code API instance per page: a second copy loads Monaco twice and starts a second set of VS Code services beside the site's.
 - Each site keeps its own UI, framework, styles and colours.
-- A site already builds `@bpmn-script/web` from a checkout or tag of this repo, and should get the core from the same source.
+- A site builds `@bpmn-script/web` from a checkout or tag of this repo, and should get the core from the same source.
 
 ## Considered Options
 
@@ -29,7 +29,7 @@ How is the core shared?
 
 Chosen option: "a workspace package that sites copy as TypeScript source", because each site compiles it with its own bundler against its own Monaco, gets it from the same checkout as the worker, and nothing needs publishing.
 
-`@bpmn-script/editor` holds the source, names the Monaco packages as peer dependencies, and is private.
+`@bpmn-script/editor` holds the source, lists the Monaco packages as peer dependencies, and is private.
 A site copies `packages/editor/src` next to the worker's other outputs and imports from there.
 
 ### Consequences
@@ -49,4 +49,4 @@ A site copies `packages/editor/src` next to the worker's other outputs and impor
 ### A published npm package with compiled JavaScript
 
 - Good, because npm checks the peer versions.
-- Bad, because every fix needs a publish and a dependency bump in each site, beside the worker tag the site already follows.
+- Bad, because every fix needs a publish and a dependency bump in each site, beside the worker tag the site follows.

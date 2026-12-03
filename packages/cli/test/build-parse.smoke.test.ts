@@ -60,14 +60,15 @@ beforeAll(() => {
   parse = parseHelper<Model>(services.BpmnScript);
 });
 
-// A back-edge into a parallel fork (`B -> Fork`), which the decompiler cannot
-// phrase as a `goto`; only hand-built BPMN gets here.
+// A back-edge into an inclusive fork (`B -> Fork`), which the decompiler cannot
+// phrase as a `goto`; only hand-built BPMN gets here. Into a parallel fork the
+// same edge is refused, since the fork would wait for it forever.
 const UNSTRUCTURED_FORK_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   targetNamespace="http://test">
   <bpmn:process id="unstructured" isExecutable="true" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:parallelGateway id="Fork" />
+    <bpmn:inclusiveGateway id="Fork" />
     <bpmn:userTask id="A" name="A" />
     <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
@@ -181,7 +182,7 @@ describe('bpmns parse', () => {
       ],
       `process unstructured {
   start S
-  // unstructured region: hand-repair required (split Fork degraded to jumps; was parallel)
+  // unstructured region: hand-repair required (split Fork degraded to jumps; was inclusive)
   if (true) {
     goto A
   } else {

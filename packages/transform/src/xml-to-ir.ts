@@ -37,6 +37,10 @@ import {
   VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
   declarationSourceWithoutDst,
   DECLARATION_WITHOUT_DST_NOTE,
+  CASE_CALL_MAPPER_NOTE,
+  ONE_UNDO_BLOCK_NOTE,
+  COMPENSATION_HANDLER_BOUNDARY_NOTE,
+  FAILS_EVERY_RUN_NOTE,
   declarationLinkWithoutSrc,
   DECLARATION_LINK_WITHOUT_SRC_NOTE,
   isVersionNumber,
@@ -65,7 +69,8 @@ import {
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
 import { bareExpression, writtenBackBody } from './juel.js';
-import { isConstantTrueBody } from './route-semantics.js';
+import { closure } from './cfg-analysis.js';
+import { isConstantTrueBody, tokenSourcesOf } from './route-semantics.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
@@ -86,6 +91,7 @@ import type {
   ExecutionListener,
   ExtensionProperty,
   FieldInjection,
+  FlowContainer,
   FlowElement,
   FormField,
   FormFieldConstraint,
@@ -124,7 +130,9 @@ import {
   carriesFields,
   eachElement,
   eventIdentities,
+  FORM_FIELD_TYPE_TO_OPERATON,
   ioMapped,
+  isHandler,
   jobSettings,
   splitTimerJobSettings,
 } from './ir/types.js';
@@ -162,12 +170,12 @@ import {
   BARE_CARDINALITY,
   isElidedOnPrint,
   type PrintContainer,
+  unreachableIds,
 } from './ir-to-dsl.js';
 import {
   conditionLabel,
   createModdle,
   EVENT_DEFINITION_TAG,
-  FORM_FIELD_TYPE_TO_OPERATON,
   IMPLEMENTATION_ATTRS,
   OPERATON_NS,
   SERVICE_TASK_LIKE_TAG,
@@ -208,6 +216,22 @@ export interface ImportWarning {
 
 /** Spread into a warning that reports a drop Operaton reads. */
 const ENGINE_READS = { engineReads: true } as const;
+
+/** `engineReads` marks a drop of content Operaton reads. */
+function warn(
+  warnings: ImportWarning[],
+  elementId: string,
+  category: ImportWarningCategory,
+  message: string,
+  { engineReads = false }: { engineReads?: boolean } = {},
+): void {
+  warnings.push({
+    elementId,
+    category,
+    message,
+    ...(engineReads ? ENGINE_READS : {}),
+  });
+}
 
 const SERVICE_TASK_LIKE_OWNERS: readonly string[] = Object.values(
   SERVICE_TASK_LIKE_TAG,
@@ -912,11 +936,12 @@ function warnShadowedSpellings(
   const byOwner = Map.groupBy(shadowed, (s) => s.ownerId ?? processId);
   for (const [ownerId, spellings] of byOwner) {
     const names = [...new Set(spellings.map((s) => s.name))];
-    warnings.push({
-      elementId: ownerId,
-      category: 'extensionAttribute',
-      message: shadowedSpellingMessage(ownerId, names),
-    });
+    warn(
+      warnings,
+      ownerId,
+      'extensionAttribute',
+      shadowedSpellingMessage(ownerId, names),
+    );
   }
 }
 
@@ -1014,11 +1039,7 @@ async function importDocument(
   const fallbackId = mapped[0].id;
 
   if (camundaRead) {
-    warnings.push({
-      elementId: fallbackId,
-      category: 'rewritten',
-      message: CAMUNDA_ALIAS_MESSAGE,
-    });
+    warn(warnings, fallbackId, 'rewritten', CAMUNDA_ALIAS_MESSAGE);
   }
   warnShadowedSpellings(shadowed, fallbackId, warnings);
 
@@ -1184,13 +1205,13 @@ function selectProcesses(
   const selected: ProcessElements = [first, ...later];
   for (const skipped of processes) {
     if (selected.includes(skipped)) continue;
-    warnings.push({
-      elementId: skipped.id ?? first.id ?? '',
-      category: 'unmappedConstruct',
-      message:
-        `process '${skipped.id}' is not marked executable and was not imported\n` +
+    warn(
+      warnings,
+      skipped.id ?? first.id ?? '',
+      'unmappedConstruct',
+      `process '${skipped.id}' is not marked executable and was not imported\n` +
         'note: Operaton does not deploy it either',
-    });
+    );
   }
   return selected;
 }
@@ -1233,26 +1254,26 @@ function warnCollaborationDrops(
           : pooled
             ? `the rebuilt pool around process '${imported.id}' is named after the process`
             : `the rebuilt document draws process '${imported.id}' without a pool`;
-      warnings.push({
-        elementId: id,
-        category: 'unmappedConstruct',
-        message:
-          `pool ${poolName === undefined ? '' : `'${poolName}' `}(${id}) was not imported\n` +
+      warn(
+        warnings,
+        id,
+        'unmappedConstruct',
+        `pool ${poolName === undefined ? '' : `'${poolName}' `}(${id}) was not imported\n` +
           `note: Operaton reads a pool for the diagram alone, and ${rebuilt}`,
-      });
+      );
     }
     for (const flow of collab.get('messageFlows') as ModdleElement[]) {
       const id = flow.id ?? collabId;
       const end = (name: string): string =>
         getEl(flow, name)?.id ?? unresolvedRef(flow, name) ?? '?';
-      warnings.push({
-        elementId: id,
-        category: 'unmappedConstruct',
-        message:
-          `message flow '${id}' from '${end('sourceRef')}' to ` +
+      warn(
+        warnings,
+        id,
+        'unmappedConstruct',
+        `message flow '${id}' from '${end('sourceRef')}' to ` +
           `'${end('targetRef')}' was not imported\n` +
           'note: Operaton reads no message flow, so the process runs the same without it',
-      });
+      );
     }
     collectUnmappedBpmnDrops(collab, collabId, warnings);
   }
@@ -1398,13 +1419,13 @@ function readCodeDecls(
           'note: a declared error message needs a code to be keyed by',
         );
       }
-      warnings.push({
-        elementId: rootId,
-        category: 'unreferencedRoot',
-        message:
-          `${label} root '${rootId}' has no code and was not imported\n` +
+      warn(
+        warnings,
+        rootId,
+        'unreferencedRoot',
+        `${label} root '${rootId}' has no code and was not imported\n` +
           'note: without a code it cannot be keyed or represented in the script',
-      });
+      );
       continue;
     }
 
@@ -1524,27 +1545,27 @@ function warnUnreferencedNamedRoot(
 
   if (name !== undefined && referencedNames.has(name)) {
     if (getEl(root, dataRefProperty) !== undefined) {
-      warnings.push({
-        elementId: rootId,
-        category: 'extensionAttribute',
-        message:
-          `setting '${dataRefProperty}' on ${label} root '${rootId}' was not imported\n` +
+      warn(
+        warnings,
+        rootId,
+        'extensionAttribute',
+        `setting '${dataRefProperty}' on ${label} root '${rootId}' was not imported\n` +
           'note: it names a data structure Operaton does not execute',
-      });
+      );
     }
     return;
   }
 
-  warnings.push({
-    elementId: rootId,
-    category: 'unreferencedRoot',
-    message:
-      name !== undefined
-        ? `${label} '${name}' declared by root '${rootId}' was not imported\n` +
+  warn(
+    warnings,
+    rootId,
+    'unreferencedRoot',
+    name !== undefined
+      ? `${label} '${name}' declared by root '${rootId}' was not imported\n` +
           "note: no 'on', 'throw' or 'emit' uses it"
-        : `${label} root '${rootId}' has no name and was not imported\n` +
+      : `${label} root '${rootId}' has no name and was not imported\n` +
           'note: without a name it cannot be keyed or represented in the script',
-  });
+  );
 }
 
 interface ModdleWarning {
@@ -1814,13 +1835,13 @@ function collectUnparsableResidualDrops(
         : undefined;
     if (at !== undefined && underReportedRoot.has(at)) continue;
     const location = lineMatch ? ` at line ${lineMatch[1]}` : '';
-    warnings.push({
-      elementId: processId,
-      category: 'extensionAttribute',
-      message:
-        `engine-specific configuration (${construct}${location}) was not imported\n` +
+    warn(
+      warnings,
+      processId,
+      'extensionAttribute',
+      `engine-specific configuration (${construct}${location}) was not imported\n` +
         'note: it could not be attributed to a specific step',
-    });
+    );
   }
 }
 
@@ -1842,21 +1863,21 @@ function mapProcess(
   // defaults to `!deployment.isNew()`).
   const isExecutable = processEl.get('isExecutable');
   if (isExecutable === false) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `process '${id}' was imported as executable although it is marked 'isExecutable="false"'\n` +
+    warn(
+      warnings,
+      id,
+      'behaviourChanged',
+      `process '${id}' was imported as executable although it is marked 'isExecutable="false"'\n` +
         'note: BPMNscript cannot express a process that is not executable, so it is written back as executable, and an engine deploys and runs what the original document held back',
-    });
+    );
   } else if (isExecutable !== true) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `process '${id}' was imported as executable although it is not marked 'isExecutable="true"'\n` +
+    warn(
+      warnings,
+      id,
+      'behaviourChanged',
+      `process '${id}' was imported as executable although it is not marked 'isExecutable="true"'\n` +
         'note: Operaton skips such a process in a new deployment, and it is written back as executable',
-    });
+    );
   }
 
   // Before the sweeps, which skip the associations that carry a pairing.
@@ -1872,17 +1893,18 @@ function mapProcess(
     warnings,
     'process',
   );
-  checkCompensationTargets({ id, flowElements });
+  checkCompensationTargets({ id, flowElements, sequenceFlows });
+  checkStarvedJoins({ flowElements, sequenceFlows });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
   if (readNamespacedText(processEl, 'historyTimeToLive') === '') {
-    warnings.push({
-      elementId: id,
-      category: 'rewritten',
-      message:
-        `setting 'historyTimeToLive' on process '${id}' is empty and is written back absent\n` +
+    warn(
+      warnings,
+      id,
+      'rewritten',
+      `setting 'historyTimeToLive' on process '${id}' is empty and is written back absent\n` +
         'note: Operaton falls back to its configured default only for an absent one, so the two differ only on an engine that sets a default',
-    });
+    );
   }
   // `BpmnParse.isStartable` compares ignoring case, and anything else is false.
   const startable = processEl.get('operaton:isStartableInTasklist');
@@ -1938,7 +1960,7 @@ function readPotentialStarters(
     message: string,
     category: ImportWarningCategory = 'unmappedConstruct',
   ): void => {
-    warnings.push({ elementId: id, category, message });
+    warn(warnings, id, category, message);
   };
   for (const starter of extensionsOf(processEl, 'operaton:PotentialStarter')) {
     const text = formalExpressionTextOf(starter);
@@ -2268,7 +2290,7 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
       throw new UnsupportedEventFeatureError(
         requireId(boundary),
         `'${requireId(host)}' has two undo blocks`,
-        'note: Operaton allows one undo block per step',
+        ONE_UNDO_BLOCK_NOTE,
       );
     }
     HANDLER_OF_BOUNDARY.set(boundary, requireId(handler));
@@ -2315,6 +2337,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
   }
 }
 
+type ReachContainer = PrintContainer & Pick<FlowContainer, 'sequenceFlows'>;
+
 /**
  * `BpmnParse.parseThrowCompensateEventDefinition` looks an `activityRef` up
  * among the activities of the throw's own block, and from an event
@@ -2322,8 +2346,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
  * outside its reach.
  */
 function checkCompensationTargets(
-  container: PrintContainer & { triggeredByEvent?: true },
-  outer?: PrintContainer,
+  container: ReachContainer & { triggeredByEvent?: true },
+  outer?: ReachContainer,
 ): void {
   const scopes =
     container.triggeredByEvent === true && outer !== undefined
@@ -2365,6 +2389,18 @@ function checkCompensationTargets(
         'note: the script writes no statement under that name',
       );
     }
+    // The print leaves an unreachable target out, and a throw without its
+    // target would compensate every step instead.
+    if (
+      unreachableIds(scope).has(target) &&
+      !unreachableIds(container).has(el.id)
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' is unreachable`,
+        'note: the script leaves out an unreachable step, so the throw would refer to a step it does not hold',
+      );
+    }
     const refused = (detail: string, reason: string): never => {
       throw new UnsupportedEventFeatureError(
         el.id,
@@ -2402,6 +2438,48 @@ function checkCompensationTargets(
         `Operaton reads the throw first and then finds only the repetition of '${target}'`,
       );
     }
+  }
+}
+
+/**
+ * `ParallelGatewayActivityBehavior` fires only once a token waits on every
+ * incoming flow. Behind nothing that splits a token, one token at most reaches
+ * the join, and the run waits there forever; the script has no form for that
+ * join, since each of its joins closes a block its fork opened, so the print
+ * would complete where the original never does.
+ */
+function checkStarvedJoins(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+): void {
+  const { flowElements, sequenceFlows } = container;
+  const out = Map.groupBy(sequenceFlows, (f) => f.sourceRef);
+  const splits = (el: FlowElement): boolean =>
+    (el.kind === 'boundaryEvent' && el.cancelActivity === false) ||
+    (el.kind !== 'exclusiveGateway' &&
+      el.kind !== 'eventBasedGateway' &&
+      (out.get(el.id)?.length ?? 0) > 1);
+  const sources = tokenSourcesOf(container, sequenceFlows);
+  const byId = new Map(flowElements.map((el) => [el.id, el]));
+  for (const el of flowElements) {
+    if (el.kind === 'subProcess') checkStarvedJoins(el);
+    const incoming = sources(el.id).length;
+    if (el.kind !== 'parallelGateway' || incoming < 2) continue;
+    const ahead = closure(sources(el.id), sources);
+    if (
+      [...ahead].some((n) => n !== el.id && splits(byId.get(n)!)) ||
+      unreachableIds(container).has(el.id)
+    ) {
+      continue;
+    }
+    throw new UnsupportedGatewayShapeError(
+      el.id,
+      `it waits for a token on each of its ${incoming} incoming flows`,
+      'parallel',
+      [
+        `note: it waits for a token on each of its ${incoming} incoming flows, and at most one reaches it, so Operaton keeps the run waiting there forever`,
+        'help: join the routes with an exclusive gateway if the run is meant to go on',
+      ],
+    );
   }
 }
 
@@ -2524,7 +2602,7 @@ function checkHandlerIsolated(handler: ModdleElement): void {
       throw new UnsupportedEventFeatureError(
         requireId(sibling),
         `a boundary event attaches to the compensation handler '${id}'`,
-        'note: Operaton cannot attach a boundary event to a compensation handler',
+        COMPENSATION_HANDLER_BOUNDARY_NOTE,
       );
     }
   }
@@ -2584,14 +2662,14 @@ function warnIgnoredQuantityAttrs(
     // Absent reads back as moddle's default, 1.
     const value: unknown = el.get(name);
     if (value === 1) continue;
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `attribute '${name}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `attribute '${name}' on '${id}' was not imported\n` +
         'note: Operaton never reads it, so the step runs as if ' +
         'it read 1, as the original document does',
-    });
+    );
   }
 }
 
@@ -2738,15 +2816,15 @@ function attachDefaultFlows(
       continue;
     }
     if (mapped.loop !== undefined) continue;
-    warnings.push({
-      elementId: mapped.id,
-      category: 'unmappedConstruct',
-      message:
-        `attribute 'default' on '${mapped.id}' was not imported\n` +
+    warn(
+      warnings,
+      mapped.id,
+      'unmappedConstruct',
+      `attribute 'default' on '${mapped.id}' was not imported\n` +
         `note: it names '${defaultFlowId}', which is not a route out of the step, ` +
         'so Operaton fails the step whenever no other route holds, and the ' +
         'imported step names no fallback',
-    });
+    );
   }
 }
 
@@ -2887,11 +2965,7 @@ function checkHandlerFlows(
   flowElements: FlowElement[],
   sequenceFlows: SequenceFlow[],
 ): void {
-  const handlers = new Set(
-    flowElements
-      .filter((fe) => fe.kind === 'subProcess' && fe.triggeredByEvent === true)
-      .map((fe) => fe.id),
-  );
+  const handlers = new Set(flowElements.filter(isHandler).map((fe) => fe.id));
   if (handlers.size === 0) return;
   for (const sf of sequenceFlows) {
     const entering = handlers.has(sf.targetRef);
@@ -3175,25 +3249,25 @@ function checkCancelPairing(
         child.kind === 'endEvent' && child.eventDefinition?.kind === 'cancel',
     );
     if (givenUp && boundaryId === undefined) {
-      warnings.push({
-        elementId: el.id,
-        category: 'carriedAsWritten',
-        message:
-          `block '${el.id}' has an end event that gives it up, but no cancel boundary event\n` +
+      warn(
+        warnings,
+        el.id,
+        'carriedAsWritten',
+        `block '${el.id}' has an end event that gives it up, but no cancel boundary event\n` +
           'note: Operaton deploys the file, then stops with an error the ' +
           'first time that end is reached\n' +
           `help: write 'on ${el.id}: cancel { ... }' beside the block to catch it`,
-      });
+      );
     }
     if (!givenUp && boundaryId !== undefined) {
-      warnings.push({
-        elementId: boundaryId,
-        category: 'carriedAsWritten',
-        message:
-          `cancel boundary event on '${el.id}' can never fire\n` +
+      warn(
+        warnings,
+        boundaryId,
+        'carriedAsWritten',
+        `cancel boundary event on '${el.id}' can never fire\n` +
           'note: it was imported, but nothing inside the block gives it up, ' +
           'so what follows the boundary can never run',
-      });
+      );
     }
   }
 }
@@ -3303,13 +3377,13 @@ function warnIgnoredTransactionAttrs(
     // false.
     const value: unknown = el.get(name);
     if (value === undefined || value === false) continue;
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `attribute '${name}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `attribute '${name}' on '${id}' was not imported\n` +
         `note: ${reason}, so the imported block runs exactly as the original document does`,
-    });
+    );
   }
 }
 
@@ -3373,16 +3447,16 @@ function dropContinuationCopyOfTimerJobSettings(
   const continues =
     continuation.asyncBefore === true || continuation.asyncAfter === true;
   for (const key of Object.keys(timer)) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${key}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${key}' on '${id}' was not imported\n` +
         `note: the 'on timer' head's '${key}' configures the timer job its start event creates, ` +
         "while the event sub-process's own copy, which only its async " +
         'continuation job takes, has no spelling in the script',
-      ...(continues ? ENGINE_READS : {}),
-    });
+      { engineReads: continues },
+    );
   }
   return continuation;
 }
@@ -3554,13 +3628,13 @@ function mapCompensationBoundary(
   warnings: ImportWarning[],
 ): BoundaryEvent {
   if (el.get('cancelActivity') === false) {
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `'cancelActivity' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `'cancelActivity' on '${id}' was not imported\n` +
         'note: a compensation boundary never cancels its step',
-    });
+    );
   }
   const compensationHandler = HANDLER_OF_BOUNDARY.get(el);
   return {
@@ -3735,13 +3809,13 @@ function readDanglingErrorCode(
 ): string | undefined {
   const written = unresolvedRef(defEl, 'errorRef');
   if (written === undefined || written === '') return written;
-  warnings.push({
-    elementId: ownerId,
-    category: 'rewritten',
-    message:
-      `unresolved errorRef '${written}'\n` +
+  warn(
+    warnings,
+    ownerId,
+    'rewritten',
+    `unresolved errorRef '${written}'\n` +
       `note: Operaton uses it as the error code, and the rebuild adds a bpmn:error with code '${written}'`,
-  });
+  );
   return written;
 }
 
@@ -3811,13 +3885,13 @@ function readThrowCompensation(
   warnings: ImportWarning[],
 ): EventDefinition {
   if (defEl.get('waitForCompletion') === false) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'unmappedConstruct',
-      message:
-        `'waitForCompletion="false"' on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'unmappedConstruct',
+      `'waitForCompletion="false"' on '${ownerId}' was not imported\n` +
         'note: Operaton always waits for the compensation to finish',
-    });
+    );
   }
   const target = getEl(defEl, 'activityRef');
   const dangling =
@@ -3855,13 +3929,13 @@ function warnCatchCompensateFeatures(
       : []),
   ];
   for (const attr of written) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'unmappedConstruct',
-      message:
-        `${attr} on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'unmappedConstruct',
+      `${attr} on '${ownerId}' was not imported\n` +
         'note: Operaton ignores it on a compensation catch',
-    });
+    );
   }
 }
 
@@ -3888,13 +3962,13 @@ function readThrownMessage(
     );
   }
   if (written !== undefined) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'unmappedConstruct',
-      message:
-        `the thrown message's reference '${written}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'unmappedConstruct',
+      `the thrown message's reference '${written}' was not imported\n` +
         'note: Operaton never reads the reference of a thrown message',
-    });
+    );
   }
   const messageName = ref ? readString(ref, 'name') : undefined;
   return { kind: 'message', ...defined({ messageName }) };
@@ -4045,13 +4119,13 @@ function readConditionalNarrowing(
   }
   const written = readText(defEl, `operaton:${VARIABLE_EVENTS_KEY}`);
   if (written === '') {
-    warnings.push({
-      elementId: ownerId,
-      category: 'rewritten',
-      message:
-        `setting '${VARIABLE_EVENTS_KEY}' on '${ownerId}' is empty and is written back absent\n` +
+    warn(
+      warnings,
+      ownerId,
+      'rewritten',
+      `setting '${VARIABLE_EVENTS_KEY}' on '${ownerId}' is empty and is written back absent\n` +
         'note: Operaton reads an empty list as every kind of change, as it reads an absent one',
-    });
+    );
   }
   const variableEvents = written === '' ? undefined : written;
   const invalid =
@@ -4255,13 +4329,13 @@ function warnThrowSideBindingAttrs(
         : [];
   for (const name of names) {
     if (readNamespacedAttr(defEl, name) === undefined) continue;
-    warnings.push({
-      elementId: ownerId,
-      category: 'extensionAttribute',
-      message:
-        `setting '${name}' on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'extensionAttribute',
+      `setting '${name}' on '${ownerId}' was not imported\n` +
         "note: it only takes effect on a catch (an 'on' handler), and has no effect on a throw",
-    });
+    );
   }
 }
 
@@ -4279,13 +4353,13 @@ function warnLinkThrowEngineSettings(
     warnings,
   );
   const report = (what: string, does: string): void => {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `${what} on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `${what} on '${id}' was not imported\n` +
         `note: Operaton creates no activity for a link throw, so it never ${does} one`,
-    });
+    );
   };
   for (const key of Object.keys(settings)) {
     report(`setting '${key}'`, 'reads a setting on');
@@ -4311,13 +4385,13 @@ function warnCatchSideImplementationAttrs(
 ): void {
   if (defEl.$type !== 'bpmn:MessageEventDefinition') return;
   const report = (what: string): void => {
-    warnings.push({
-      elementId: ownerId,
-      category: 'extensionAttribute',
-      message:
-        `${what} on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'extensionAttribute',
+      `${what} on '${ownerId}' was not imported\n` +
         "note: it only takes effect on a throw ('throw message' or 'emit message'), and has no effect on a catch",
-    });
+    );
   };
   for (const name of [...IMPLEMENTATION_ATTRS, ...IMPLEMENTATION_EXTRA_ATTRS]) {
     if (readNamespacedAttr(defEl, name) !== undefined) {
@@ -4371,12 +4445,7 @@ function warnElidedNamedDrop(
             help,
           ]
     ).join('\n');
-    warnings.push({
-      elementId: el.id,
-      category,
-      message,
-      ...(engineReads ? ENGINE_READS : {}),
-    });
+    warn(warnings, el.id, category, message, { engineReads });
   };
   if (el.name !== undefined) report('label', `label '${oneLine(el.name)}'`);
   if (el.documentation !== undefined) report('documentation', 'documentation');
@@ -4401,13 +4470,13 @@ function warnNamedDrop(
   // even one equal to the id in words, is lost.
   const label = readText(el, 'name');
   if (label !== undefined && label !== linkName) {
-    warnings.push({
-      elementId: id,
-      category: 'label',
-      message:
-        `label '${oneLine(label)}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'label',
+      `label '${oneLine(label)}' on '${id}' was not imported\n` +
         `note: ${surface} has no label in BPMNscript`,
-    });
+    );
   }
   warnDocumentationDrop(el, id, surface, warnings);
 }
@@ -4419,13 +4488,13 @@ function warnDocumentationDrop(
   warnings: ImportWarning[],
 ): void {
   if (documentationChildren(el).length === 0) return;
-  warnings.push({
-    elementId: id,
-    category: 'documentation',
-    message:
-      `documentation on '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'documentation',
+    `documentation on '${id}' was not imported\n` +
       `note: ${surface} has no documentation in BPMNscript`,
-  });
+  );
 }
 
 function mapCallActivity(
@@ -4461,13 +4530,13 @@ function mapCallActivity(
   const pinPrefix = callee === 'case' ? 'case' : 'calledElement';
   for (const attr of OTHER_CALLEE_PIN_ATTRS[callee]) {
     if (readNamespacedAttr(el, attr) === undefined) continue;
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${attr}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${attr}' on '${id}' was not imported\n` +
         `note: Operaton does not read it on a ${callee} call`,
-    });
+    );
   }
   const binding = readVersionBinding(
     el,
@@ -4530,13 +4599,13 @@ function readTenantId(
 ): string | undefined {
   const tenantId = readNamespacedText(el, attr);
   if (tenantId !== '') return tenantId;
-  warnings.push({
-    elementId: id,
-    category: 'extensionAttribute',
-    message:
-      `setting '${attr}' on '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'extensionAttribute',
+    `setting '${attr}' on '${id}' was not imported\n` +
       'note: Operaton ignores an empty tenant',
-  });
+  );
   return undefined;
 }
 
@@ -4548,13 +4617,12 @@ function warnCaseCallMapper(
 ): void {
   for (const attr of Object.values(VARIABLE_MAPPING_ATTR_BY_KIND)) {
     if (readNamespacedText(el, attr) === undefined) continue;
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${attr}' on '${id}' was not imported\n` +
-        'note: Operaton runs no mapper on a case call',
-    });
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${attr}' on '${id}' was not imported\n` + CASE_CALL_MAPPER_NOTE,
+    );
   }
 }
 
@@ -4705,39 +4773,39 @@ function readVersionBinding<P extends keyof typeof PIN_READ_POINT>(
       if (prefix === 'formRef')
         throw refusal(...formRefBindingRefusal(bindingValue));
       binding = { kind: 'latest' };
-      warnings.push({
-        elementId: id,
-        category: 'rewritten',
-        message:
-          `'${prefix}Binding="${bindingValue}"' on '${id}' imports as 'binding: latest'\n` +
+      warn(
+        warnings,
+        id,
+        'rewritten',
+        `'${prefix}Binding="${bindingValue}"' on '${id}' imports as 'binding: latest'\n` +
           'note: Operaton reads an unknown binding word as latest, and BPMNscript ' +
           `writes it back as '${prefix}Binding="latest"', ` +
           'which the engine reads the same',
-      });
+      );
       break;
   }
 
   if (version !== undefined && binding?.kind !== 'version') {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${prefix}Version' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${prefix}Version' on '${id}' was not imported\n` +
         `note: it has no effect without '${prefix}Binding="version"'`,
-    });
+    );
   }
   if (
     tagAttr !== undefined &&
     versionTag !== undefined &&
     binding?.kind !== 'versionTag'
   ) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${tagAttr}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${tagAttr}' on '${id}' was not imported\n` +
         `note: it has no effect without '${prefix}Binding="versionTag"'`,
-    });
+    );
   }
 
   // A form reference refuses a version tag above, so it never reaches here.
@@ -4766,13 +4834,13 @@ function warnMappingAttrIgnored(
   winner: string,
   why: string,
 ): void {
-  warnings.push({
-    elementId: ownerId,
-    category: 'extensionAttribute',
-    message:
-      `'${attr}' on an '${tag}' of '${ownerId}' was not imported\n` +
+  warn(
+    warnings,
+    ownerId,
+    'extensionAttribute',
+    `'${attr}' on an '${tag}' of '${ownerId}' was not imported\n` +
       `note: it has no effect alongside ${winner}, since ${why}`,
-  });
+  );
 }
 
 /**
@@ -4794,14 +4862,14 @@ function readCallMappings(
       const candidateBusinessKey = readString(value, 'businessKey');
       if (candidateBusinessKey !== undefined) {
         if (businessKey !== undefined) {
-          warnings.push({
-            elementId: id,
-            category: 'extensionAttribute',
-            message:
-              `'operaton:in businessKey="${businessKey}"' on '${id}' was not imported\n` +
+          warn(
+            warnings,
+            id,
+            'extensionAttribute',
+            `'operaton:in businessKey="${businessKey}"' on '${id}' was not imported\n` +
               'note: it has no effect alongside a later one, since Operaton ' +
               'reads each in turn and the last stands',
-          });
+          );
         }
         const ignored = [
           ...['source', 'sourceExpression', 'target', 'variables'].filter(
@@ -4936,13 +5004,13 @@ function warnLaneSetDrops(
   for (const lane of laneSet.get('lanes') as ModdleElement[]) {
     const laneId = lane.id ?? laneSet.id ?? fallbackId;
     const laneName = readString(lane, 'name');
-    warnings.push({
-      elementId: laneId,
-      category: 'lane',
-      message:
-        `lane ${laneName ? `'${laneName}' ` : ''}(${laneId}) was not imported\n` +
+    warn(
+      warnings,
+      laneId,
+      'lane',
+      `lane ${laneName ? `'${laneName}' ` : ''}(${laneId}) was not imported\n` +
         'note: every step is placed in a single flat process',
-    });
+    );
     const childLaneSet = getEl(lane, 'childLaneSet');
     if (childLaneSet !== undefined) {
       warnLaneSetDrops(childLaneSet, fallbackId, warnings);
@@ -4980,29 +5048,29 @@ function collectUnmappedBpmnDrops(
 ): void {
   for (const key of Object.keys(el.$attrs)) {
     if (key.includes(':') || key === 'xmlns') continue;
-    warnings.push({
-      elementId: ownerId,
-      category: 'unmappedConstruct',
-      message:
-        `attribute '${key}' on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'unmappedConstruct',
+      `attribute '${key}' on '${ownerId}' was not imported\n` +
         'note: BPMN does not declare it, and BPMNscript imports the executable ' +
         'flow and the engine settings on its steps, and nothing declared or ' +
         'drawn beside it',
-    });
+    );
   }
 
   for (const prop of el.$descriptor?.properties ?? []) {
     if (prop.isAttr === true || prop.isBody === true) continue;
     if (prop.name === 'eventDefinitionRef') {
       for (const ref of el.get(prop.name) as ModdleElement[]) {
-        warnings.push({
-          elementId: ownerId,
-          category: 'unmappedConstruct',
-          message:
-            `'eventDefinitionRef' '${ref.id}' on '${ownerId}' was not imported\n` +
+        warn(
+          warnings,
+          ownerId,
+          'unmappedConstruct',
+          `'eventDefinitionRef' '${ref.id}' on '${ownerId}' was not imported\n` +
             'note: Operaton reads only the event definitions nested in ' +
             'the event, so the rebuilt document runs the same',
-        });
+        );
       }
       continue;
     }
@@ -5020,13 +5088,13 @@ function collectUnmappedBpmnDrops(
       const child = item as ModdleElement | undefined;
       if (typeof child?.$type !== 'string') continue;
       if (PAIRING_ASSOCIATIONS.has(child)) continue;
-      warnings.push({
-        elementId: ownerId,
-        category: 'unmappedConstruct',
-        message:
-          `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
+      warn(
+        warnings,
+        ownerId,
+        'unmappedConstruct',
+        `${describeUnmapped(child, tag)} on '${ownerId}' was not imported\n` +
           IMPORTED_FLOW_NOTE,
-      });
+      );
     }
   }
 }
@@ -5061,13 +5129,12 @@ function collectRootDrops(
       }
       continue;
     }
-    warnings.push({
-      elementId: root.id ?? processId,
-      category: 'unmappedConstruct',
-      message:
-        `root ${describeUnmapped(root)} was not imported\n` +
-        IMPORTED_FLOW_NOTE,
-    });
+    warn(
+      warnings,
+      root.id ?? processId,
+      'unmappedConstruct',
+      `root ${describeUnmapped(root)} was not imported\n` + IMPORTED_FLOW_NOTE,
+    );
     if (root.id !== undefined) reportedRootIds.add(root.id);
   }
   return reportedRootIds;
@@ -5095,11 +5162,12 @@ function warnDataConstructDrop(
   hostId: string | undefined,
   warnings: ImportWarning[],
 ): void {
-  warnings.push({
-    elementId: child.id ?? hostId ?? '(unknown)',
-    category: 'unmappedConstruct',
-    message: dataConstructDropMessage(describeUnmapped(child)),
-  });
+  warn(
+    warnings,
+    child.id ?? hostId ?? '(unknown)',
+    'unmappedConstruct',
+    dataConstructDropMessage(describeUnmapped(child)),
+  );
 }
 
 function collectExtensionDrops(
@@ -5135,14 +5203,14 @@ function warnUnreadPrefixedAttrs(
       continue;
     }
     if (localName === 'failedJobRetryTimeCycle') {
-      warnings.push({
-        elementId: ownerId,
-        category: 'extensionAttribute',
-        message:
-          `setting '${key}' on '${ownerId}' was not imported\n` +
+      warn(
+        warnings,
+        ownerId,
+        'extensionAttribute',
+        `setting '${key}' on '${ownerId}' was not imported\n` +
           "note: Operaton reads a retry cycle as an 'operaton:failedJobRetryTimeCycle' " +
           'element and never as an attribute, so the rebuilt document runs the same',
-      });
+      );
       continue;
     }
     warnUnimportedSetting(
@@ -5279,17 +5347,13 @@ function warnUnimportedSetting(
   const reads = ENGINE_READS_ELSEWHERE.get(
     `${qualifier === undefined ? '' : `${qualifier}:`}${readerPath}/${name}`,
   );
-  warnings.push({
-    elementId: ownerId,
-    category: 'extensionAttribute',
-    message: unimportedSettingMessage(
-      subject,
-      ownerId,
-      describeTag(ownerType),
-      reads,
-    ),
-    ...(reads === undefined ? {} : ENGINE_READS),
-  });
+  warn(
+    warnings,
+    ownerId,
+    'extensionAttribute',
+    unimportedSettingMessage(subject, ownerId, describeTag(ownerType), reads),
+    { engineReads: reads !== undefined },
+  );
 }
 
 function describeTag(type: string): string {
@@ -5441,25 +5505,25 @@ function readStartAttributes(
     warnStartFormReferenceDrop(id, warnings);
   }
   if (initiator !== undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting 'operaton:initiator' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting 'operaton:initiator' on '${id}' was not imported\n` +
         "note: Operaton reads it on the process's own start alone, so the " +
         'rebuilt document runs the same',
-    });
+    );
   }
   const [formData] = extensionsOf(el, 'operaton:FormData');
   if (formData !== undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `'operaton:formData' block on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `'operaton:formData' block on '${id}' was not imported\n` +
         "note: Operaton reads a form on the process's own start alone, so " +
         'the rebuilt document runs the same',
-    });
+    );
     if (readText(formData, 'businessKey') !== undefined) {
       warnUnimportedSetting(
         warnings,
@@ -5527,13 +5591,13 @@ function readIgnoredFormRef(
     case undefined:
       if (version === undefined) return { key };
       // The script spells a bare version as a version binding.
-      warnings.push({
-        elementId: id,
-        category: 'rewritten',
-        message:
-          `'operaton:formRefVersion' on '${id}' is written back with 'operaton:formRefBinding="version"'\n` +
+      warn(
+        warnings,
+        id,
+        'rewritten',
+        `'operaton:formRefVersion' on '${id}' is written back with 'operaton:formRefBinding="version"'\n` +
           "note: Operaton ignores a form reference on a start other than the process's default start",
-      });
+      );
       return { key, binding: { kind: 'version', version } };
     case 'latest':
     case 'deployment':
@@ -5551,13 +5615,13 @@ function warnStartFormReferenceDrop(
   id: string,
   warnings: ImportWarning[],
 ): void {
-  warnings.push({
-    elementId: id,
-    category: 'extensionAttribute',
-    message:
-      `form reference on start '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'extensionAttribute',
+    `form reference on start '${id}' was not imported\n` +
       "note: Operaton opens a start form only on the process's default start",
-  });
+  );
 }
 
 const IGNORED_START_SUBJECTS: ReadonlyMap<
@@ -5624,13 +5688,13 @@ function readStartTrigger(
   // `parseProcessDefinitionStartEvent` reads no error trigger, so the engine
   // runs the start as a plain one.
   if (defEl.$type === 'bpmn:ErrorEventDefinition') {
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `the error trigger on start '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `the error trigger on start '${id}' was not imported\n` +
         'note: Operaton ignores it and starts the process as if none were written',
-    });
+    );
     return undefined;
   }
   const ignored = IGNORED_START_SUBJECTS.get(defEl.$type);
@@ -5783,13 +5847,13 @@ function mapIntermediateThrowEvent(
 
   if (defs.length === 0) {
     const named = readNamed(el, id, warnings);
-    warnings.push({
-      elementId: id,
-      category: 'rewritten',
-      message:
-        `intermediate throw event '${id}' carries no event definition and imports as a plain step\n` +
+    warn(
+      warnings,
+      id,
+      'rewritten',
+      `intermediate throw event '${id}' carries no event definition and imports as a plain step\n` +
         "note: Operaton runs both alike, but history reports the activity type 'task' instead of 'intermediateNoneThrowEvent'",
-    });
+    );
     return {
       kind: 'task',
       id,
@@ -5878,18 +5942,18 @@ function warnThrownMessageExtraDrop(
   readOff: 'the message definition' | 'the event element' | undefined,
   warnings: ImportWarning[],
 ): void {
-  warnings.push({
-    elementId: id,
-    category: 'extensionAttribute',
-    message:
-      `${what} on '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'extensionAttribute',
+    `${what} on '${id}' was not imported\n` +
       (readOff === undefined
         ? 'note: Operaton reads it on a thrown message bound with ' +
           `'operaton:type="external"' alone, so the event runs as written without it`
         : `note: Operaton reads it off ${readOff} of a thrown message bound ` +
           `with 'operaton:type="external"', and the throw in BPMNscript has no position for it, so the rebuilt document runs without it`),
-    ...(readOff === undefined ? {} : ENGINE_READS),
-  });
+    { engineReads: readOff !== undefined },
+  );
 }
 
 /**
@@ -5942,13 +6006,13 @@ function readThrownMessageBinding(
     connectorEl === undefined &&
     readNamespacedAttr(defEl, 'topic') !== undefined
   ) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting 'topic' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting 'topic' on '${id}' was not imported\n` +
         `note: it only takes effect alongside 'operaton:type="external"', and on its own names no external worker`,
-    });
+    );
   }
 
   const refusal: Refusal = (construct, ...notes) =>
@@ -5977,18 +6041,18 @@ function readThrownMessageBinding(
           'message in BPMNscript takes no result variable, so dropping it would change what runs',
       );
     }
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${resultVariableAttr}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${resultVariableAttr}' on '${id}' was not imported\n` +
         'note: Operaton hands it to an expression binding ' +
         `alone, so ${
           binding === undefined
             ? 'a definition naming no implementation'
             : `an 'operaton:type="external"' binding`
         } never writes it`,
-    });
+    );
   }
 
   if (connectorEl !== undefined) {
@@ -6096,14 +6160,14 @@ function mapIntermediateCatchEvent(
     // A link catch is an activity, so the engine runs its mapping; an await
     // link has no member block to carry it.
     if (io !== undefined) {
-      warnings.push({
-        elementId: id,
-        category: 'extensionAttribute',
-        message:
-          `mapping on link catch '${id}' was not imported\n` +
+      warn(
+        warnings,
+        id,
+        'extensionAttribute',
+        `mapping on link catch '${id}' was not imported\n` +
           'note: Operaton runs it, so the rebuilt process runs without it',
-        ...ENGINE_READS,
-      });
+        ENGINE_READS,
+      );
     }
   } else {
     warnNamedDrop(el, id, 'an await', warnings);
@@ -6151,11 +6215,12 @@ function readLoopCharacteristics(
   const loopEl = getEl(el, 'loopCharacteristics');
   if (loopEl === undefined) return undefined;
   if (loopEl.$type !== MULTI_INSTANCE) {
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message: loopDroppedMessage(xmlTagOf(loopEl.$type), id),
-    });
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      loopDroppedMessage(xmlTagOf(loopEl.$type), id),
+    );
     return undefined;
   }
   refuseOutputParameters(el, id);
@@ -6237,14 +6302,14 @@ function readLoopCharacteristics(
   const conditionLanguage =
     conditionEl === undefined ? undefined : readString(conditionEl, 'language');
   if (conditionLanguage !== undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `'language="${conditionLanguage}"' on the 'bpmn:completionCondition' of '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `'language="${conditionLanguage}"' on the 'bpmn:completionCondition' of '${id}' was not imported\n` +
         'note: Operaton evaluates the text alone as an expression and reads ' +
         'no language, so the imported step runs the same',
-    });
+    );
   }
   const childDocumentation = (
     child: 'loopCardinality' | 'completionCondition',
@@ -6411,13 +6476,13 @@ function readElementVariable(
   // and a nameless data item writes null over the setting.
   if (setting !== undefined && dataItem !== undefined) {
     if (itemName === undefined) {
-      warnings.push({
-        elementId: id,
-        category: 'extensionAttribute',
-        message:
-          `'operaton:elementVariable="${setting}"' on '${id}' was not imported\n` +
+      warn(
+        warnings,
+        id,
+        'extensionAttribute',
+        `'operaton:elementVariable="${setting}"' on '${id}' was not imported\n` +
           "note: Operaton reads the nameless 'bpmn:inputDataItem' after it, so no run sees a variable",
-      });
+      );
     } else {
       warnShadowedRepetitionField(warnings, id, {
         first: "'bpmn:inputDataItem'",
@@ -6457,13 +6522,13 @@ function warnShadowedRepetitionField(
     dropped: string;
   },
 ): void {
-  warnings.push({
-    elementId: id,
-    category: 'extensionAttribute',
-    message:
-      `${shadow.first} and ${shadow.second} on '${id}' both name ${shadow.names}, and '${shadow.dropped}' was dropped\n` +
+  warn(
+    warnings,
+    id,
+    'extensionAttribute',
+    `${shadow.first} and ${shadow.second} on '${id}' both name ${shadow.names}, and '${shadow.dropped}' was dropped\n` +
       `note: ${shadow.rule}, so '${shadow.kept}' was imported`,
-  });
+  );
 }
 
 /** The engine refuses an output mapping on a repeating step. */
@@ -6523,13 +6588,13 @@ function warnRepetitionContentIgnored(
   id: string,
   construct: string,
 ): void {
-  warnings.push({
-    elementId: id,
-    category: 'unmappedConstruct',
-    message:
-      `${construct} on the repetition of '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'unmappedConstruct',
+    `${construct} on the repetition of '${id}' was not imported\n` +
       'note: Operaton does not read it, so the imported process runs the same',
-  });
+  );
 }
 
 function mapUserTask(el: ModdleElement, warnings: ImportWarning[]): UserTask {
@@ -6607,13 +6672,13 @@ function readVariableDeclarations(
     const written = readNamespacedText(property, 'type');
     const known = VAR_TYPES.find((type) => type === written);
     if (written !== undefined && known === undefined) {
-      warnings.push({
-        elementId: ownerId,
-        category: 'rewritten',
-        message:
-          `the type '${oneLine(written)}' of property '${name}' on '${ownerId}' is written back as 'any'\n` +
+      warn(
+        warnings,
+        ownerId,
+        'rewritten',
+        `the type '${oneLine(written)}' of property '${name}' on '${ownerId}' is written back as 'any'\n` +
           'note: Operaton stores the type and never reads it',
-      });
+      );
     }
 
     warnUnreadPropertyParts(property, ownerId, warnings);
@@ -6656,13 +6721,13 @@ function warnUnreadPropertyParts(
 ): void {
   const at = property.id ?? ownerId;
   if (property.get('itemSubjectRef') !== undefined) {
-    warnings.push({
-      elementId: at,
-      category: 'unmappedConstruct',
-      message:
-        `attribute 'itemSubjectRef' on '${at}' was not imported\n` +
+    warn(
+      warnings,
+      at,
+      'unmappedConstruct',
+      `attribute 'itemSubjectRef' on '${at}' was not imported\n` +
         'note: Operaton never reads it, so the rebuilt document runs the same',
-    });
+    );
   }
   warnDocumentationDrop(property, at, 'a property', warnings);
   collectUnmappedBpmnDrops(property, at, warnings);
@@ -6827,11 +6892,12 @@ function readAssignment(
   for (const role of roles) {
     const tag = describeUnmapped(role);
     const drop = (reason: string): void => {
-      warnings.push({
-        elementId: id,
-        category: 'unmappedConstruct',
-        message: `${tag} on '${id}' was not imported\nnote: ${reason}`,
-      });
+      warn(
+        warnings,
+        id,
+        'unmappedConstruct',
+        `${tag} on '${id}' was not imported\nnote: ${reason}`,
+      );
     };
     if (!READ_ROLES.has(role.$type)) {
       drop(
@@ -6871,17 +6937,17 @@ function readAssignment(
       if (roleGroups.length > 0)
         became.push(['candidateGroups', roleGroups.join(',')]);
     }
-    warnings.push({
-      elementId: id,
-      category: 'rewritten',
-      message:
-        `${tag} on '${id}' imports as ` +
+    warn(
+      warnings,
+      id,
+      'rewritten',
+      `${tag} on '${id}' imports as ` +
         `${became.map(([key, value]) => `'${key}: "${value}"'`).join(' and ')}\n` +
         'note: Operaton reads its formal expression that way, and BPMNscript ' +
         'writes it back as ' +
         `${became.map(([key]) => `'operaton:${key}'`).join(' and ')}, which ` +
         'the engine reads the same',
-    });
+    );
 
     const unread = [
       ...(getEl(role, 'resourceRef') !== undefined ||
@@ -6893,13 +6959,13 @@ function readAssignment(
         : []),
     ];
     if (unread.length > 0) {
-      warnings.push({
-        elementId: id,
-        category: 'unmappedConstruct',
-        message:
-          `${unread.map((name) => `'${name}'`).join(' and ')} on the ${tag} on '${id}' was not imported\n` +
+      warn(
+        warnings,
+        id,
+        'unmappedConstruct',
+        `${unread.map((name) => `'${name}'`).join(' and ')} on the ${tag} on '${id}' was not imported\n` +
           "note: Operaton reads the role's formal expression alone",
-      });
+      );
     }
   }
 
@@ -7005,11 +7071,7 @@ export function manualTaskMessage(id: string): string {
  */
 function mapManualTask(el: ModdleElement, warnings: ImportWarning[]): Task {
   const task = mapTask(el, warnings);
-  warnings.push({
-    elementId: task.id,
-    category: 'rewritten',
-    message: manualTaskMessage(task.id),
-  });
+  warn(warnings, task.id, 'rewritten', manualTaskMessage(task.id));
   return task;
 }
 
@@ -7060,13 +7122,13 @@ function mapServiceTask(
   const resultVariable = readResultVariable(el, id, warnings);
   const unwritten = UNWRITTEN_RESULT_VARIABLE[binding.kind];
   if (resultVariable !== undefined && unwritten !== undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'carriedAsWritten',
-      message:
-        `result variable '${resultVariable}' on '${id}' is never written\n` +
+    warn(
+      warnings,
+      id,
+      'carriedAsWritten',
+      `result variable '${resultVariable}' on '${id}' is never written\n` +
         `note: ${unwritten}, and it was imported as written, so the printed script draws a warning at the step`,
-    });
+    );
   }
   return {
     kind: 'serviceTask',
@@ -7101,14 +7163,14 @@ function readResultVariable(
     );
     return current;
   }
-  warnings.push({
-    elementId: id,
-    category: 'rewritten',
-    message:
-      `'operaton:resultVariableName="${older}"' on '${id}' imports as ` +
+  warn(
+    warnings,
+    id,
+    'rewritten',
+    `'operaton:resultVariableName="${older}"' on '${id}' imports as ` +
       `'resultVariable: "${older}"'\n` +
       "note: Operaton reads the two spellings as one, and BPMNscript writes it back as 'operaton:resultVariable', which the engine reads the same",
-  });
+  );
   return older;
 }
 
@@ -7399,14 +7461,14 @@ function refuseBuiltinShapes(
       ) {
         continue;
       }
-      warnings.push({
-        elementId: id,
-        category: 'carriedAsWritten',
-        message:
-          `shell field '${field.name}' on '${id}' is '${field.value}', which the engine reads as false\n` +
+      warn(
+        warnings,
+        id,
+        'carriedAsWritten',
+        `shell field '${field.name}' on '${id}' is '${field.value}', which the engine reads as false\n` +
           "note: Operaton compares it with 'true' case-sensitively, and the printed " +
           'script draws a warning at the field',
-      });
+      );
     }
   }
 
@@ -7458,13 +7520,13 @@ function withExternalExtras(
         ? 'the connector runs in place of the external task that reads it'
         : `Operaton reads it only on a step with 'operaton:type="external"'`;
     for (const what of present) {
-      warnings.push({
-        elementId: id,
-        category: 'extensionAttribute',
-        message:
-          `${what} on '${id}' was not imported\n` +
+      warn(
+        warnings,
+        id,
+        'extensionAttribute',
+        `${what} on '${id}' was not imported\n` +
           `note: ${reader}, so the step runs as written without it`,
-      });
+      );
     }
     return binding;
   }
@@ -7507,13 +7569,13 @@ function readErrorMapping(
     ? readString(ref, 'errorCode')
     : readDanglingErrorCode(defEl, ownerId, warnings);
   if (ref === undefined && errorCode === undefined) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'unmappedConstruct',
-      message:
-        `'operaton:errorEventDefinition' on '${ownerId}' was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'unmappedConstruct',
+      `'operaton:errorEventDefinition' on '${ownerId}' was not imported\n` +
         "note: it carries no 'errorRef', and Operaton skips one without it, so the rebuilt document runs the same",
-    });
+    );
     return undefined;
   }
   const condition = readText(defEl, 'expression');
@@ -7667,13 +7729,13 @@ function readCodeOrExternalBinding(
     return resolve('class', ['class'], { kind: 'class', className });
   }
   if (blankClass) {
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting 'operaton:class' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting 'operaton:class' on '${id}' was not imported\n` +
         'note: it is blank, and Operaton binds a class only when it holds a name',
-    });
+    );
   }
 
   const delegate = readNamespacedText(el, 'delegateExpression');
@@ -7747,13 +7809,13 @@ function warnDanglingModifiers(
 ): void {
   for (const attr of attrs) {
     if (readNamespacedAttr(el, attr) === undefined) continue;
-    warnings.push({
-      elementId: id,
-      category: 'extensionAttribute',
-      message:
-        `setting '${attr}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'extensionAttribute',
+      `setting '${attr}' on '${id}' was not imported\n` +
         `note: it has no effect without an '${ref}'`,
-    });
+    );
   }
 }
 
@@ -7863,13 +7925,13 @@ function mapScriptTask(
     );
   }
   if (rawFormat === undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'rewritten',
-      message:
-        `script on '${id}' has no 'scriptFormat' and imports as 'juel'\n` +
+    warn(
+      warnings,
+      id,
+      'rewritten',
+      `script on '${id}' has no 'scriptFormat' and imports as 'juel'\n` +
         "note: Operaton substitutes its default script language, which is 'juel'",
-    });
+    );
   } else {
     checkScriptLanguage(
       rawFormat,
@@ -7955,14 +8017,14 @@ function warnIgnoredWaitAttrs(
   warnings: ImportWarning[],
 ): void {
   const report = (attr: string): void => {
-    warnings.push({
-      elementId: id,
-      category: 'unmappedConstruct',
-      message:
-        `attribute '${attr}' on '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'unmappedConstruct',
+      `attribute '${attr}' on '${id}' was not imported\n` +
         'note: Operaton does not read it on a wait with several branches, so ' +
         'the imported process runs exactly as the original document does',
-    });
+    );
   };
 
   if (el.get('instantiate') === true) report('instantiate');
@@ -8034,16 +8096,16 @@ function mapSequenceFlow(
             : conditionExpression,
         );
   if (name !== undefined && name !== derived) {
-    warnings.push({
-      elementId: id,
-      category: 'label',
-      message:
-        `name '${oneLine(name)}' on the flow '${id}' was not imported\n` +
+    warn(
+      warnings,
+      id,
+      'label',
+      `name '${oneLine(name)}' on the flow '${id}' was not imported\n` +
         'note: the script has no label for a flow, and the rebuilt document ' +
         (derived === undefined
           ? 'leaves it unnamed'
           : `names it by its condition ('${oneLine(derived)}')`),
-    });
+    );
   }
 
   const conditionDocumentation =
@@ -8101,15 +8163,15 @@ function readUelFlowCondition(
   }
   const written = expressionEl !== undefined || dropped !== undefined;
   if (written && conditionExpression === undefined) {
-    warnings.push({
-      elementId: id,
-      category: 'behaviourChanged',
-      message:
-        `condition on '${id}' has an empty body and was dropped\n` +
+    warn(
+      warnings,
+      id,
+      'behaviourChanged',
+      `condition on '${id}' has an empty body and was dropped\n` +
         'note: Operaton reads it as a string and fails the flow on every run ' +
         '("condition expression returns non-Boolean"), and the flow was imported with no condition',
-      ...ENGINE_READS,
-    });
+      ENGINE_READS,
+    );
   } else if (conditionExpression !== undefined) {
     const bare = bareConditionWarning(
       conditionExpression,
@@ -8341,10 +8403,7 @@ function readScriptCondition(
   const code = body.trim();
   // `ScriptCondition.evaluate` refuses the null an empty script returns.
   if (code === '' && resource === undefined) {
-    throw refuse(
-      'its script is empty',
-      'note: Operaton fails the run whenever it evaluates it',
-    );
+    throw refuse('its script is empty', FAILS_EVERY_RUN_NOTE);
   }
   return {
     kind: 'script',
@@ -8367,14 +8426,14 @@ function warnLoneConditionResource(
   warnings: ImportWarning[],
 ): void {
   if (resource === undefined) return;
-  warnings.push({
-    elementId: id,
-    category: 'extensionAttribute',
-    message:
-      `setting 'operaton:resource' on '${id}' was not imported\n` +
+  warn(
+    warnings,
+    id,
+    'extensionAttribute',
+    `setting 'operaton:resource' on '${id}' was not imported\n` +
       "note: it only takes effect alongside a 'language' attribute, and on " +
       'its own the condition runs as the expression written in the body',
-  });
+  );
 }
 
 function requireFlowEndpoint(
@@ -8443,9 +8502,7 @@ function readNamed(
   name = readText(el, 'name'),
 ): Named {
   const documentation = readDocumentation(el, id, warnings);
-  return {
-    ...defined({ name, documentation }),
-  };
+  return defined({ name, documentation });
 }
 
 const PLAIN_TEXT = 'text/plain';
@@ -8487,12 +8544,13 @@ function pickDocumentation(
   const [first] = children;
   if (first === undefined) return undefined;
   const report = (detail: string): undefined => {
-    warnings.push({
-      elementId: id,
-      category: 'documentation',
-      message: `documentation on '${id}' was not imported\nnote: ${detail}`,
-      ...(engineReads ? ENGINE_READS : {}),
-    });
+    warn(
+      warnings,
+      id,
+      'documentation',
+      `documentation on '${id}' was not imported\nnote: ${detail}`,
+      { engineReads },
+    );
     return undefined;
   };
   if (children.length > 1) {
@@ -8638,11 +8696,7 @@ function readAsyncBefore(
     el.$type === MULTI_INSTANCE
       ? `the repetition of '${ownerId}'`
       : `'${ownerId}'`;
-  warnings.push({
-    elementId: ownerId,
-    category: 'rewritten',
-    message: asyncRespellingMessage(subject),
-  });
+  warn(warnings, ownerId, 'rewritten', asyncRespellingMessage(subject));
   return true;
 }
 
@@ -8710,12 +8764,7 @@ function timerJobExclusive(
   const timerJob = value ?? true;
   if ((tagValue ?? true) !== timerJob) {
     const warning = (message: string, engineReads: boolean): void => {
-      warnings.push({
-        elementId: ownerId,
-        category: 'extensionAttribute',
-        message,
-        ...(engineReads ? ENGINE_READS : {}),
-      });
+      warn(warnings, ownerId, 'extensionAttribute', message, { engineReads });
     };
     if (tagValue !== undefined) {
       warning(
@@ -8796,13 +8845,13 @@ function readFormFields(
  * and no engine code or API reads the stored key back.
  */
 function warnBusinessKeyDrop(ownerId: string, warnings: ImportWarning[]): void {
-  warnings.push({
-    elementId: ownerId,
-    category: 'extensionAttribute',
-    message:
-      `'businessKey' on an 'operaton:formData' on '${ownerId}' was not imported\n` +
+  warn(
+    warnings,
+    ownerId,
+    'extensionAttribute',
+    `'businessKey' on an 'operaton:formData' on '${ownerId}' was not imported\n` +
       'note: it refers to no form field, and Operaton marks only a field with that id, so the rebuilt document runs the same',
-  });
+  );
 }
 
 type Report = (
@@ -8812,14 +8861,8 @@ type Report = (
 ) => void;
 
 function reporter(warnings: ImportWarning[], ownerId: string): Report {
-  return (message, category = 'extensionAttribute', engineReads = false) => {
-    warnings.push({
-      elementId: ownerId,
-      category,
-      message,
-      ...(engineReads ? ENGINE_READS : {}),
-    });
-  };
+  return (message, category = 'extensionAttribute', engineReads = false) =>
+    warn(warnings, ownerId, category, message, { engineReads });
 }
 
 interface FieldContext {
@@ -9405,14 +9448,14 @@ function readParameterValue(
   }
   if (nested.length === 1) {
     if (text !== undefined) {
-      warnings.push({
-        elementId: ownerId,
-        category: 'extensionAttribute',
-        message:
-          `body text of ${where} was not imported\n` +
+      warn(
+        warnings,
+        ownerId,
+        'extensionAttribute',
+        `body text of ${where} was not imported\n` +
           `note: it carries a nested '${nested[0].$type}' value beside it, ` +
           'and Operaton reads the nested value and never the text, so the rebuilt document carries the nested value alone',
-      });
+      );
     }
     return readNestedValue(nested[0], ownerId, where, 'value', warnings);
   }
@@ -9575,22 +9618,22 @@ function readScriptSource(
   const code = body.trim() === '' ? '' : body;
   if (code !== '') {
     checkScriptBody(code, where, refuse);
-    warnings.push({
-      elementId: ownerId,
-      category: 'carriedAsWritten',
-      message:
-        `script body on '${ownerId}' never runs\n` +
+    warn(
+      warnings,
+      ownerId,
+      'carriedAsWritten',
+      `script body on '${ownerId}' never runs\n` +
         `note: Operaton runs the file from '${resource}' in its place`,
-    });
+    );
   }
   if (!dynamic && EXPRESSION_OPEN.test(resource)) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'carriedAsWritten',
-      message:
-        `script path on '${ownerId}' is never evaluated\n` +
+    warn(
+      warnings,
+      ownerId,
+      'carriedAsWritten',
+      `script path on '${ownerId}' is never evaluated\n` +
         `note: a juel script loads the file named exactly '${resource}'`,
-    });
+    );
   }
   return { code, resource };
 }
@@ -9639,13 +9682,13 @@ function checkScriptLanguage(
     );
   }
   if (scriptFormatOf(language) !== undefined) return;
-  warnings.push({
-    elementId: ownerId,
-    category: 'carriedAsWritten',
-    message:
-      `script on '${ownerId}' names the language '${language}', which BPMNscript has no fence alias for\n` +
+  warn(
+    warnings,
+    ownerId,
+    'carriedAsWritten',
+    `script on '${ownerId}' names the language '${language}', which BPMNscript has no fence alias for\n` +
       'note: it was imported as written, and the printed script draws a warning there',
-  });
+  );
 }
 
 interface ListenerSpec<E extends string> {
@@ -9724,13 +9767,13 @@ function readTakeListeners(
       (listener) => readString(listener, 'event') !== FLOW_LISTENER_EVENT,
     )
   ) {
-    warnings.push({
-      elementId: flowId,
-      category: 'rewritten',
-      message:
-        `listener on flow '${flowId}' is written back with the event '${FLOW_LISTENER_EVENT}'\n` +
+    warn(
+      warnings,
+      flowId,
+      'rewritten',
+      `listener on flow '${flowId}' is written back with the event '${FLOW_LISTENER_EVENT}'\n` +
         "note: Operaton runs a flow's listener when the flow is taken, whatever its event says",
-    });
+    );
   }
   return bindings;
 }
@@ -9931,14 +9974,14 @@ function resolveListenerBinding(
       // Both listener kinds call `expression.getValue`, and JUEL reads `""` as
       // the empty string.
       if (expression === '') {
-        warnings.push({
-          elementId: ownerId,
-          category: 'carriedAsWritten',
-          message:
-            `an ${tag} on '${ownerId}' has 'expression=""'\n` +
+        warn(
+          warnings,
+          ownerId,
+          'carriedAsWritten',
+          `an ${tag} on '${ownerId}' has 'expression=""'\n` +
             'note: Operaton evaluates the empty text rather than refusing it, ' +
             'and the rebuilt document carries it',
-        });
+        );
       }
       return { kind: 'expression', expression: expression! };
     case 'delegateExpression':
@@ -9976,14 +10019,14 @@ function readListenerTimer(
 
   if (event !== 'timeout') {
     if (defs.length > 0) {
-      warnings.push({
-        elementId: ownerId,
-        category: 'extensionAttribute',
-        message:
-          `'${defs[0].$type}' on an 'operaton:taskListener' with ` +
+      warn(
+        warnings,
+        ownerId,
+        'extensionAttribute',
+        `'${defs[0].$type}' on an 'operaton:taskListener' with ` +
           `'event="${event}"' was not imported\n` +
           'note: Operaton reads no event definition off a listener that is not a timeout, so the rebuilt document carries none',
-      });
+      );
     }
     return undefined;
   }
@@ -10005,16 +10048,16 @@ function readListenerTimer(
   // A timeout listener has no job settings on the surface.
   const exclusive = readNamespacedFlag(defs[0], 'exclusive');
   if (exclusive !== undefined) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'extensionAttribute',
-      message:
-        `'operaton:exclusive="${exclusive}"' on the timer of an ` +
+    warn(
+      warnings,
+      ownerId,
+      'extensionAttribute',
+      `'operaton:exclusive="${exclusive}"' on the timer of an ` +
         `'operaton:taskListener' with 'event="timeout"' on '${ownerId}' was not imported\n` +
         'note: Operaton locks the timeout job by it, and BPMNscript has no ' +
         'setting for it there, so the rebuilt document runs without it',
-      ...ENGINE_READS,
-    });
+      ENGINE_READS,
+    );
   }
   return { kind: 'timer', ...readTimerDefinition(defs[0], ownerId, warnings) };
 }
@@ -10173,13 +10216,13 @@ function readField(
     plainExpressionAsText &&
     isPlainJuelText(chosen.value)
   ) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'rewritten',
-      message:
-        `injected field '${name}' on ${where} is rewritten from ${chosen.slot.subject} to a 'stringValue' attribute\n` +
+    warn(
+      warnings,
+      ownerId,
+      'rewritten',
+      `injected field '${name}' on ${where} is rewritten from ${chosen.slot.subject} to a 'stringValue' attribute\n` +
         'note: its text holds no expression, so the delegate reads the same value',
-    });
+    );
     return { name, value: chosen.value };
   }
   if (chosen.slot.evaluated && !holdsOpener) {
@@ -10192,23 +10235,23 @@ function readField(
   }
 
   if (chosen.slot.property === 'string') {
-    warnings.push({
-      elementId: ownerId,
-      category: 'rewritten',
-      message:
-        `injected field '${name}' on ${where} is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n` +
+    warn(
+      warnings,
+      ownerId,
+      'rewritten',
+      `injected field '${name}' on ${where} is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n` +
         'note: the engine injects the same text either way',
-    });
+    );
   }
 
   if (chosen !== evaluated && evaluated !== undefined) {
-    warnings.push({
-      elementId: ownerId,
-      category: 'extensionAttribute',
-      message:
-        `'expression' attribute or child of the injected field '${name}' on ${where} was not imported\n` +
+    warn(
+      warnings,
+      ownerId,
+      'extensionAttribute',
+      `'expression' attribute or child of the injected field '${name}' on ${where} was not imported\n` +
         `note: it has no effect alongside ${chosen.slot.subject}`,
-    });
+    );
   }
 
   return {
@@ -10239,12 +10282,12 @@ function warnFieldDrop(
   engineReads = false,
 ): void {
   const name = readString(field, 'name');
-  warnings.push({
-    elementId: ownerId,
-    category: 'extensionAttribute',
-    message:
-      `injected field ${name === undefined ? '(unnamed)' : `'${name}'`} on ${where} was not imported\n` +
+  warn(
+    warnings,
+    ownerId,
+    'extensionAttribute',
+    `injected field ${name === undefined ? '(unnamed)' : `'${name}'`} on ${where} was not imported\n` +
       `note: ${reason}`,
-    ...(engineReads ? ENGINE_READS : {}),
-  });
+    { engineReads },
+  );
 }
