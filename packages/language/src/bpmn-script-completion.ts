@@ -57,8 +57,8 @@ import {
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
   hasLeavingFlow,
-  isActivityStatement,
   isAttemptBlock,
+  isBoundaryHost,
   isEscalationLegalHost,
   isUndoStep,
   isVariableUse,
@@ -843,7 +843,7 @@ function handlerTriggerWords(
   if (host === undefined) return words;
   return BOUNDARY_TRIGGERS.filter(
     (word) =>
-      (word !== 'compensation' || !isUndoStep(host)) &&
+      (word !== 'compensation' || !(isUndoStep(host) || isOnHandler(host))) &&
       (word !== 'cancel' || isAttemptBlock(host)) &&
       (word !== 'escalation' || isEscalationLegalHost(host)),
   );
@@ -1176,7 +1176,7 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
 
   /**
    * A host resolves against every named statement so the validator can explain
-   * a bad one; only activities are offered.
+   * a bad one; only activities and named event handlers are offered.
    */
   protected override getReferenceCandidates(
     refInfo: ReferenceInfo,
@@ -1200,7 +1200,7 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       .getReferenceCandidates(placed, context)
       .filter(
         (candidate) =>
-          isStatement(candidate.node) && isActivityStatement(candidate.node),
+          isStatement(candidate.node) && isBoundaryHost(candidate.node),
       );
   }
 

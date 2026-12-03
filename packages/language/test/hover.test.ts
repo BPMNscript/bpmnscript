@@ -28,6 +28,16 @@ const ROWS: Row[] = [
     "a user task 'Review': Review the invoice",
   ],
   [
+    "a named handler's own name shows an event handler",
+    'process p {\n  user A\n  on error <|>H { end Rolled }\n  on H: timer("PT1H") { end Late }\n}',
+    "an event handler 'H'",
+  ],
+  [
+    'a host reference to a named handler resolves to the same content',
+    'process p {\n  user A\n  on error H { end Rolled }\n  on <|>H: timer("PT1H") { end Late }\n}',
+    "an event handler 'H'",
+  ],
+  [
     'a name in backticks shows the bare id its goto resolves to',
     'process p {\n  user `Task.1`\n  goto <|>`Task.1`\n}',
     "a user task 'Task.1'",

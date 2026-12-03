@@ -883,6 +883,15 @@ describe('the completions offered at a caret', () => {
       ],
     ],
     [
+      'the host position offers a named handler of the body beside the activities, and an unnamed one is no host',
+      'process p {\n  user Review\n  on error Rollback {\n    end Rolled\n  }\n  on message("M") {\n    end Heard\n  }\n  on |\n}',
+      [
+        ['Review', 'UserTask', 'Review', CompletionItemKind.Reference],
+        ['Rollback', 'OnHandler', 'Rollback', CompletionItemKind.Reference],
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
       'the position after the colon offers the triggers the host-less position does, and an undo block',
       'process p {\n  user Review\n  on Review: |\n}',
       [
@@ -1911,6 +1920,12 @@ describe('offered is a subset of accepted', () => {
       (x) =>
         `process p {\n  subprocess Sub {\n    user Inside\n    on ${x === '|' ? 'Ins|' : `${x}: timer("PT1H") {\n      end Failed\n    }`}\n  }\n}`,
       ['Inside'],
+    ],
+    [
+      'a handler on a named handler catches the boundary words and neither a cancel nor a compensation',
+      (x) =>
+        `process p {\n  user U\n  on error H {\n    user B\n  }\n  on H: ${x} {\n    user Caught\n  }\n}`,
+      labels(ON_TRIGGERS),
     ],
     [
       'a handler on a user task catches the boundary words and no cancel',

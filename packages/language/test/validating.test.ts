@@ -29,6 +29,7 @@ import {
   caseCallMapperMessage,
   catchTriggerMessage,
   COMPENSATE_TYPO_MESSAGE,
+  compensationOnHandlerMessage,
   COMPENSATION_ALONGSIDE_MESSAGE,
   COMPENSATION_BINDINGS_MESSAGE,
   COMPENSATION_NO_CODE_MESSAGE,
@@ -68,6 +69,7 @@ import {
   endTriggerMessage,
   ENGINE_KEYS,
   GOTO_UNDO_STEP_MESSAGE,
+  gotoHandlerMessage,
   enumDefaultMessage,
   ESCALATION_NO_MESSAGE_MESSAGE,
   EVERY_SHAPE_MESSAGE,
@@ -112,6 +114,7 @@ import {
   MAPPING_PLACEMENT_MESSAGE,
   MAPPING_WHEN_MESSAGE,
   missingBuiltinFieldMessage,
+  NAMED_BOUNDARY_MESSAGE,
   NESTED_START_FORM_MESSAGE,
   NESTED_START_INITIATOR_MESSAGE,
   NESTED_TEMPLATE_MESSAGE,
@@ -4709,6 +4712,98 @@ checks('Validation - an undo block refuses what Operaton refuses', [
     `process p { user A user BookCar on A: compensation(BookCar) { user U } }`,
     [COMPENSATION_NO_CODE_MESSAGE],
   ],
+]);
+
+const NAMED_HANDLER_BOUNDARY_TRIGGERS = [
+  'error',
+  'escalation',
+  'message("M")',
+  'signal("S")',
+  'timer("PT1H")',
+  'condition(x > 1)',
+];
+
+const handlerOutsideBody = (name: string) =>
+  `'${name}' is inside an 'on error' handler\n` +
+  'note: a boundary event attaches to an activity in its own scope';
+
+checks('Validation - named event handlers', [
+  [
+    'a host-less handler takes a name and a boundary attaches to it, in a process and in a subprocess',
+    `process p {
+  user A
+  subprocess S { user B on error Inner { user C } on Inner: error { user D } }
+  on error H { user E }
+  on H: error { user F }
+}`,
+    [],
+  ],
+  ...NAMED_HANDLER_BOUNDARY_TRIGGERS.map((trigger): Case => [
+    `an 'on H: ${trigger.split('(')[0]}' boundary attaches to a named handler`,
+    `process p { var x: number user A on error H { user B } on H: ${trigger} { user C } }`,
+    [],
+  ]),
+  [
+    'a cancel boundary keeps its attempt-only rule on a handler',
+    `process p { user A on error H { user B } on H: cancel { user C } }`,
+    [cancelHost('H', 'an event handler')],
+  ],
+  [
+    'a compensation boundary cannot attach to a handler',
+    `process p { user A on error H { user B } on H: compensation { user C } }`,
+    [compensationOnHandlerMessage('H')],
+  ],
+  [
+    'a goto cannot enter a handler',
+    `process p { user A goto H on error H { user B } }`,
+    [gotoHandlerMessage('H')],
+  ],
+  [
+    'a handler name is a step name: unique in the file, an engine id, and not a minted form',
+    `process p {
+  user Dup
+  on error Dup { user B }
+  on message Twice("M") { user C }
+  on signal Twice("S") { user D }
+  on timer EventSubProcess_1("PT1H") { user E }
+  on condition \`a b\`(true) { user F }
+}`,
+    [
+      reservedName('EventSubProcess_1'),
+      notAnEngineId('a b'),
+      duplicateStepName('Dup', 'p'),
+      duplicateStepName('Twice', 'p'),
+    ],
+  ],
+  [
+    'a handler that attaches to a step takes no name',
+    `process p { user Review on Review: error H { user B } }`,
+    [NAMED_BOUNDARY_MESSAGE],
+  ],
+  [
+    'a host in another handler body is out of reach',
+    `process p { user A on error Outer { user B on error H { user C } } on H: error { user D } }`,
+    [handlerOutsideBody('H')],
+  ],
+  [
+    'a known trigger after an unknown word says to attach with a colon',
+    `process p { user Pack on Pack error { user B } }`,
+    [
+      "unknown event kind 'Pack'\nhelp: write 'on Pack: error' to attach to a step",
+    ],
+  ],
+  ...(['message', 'signal'] as const).flatMap((trigger): Case[] => [
+    [
+      `a ${trigger} boundary on a handler shares the subscription scope of a ${trigger} handler inside it`,
+      `process p { user A on error H { user B on ${trigger}("M") { user C } } on H: ${trigger}("M") { user D } }`,
+      [handlerDuplicate(trigger, eventName('M'), 'H')],
+    ],
+    [
+      `two ${trigger} boundaries on one handler collide, a same-name handler of the outer scope does not`,
+      `process p { user A on error H { user B } on ${trigger}("M") { user X } on H: ${trigger}("M") { user C } on H: ${trigger}("M") { user D } }`,
+      [handlerDuplicate(trigger, eventName('M'), 'H')],
+    ],
+  ]),
 ]);
 
 checks('Validation - the cancel end and its handler', [

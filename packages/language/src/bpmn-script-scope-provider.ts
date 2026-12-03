@@ -55,8 +55,8 @@ import {
 } from './generated/ast.js';
 
 /**
- * An unnamed `throw`/`emit`/`await` gets a synthesized id, so it cannot be
- * referenced or collide.
+ * An unnamed `throw`/`emit`/`await` or event handler gets a synthesized id, so
+ * it cannot be referenced or collide.
  */
 export type NamedStatement =
   | StartEvent
@@ -72,10 +72,12 @@ export type NamedStatement =
   | CallActivity
   | (ThrowStatement & { name: string })
   | (EmitStatement & { name: string })
-  | (IntermediateCatchEvent & { name: string });
+  | (IntermediateCatchEvent & { name: string })
+  | (OnHandler & { name: string });
 
 export function isNamedStatement(node: AstNode): node is NamedStatement {
   return (
+    (isOnHandler(node) && node.name !== undefined) ||
     isStartEvent(node) ||
     isEndEvent(node) ||
     isUserTask(node) ||

@@ -13,6 +13,7 @@ import { DiagnosticSeverity } from 'vscode-languageserver-types';
 import type { Model, OnHandler } from '@bpmn-script/language';
 import {
   createBpmnScriptServices,
+  gotoHandlerMessage,
   isErrorMapping,
   isGotoStatement,
   isOnHandler,
@@ -392,6 +393,24 @@ describe('Scoping - hosted handler host reference', () => {
       [
         'host Outer -> unresolved',
         boundary('Outer', `outside subprocess 'Sub'`, 'host'),
+      ],
+    ],
+    [
+      'a host reaches a named handler of its own container, and a goto to it resolves for the validator to refuse',
+      `process p { user A goto H on error H { user B } on H: timer("PT1H") { user C } }`,
+      [
+        'goto H -> p/H:OnHandler',
+        'host H -> p/H:OnHandler',
+        `error: ${gotoHandlerMessage('H')}`,
+      ],
+    ],
+    [
+      'a named handler in a subprocess is reached by that subprocess body alone',
+      `process p { user A subprocess S { user B on error H { user C } on H: timer("PT1H") { user D } } on H: timer("PT2H") { user E } }`,
+      [
+        'host H -> p/S/H:OnHandler',
+        'host H -> unresolved',
+        boundary('H', `inside subprocess 'S'`, 'host'),
       ],
     ],
     [

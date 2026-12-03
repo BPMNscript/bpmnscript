@@ -5685,6 +5685,13 @@ export class BpmnScriptValidator {
       return;
     }
     const targetName = targetStatementName(target);
+    if (isOnHandler(target)) {
+      accept('error', gotoHandlerMessage(targetName), {
+        node: goto,
+        property: 'target',
+      });
+      return;
+    }
     if (isLinkCatch(target)) {
       accept(
         'error',
@@ -5928,10 +5935,17 @@ export class BpmnScriptValidator {
         'error',
         misplacedListener
           ? processListenerEventMessage(handler.trigger)
-          : onTriggerMessage(handler.trigger),
+          : onTriggerMessage(handler.trigger, handler.name),
         { node: handler, property: 'trigger' },
       );
       return;
+    }
+
+    if (handler.host !== undefined && handler.name !== undefined) {
+      accept('error', NAMED_BOUNDARY_MESSAGE, {
+        node: handler,
+        property: 'name',
+      });
     }
 
     this.checkHandlerPlacement(handler, accept);
@@ -6291,7 +6305,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    if (!isActivityStatement(host)) {
+    if (!isBoundaryHost(host)) {
       accept('error', illegalHostMessage(host), {
         node: handler,
         property: 'host',
@@ -6301,6 +6315,14 @@ export class BpmnScriptValidator {
 
     if (isUndoStep(host)) {
       accept('error', UNDO_STEP_HOST_MESSAGE, {
+        node: handler,
+        property: 'host',
+      });
+      return;
+    }
+
+    if (handler.trigger === 'compensation' && isOnHandler(host)) {
+      accept('error', compensationOnHandlerMessage(targetStatementName(host)), {
         node: handler,
         property: 'host',
       });
@@ -6896,7 +6918,17 @@ const MISPLACED_LISTENER_EVENTS: ReadonlySet<string> = new Set([
   ...TASK_LISTENER_EVENTS,
 ]);
 
-export function onTriggerMessage(word: string): string {
+/**
+ * `on Pack error { }` parses with `Pack` as the trigger and `error` as the
+ * name, so a known trigger in the name slot means a host was meant.
+ */
+export function onTriggerMessage(word: string, name?: string): string {
+  if (name !== undefined && ON_TRIGGERS_SET.has(name)) {
+    return diagnosticText(
+      `unknown event kind '${word}'`,
+      `help: write 'on ${printName(word)}: ${name}' to attach to a step`,
+    );
+  }
   if (word === 'conditional') {
     return CONDITIONAL_TYPO_MESSAGE;
   }
@@ -7024,6 +7056,7 @@ export function catchTriggerMessage(word: string): string {
 export function isActivityStatement(stmt: Statement): boolean {
   return (
     isNamedStatement(stmt) &&
+    !isOnHandler(stmt) &&
     !isStartEvent(stmt) &&
     !isEndEvent(stmt) &&
     !isThrowStatement(stmt) &&
@@ -7083,11 +7116,24 @@ function isRepeatedUndoStep(stmt: Statement): boolean {
 }
 
 /**
- * Operaton allows an `escalation` boundary on a subprocess scope, a call
- * activity or a user task.
+ * A boundary event attaches to an activity or to a named event handler, which
+ * the engine builds as an event sub-process.
+ */
+export function isBoundaryHost(stmt: Statement): boolean {
+  return isActivityStatement(stmt) || isOnHandler(stmt);
+}
+
+/**
+ * Operaton allows an `escalation` boundary on a subprocess scope, an event
+ * sub-process, a call activity or a user task.
  */
 export function isEscalationLegalHost(stmt: Statement): boolean {
-  return isSubProcess(stmt) || isCallActivity(stmt) || isUserTask(stmt);
+  return (
+    isSubProcess(stmt) ||
+    isOnHandler(stmt) ||
+    isCallActivity(stmt) ||
+    isUserTask(stmt)
+  );
 }
 
 export function isAttemptBlock(node: AstNode | undefined): node is SubProcess {
@@ -7169,6 +7215,25 @@ function escalationHostMessage(host: Statement): string {
   return diagnosticText(
     `this escalation boundary attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
     'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task',
+  );
+}
+
+export const NAMED_BOUNDARY_MESSAGE = diagnosticText(
+  'a handler that attaches to a step takes no name',
+  "note: a boundary event's id comes from its host and trigger",
+);
+
+export function gotoHandlerMessage(name: string): string {
+  return diagnosticText(
+    `'goto ${printName(name)}' targets an event handler`,
+    'note: a handler runs only when its trigger fires, and Operaton refuses a flow into it',
+  );
+}
+
+export function compensationOnHandlerMessage(name: string): string {
+  return diagnosticText(
+    `this compensation handler attaches to the event handler '${name}'`,
+    'note: a compensation handler attaches to a step or a subprocess',
   );
 }
 
