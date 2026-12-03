@@ -64,14 +64,14 @@ process notify-and-review {
 ```
 
 The step before `stop` has no outgoing flow.
-A `parallel` branch that stops draws no flow to the join, and a join, or an `if` merge, that a stop leaves with fewer than two branches is not drawn.
+A `parallel` branch that stops draws no flow to the join, and a join, or an `if` merge, that a stop leaves with fewer than two branches is not drawn, unless the author configured it with a label, job settings or listeners, which keep a one-in join in the model.
 The compiler mints no implicit end for a block whose last statement is `stop`.
 A wait state before it, a user task, a receive task or an `await`, is allowed: the path ends once the wait completes.
 `stop` is a hard keyword, so a variable named `stop` is written as `"${stop}"`.
 
 The validator refuses `stop` where no step precedes it to end and where it would leave a gateway stuck.
 It needs a step, an `await`, an `emit` or a `start` directly before it in its block, so it is an error as the first statement of a branch, where the gateway's flow would have no target.
-It is an error after a compound statement, since a join with no outgoing flow fails when it is stuck, and at the tail of a `while` or `do` body, since the loop could never repeat.
+It is an error after a compound statement, since a join with no outgoing flow fails when it is stuck, and right after a step with routes, whose empty routes have no step of their own to end, and at the tail of a `while` or `do` body, since the loop could never repeat.
 A statement after `stop` in its block can never run, which is an error as it is after `end`, `throw` and `goto`.
 
 Routes on a step are conditions written on the step's own outgoing flows, compiled with no gateway.
@@ -103,6 +103,10 @@ Each branch is one flow from the step, `else` is the step's default, and a branc
 The block follows any activity: `user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `call`, `subprocess` and `attempt`.
 At least one branch has a condition, and the validator refuses a block where none does, since every route would be taken.
 An `else` is allowed once and last, is refused beside a branch with no condition, which always runs and leaves the `else` nothing to take, and is refused on a repeated step.
+The routes of a `subprocess` leave the sub-process, so they belong to the flow around it, and the names inside them are scoped there.
+A member-block `on take` on a routed step goes on every route flow, ahead of the take lines that open each branch.
+In a `parallel` statement with no condition, routes that end a branch are refused when they send more than one flow into the join, since a parallel join counts one arrival per branch.
+A conditioned `parallel` has an inclusive join that copes with several, so it accepts them.
 
 The printer writes `stop` after every activity and intermediate event of the original that has no outgoing flow, a link throw excepted, so trailing branches need no join and two or more dead ends need no fall-through, and the paths that compared through the `implicit-end` tolerance with a minted end compare as the same model.
 It writes routes on every activity with a conditioned outgoing flow, whether the conditions are disjoint or not.

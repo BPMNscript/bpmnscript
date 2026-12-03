@@ -91,6 +91,8 @@ The moddle already normalizes an `expression` attribute into a child element on 
 A field keeps its slot through the round trip.
 A `stringValue` or an `operaton:string` that holds `${` or `#{` anywhere is text Operaton injects as written, so the IR marks the field `literal`, the printer writes it with a backslash before every opener (ADR-0032), `field template = "\${orderId}"` or `field note = "Total \${x} due"`, and the compiler reads that back as the same literal.
 A field value with an unescaped opener anywhere, `field subject = "Hello ${name}"`, is the other slot: the compiler writes it as an `operaton:expression`, which `BpmnParse.parseFieldDeclaration` hands to `createExpression`, and Operaton evaluates the composite to one string on each invocation, leading whitespace included.
+A value that mixes escaped and unescaped openers, `"\${a} and ${b}"`, is that same expression, written with the backslash kept, since the engine reads the whole text as one template and only the backslash keeps the first opener as text.
+The compiler writes `literal` only when every opener of the value is escaped.
 The shell exception below applies to it as well.
 An `operaton:expression` child whose text holds no `${`, no `#{` and no backslash evaluates to that text, since JUEL returns such text unchanged, so the import carries it as a literal with a `rewritten` warning, and the delegate reads the same value.
 A shell task is the exception: its behaviour casts every field to a fixed value, so Operaton fails the deployment on an expression field there, and the import refuses it.

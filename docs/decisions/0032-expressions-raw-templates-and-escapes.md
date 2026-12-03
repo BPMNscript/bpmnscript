@@ -50,9 +50,13 @@ A composite condition such as `${a}=="ok"` prints verbatim for the same reason, 
 Only a body with no opener at all is wrapped in `${...}`.
 A variable read only inside a quoted body is not declared, since the printer does not parse it.
 A prose value that happens to open with either opener, a label, a map key, a form value, goes through `quoteLiteral()`, which puts a backslash before it, `"\${..."`, so the value lexes as `STRING` and reads back byte for byte.
-A slot the engine reads as plain text, such as the process header's label, documentation and version tag or an error or escalation code and message, keeps an opener as text wherever it stands, a leading one included, and draws no diagnostic.
+A slot the engine reads as plain text, such as the process header's label, documentation and version tag or an error or escalation code, keeps an opener as text wherever it stands, a leading one included, and draws no diagnostic.
+An error declaration's `message` is a slot the engine evaluates: `ErrorEndEventActivityBehavior` resolves it against the throwing execution, so a `${reason}` in it reads a variable.
+The compiler writes it as the source holds it, and a `\${` stays in the written text as the engine's escape for an opener that is text.
+The printer writes an imported message unescaped, so a `${reason}` in the original comes back as `message: "${reason}"` and still evaluates.
 The terminal opens only on a leading opener, so a string with an opener further in lexes as `STRING`, and each slot decides whether it is text or the composite template the engine evaluates.
-A field value, which the engine evaluates, reads a string with an unescaped opener anywhere as the template (`"Hello ${name}"`), the rule Operaton applies to every attribute it evaluates, and reads `\${` anywhere as text.
+A field value, which the engine evaluates, reads a string with an unescaped opener anywhere as the template (`"Hello ${name}"`), the rule Operaton applies to every attribute it evaluates, and reads a string whose every opener is escaped, `\${`, as text.
+A value that mixes the two is one expression, so `"\${a} and ${b}"` reaches the engine with the backslash kept, where it keeps the first opener as text.
 The printer writes a field it must keep as text with a backslash before every opener, since `quoteAsText` is the inverse of that read.
 An injected field Operaton reads as text prints the same way, so `field template = "\${orderId}"` and `field note = "Total \${x} due"` compile to a `stringValue` the engine injects as written ([ADR-0018](0018-forms-and-field-injection.md)).
 The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys.

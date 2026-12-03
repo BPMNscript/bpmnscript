@@ -137,6 +137,8 @@ On a boundary event, `compensationHandler` holds the id of the handler activity,
 `IntermediateCatchEvent` is restricted to message, signal, timer, condition, or link: the first four are the triggers a linear flow can block on and then continue past ([ADR-0026](../../docs/decisions/0026-intermediate-catch-events.md)), and link is the catching end of a pair added for the import direction ([ADR-0030](../../docs/decisions/0030-link-events-for-import-round-trip-symmetry.md)).
 The document-level `bpmn:Error`, `bpmn:Escalation`, `bpmn:Message`, and `bpmn:Signal` roots are synthesized rather than modeled ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md), [ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
 A message or signal root comes from the names in use, an error or escalation root from the codes in use together with `errorDecls` and `escalationDecls`, which is where a declared root's `name` and message text live.
+The message is an expression the engine evaluates when an error end event throws, so `astToIr` keeps its text as written, a `\${` included.
+`irToDsl` prints an imported `${reason}` unescaped, which keeps it an expression ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 On a throw, the `signal` definition also carries `async`, `businessKey`, and `inMappings`, the payload the engine reads off the definition with the call activity's `operaton:in` reader, and a catch never carries them ([ADR-0024](../../docs/decisions/0024-event-trigger-payloads-paren-slot.md)).
 
 `IntermediateCatchEvent` is a one-in, one-out node on the main flow, the topological twin of `IntermediateThrowEvent` and differing only in whether the token fires forward immediately or waits.
@@ -149,6 +151,9 @@ The import takes an error, escalation, message, signal, timer or conditional bou
 
 An element with no outgoing flow is how the IR says a path stops: the engine ends the path there as it does at a none end event, and the compiler draws no end event for a `stop` ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
 Routes on a step are the step's own flows with a `conditionExpression` each and the activity's `defaultFlowId` for `else`, with no gateway and no join.
+The routes of a sub-process are the flows leaving it, so they belong to the container around it.
+A member-block `on take` on a routed step goes on every route flow, ahead of the take lines opening that route's branch.
+A join that a `stop` leaves with one flow is not drawn, unless it carries a label, job settings or listeners, which keep it.
 [ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md) covers how the restructuring analysis treats that second control-flow entry, and [ADR-0027](../../docs/decisions/0027-boundary-events-attached-to-an-activity.md) the rest of the construct.
 `cancelActivity` mirrors `StartEvent.isInterrupting` in storing only the non-default `false`, an `alongside` boundary.
 
@@ -664,6 +669,7 @@ npm test
 | `src/ir-to-xml.ts`           | `irToXml`: IR to BPMN 2.0 XML with Operaton extensions and auto-layout                                                                                                           |
 | `src/xml-to-ir.ts`           | `xmlToIr`: BPMN 2.0 XML to `{ processes, warnings }`                                                                                                                             |
 | `src/pool-layout.ts`         | `composePools`: stacks the laid-out processes of a file as the pools of one collaboration                                                                                        |
+| `src/layout-order.ts`        | Orders each node's outgoing flows for `bpmn-auto-layout`, and lists them the other way round for the retry                                                                       |
 | `src/compensation-layout.ts` | Lays out the association from each compensation boundary to its handler, which `bpmn-auto-layout` does not draw                                                                  |
 | `src/cfg-analysis.ts`        | `analyzeCfg`: dominator, post-dominator, and back-edge analysis for `irToDsl`                                                                                                    |
 | `src/ir-to-dsl.ts`           | `irToDsl`: restructure flat IR into `{ source, warnings }`, degrading to `goto` ([ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)) |
@@ -679,6 +685,8 @@ npm test
 
 `irToXml` uses `bpmn-moddle@^10` and `bpmn-auto-layout@^1.3.0`.
 The layout library injects the `<bpmndi:BPMNDiagram>` data, so the IR needs no coordinate fields.
+Before it runs, `src/layout-order.ts` orders each node's outgoing flows so the library places every branch of a split where it belongs, which the engine does not mind, since it follows the flows' document order.
+When the library still throws, `irToXml` lists every split's flows the other way round and lays out once more, and the first failure is the one reported.
 When `bpmn-auto-layout` throws on a validator-clean shape (a `goto` restructuring among them), `irToXml` raises `LayoutError` rather than an `Unsupported*Error`, and its `xml` field carries the document with no `bpmndi:` element, for any process.
 Operaton deploys it the same, since `BpmnParse.parseDiagramInterchangeElements` reads a diagram only when one is present.
 The CLI and the extension write that document either way and report the layout failure as a warning.

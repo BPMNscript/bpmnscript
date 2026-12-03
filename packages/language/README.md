@@ -689,7 +689,8 @@ A repeated step can't map an `output`, since the engine refuses that combination
 `field <name> = <value>` sets a property on the Java object a step's binding names: the `class`, the object a `delegate` resolves to, or the mail or shell behaviour of a `type` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 The value is a quoted string, injected as is, or a `"${...}"` expression, evaluated on each invocation.
 A string with an opener anywhere is an expression, so `field subject = "Hello ${name}"` hands the class the text with the variable filled in, as Operaton evaluates text around a template.
-A string with an escaped `\${` or `\#{` anywhere is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
+A string whose every opener is escaped, `\${` or `\#{`, is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
+A string that mixes escaped and unescaped openers is one expression and keeps the backslash, so `"\${a} and ${b}"` evaluates `${b}` and leaves the first opener as text.
 A shell task reads every field as fixed text, as the section on [mail and shell tasks](#mail-and-shell-tasks) says.
 A list, a map, a script, and an empty value are errors.
 
@@ -776,6 +777,7 @@ A flow has no statement of its own, so the line goes where the flow starts ([ADR
 In the braces of a step, a `start`, an `await`, an `emit`, a sub-process or a call, it observes the one flow leaving that element.
 A handler and a race branch's catch take it in the member block between head and body, for the flow their trigger starts: `on Review: timer("PT1H") { on take(class: "com.example.Late") } { user Remind }`.
 A flow a gateway takes into a branch is observed by a line opening the branch block: an `if`, `else if` or `else` block, a `parallel` branch, or the body of `while` or `do`, where it is the flow from the loop's test into the body.
+On a step with [routes](#routes-on-a-step), a take line in the step's braces applies to every route flow, and it runs ahead of the take lines opening that route's branch.
 
 ```bpmnscript
 process order-check {
@@ -844,6 +846,8 @@ A branch with no condition always runs, and `else` runs only when no condition h
 When no condition holds and there is no `else`, the engine stops the run with an error.
 A branch that does not end its path carries on at the statement after the step, with no join gateway, so that statement runs once for each route taken: `Archive` runs twice for a large amount and a vip.
 Inside a loop, each taken route runs on to the loop's check and re-enters the loop.
+The routes of a `subprocess` leave the sub-process, so they belong to the flow around it, and a name written inside a branch is scoped to that enclosing flow rather than to the sub-process.
+Routes that end an unconditioned `parallel` branch are an error, see [Conditioning a parallel branch](#conditioning-a-parallel-branch).
 `then` is a reserved word.
 
 Any activity takes the block: `user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `call`, `subprocess` and `attempt`, after its parens and braces, and after its body for the last two.
@@ -917,7 +921,9 @@ These combinations are errors:
 
 - an `else` branch beside a branch with no condition, since that branch always runs and the `else` never would,
 - a second `else` branch, or an `else` on a statement with no conditioned branch,
-- `else fail` on a statement with no conditioned branch, beside an unconditioned branch, or beside an `else` branch.
+- `else fail` on a statement with no conditioned branch, beside an unconditioned branch, or beside an `else` branch,
+- in a statement with no condition on any branch, a branch whose last step has [routes](#routes-on-a-step) that send more than one flow into the join, since a parallel join waits for one arrival from each branch.
+  End each route with `stop` or `end`, put a step after the routes, or give a branch a condition, which makes the join inclusive.
 
 ### Conditions that run a script
 
@@ -1162,6 +1168,7 @@ A second `on error` handler for one code draws a warning, since the engine sorts
 
 An error or escalation code is declared at the top of the process body, beside the `var` declarations, as `error CODE(message: "text")` or `escalation CODE`, and every throw, catch, and [error mapping](#external-task-extras) names it ([ADR-0023](../../docs/decisions/0023-event-roots-from-usage-and-declared-codes.md)).
 `message` is the text a thrown error carries; an escalation has none.
+The engine evaluates it when the error is thrown, so `message: "Declined: ${reason}"` carries the variable's value, and a `\${` keeps an opener as text ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
 A code that isn't name-shaped goes on the declaration as `code: "..."`, so every use site is a plain name.
 
 | Trigger        | Payload                                                       | `alongside`?                   | `throw` (ends the path)    | `emit` (continues)                   |
@@ -1532,11 +1539,13 @@ process notify-and-review {
 
 A branch that stops draws no flow to the join.
 A join that fewer than two branches reach is not drawn, which leaves `Archive` here following `Review` alone.
+A join that one flow still reaches is kept when it carries a label, job settings or listeners, since the author wrote those for it.
 A wait state before `stop`, a user task, a receive task or an `await`, is fine: the path ends once the wait completes.
 `stop` needs a step, an `await`, an `emit` or a `start` directly before it in its block, which makes these errors:
 
 - `stop` as the first statement of a branch, since the gateway's flow would have no target,
 - `stop` after an `if`, a `parallel`, a loop or another compound statement, since a join with no outgoing flow fails when it is stuck,
+- `stop` right after a step with [routes](#routes-on-a-step), since the routes leave the step itself and an empty route has no step of its own to end,
 - `stop` at the end of a `while` or `do` body, since the loop could never repeat it.
 
 A statement after `stop` in its block can never run, which is an error as it is after `end`.
