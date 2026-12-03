@@ -18,7 +18,7 @@ export function fail(code: number, message: string): never {
 
 /** Exit 3: an unexpected exception in a transform, as opposed to bad input. */
 export function failInternal(err: unknown): never {
-  fail(3, `Error: internal error (a bug in bpmns): ${(err as Error).message}`);
+  fail(3, `error: internal error (a bug in bpmns): ${(err as Error).message}`);
 }
 
 export function warn(message: string): void {
@@ -40,9 +40,9 @@ export const CLI_VERSION = (
 /** Without these checks the loader fails with ENOENT or a bare EISDIR. */
 export function resolveInputPath(fileName: string): string {
   const resolved = path.resolve(fileName);
-  if (!existsSync(resolved)) fail(2, `Error: file not found: ${fileName}`);
+  if (!existsSync(resolved)) fail(2, `error: file not found: ${fileName}`);
   if (statSync(resolved).isDirectory()) {
-    fail(2, `Error: ${fileName} is a directory`);
+    fail(2, `error: ${fileName} is a directory`);
   }
   return resolved;
 }
@@ -71,12 +71,12 @@ export function guardOutputPath(
   opts: CommandOptions,
 ): void {
   if (outPath === resolvedInput) {
-    fail(2, 'Error: the input and the output are the same file');
+    fail(2, 'error: the input and the output are the same file');
   }
   if (!opts.force && existsSync(outPath)) {
     fail(
       2,
-      `Error: ${outPath} exists\n` +
+      `error: ${outPath} exists\n` +
         "  help: pass '--force' to overwrite it, or '-o' for another path",
     );
   }
@@ -92,7 +92,7 @@ export async function writeOutput(
   } catch (err) {
     fail(
       2,
-      `Error: could not write output to ${outPath}: ${(err as Error).message}`,
+      `error: could not write output to ${outPath}: ${(err as Error).message}`,
     );
   }
 }
@@ -118,15 +118,24 @@ export function diagnosticsOf(
   return (document.diagnostics ?? []).filter((d) => d.severity === severity);
 }
 
+/** A path relative to the working directory, absolute where it lies outside it. */
+function displayPath(file: string): string {
+  const relative = path.relative(process.cwd(), file);
+  return relative.startsWith('..') || path.isAbsolute(relative)
+    ? file
+    : relative;
+}
+
+/** `<file>:<line>:<col>: error: <headline>`, the form terminals and editors link. */
 export function formatDiagnostic(
   document: LangiumDocument,
   diagnostic: Diagnostic,
 ): string {
-  const [headline, ...notes] =
-    Diagnostic.getMessageString(diagnostic).split('\n');
-  return [
-    `  line ${diagnostic.range.start.line + 1}: ${headline}` +
-      ` [${document.textDocument.getText(diagnostic.range)}]`,
-    ...notes.map((note) => `    ${note}`),
-  ].join('\n');
+  const { line, character } = diagnostic.range.start;
+  const severity =
+    diagnostic.severity === DiagnosticSeverity.Error ? 'error' : 'warning';
+  return (
+    `${displayPath(document.uri.fsPath)}:${line + 1}:${character + 1}: ` +
+    `${severity}: ${indentNotes(Diagnostic.getMessageString(diagnostic))}`
+  );
 }

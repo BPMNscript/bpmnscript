@@ -22,6 +22,7 @@ import {
   EVENT_MESSAGE_FIELD,
   STEP_ROUTES_WORD,
   STOP_WORD,
+  withArticle,
 } from './vocabulary.js';
 import { isVariableSymbolNode } from './bpmn-script-references.js';
 import { settingsOf } from './paren-items.js';
@@ -41,8 +42,7 @@ function namedStatementHover(node: NamedStatement): string {
 }
 
 function codeDeclHover(decl: CodeDecl): string {
-  const article = /^[aeiou]/i.test(decl.kind) ? 'an' : 'a';
-  let line = `${article} ${decl.kind} '${decl.name}'`;
+  let line = `${withArticle(decl.kind)} '${decl.name}'`;
   // Not `declaredCodeOf`, which falls back to the name; an empty code is not quoted.
   const code = literalSetting(decl.items, EVENT_CODE_FIELD);
   if (code) line += ` with code "${code}"`;

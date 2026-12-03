@@ -71,7 +71,7 @@ A wait state before it, a user task, a receive task or an `await`, is allowed: t
 
 The validator refuses `stop` where no step precedes it to end and where it would leave a gateway stuck.
 It needs a step, an `await`, an `emit` or a `start` directly before it in its block, so it is an error as the first statement of a branch, where the gateway's flow would have no target.
-It is an error after a compound statement, since a join with no outgoing flow fails when it is stuck, and right after a step with routes, whose empty routes have no step of their own to end, and at the tail of a `while` or `do` body, since the loop could never repeat.
+It is an error after a compound statement, since a join with no outgoing flow fails when it is stuck, and right after a step with routes, whose empty routes have no step of their own to end, and at the tail of a `do` body, since the loop could never repeat.
 A statement after `stop` in its block can never run, which is an error as it is after `end`, `throw` and `goto`.
 
 Routes on a step are conditions written on the step's own outgoing flows, compiled with no gateway.
@@ -105,7 +105,7 @@ At least one branch has a condition, and the validator refuses a block where non
 An `else` is allowed once and last, is refused beside a branch with no condition, which always runs and leaves the `else` nothing to take, and is refused on a repeated step.
 The routes of a `subprocess` leave the sub-process, so they belong to the flow around it, and the names inside them are scoped there.
 A member-block `on take` on a routed step goes on every route flow, ahead of the take lines that open each branch.
-In a `parallel` statement with no condition, routes that end a branch are refused when they send more than one flow into the join, since a parallel join counts one arrival per branch.
+In a `parallel` statement with no condition, routes that end a branch are refused when they send more than one flow into the join, since a parallel join waits for an arrival on each incoming flow and a route not taken never arrives.
 A conditioned `parallel` has an inclusive join that copes with several, so it accepts them.
 
 The printer writes `stop` after every activity and intermediate event of the original that has no outgoing flow, a link throw excepted, so trailing branches need no join and two or more dead ends need no fall-through, and the paths that compared through the `implicit-end` tolerance with a minted end compare as the same model.

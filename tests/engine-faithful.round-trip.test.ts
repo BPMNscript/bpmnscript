@@ -425,7 +425,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'operaton:candidateStarterUsers="${starters}"',
       ),
       [
-        'warning: setting \'candidateStarterUsers\' holds a "${...}" template, which the engine never evaluates',
+        'warning: setting \'candidateStarterUsers\' holds a "${...}" template, which Operaton never evaluates',
       ],
     ],
     [

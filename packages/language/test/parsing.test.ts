@@ -1255,13 +1255,12 @@ const reservedWord = (word: string) =>
   `'${word}' is a reserved word and cannot be a plain name here\n` +
   `help: to refer to a variable named '${word}', write the quoted raw expression "\${${word}}"`;
 
-const STEP_KEYWORDS =
-  "every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
-const STEP_KEYWORD_NOTE = `note: ${STEP_KEYWORDS}`;
+const STEP_KEYWORDS = "a keyword such as 'user', 'service', 'if', or 'throw'";
+const STEP_KEYWORD_NOTE = `note: every step starts with ${STEP_KEYWORDS}`;
 
 const notAStepKeyword = (word: string) =>
   `'${word}' is neither a known declaration nor a step keyword\n` +
-  "note: a declaration starting with a plain word is 'error' or 'escalation' followed by the name it declares, and " +
+  "note: a declaration starts with 'error' or 'escalation', and a step with " +
   STEP_KEYWORDS;
 
 const stepKeywordOnly = (word: string) =>
@@ -1286,8 +1285,7 @@ const REPEAT_CLAUSE_GUIDANCE =
 
 const VAR_PLACEMENT_GUIDANCE =
   "a variable declaration ('var ...') comes after the first step\n" +
-  'note: declarations come before the first step of the process\n' +
-  'help: move it above the first statement';
+  'help: move it above the first step';
 
 describe('Parsing - handler names, repetition elements, stop and routes', () => {
   test.each<BodyRow>([
@@ -1528,7 +1526,7 @@ describe('Parsing - sources the parser rejects', () => {
       `process p { if (a) { user B usr A } }`,
       [
         "expected '=' after 'A'\n" +
-          "note: inside a block, two plain words start a parameter such as 'input name = value', and " +
+          'note: two plain words start a parameter, and a step starts with ' +
           STEP_KEYWORDS,
       ],
     ],

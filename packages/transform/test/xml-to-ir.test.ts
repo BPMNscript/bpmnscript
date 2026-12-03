@@ -581,7 +581,7 @@ describe('xmlToIr: script task support', () => {
       [
         2,
         "script task 'ST' has an unsupported language tag 'http://www.java.com/java'\n" +
-          'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name\n' +
+          'note: Operaton fails the script on its first run unless a JSR-223 script engine has that name\n' +
           "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', 'rb', 'ruby', 'feel', or 'freemarker'",
       ],
     ]);
@@ -7146,7 +7146,7 @@ describe('xmlToIr: user task property declarations', () => {
       ]).toEqual([
         'task-property-without-dst',
         `the model deploys, but property 'n' on 'T' fails every time it runs\n` +
-          "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts",
+          "note: Operaton writes the starting value only under the name in 'dst', so the task fails whenever it starts",
       ]);
     },
   );
@@ -7162,7 +7162,7 @@ describe('xmlToIr: user task property declarations', () => {
     ]).toEqual([
       'task-property-link-without-src',
       "the model deploys, but property 'n' on 'T' fails every time it runs\n" +
-        "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts",
+        "note: 'link' copies the variable named in 'src', so without it the task fails whenever it starts",
     ]);
     expect(
       (
@@ -10935,7 +10935,7 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       shape: 'task-property-without-dst',
       elementId: 'T',
       subject: "property 'n' on 'T'",
-      note: "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts",
+      note: "note: Operaton writes the starting value only under the name in 'dst', so the task fails whenever it starts",
     },
     {
       title: 'a property that links a variable and names no src',
@@ -10945,7 +10945,7 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
       shape: 'task-property-link-without-src',
       elementId: 'T',
       subject: "property 'n' on 'T'",
-      note: "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts",
+      note: "note: 'link' copies the variable named in 'src', so without it the task fails whenever it starts",
     },
     ...[
       ['a due date that is a word', 'dueDate', 'soon'],

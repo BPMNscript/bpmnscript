@@ -53,8 +53,8 @@ The printer writes `historyTimeToLive: none` for an absent one and leaves `P30D`
 The importer carries an absent attribute without a warning, since it drops and rewrites nothing.
 An empty `historyTimeToLive=""` imports absent with a `rewritten` warning, since Operaton falls back to its configured default only for an absent attribute, so the two differ only on an engine that sets a default.
 
-`none` draws a warning: `this process deploys only on an engine that sets a default time to live or does not enforce one`.
-Its help suggests a duration such as `"P30D"` unless the target engine sets a default or does not enforce one.
+`none` draws a warning: `process has no 'historyTimeToLive'`.
+Its note states that Operaton refuses the process unless the engine configures a default or turns enforcement off, and its help suggests a duration such as `"P30D"`.
 It is a warning because a stock engine refuses the process while the engine its model came from may deploy it, and an error would refuse that script.
 
 ### Consequences

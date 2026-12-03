@@ -150,16 +150,16 @@ describe('conversion commands: what the author is shown', () => {
       {
         info: ['BPMNscript: Decompiled "example.bpmn" -> "example.bpmnscript"'],
         warning: [
-          'BPMNscript: "example.bpmn" reported 2 item(s) during decompile.',
-          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error(s) and needs hand-repair.',
+          'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
+          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
         ],
         output: [
-          'BPMNscript: "example.bpmn" reported 2 item(s) during decompile.',
+          'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
           "  condition '${ok}' on the route out of 'CheckStock' was dropped\n" +
             '    note: when the condition is false, Operaton stops the original process with an error',
           "  condition '${ok}' on the route out of 'ReserveGoods' was dropped\n" +
             '    note: when the condition is false, Operaton stops the original process with an error',
-          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error(s) and needs hand-repair.',
+          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
           '  line 3: bad default\n    note: it is not an integer',
         ],
         returns: '/tmp/example.bpmnscript',
@@ -211,7 +211,7 @@ describe('conversion commands: what the author is shown', () => {
       },
       {
         error: [
-          'BPMNscript: "example.bpmnscript" has 1 compilation error(s). See the Problems panel.',
+          'BPMNscript: "example.bpmnscript" has 1 compilation error. See the Problems panel.',
         ],
         returns: undefined,
         shown: ['/tmp/example.bpmnscript'],

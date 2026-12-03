@@ -91,9 +91,9 @@ describe('decompile contract on the fixtures', () => {
     expect(parsed).toEqual({
       exit: undefined,
       stderr: [
-        "Warning: lane 'Operations' (Lane_Ops) was not imported\n" +
+        `${LANES_AND_ASYNC_BPMN}: warning: lane 'Operations' (Lane_Ops) was not imported\n` +
           '  note: every step is placed in a single flat process',
-        "Warning: 'operaton:properties' on 'ReviewRequest' was not imported\n" +
+        `${LANES_AND_ASYNC_BPMN}: warning: 'operaton:properties' on 'ReviewRequest' was not imported\n` +
           "  note: BPMNscript reads no such setting on a 'bpmn:userTask', so the rebuilt document carries none",
       ],
       output: `process lanes-and-async {
@@ -131,7 +131,7 @@ describe('decompile contract on the fixtures', () => {
     expect(run).toEqual({
       exit: 1,
       stderr: [
-        `Error: ${ESCALATION_START_BPMN}: element 'ShipmentLate' cannot be imported: a process cannot start on an escalation\n` +
+        `${ESCALATION_START_BPMN}: error: element 'ShipmentLate' cannot be imported: a process cannot start on an escalation\n` +
           '  note: Operaton ignores the trigger and starts the process as if none were written, so importing it would write back a document the engine runs differently from what it says\n' +
           "  help: catch it with 'on escalation' inside the scope that raises it",
       ],

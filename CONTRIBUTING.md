@@ -4,7 +4,7 @@
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22 or newer (`.nvmrc` pins Node 24, and `nvm use` reads it)
+- [Node.js](https://nodejs.org/) 24 or newer (`.nvmrc` pins it, and `nvm use` reads it)
 - [VS Code](https://code.visualstudio.com/) with the recommended extensions, which VS Code offers on first open
 - [Docker](https://www.docker.com/) for the end-to-end tests ([Podman](https://podman.io/) or [Rancher Desktop](https://rancherdesktop.io/) work too)
 
@@ -77,18 +77,19 @@ VS Code with the recommended Prettier extension formats on save, and `.editorcon
 
 ### Diagnostic messages
 
-Every message a user sees from the compiler, the editor, or the CLI has the same shape.
+Every message a user sees from the compiler, the editor, or the CLI has the same shape, modelled on rustc and tsc.
 
-- The first line is a short headline that says what is wrong and where, and stands on its own.
-  It never says how to fix it.
+- The first line is a headline of at most 100 characters that says what is wrong and where, and stands on its own.
+  It states one fact and never says how to fix it.
 - The headline starts in lowercase, unless it opens with a quoted name, and has no final period.
-- Optional lines follow, each starting with `note: ` for context (why it matters, what the engine does) or `help: ` for a concrete fix the user can make.
-  Each line holds one fact, in lowercase after the prefix and without a final period.
-  A line is never a question.
-- No semicolons anywhere in a message, and no "the following" or "as shown".
-- Use plain words that are still technically exact.
-  Name an engine class or method only when it explains the cause, and then in a `note:` line.
-- Put code and names in single quotes.
+- At most one `note: ` line follows for the cause, and at most one `help: ` line for a concrete fix.
+  Leave the note out when the headline makes the cause obvious.
+- A note or help line holds one clause of at most 120 characters, in lowercase after the prefix and without a final period.
+  A help line offers one fix, two at most, and never lists every alternative.
+- No semicolons, no "would", no "the following", and no questions.
+- The engine is always "Operaton", and a message never names an engine class or method.
+  A refusal at deployment reads "Operaton refuses to deploy it".
+- Put code and names in single quotes, and write "such as" for an example.
 
 ```
 'emit message Notify' sends nothing without a 'class', 'expression', 'delegate', or 'topic'
@@ -96,7 +97,13 @@ Every message a user sees from the compiler, the editor, or the CLI has the same
 
 ```
 the condition must be boolean, but it is a string
-note: the engine throws 'condition expression returns non-Boolean' when it evaluates it
+note: Operaton throws 'condition expression returns non-Boolean' when it evaluates it
+```
+
+The CLI prints each diagnostic with its location first, a form that terminals and editors turn into a link:
+
+```
+order.bpmnscript:4:7: error: variable 'amount' of type 'boolean' cannot be used in an ordered comparison with '>'
 ```
 
 The language package builds these with `diagnosticText` in `packages/language/src/vocabulary.ts`.

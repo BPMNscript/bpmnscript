@@ -108,7 +108,7 @@ function renderAccessor(accessor: Accessor): string {
   }
   if (accessor.index === undefined) {
     throw new Error(
-      'renderAccessor: accessor has neither a `prop` nor an `index` (unexpected accessor shape)',
+      "renderAccessor: accessor has neither a 'prop' nor an 'index'",
     );
   }
   return `[${renderExpressionInner(accessor.index)}]`;
