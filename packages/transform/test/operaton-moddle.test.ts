@@ -514,8 +514,9 @@ describe('per-element attribution of a dropped extension child', () => {
     expect(extensionValues(elementsOf(process)[0]).map((v) => v.$type)).toEqual(
       ['operaton:FailedJobRetryTimeCycle'],
     );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0].message).toContain('operaton:formGroup');
+    expect(warnings.map((w) => w.message)).toEqual([
+      'unparsable content <operaton:formGroup> detected\n\tline: 8\n\tcolumn: 8\n\tnested error: unknown type <operaton:FormGroup>',
+    ]);
   });
 });
 

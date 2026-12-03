@@ -6,6 +6,7 @@
 import { expect, it } from 'vitest';
 
 import {
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -60,8 +61,6 @@ const inSubProcess = (handler: string): string =>
     '    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Outer" />',
     '    <bpmn:sequenceFlow id="f2" sourceRef="Outer" targetRef="E" />',
   ].join('\n');
-
-const MINTED = [['synthesized-ids'], ['derived-name']];
 
 // Red when the printer leaves the name off a handler something attaches to
 // (the boundary then has no host to name), or the importer drops the boundary:

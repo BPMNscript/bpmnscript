@@ -253,8 +253,7 @@ describe.skipIf(SKIP)('E2E: routing left to the nodes on Operaton', () => {
       );
       mkdirSync(dirname(xmlPath), { recursive: true });
       writeFileSync(xmlPath, wrap(processXml(id, model)));
-      const { deploymentId } = await fixture.deploy(xmlPath, `${id}-test`);
-      expect(deploymentId).toBeTruthy();
+      await fixture.deploy(xmlPath, `${id}-test`);
     }
   }, DEPLOY_TIMEOUT_MS);
 

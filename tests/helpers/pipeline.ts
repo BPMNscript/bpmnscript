@@ -1,4 +1,4 @@
-import { beforeAll } from 'vitest';
+import { beforeAll, expect } from 'vitest';
 import { EmptyFileSystem } from 'langium';
 import { parseHelper, validationHelper } from 'langium/test';
 import { createBpmnScriptServices } from '@bpmn-script/language';
@@ -53,6 +53,19 @@ export async function parseToAst(source: string): Promise<Model> {
     );
   }
   return document.parseResult.value;
+}
+
+/**
+ * Imports `xml`, prints every process, requires the print to validate without
+ * errors and compiles it. A layout failure throws instead of falling back to
+ * the diagram-less XML, so a layout regression fails the journey.
+ */
+export async function rebuildThroughDsl(
+  xml: string,
+): Promise<{ dsl: string; xml: string }> {
+  const dsl = irToDsl((await xmlToIr(xml)).processes).source;
+  expect(await validationErrors(dsl)).toEqual([]);
+  return { dsl, xml: await irToXml(astToIr(await parseToAst(dsl))) };
 }
 
 export type IrHops = readonly (readonly [label: string, ir: BpmnProcess])[];

@@ -7,9 +7,6 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
 
@@ -19,14 +16,12 @@ import {
   DEPLOY_TIMEOUT_MS,
   SKIP_DOCKER as SKIP,
 } from '../helpers/e2e-fixture.js';
+import { deployFiles, variablesAfterRun } from '../helpers/engine-rest.js';
 import {
-  historicVariables,
-  waitUntilFinished,
-} from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = resolve(__dirname, '../../out/connectors');
+  parseToAst,
+  rebuildThroughDsl,
+  validationErrors,
+} from '../helpers/pipeline.js';
 
 const VERSION_KEY = 'connector-engine-version';
 
@@ -180,15 +175,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
 
   beforeAll(() => {
     fixture = startFixture();
-    mkdirSync(OUT_DIR, { recursive: true });
   });
-
-  async function deploy(xml: string, name: string): Promise<void> {
-    const xmlPath = resolve(OUT_DIR, `${name}.bpmn`);
-    writeFileSync(xmlPath, xml);
-    const { deploymentId } = await fixture.deploy(xmlPath, name);
-    expect(deploymentId).toBeTruthy();
-  }
 
   // A process key runs its latest deployed version, so each deployment runs
   // to its end before the next one deploys.
@@ -196,23 +183,9 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
     key: string,
     xml: string,
     name: string,
-  ): Promise<[string, unknown][]> {
-    await deploy(xml, name);
-    const { processInstanceId } = await fixture.startProcess(key);
-    expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
-    const variables = await historicVariables(fixture, processInstanceId);
-    return variables
-      .map((v): [string, unknown] => [v.name, v.value])
-      .sort(([a], [b]) => a.localeCompare(b));
-  }
-
-  async function rebuild(xml: string): Promise<string> {
-    const {
-      processes: [ir],
-    } = await xmlToIr(xml);
-    const dsl = printDsl(ir);
-    expect(await validationErrors(dsl)).toEqual([]);
-    return irToXml(astToIr(await parseToAst(dsl)));
+  ): Promise<Record<string, unknown>> {
+    await deployFiles(fixture, name, { [`${name}.bpmn`]: xml });
+    return variablesAfterRun(fixture, key);
   }
 
   it(
@@ -224,7 +197,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
         VERSION_CALL.replace(VERSION_KEY, key),
         key,
       );
-      expect(variables).toEqual([['status', 200]]);
+      expect(variables).toEqual({ status: 200 });
     },
     DEPLOY_TIMEOUT_MS,
   );
@@ -232,17 +205,17 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
   it(
     'an HTTP connector maps the response the same way after the round trip',
     async () => {
-      const rebuilt = await rebuild(MAPPED_CALLS);
+      const rebuilt = (await rebuildThroughDsl(MAPPED_CALLS)).xml;
       expect(connectorIds(rebuilt)).toEqual(connectorIds(MAPPED_CALLS));
 
-      const expected: [string, unknown][] = [
-        ['base', ENGINE_REST],
-        ['decideStatus', 200],
-        ['hasVersion', true],
-        ['notifyStatus', 200],
-        ['reachable', true],
-        ['status', 200],
-      ];
+      const expected = {
+        base: ENGINE_REST,
+        decideStatus: 200,
+        hasVersion: true,
+        notifyStatus: 200,
+        reachable: true,
+        status: 200,
+      };
       const original = await variablesOfRun(
         MAPPED_KEY,
         MAPPED_CALLS,
@@ -269,7 +242,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
             "note: it has no effect alongside 'operaton:connector'",
         },
       ]);
-      const rebuilt = await rebuild(SHADOWED_CLASS);
+      const rebuilt = (await rebuildThroughDsl(SHADOWED_CLASS)).xml;
       expect(rebuilt).not.toContain('DoesNotExist');
 
       const original = await variablesOfRun(
@@ -277,7 +250,7 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
         SHADOWED_CLASS,
         `${SHADOWED_KEY}-original`,
       );
-      expect(original).toEqual([['status', 200]]);
+      expect(original).toEqual({ status: 200 });
       expect(
         await variablesOfRun(SHADOWED_KEY, rebuilt, `${SHADOWED_KEY}-rebuilt`),
       ).toEqual(original);
@@ -290,9 +263,9 @@ describe.skipIf(SKIP)('E2E: connectors', () => {
     async () => {
       expect(await validationErrors(AUTHORED_DSL)).toEqual([]);
       const xml = await irToXml(astToIr(await parseToAst(AUTHORED_DSL)));
-      expect(await variablesOfRun(AUTHORED_KEY, xml, AUTHORED_KEY)).toEqual([
-        ['status', 200],
-      ]);
+      expect(await variablesOfRun(AUTHORED_KEY, xml, AUTHORED_KEY)).toEqual({
+        status: 200,
+      });
     },
     DEPLOY_TIMEOUT_MS,
   );

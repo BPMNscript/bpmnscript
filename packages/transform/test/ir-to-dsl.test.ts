@@ -6637,28 +6637,44 @@ println 'bye'
     },
   );
 
-  it.each<[title: string, ir: BpmnProcess, id: string, statement: string]>([
+  it.each<[title: string, ir: BpmnProcess, source: string]>([
     [
       'a form key on a start',
       backEdgeIr({ formKey: 'embedded:app:forms/start.html' }),
-      'StartEvent_p',
-      'start StartEvent_p(formKey: "embedded:app:forms/start.html")',
+      `process p {
+  start StartEvent_p(formKey: "embedded:app:forms/start.html")
+  user A
+  goto StartEvent_p
+}
+`,
     ],
     [
       'an input parameter on an end',
       jumpToEndIr({
         inputParameters: [ioParam('outcome', textValue('${result}'))],
       }),
-      'EndEvent_p',
-      'end EndEvent_p {\n    input outcome = "${result}"\n  }',
+      `process p {
+  start S
+  user A
+  parallel {
+    {
+      goto EndEvent_p
+    }
+    {
+      user B
+      goto EndEvent_p
+    }
+  }
+  end EndEvent_p {
+    input outcome = "\${result}"
+  }
+}
+`,
     ],
   ])(
     '%s with a minted id keeps the line a jump lands on',
-    async (_title, ir, id, statement) => {
-      const dsl = await printed(ir, 'mintedId');
-      expect(dsl).toContain(`  ${statement}\n`);
-      expect(dsl).toContain(`goto ${id}`);
-      expect(dsl).not.toContain('dropped edge');
+    async (_title, ir, source) => {
+      expect(await printed(ir, 'mintedId')).toBe(source);
     },
   );
 

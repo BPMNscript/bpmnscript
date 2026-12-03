@@ -5,11 +5,9 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type {
-  ModelComparison,
-  NormalizationName,
-} from './helpers/model-equivalence.js';
+import type { ModelComparison } from './helpers/model-equivalence.js';
 import {
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -58,8 +56,6 @@ function formPropertiesBlocks(source: string): string[] {
   });
   return blocks;
 }
-
-const IDS: NormalizationName[][] = [['synthesized-ids'], ['derived-name']];
 
 const ALL_ATTRIBUTES =
   '<operaton:formProperty id="amount" name="Loan amount" type="long" required="true" readable="false" writable="false" variable="loanAmount" expression="#{loan.amount}" default="500" />';
@@ -143,7 +139,11 @@ describe('form properties keep every attribute through the round trip', () => {
     expect(formPropertiesBlocks(run.source)).toEqual(printed);
     expect(await validationOf(run.source)).toEqual([]);
     expect(tags(run.rebuiltXml, 'formProperty')).toEqual(written);
-    expect(summaryOf(run)).toEqual(['same' satisfies ModelComparison, IDS, []]);
+    expect(summaryOf(run)).toEqual([
+      'same' satisfies ModelComparison,
+      MINTED,
+      [],
+    ]);
   });
 
   it('a form properties block beside a form keeps the form field and the property', async () => {
@@ -159,7 +159,11 @@ describe('form properties keep every attribute through the round trip', () => {
       '<operaton:formField id="reason" label="Reason" type="string" />',
     ]);
     expect(tags(run.rebuiltXml, 'formProperty')).toEqual([UNTYPED_PROPERTY]);
-    expect(summaryOf(run)).toEqual(['same' satisfies ModelComparison, IDS, []]);
+    expect(summaryOf(run)).toEqual([
+      'same' satisfies ModelComparison,
+      MINTED,
+      [],
+    ]);
   });
 });
 
@@ -209,6 +213,10 @@ describe('a property without a value keeps its key through the round trip', () =
     ).toEqual(printed);
     expect(await validationOf(run.source)).toEqual([]);
     expect(tags(run.rebuiltXml, 'property')).toEqual(written);
-    expect(summaryOf(run)).toEqual(['same' satisfies ModelComparison, IDS, []]);
+    expect(summaryOf(run)).toEqual([
+      'same' satisfies ModelComparison,
+      MINTED,
+      [],
+    ]);
   });
 });

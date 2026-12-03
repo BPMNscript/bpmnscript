@@ -7,6 +7,7 @@
 import { expect, it } from 'vitest';
 
 import {
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -122,7 +123,7 @@ it.each<[title: string, task: string, printed: string[], fields: Field[]]>([
       printWarnings: [],
       validation: [],
       rebuilt: fields,
-      comparison: ['same', [['synthesized-ids'], ['derived-name']], []],
+      comparison: ['same', MINTED, []],
     });
   },
 );

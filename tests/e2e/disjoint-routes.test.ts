@@ -7,8 +7,6 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import {
@@ -17,64 +15,40 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   attemptStart,
-  deployFiles,
+  deployBoth,
   historicInstances,
+  same,
   waitForTaskKeys,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const definitions = (key: string, elements: string): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/disjoint-routes">
-  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>
-</bpmn:definitions>
-`;
-
-const flow = (id: string, to: string, condition = ''): string =>
-  condition === ''
-    ? `    <bpmn:sequenceFlow id="${id}" sourceRef="Check" targetRef="${to}" />`
-    : `    <bpmn:sequenceFlow id="${id}" sourceRef="Check" targetRef="${to}">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${condition}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>`;
+import { flow } from '../helpers/bpmn-doc.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 // A step with two conditioned flows, and a default when `withDefault`.
 const model = (key: string, withDefault: boolean): string =>
-  definitions(
-    key,
+  modelerDoc(
     `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Check" operaton:expression="\${true}"${
-      withDefault ? ' default="F3"' : ''
+      withDefault ? ' default="Flow_Check_Other"' : ''
     } />
     <bpmn:userTask id="Small" />
     <bpmn:userTask id="Large" />
     <bpmn:userTask id="Other" />
     <bpmn:endEvent id="End" />
-    <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Check" />
-${flow('F1', 'Small', '${kind == "a"}')}
-${flow('F2', 'Large', '${kind == "b"}')}
-${withDefault ? flow('F3', 'Other') : ''}
-    <bpmn:sequenceFlow id="F4" sourceRef="Small" targetRef="End" />
-    <bpmn:sequenceFlow id="F5" sourceRef="Large" targetRef="End" />
-    <bpmn:sequenceFlow id="F6" sourceRef="Other" targetRef="End" />`,
+${flow('Start', 'Check')}
+${flow('Check', 'Small', '${kind == "a"}')}
+${flow('Check', 'Large', '${kind == "b"}')}
+${withDefault ? flow('Check', 'Other') : ''}
+${flow('Small', 'End')}
+${flow('Large', 'End')}
+${flow('Other', 'End')}`,
+    '',
+    key,
   );
 
 // A step with no flow to take fails in `performOutgoingBehavior`, and so does
 // the rebuilt step.
 const NO_FLOW_FROM_STEP = 'ENGINE-02006';
-
-async function rebuild(xml: string, expectedTail: RegExp): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  expect(dsl).toMatch(expectedTail);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
 
 describe.skipIf(SKIP)(
   'E2E: a step with disjoint conditioned flows routes as it does after the round trip',
@@ -134,22 +108,13 @@ describe.skipIf(SKIP)(
       '$title',
       async ({ key, withDefault, tail, expected }) => {
         const original = model(key, withDefault);
-        const rebuilt = await rebuild(original, tail);
-        const outcomes: Record<string, unknown> = {};
-        for (const [variant, source] of [
-          ['original', original],
-          ['rebuilt', rebuilt],
-        ] as const) {
-          await deployFiles(fixture, `${key}-${variant}`, {
-            [`${key}.bpmn`]: source,
-          });
-          outcomes[variant] = {
-            a: await observe(key, 'a', NO_FLOW_FROM_STEP),
-            b: await observe(key, 'b', NO_FLOW_FROM_STEP),
-            c: await observe(key, 'c', NO_FLOW_FROM_STEP),
-          };
-        }
-        expect(outcomes).toEqual({ original: expected, rebuilt: expected });
+        expect((await rebuildThroughDsl(original)).dsl).toMatch(tail);
+        const outcomes = await deployBoth(fixture, key, original, async () => ({
+          a: await observe(key, 'a', NO_FLOW_FROM_STEP),
+          b: await observe(key, 'b', NO_FLOW_FROM_STEP),
+          c: await observe(key, 'c', NO_FLOW_FROM_STEP),
+        }));
+        expect(outcomes).toEqual(same(expected));
       },
       DEPLOY_TIMEOUT_MS,
     );

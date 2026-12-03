@@ -5,7 +5,7 @@
 // compares which undo steps the engine ran and in what order.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,28 +25,19 @@ import {
 } from '../helpers/e2e-fixture.js';
 import {
   activityIdsByStart,
+  deployBoth,
   deployFiles,
+  runToEnd,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { parseToAst, validationErrors } from '../helpers/pipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(__dirname, '../../out/compensation-steps');
 
-const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/compensation-steps"`;
-
-function definitions(key: string, body: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${body}
-  </bpmn:process>
-</bpmn:definitions>
-`;
-}
+const definitions = (key: string, body: string): string =>
+  modelerDoc(body, '', key);
 
 // A task with its compensation boundary and undo task. Both sleep: the engine
 // orders undo steps by the millisecond each step completed in and runs them
@@ -191,15 +182,6 @@ ${END}
 ${chain('Start', 'Trip', 'End')}`,
 );
 
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 const isUndoOrOutcome = (id: string): boolean =>
   id.startsWith('Undo') || id === 'Apologize' || id === 'Cancelled';
 
@@ -213,37 +195,13 @@ describe.skipIf(SKIP)(
       mkdirSync(OUT_DIR, { recursive: true });
     }, DEPLOY_TIMEOUT_MS);
 
-    async function deploy(xml: string, name: string): Promise<void> {
-      const xmlPath = resolve(OUT_DIR, `${name}.bpmn`);
-      writeFileSync(xmlPath, xml);
-      const { deploymentId } = await fixture.deploy(xmlPath, name);
-      expect(deploymentId).toBeTruthy();
-    }
-
-    // Runs the original, then its rebuild, and returns the undo steps and
-    // outcome each ran.
-    async function runBoth(
-      key: string,
-      xml: string,
-      variables?: Record<string, unknown>,
-    ): Promise<Record<'original' | 'rebuilt', string[]>> {
-      const outcomes = {} as Record<'original' | 'rebuilt', string[]>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', await rebuild(xml)],
-      ] as const) {
-        await deploy(source, `${key}-${variant}`);
-        const { processInstanceId } = await fixture.startProcess(
-          key,
-          variables,
-        );
-        expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
-        outcomes[variant] = (
-          await activityIdsByStart(fixture, processInstanceId)
-        ).filter(isUndoOrOutcome);
-      }
-      return outcomes;
-    }
+    // The undo steps and outcome each variant ran.
+    const runBoth = (key: string, xml: string) =>
+      deployBoth(fixture, key, xml, async () =>
+        (
+          await activityIdsByStart(fixture, await runToEnd(fixture, key))
+        ).filter(isUndoOrOutcome),
+      );
 
     it.each([
       {
@@ -314,10 +272,9 @@ describe.skipIf(SKIP)(
   on Book: compensation { service UndoBook(expression: "\${true}") }
 }`;
       expect(await validationErrors(dsl)).toEqual([]);
-      await deploy(
-        await irToXml(astToIr(await parseToAst(dsl))),
-        'saga-throw-first',
-      );
+      await deployFiles(fixture, 'saga-throw-first', {
+        'saga-throw-first.bpmn': await irToXml(astToIr(await parseToAst(dsl))),
+      });
       const { processInstanceId } =
         await fixture.startProcess('saga-throw-first');
       expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
@@ -331,8 +288,7 @@ describe.skipIf(SKIP)(
     it('the travel saga example undoes its bookings when the payment is declined and none when it goes through', async () => {
       const xmlPath = resolve(OUT_DIR, 'travel-saga.bpmn');
       buildExample(dslPath('travel-saga'), xmlPath);
-      const { deploymentId } = await fixture.deploy(xmlPath, 'travel-saga');
-      expect(deploymentId).toBeTruthy();
+      await fixture.deploy(xmlPath, 'travel-saga');
 
       const undone: Record<string, string[]> = {};
       for (const paymentDeclined of [true, false]) {

@@ -9,8 +9,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import {
@@ -20,13 +18,19 @@ import {
 import {
   activitiesByStart,
   caseTaskOf,
+  deployBoth,
   deployFiles,
-  historicVariables,
+  runToEnd,
+  same,
   taskScope,
+  variablesAfterRun,
+  variablesOf,
   waitForTaskId,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
+import { flow } from '../helpers/bpmn-doc.js';
+import { modelerDoc } from '../helpers/modeler-rebuild.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 const LOG_DELEGATE = 'com.example.demo.LogDelegate';
 const FAILING_DELEGATE = 'com.example.demo.FailingChargeDelegate';
@@ -35,48 +39,15 @@ const RECORDING_LISTENER = 'com.example.demo.RecordingExecutionListener';
 // The engine's own REST API, reached from inside its container.
 const VERSION_URL = 'http://localhost:8080/engine-rest/version';
 
-const definitions = (body: string, roots = ''): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/pins-handlers-routes-and-templates">
-${roots}${body}
-</bpmn:definitions>
-`;
-
-const processXml = (key: string, elements: string, attributes = ''): string =>
-  `  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D"${attributes}>
-${elements}
-  </bpmn:process>`;
-
-const flow = (from: string, to: string, condition?: string): string =>
-  condition === undefined
-    ? `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}" />`
-    : `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${condition}</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>`;
-
 const script = (id: string, body = '1'): string =>
   `    <bpmn:scriptTask id="${id}" name="${id}" scriptFormat="groovy"><bpmn:script>${body}</bpmn:script></bpmn:scriptTask>`;
 
 const unique = (): string => randomUUID().slice(0, 8);
 
-type Variant = 'original' | 'rebuilt';
-
 // The compiler mints the id of a gateway and of a boundary event, so a trace
 // names those by type alone.
 const withoutMintedId = (entry: string): string =>
   entry.replace(/^[^:]+:(boundary\w*|\w*Gateway)$/, '$1');
-
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
 
 describe.skipIf(SKIP)(
   'E2E: pins, handlers, routes and templates behave the same after the round trip',
@@ -87,71 +58,25 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     });
 
-    // Deploys the hand-written XML and its rebuild, each under its own key so
-    // they coexist, with the extra resources in the same deployment.
-    async function deployBoth(
-      key: string,
-      xml: string,
-      extra: Record<string, string> = {},
-    ): Promise<{
-      keys: Record<Variant, string>;
-      sources: Record<Variant, string>;
-    }> {
-      const sources = { original: xml, rebuilt: await rebuild(xml) };
-      const keys = {} as Record<Variant, string>;
-      for (const variant of ['original', 'rebuilt'] as const) {
-        const deployedKey = `${key}-${variant}`;
-        sources[variant] = sources[variant].replace(
-          `<bpmn:process id="${key}"`,
-          `<bpmn:process id="${deployedKey}"`,
-        );
-        await deployFiles(fixture, deployedKey, {
-          [`${deployedKey}.bpmn`]: sources[variant],
-          ...extra,
-        });
-        keys[variant] = deployedKey;
-      }
-      return { keys, sources };
-    }
-
-    async function variablesOf(
-      processInstanceId: string,
-    ): Promise<Record<string, unknown>> {
-      return Object.fromEntries(
-        (await historicVariables(fixture, processInstanceId)).map((v) => [
-          v.name,
-          v.value,
-        ]),
-      );
-    }
-
-    async function runToEnd(
+    async function runOf(
       key: string,
       variables: Record<string, unknown> = {},
     ): Promise<{ variables: Record<string, unknown>; trace: string[] }> {
-      const { processInstanceId } = await fixture.startProcess(key, variables);
-      expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
+      const processInstanceId = await runToEnd(fixture, key, variables);
       return {
-        variables: await variablesOf(processInstanceId),
+        variables: await variablesOf(fixture, processInstanceId),
         trace: (await activitiesByStart(fixture, processInstanceId))
           .map(withoutMintedId)
           .sort(),
       };
     }
 
-    const same = <T>(expected: T): Record<Variant, T> => ({
-      original: expected,
-      rebuilt: expected,
-    });
-
     it(
       'a case call runs its case and passes variables in and out after the round trip',
       async () => {
         const caseKey = `claim-review-${unique()}`;
-        const original = definitions(
-          processXml(
-            'case-call',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:callActivity id="ReviewClaim" name="ReviewClaim" operaton:caseRef="${caseKey}" operaton:caseBinding="deployment">
       <bpmn:extensionElements>
         <operaton:in source="claimId" target="claimId" />
@@ -161,7 +86,8 @@ describe.skipIf(SKIP)(
     <bpmn:endEvent id="End" />
 ${flow('Start', 'ReviewClaim')}
 ${flow('ReviewClaim', 'End')}`,
-          ),
+          '',
+          'case-call',
         );
         const cmmn = `<?xml version="1.0" encoding="UTF-8"?>
 <cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL"
@@ -175,27 +101,29 @@ ${flow('ReviewClaim', 'End')}`,
   </cmmn:case>
 </cmmn:definitions>
 `;
-        const { keys } = await deployBoth('case-call', original, {
-          'claim-review.cmmn': cmmn,
-        });
-
-        const outcomes = {} as Record<Variant, unknown>;
-        for (const variant of ['original', 'rebuilt'] as const) {
-          const { processInstanceId } = await fixture.startProcess(
-            keys[variant],
-            { claimId: 'C-1' },
-          );
-          const caseTask = await caseTaskOf(fixture, processInstanceId);
-          const seenByCase = (await taskScope(fixture, caseTask.id)).variables;
-          await fixture.completeTask(caseTask.id, { verdict: 'approved' });
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          outcomes[variant] = {
-            caseSaw: seenByCase.claimId,
-            variables: await variablesOf(processInstanceId),
-          };
-        }
+        const outcomes = await deployBoth(
+          fixture,
+          'case-call',
+          original,
+          async () => {
+            const { processInstanceId } = await fixture.startProcess(
+              'case-call',
+              { claimId: 'C-1' },
+            );
+            const caseTask = await caseTaskOf(fixture, processInstanceId);
+            const seenByCase = (await taskScope(fixture, caseTask.id))
+              .variables;
+            await fixture.completeTask(caseTask.id, { verdict: 'approved' });
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return {
+              caseSaw: seenByCase.claimId,
+              variables: await variablesOf(fixture, processInstanceId),
+            };
+          },
+          { 'claim-review.cmmn': cmmn },
+        );
         expect(outcomes).toEqual(
           same({
             caseSaw: 'C-1',
@@ -212,15 +140,14 @@ ${flow('ReviewClaim', 'End')}`,
         const calleeKey = `tenant-callee-${unique()}`;
         const tenant = `acme-${unique()}`;
         const callee = (marker: string): string =>
-          definitions(
-            processXml(
-              calleeKey,
-              `    <bpmn:startEvent id="Start" />
+          modelerDoc(
+            `    <bpmn:startEvent id="Start" />
 ${script('Mark', `execution.setVariable('marker', '${marker}')`)}
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Mark')}
 ${flow('Mark', 'End')}`,
-            ),
+            '',
+            calleeKey,
           );
         await deployFiles(
           fixture,
@@ -232,10 +159,8 @@ ${flow('Mark', 'End')}`,
           'callee.bpmn': callee('shared'),
         });
         const caller = (tenantId: string | undefined): string =>
-          definitions(
-            processXml(
-              'tenant-call',
-              `    <bpmn:startEvent id="Start" />
+          modelerDoc(
+            `    <bpmn:startEvent id="Start" />
     <bpmn:callActivity id="Bill" name="Bill" calledElement="${calleeKey}" operaton:calledElementBinding="latest"${tenantId === undefined ? '' : ` operaton:calledElementTenantId="${tenantId}"`}>
       <bpmn:extensionElements>
         <operaton:out source="marker" target="marker" />
@@ -244,14 +169,15 @@ ${flow('Mark', 'End')}`,
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Bill')}
 ${flow('Bill', 'End')}`,
-            ),
+            '',
+            'tenant-call',
           );
 
-        const pinned = await deployBoth('tenant-call', caller(tenant));
-        expect({
-          original: (await runToEnd(pinned.keys.original)).variables,
-          rebuilt: (await runToEnd(pinned.keys.rebuilt)).variables,
-        }).toEqual(same({ marker: 'acme' }));
+        expect(
+          await deployBoth(fixture, 'tenant-call', caller(tenant), () =>
+            variablesAfterRun(fixture, 'tenant-call'),
+          ),
+        ).toEqual(same({ marker: 'acme' }));
       },
       DEPLOY_TIMEOUT_MS,
     );
@@ -266,16 +192,17 @@ ${flow('Bill', 'End')}`,
           ['v2', 'second'],
         ] as const) {
           await deployFiles(fixture, `${calleeKey}-${tag}`, {
-            'callee.bpmn': definitions(
-              processXml(
-                calleeKey,
-                `    <bpmn:startEvent id="Start" />
+            'callee.bpmn': modelerDoc(
+              `    <bpmn:startEvent id="Start" />
 ${script('Mark', `execution.setVariable('marker', '${marker}')`)}
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Mark')}
 ${flow('Mark', 'End')}`,
-                ` operaton:versionTag="${tag}"`,
-              ),
+              '',
+              calleeKey,
+            ).replace(
+              'isExecutable="true"',
+              `isExecutable="true" operaton:versionTag="${tag}"`,
             ),
             'risk.dmn': `<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
@@ -292,10 +219,8 @@ ${flow('Mark', 'End')}`,
 `,
           });
         }
-        const caller = definitions(
-          processXml(
-            'tag-call',
-            `    <bpmn:startEvent id="Start" />
+        const caller = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:callActivity id="Bill" name="Bill" calledElement="${calleeKey}" operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag="v1">
       <bpmn:extensionElements>
         <operaton:out source="marker" target="marker" />
@@ -306,14 +231,15 @@ ${flow('Mark', 'End')}`,
 ${flow('Start', 'Bill')}
 ${flow('Bill', 'Score')}
 ${flow('Score', 'End')}`,
-          ),
+          '',
+          'tag-call',
         );
 
-        const { keys } = await deployBoth('tag-call', caller);
-        expect({
-          original: (await runToEnd(keys.original, { amount: 5 })).variables,
-          rebuilt: (await runToEnd(keys.rebuilt, { amount: 5 })).variables,
-        }).toEqual(same({ amount: 5, marker: 'first', score: 'first' }));
+        expect(
+          await deployBoth(fixture, 'tag-call', caller, () =>
+            variablesAfterRun(fixture, 'tag-call', { amount: 5 }),
+          ),
+        ).toEqual(same({ amount: 5, marker: 'first', score: 'first' }));
       },
       DEPLOY_TIMEOUT_MS,
     );
@@ -321,10 +247,8 @@ ${flow('Score', 'End')}`,
     it(
       'an error boundary on an event sub-process catches an error its handler throws after the round trip',
       async () => {
-        const original = definitions(
-          processXml(
-            'handler-boundary',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
 ${script('Work', "throw new org.operaton.bpm.engine.delegate.BpmnError('WORK_FAILED')")}
     <bpmn:endEvent id="Done" name="Done" />
     <bpmn:subProcess id="ErrorHandler" triggeredByEvent="true">
@@ -343,24 +267,23 @@ ${script('Work', "throw new org.operaton.bpm.engine.delegate.BpmnError('WORK_FAI
 ${flow('Start', 'Work')}
 ${flow('Work', 'Done')}
 ${flow('RollbackError', 'RollbackFailed')}`,
-          ),
           `  <bpmn:error id="Err_Work" name="Work" errorCode="WORK_FAILED" />
   <bpmn:error id="Err_Charge" name="Charge" errorCode="CHARGE_FAILED" />
 `,
+          'handler-boundary',
         );
 
-        const { keys } = await deployBoth('handler-boundary', original);
-        const traceOf = async (
-          key: string,
-          failCharge: boolean,
-        ): Promise<string[]> => (await runToEnd(key, { failCharge })).trace;
-        const outcomes = {} as Record<Variant, unknown>;
-        for (const variant of ['original', 'rebuilt'] as const) {
-          outcomes[variant] = {
-            handlerFails: await traceOf(keys[variant], true),
-            handlerSucceeds: await traceOf(keys[variant], false),
-          };
-        }
+        const traceOf = async (failCharge: boolean): Promise<string[]> =>
+          (await runOf('handler-boundary', { failCharge })).trace;
+        const outcomes = await deployBoth(
+          fixture,
+          'handler-boundary',
+          original,
+          async () => ({
+            handlerFails: await traceOf(true),
+            handlerSucceeds: await traceOf(false),
+          }),
+        );
         const handler = [
           'ErrorHandler:subProcess',
           'HandlerStart:errorStartEvent',
@@ -398,10 +321,8 @@ ${flow('RollbackError', 'RollbackFailed')}`,
           </operaton:connector>
         </bpmn:extensionElements>
       </bpmn:messageEventDefinition>`;
-        const original = definitions(
-          processXml(
-            'thrown-connector',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateThrowEvent id="Notify" name="Notify">
       ${connector('Notify', 'notifyStatus')}
     </bpmn:intermediateThrowEvent>
@@ -410,14 +331,15 @@ ${flow('RollbackError', 'RollbackFailed')}`,
     </bpmn:endEvent>
 ${flow('Start', 'Notify')}
 ${flow('Notify', 'Close')}`,
-          ),
+          '',
+          'thrown-connector',
         );
 
-        const { keys } = await deployBoth('thrown-connector', original);
-        expect({
-          original: await runToEnd(keys.original),
-          rebuilt: await runToEnd(keys.rebuilt),
-        }).toEqual(
+        expect(
+          await deployBoth(fixture, 'thrown-connector', original, () =>
+            runOf('thrown-connector'),
+          ),
+        ).toEqual(
           same({
             variables: { notifyStatus: 200, closeStatus: 200 },
             trace: [
@@ -434,10 +356,8 @@ ${flow('Notify', 'Close')}`,
     it(
       'a field value with text around a template is evaluated after the round trip',
       async () => {
-        const original = definitions(
-          processXml(
-            'template-field',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Greet" name="Greet" operaton:class="${LOG_DELEGATE}">
       <bpmn:extensionElements>
         <operaton:executionListener class="${RECORDING_LISTENER}" event="end">
@@ -449,14 +369,15 @@ ${flow('Notify', 'Close')}`,
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Greet')}
 ${flow('Greet', 'End')}`,
-          ),
+          '',
+          'template-field',
         );
 
-        const { keys } = await deployBoth('template-field', original);
-        expect({
-          original: (await runToEnd(keys.original, { name: 'Ada' })).variables,
-          rebuilt: (await runToEnd(keys.rebuilt, { name: 'Ada' })).variables,
-        }).toEqual(
+        expect(
+          await deployBoth(fixture, 'template-field', original, () =>
+            variablesAfterRun(fixture, 'template-field', { name: 'Ada' }),
+          ),
+        ).toEqual(
           same({
             name: 'Ada',
             listenerLog: 'Greet:execute:Hello Ada,Greet:end:Hello Ada',
@@ -469,10 +390,8 @@ ${flow('Greet', 'End')}`,
     it(
       'an inclusive join only one token reaches passes it on at once, as the rebuild exclusive merge does',
       async () => {
-        const original = definitions(
-          processXml(
-            'single-token-join',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:exclusiveGateway id="Split" name="Split" default="Flow_Split_Small" />
 ${script('Big')}
 ${script('Small')}
@@ -486,17 +405,19 @@ ${flow('Big', 'Join')}
 ${flow('Small', 'Join')}
 ${flow('Join', 'Finish')}
 ${flow('Finish', 'End')}`,
-          ),
+          '',
+          'single-token-join',
         );
 
-        const { keys } = await deployBoth('single-token-join', original);
-        const traces = {} as Record<Variant, unknown>;
-        for (const variant of ['original', 'rebuilt'] as const) {
-          traces[variant] = {
-            big: (await runToEnd(keys[variant], { amount: 150 })).trace,
-            small: (await runToEnd(keys[variant], { amount: 50 })).trace,
-          };
-        }
+        const traces = await deployBoth(
+          fixture,
+          'single-token-join',
+          original,
+          async () => ({
+            big: (await runOf('single-token-join', { amount: 150 })).trace,
+            small: (await runOf('single-token-join', { amount: 50 })).trace,
+          }),
+        );
         const path = (branch: string, merge: string): string[] =>
           [
             'exclusiveGateway',
@@ -523,52 +444,48 @@ ${flow('Finish', 'End')}`,
     it(
       'branches that stop without an end event end the instance as the original does',
       async () => {
-        const original = definitions(
-          processXml(
-            'stopped-branches',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:parallelGateway id="Fork" name="Fork" />
     <bpmn:serviceTask id="Notify" name="Notify" operaton:class="${LOG_DELEGATE}" />
     <bpmn:userTask id="Review" name="Review" />
 ${flow('Start', 'Fork')}
 ${flow('Fork', 'Notify')}
 ${flow('Fork', 'Review')}`,
-          ),
+          '',
+          'stopped-branches',
         );
 
-        const { keys, sources } = await deployBoth(
-          'stopped-branches',
-          original,
-        );
         const count = (xml: string, element: string): number =>
           xml.split(`<bpmn:${element} `).length - 1;
         expect(
-          (['original', 'rebuilt'] as const).map((variant) => [
-            count(sources[variant], 'endEvent'),
-            count(sources[variant], 'parallelGateway'),
+          [original, (await rebuildThroughDsl(original)).xml].map((xml) => [
+            count(xml, 'endEvent'),
+            count(xml, 'parallelGateway'),
           ]),
         ).toEqual([
           [0, 1],
           [0, 1],
         ]);
 
-        const traces = {} as Record<Variant, string[]>;
-        for (const variant of ['original', 'rebuilt'] as const) {
-          const { processInstanceId } = await fixture.startProcess(
-            keys[variant],
-          );
-          await fixture.completeTask(
-            await waitForTaskId(fixture, processInstanceId, 'Review'),
-          );
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          traces[variant] = (
-            await activitiesByStart(fixture, processInstanceId)
-          )
-            .map(withoutMintedId)
-            .sort();
-        }
+        const traces = await deployBoth(
+          fixture,
+          'stopped-branches',
+          original,
+          async () => {
+            const { processInstanceId } =
+              await fixture.startProcess('stopped-branches');
+            await fixture.completeTask(
+              await waitForTaskId(fixture, processInstanceId, 'Review'),
+            );
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return (await activitiesByStart(fixture, processInstanceId))
+              .map(withoutMintedId)
+              .sort();
+          },
+        );
         expect(traces).toEqual(
           same([
             'Notify:serviceTask',
@@ -604,10 +521,8 @@ ${flow('Fork', 'Review')}`,
           `${script(id)}
     <bpmn:endEvent id="End${id}" />
 ${flow(id, `End${id}`)}`;
-        const original = definitions(
-          processXml(
-            'step-routes',
-            `    <bpmn:startEvent id="Start" />
+        const original = modelerDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Check" name="Check" operaton:class="${LOG_DELEGATE}" default="Flow_Check_Book" />
 ${route('Approve')}
 ${route('Notify')}
@@ -616,15 +531,17 @@ ${flow('Start', 'Check')}
 ${flow('Check', 'Approve', '${amount &gt; 1000}')}
 ${flow('Check', 'Notify', '${vip}')}
 ${flow('Check', 'Book')}`,
-          ),
+          '',
+          'step-routes',
         );
 
-        const { keys, sources } = await deployBoth('step-routes', original);
-        expect(sources.rebuilt).not.toMatch(/Gateway/);
-        const traces = {} as Record<Variant, string[]>;
-        for (const variant of ['original', 'rebuilt'] as const) {
-          traces[variant] = (await runToEnd(keys[variant], variables)).trace;
-        }
+        expect((await rebuildThroughDsl(original)).xml).not.toMatch(/Gateway/);
+        const traces = await deployBoth(
+          fixture,
+          'step-routes',
+          original,
+          async () => (await runOf('step-routes', variables)).trace,
+        );
         const expected = [
           'Start:startEvent',
           'Check:serviceTask',

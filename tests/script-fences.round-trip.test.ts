@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NormalizationName } from './helpers/model-equivalence.js';
 import {
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -60,7 +61,6 @@ const scriptCondition = (body: string) =>
   );
 
 const FENCE = /`{3,}javascript/g;
-const IDS: NormalizationName[][] = [['synthesized-ids'], ['derived-name']];
 const IDS_ORDER: NormalizationName[][] = [
   ['synthesized-ids'],
   ['element-order'],
@@ -72,8 +72,8 @@ const hosts: [
   build: (body: string) => string,
   normalizations: NormalizationName[][],
 ][] = [
-  ['a script task', scriptTask, IDS],
-  ['a listener script', listenerScript, IDS],
+  ['a script task', scriptTask, MINTED],
+  ['a listener script', listenerScript, MINTED],
   ['a script condition', scriptCondition, IDS_ORDER],
 ];
 

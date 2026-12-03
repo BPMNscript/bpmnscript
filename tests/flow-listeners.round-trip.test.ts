@@ -10,6 +10,7 @@ import type {
 } from './helpers/model-equivalence.js';
 import {
   linesMatching,
+  MINTED,
   modelerDoc,
   rebuild,
   summaryOf,
@@ -245,7 +246,6 @@ const takeTag = (binding: string) =>
 const takeTags = (xml: string) =>
   xml.match(/<operaton:executionListener event="take"[^>]*>/g) ?? [];
 
-const IDS: NormalizationName[][] = [['synthesized-ids'], ['derived-name']];
 const IDS_ORDER: NormalizationName[][] = [
   ['synthesized-ids'],
   ['element-order'],
@@ -277,7 +277,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       [],
       [],
       'same',
-      IDS,
+      MINTED,
       [AUDIT],
     ],
     [
@@ -287,7 +287,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       [],
       [],
       'same',
-      IDS,
+      MINTED,
       [AUDIT],
     ],
     [
@@ -396,7 +396,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       [REWRITTEN_EVENT],
       [],
       'same',
-      IDS,
+      MINTED,
       [AUDIT],
     ],
     [
@@ -406,7 +406,7 @@ describe('a flow take listener is printed where its flow starts and rebuilt as w
       [REWRITTEN_EVENT, REWRITTEN_NAMESPACE],
       [],
       'same',
-      IDS,
+      MINTED,
       [AUDIT],
     ],
     [

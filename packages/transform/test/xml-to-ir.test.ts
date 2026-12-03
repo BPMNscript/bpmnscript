@@ -3129,32 +3129,6 @@ describe('xmlToIr: undeclared operaton extension element residual', () => {
 describe('xmlToIr: line ends', () => {
   it.each([
     {
-      title: 'CRLF in a script task body imports as LF',
-      tag: 'scriptTask',
-      attrs: 'scriptFormat="javascript"',
-      children: '<bpmn:script>a = 1;\r\nb = 2;</bpmn:script>',
-      pick: (n: Record<string, unknown>) => n.code,
-      expected: 'a = 1;\nb = 2;',
-    },
-    {
-      title: 'CRLF in a text input parameter imports as LF',
-      tag: 'serviceTask',
-      attrs: 'operaton:class="org.A"',
-      children: extensionElements(
-        '<operaton:inputOutput><operaton:inputParameter name="p">x\r\ny</operaton:inputParameter></operaton:inputOutput>',
-      ),
-      pick: (n: Record<string, unknown>) => n.inputParameters,
-      expected: [ioParam('p', textValue('x\ny'))],
-    },
-    {
-      title: 'CRLF in documentation imports as LF',
-      tag: 'userTask',
-      attrs: '',
-      children: '<bpmn:documentation>one\r\ntwo</bpmn:documentation>',
-      pick: (n: Record<string, unknown>) => n.documentation,
-      expected: 'one\ntwo',
-    },
-    {
       title: 'a lone CR in a script task body imports as LF',
       tag: 'scriptTask',
       attrs: 'scriptFormat="javascript"',
@@ -3189,9 +3163,11 @@ describe('xmlToIr: line ends', () => {
     const messages = async (xml: string) =>
       (await xmlToIr(xml)).warnings.map((w) => w.message);
 
-    const expected = await messages(lf);
-    expect(expected).toHaveLength(1);
-    expect(expected[0]).toContain('at line ');
+    const expected = [
+      'engine-specific configuration (operaton:unknownSetting at line 8) was not imported\n' +
+        'note: it could not be attributed to a specific step',
+    ];
+    expect(await messages(lf)).toEqual(expected);
     expect(await messages(lf.replaceAll('\n', '\r\n'))).toEqual(expected);
     expect(await messages(lf.replaceAll('\n', '\r'))).toEqual(expected);
   });

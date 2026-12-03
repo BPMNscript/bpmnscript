@@ -1686,14 +1686,18 @@ describe('normalizeIr gateways that stay where selection could differ', () => {
           sf.id === 'f3' ? { ...sf, conditionExpression: '${x}' } : sf,
         ),
       },
+      out: 'B,C,D',
     },
-  ])('an exclusive gateway with $title stays a gateway', ({ ir }) => {
-    expect(
-      normalizeIr(ir).flowElements.filter(
-        (fe) => fe.kind === 'exclusiveGateway',
-      ),
-    ).toHaveLength(1);
-  });
+  ])(
+    'an exclusive gateway with $title stays a gateway',
+    ({ ir, out = 'B,C' }) => {
+      expect(
+        normalizeIr(ir)
+          .flowElements.filter((fe) => fe.kind === 'exclusiveGateway')
+          .map((fe) => fe.id),
+      ).toEqual([`Gateway_exclusiveGateway_[in:A]_[out:${out}]`]);
+    },
+  );
 
   it('a gateway keeps its documentation while gateway-names is off', () => {
     const documented = split({

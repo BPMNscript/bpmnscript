@@ -6,8 +6,6 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
-
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
 import {
@@ -15,56 +13,36 @@ import {
   SKIP_DOCKER as SKIP,
 } from '../helpers/e2e-fixture.js';
 import {
+  deployBoth,
   deployFiles,
   historicInstances,
-  historicVariables,
   historicActivities,
+  runToEnd,
+  variablesAfterRun,
+  variablesOf,
   waitFor,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/signal-payload-and-fields"`;
-
-const definitions = (body: string, roots = ''): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-${roots}${body}
-</bpmn:definitions>
-`;
-
-const processXml = (key: string, elements: string): string =>
-  `  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>`;
-
-const flow = (from: string, to: string): string =>
-  `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}" />`;
+import { bpmnDoc, flow } from '../helpers/bpmn-doc.js';
 
 const LOG_DELEGATE = 'com.example.demo.LogDelegate';
 
 // The signal start process the payload reaches: it ends at once, so its
 // variables and business key are read from history.
-const PAYLOAD_CATCHER = definitions(
-  processXml(
-    'payload-catcher',
-    `    <bpmn:startEvent id="Start">
+const PAYLOAD_CATCHER = bpmnDoc(
+  `    <bpmn:startEvent id="Start">
       <bpmn:signalEventDefinition id="Start_def" signalRef="PayloadSignal" />
     </bpmn:startEvent>
     <bpmn:endEvent id="End" />
 ${flow('Start', 'End')}`,
-  ),
   '  <bpmn:signal id="PayloadSignal" name="payload-signal" />\n',
+  'payload-catcher',
 );
 
 // The three payload forms a throw carries: a variable copied under another
 // name, an expression stored under a name, and the business key.
-const PAYLOAD_THROWER = definitions(
-  processXml(
-    'payload-thrower',
-    `    <bpmn:startEvent id="Start" />
+const PAYLOAD_THROWER = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateThrowEvent id="Announce">
       <bpmn:signalEventDefinition id="Announce_def" signalRef="PayloadSignal">
         <bpmn:extensionElements>
@@ -77,30 +55,26 @@ const PAYLOAD_THROWER = definitions(
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Announce')}
 ${flow('Announce', 'End')}`,
-  ),
   '  <bpmn:signal id="PayloadSignal" name="payload-signal" />\n',
+  'payload-thrower',
 );
 
 // The catching side is an intermediate catch, so a delivery is a job on its
 // own instance.
-const ASYNC_CATCHER = definitions(
-  processXml(
-    'async-catcher',
-    `    <bpmn:startEvent id="Start" />
+const ASYNC_CATCHER = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateCatchEvent id="Wait">
       <bpmn:signalEventDefinition id="Wait_def" signalRef="AsyncSignal" />
     </bpmn:intermediateCatchEvent>
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Wait')}
 ${flow('Wait', 'End')}`,
-  ),
   '  <bpmn:signal id="AsyncSignal" name="async-signal" />\n',
+  'async-catcher',
 );
 
-const ASYNC_THROWER = definitions(
-  processXml(
-    'async-thrower',
-    `    <bpmn:startEvent id="Start" />
+const ASYNC_THROWER = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateThrowEvent id="Announce">
       <bpmn:signalEventDefinition id="Announce_def" signalRef="AsyncSignal" operaton:async="true" />
     </bpmn:intermediateThrowEvent>
@@ -111,16 +85,14 @@ const ASYNC_THROWER = definitions(
 ${flow('Start', 'Announce')}
 ${flow('Announce', 'Pause')}
 ${flow('Pause', 'End')}`,
-  ),
   '  <bpmn:signal id="AsyncSignal" name="async-signal" />\n',
+  'async-thrower',
 );
 
 // One field per slot on the same delegate: a text that holds `${who}` and an
 // expression that evaluates it.
-const FIELD_STEPS = definitions(
-  processXml(
-    'field-steps',
-    `    <bpmn:startEvent id="Start" />
+const FIELD_STEPS = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Literal" operaton:class="${LOG_DELEGATE}">
       <bpmn:extensionElements>
         <operaton:field name="marker" stringValue="\${who}" />
@@ -135,13 +107,12 @@ const FIELD_STEPS = definitions(
 ${flow('Start', 'Literal')}
 ${flow('Literal', 'Evaluated')}
 ${flow('Evaluated', 'End')}`,
-  ),
+  '',
+  'field-steps',
 );
 
-const FIELD_THROWS = definitions(
-  processXml(
-    'field-throws',
-    `    <bpmn:startEvent id="Start" />
+const FIELD_THROWS = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateThrowEvent id="Notify">
       <bpmn:messageEventDefinition id="Notify_def" operaton:class="${LOG_DELEGATE}">
         <bpmn:extensionElements>
@@ -158,29 +129,20 @@ const FIELD_THROWS = definitions(
     </bpmn:endEvent>
 ${flow('Start', 'Notify')}
 ${flow('Notify', 'Close')}`,
-  ),
+  '',
+  'field-throws',
 );
 
 // An empty class beside a delegate expression: Operaton runs the expression.
-const BLANK_CLASS = definitions(
-  processXml(
-    'blank-class',
-    `    <bpmn:startEvent id="Start" />
+const BLANK_CLASS = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:serviceTask id="Charge" operaton:class="" operaton:delegateExpression="\${chargeService}" />
     <bpmn:endEvent id="End" />
 ${flow('Start', 'Charge')}
 ${flow('Charge', 'End')}`,
-  ),
+  '',
+  'blank-class',
 );
-
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
 
 describe.skipIf(SKIP)(
   'E2E: signal payloads, thrown-message fields and literal fields behave the same after the round trip',
@@ -191,53 +153,19 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     }, DEPLOY_TIMEOUT_MS);
 
-    async function deploy(name: string, xml: string): Promise<void> {
-      await deployFiles(fixture, name, { [`${name}.bpmn`]: xml });
-    }
-
-    // Deploys the hand-written XML and its rebuild one after the other and
-    // runs the journey against each.
-    async function both<T>(
-      key: string,
-      xml: string,
-      run: (variant: string) => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        await deploy(`${key}-${variant}`, source);
-        results[variant] = await run(variant);
-      }
-      return results;
-    }
-
-    async function runToEnd(
-      key: string,
-      variables: Record<string, unknown>,
-    ): Promise<Record<string, unknown>> {
-      const { processInstanceId } = await fixture.startProcess(key, variables);
-      expect(await waitUntilFinished(fixture, processInstanceId)).toBe(true);
-      return Object.fromEntries(
-        (await historicVariables(fixture, processInstanceId)).map((v) => [
-          v.name,
-          v.value,
-        ]),
-      );
-    }
-
     it(
       'a thrown signal hands its payload and business key to the started process after the round trip',
       async () => {
-        await deploy('payload-catcher', PAYLOAD_CATCHER);
-        const outcomes = await both(
+        await deployFiles(fixture, 'payload-catcher', {
+          'payload-catcher.bpmn': PAYLOAD_CATCHER,
+        });
+        const outcomes = await deployBoth(
+          fixture,
           'payload-thrower',
           PAYLOAD_THROWER,
           async (variant) => {
             const caseKey = `payload-${variant}`;
-            await runToEnd('payload-thrower', { amount: 21, caseKey });
+            await runToEnd(fixture, 'payload-thrower', { amount: 21, caseKey });
             const [started] = await waitFor(
               async () =>
                 (await historicInstances(fixture, 'payload-catcher')).filter(
@@ -249,12 +177,7 @@ describe.skipIf(SKIP)(
             expect(await waitUntilFinished(fixture, started.id)).toBe(true);
             return {
               businessKey: started.businessKey,
-              variables: Object.fromEntries(
-                (await historicVariables(fixture, started.id)).map((v) => [
-                  v.name,
-                  v.value,
-                ]),
-              ),
+              variables: await variablesOf(fixture, started.id),
             };
           },
         );
@@ -275,7 +198,9 @@ describe.skipIf(SKIP)(
     it(
       'an async signal throw is delivered by a job after the round trip',
       async () => {
-        await deploy('async-catcher', ASYNC_CATCHER);
+        await deployFiles(fixture, 'async-catcher', {
+          'async-catcher.bpmn': ASYNC_CATCHER,
+        });
         const endOf = async (
           processInstanceId: string,
           activityId: string,
@@ -288,7 +213,8 @@ describe.skipIf(SKIP)(
             activities.find((a) => a.activityId === activityId)?.endTime ?? '',
           );
         };
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'async-thrower',
           ASYNC_THROWER,
           async () => {
@@ -321,8 +247,11 @@ describe.skipIf(SKIP)(
     it(
       'a literal field holding a placeholder is injected as text and an expression field is evaluated after the round trip',
       async () => {
-        const outcomes = await both('field-steps', FIELD_STEPS, () =>
-          runToEnd('field-steps', { who: 'alice' }),
+        const outcomes = await deployBoth(
+          fixture,
+          'field-steps',
+          FIELD_STEPS,
+          () => variablesAfterRun(fixture, 'field-steps', { who: 'alice' }),
         );
         const expected = {
           who: 'alice',
@@ -336,8 +265,11 @@ describe.skipIf(SKIP)(
     it(
       'a field on a thrown message reaches its class binding after the round trip',
       async () => {
-        const outcomes = await both('field-throws', FIELD_THROWS, () =>
-          runToEnd('field-throws', { who: 'alice' }),
+        const outcomes = await deployBoth(
+          fixture,
+          'field-throws',
+          FIELD_THROWS,
+          () => variablesAfterRun(fixture, 'field-throws', { who: 'alice' }),
         );
         const expected = {
           who: 'alice',
@@ -351,8 +283,11 @@ describe.skipIf(SKIP)(
     it(
       'a step with a blank class and a delegate expression runs the delegate after the round trip',
       async () => {
-        const outcomes = await both('blank-class', BLANK_CLASS, () =>
-          runToEnd('blank-class', {}),
+        const outcomes = await deployBoth(
+          fixture,
+          'blank-class',
+          BLANK_CLASS,
+          () => variablesAfterRun(fixture, 'blank-class', {}),
         );
         expect(outcomes).toEqual({
           original: { charged: true },

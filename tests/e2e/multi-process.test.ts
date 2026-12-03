@@ -5,11 +5,9 @@
 // run finishes before the next deploy.
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import type { FixtureAdapter } from '../fixtures/index.js';
 import { buildExample, startFixture } from '../fixtures/index.js';
@@ -19,15 +17,16 @@ import {
   dslPath,
 } from '../helpers/e2e-fixture.js';
 import {
+  deployFiles,
   deploymentDefinitions,
   historicActivities,
   historicInstances,
-  historicVariables,
   startByMessage,
+  variablesOf,
   waitFor,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, validationErrors } from '../helpers/pipeline.js';
+import { rebuildThroughDsl } from '../helpers/pipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(__dirname, '../../out/multi-process');
@@ -70,13 +69,6 @@ const TWO_PROCESSES = `<?xml version="1.0" encoding="UTF-8"?>
 </bpmn:definitions>
 `;
 
-async function rebuild(xml: string): Promise<string> {
-  const { processes } = await xmlToIr(xml);
-  const dsl = irToDsl(processes).source;
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 describe.skipIf(SKIP)(
   'E2E: several processes in one file behave like the processes they stand for',
   () => {
@@ -87,20 +79,8 @@ describe.skipIf(SKIP)(
       mkdirSync(OUT_DIR, { recursive: true });
     });
 
-    async function deploy(xml: string, name: string): Promise<string> {
-      const xmlPath = resolve(OUT_DIR, `${name}.bpmn`);
-      writeFileSync(xmlPath, xml);
-      const { deploymentId } = await fixture.deploy(xmlPath, name);
-      expect(deploymentId).toBeTruthy();
-      return deploymentId;
-    }
-
-    async function variablesOf(
-      processInstanceId: string,
-    ): Promise<Record<string, unknown>> {
-      const variables = await historicVariables(fixture, processInstanceId);
-      return Object.fromEntries(variables.map((v) => [v.name, v.value]));
-    }
+    const deploy = (xml: string, name: string): Promise<string> =>
+      deployFiles(fixture, name, { [`${name}.bpmn`]: xml });
 
     async function visited(processInstanceId: string): Promise<string[]> {
       const activities = await waitFor(
@@ -113,7 +93,7 @@ describe.skipIf(SKIP)(
     it(
       'every process of a file and of its rebuild deploys as its own definition under its original key',
       async () => {
-        const rebuilt = await rebuild(TWO_PROCESSES);
+        const rebuilt = (await rebuildThroughDsl(TWO_PROCESSES)).xml;
         const keysOf = async (xml: string, name: string) =>
           (await deploymentDefinitions(fixture, await deploy(xml, name)))
             .map((definition) => definition.key)
@@ -137,7 +117,7 @@ describe.skipIf(SKIP)(
         const compiledPath = resolve(OUT_DIR, 'order-billing-compiled.bpmn');
         buildExample(dslPath('order-billing'), compiledPath);
         const compiled = readFileSync(compiledPath, 'utf-8');
-        const rebuilt = await rebuild(compiled);
+        const rebuilt = (await rebuildThroughDsl(compiled)).xml;
 
         for (const [variant, xml] of [
           ['compiled', compiled],
@@ -162,7 +142,7 @@ describe.skipIf(SKIP)(
             true,
           );
 
-          expect(await variablesOf(processInstanceId)).toEqual({
+          expect(await variablesOf(fixture, processInstanceId)).toEqual({
             amount: 100,
             reserved: true,
             invoiceTotal: 120,
@@ -183,7 +163,7 @@ describe.skipIf(SKIP)(
     it(
       'a process of a file starts on its message after the round trip',
       async () => {
-        const rebuilt = await rebuild(TWO_PROCESSES);
+        const rebuilt = (await rebuildThroughDsl(TWO_PROCESSES)).xml;
 
         const runs: Record<string, string[]> = {};
         for (const [variant, xml] of [

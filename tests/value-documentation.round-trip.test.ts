@@ -4,16 +4,10 @@
 
 import { it, expect } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import { xmlToIr } from '@bpmn-script/transform';
 
-import { compareModels } from './helpers/model-equivalence.js';
-import {
-  onlyProcess,
-  parseToAst,
-  printDsl,
-  roundTrip,
-  validationErrors,
-} from './helpers/pipeline.js';
+import { rebuild } from './helpers/modeler-rebuild.js';
+import { roundTrip, validationErrors } from './helpers/pipeline.js';
 
 const TEXT = 'Ask "${approver}" first.\nThen wait.';
 const QUOTED = '"Ask \\"${approver}\\" first.\\nThen wait."';
@@ -43,16 +37,6 @@ const documentedLines = (dsl: string): string[] =>
     .split('\n')
     .filter((line) => line.includes('ocumentation:'))
     .map((line) => line.trim());
-
-async function reimported(xml: string) {
-  const {
-    processes: [ir],
-    warnings,
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  const rebuilt = await xmlToIr(await irToXml(astToIr(await parseToAst(dsl))));
-  return { ir, warnings, dsl, rebuilt: onlyProcess(rebuilt.processes) };
-}
 
 it.each([
   [
@@ -180,10 +164,10 @@ it.each([
     expect(documentedTags(run.xml)).toEqual([[tag, TEXT]]);
     expect(documentedLines(run.dsl)).toEqual(documentedLines(source));
 
-    const { ir, warnings, dsl, rebuilt } = await reimported(run.xml);
-    expect(warnings).toEqual([]);
-    expect(await validationErrors(dsl)).toEqual([]);
-    expect(compareModels(ir, rebuilt).differences).toEqual([]);
+    const rebuilt = await rebuild(run.xml);
+    expect(rebuilt.importWarnings).toEqual([]);
+    expect(await validationErrors(rebuilt.source)).toEqual([]);
+    expect(rebuilt.comparison.differences).toEqual([]);
   },
 );
 

@@ -4,14 +4,11 @@
 // engine-faithful table; this file holds the shapes that table cannot state.
 
 import { describe, it, expect } from 'vitest';
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
-
-import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import { compareDocuments } from './helpers/model-equivalence.js';
 import type { NormalizationName } from './helpers/model-equivalence.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import { rebuild, summaryOf, validationOf } from './helpers/modeler-rebuild.js';
+import { printDsl } from './helpers/pipeline.js';
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 
 const rt = roundTripFixture('script-conditions', {
@@ -90,29 +87,6 @@ const split = (routes: [target: string, condition: string][]): string =>
           .join('\n'),
     ),
   );
-
-const diagnosticLines = async (source: string) =>
-  (await validate(source)).diagnostics.map((d) => [
-    d.severity === DiagnosticSeverity.Error ? 'error' : 'warning',
-    Diagnostic.getMessageString(d).split('\n')[0],
-  ]);
-
-async function roundTrip(xml: string) {
-  const imported = await xmlToIr(xml);
-  const printed = irToDsl(imported.processes).source;
-  const diagnostics = await diagnosticLines(printed);
-  const rebuiltXml = await irToXml(astToIr(await parseToAst(printed)));
-  const rebuilt = await xmlToIr(rebuiltXml);
-  return {
-    warnings: imported.warnings,
-    printed,
-    diagnostics,
-    rebuiltXml,
-    rebuiltWarnings: rebuilt.warnings,
-    comparison: compareDocuments(imported.processes, rebuilt.processes),
-    reprinted: irToDsl(rebuilt.processes).source,
-  };
-}
 
 const ifHeads = (dsl: string): string[] =>
   dsl
@@ -197,16 +171,15 @@ const ROWS: Row[] = [
 
 describe('a process routed by script conditions round-trips equivalent', () => {
   it.each(ROWS)('$title', async ({ xml, heads, rebuilt }) => {
-    const run = await roundTrip(xml);
-    expect([run.warnings, run.diagnostics]).toEqual([[], []]);
-    expect(ifHeads(run.printed)).toEqual(heads);
+    const run = await rebuild(xml);
+    expect([run.importWarnings, await validationOf(run.source)]).toEqual([
+      [],
+      [],
+    ]);
+    expect(ifHeads(run.source)).toEqual(heads);
     expect(conditionAttributes(run.rebuiltXml)).toEqual(rebuilt);
-    expect(run.rebuiltWarnings).toEqual([]);
-    expect([
-      run.comparison.level,
-      run.comparison.normalizations.map((n) => n.names),
-      run.comparison.differences,
-    ]).toEqual(['same', SPLIT_NORMALIZATIONS, []]);
-    expect(run.reprinted).toBe(run.printed);
+    expect(run.reimportWarnings).toEqual([]);
+    expect(summaryOf(run)).toEqual(['same', SPLIT_NORMALIZATIONS, []]);
+    expect(run.secondSource).toBe(run.source);
   });
 });

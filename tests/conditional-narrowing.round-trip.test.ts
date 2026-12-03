@@ -4,23 +4,17 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { Diagnostic } from 'vscode-languageserver-types';
-
-import {
-  astToIr,
-  irToDsl,
-  irToXml,
-  LayoutError,
-  xmlToIr,
-} from '@bpmn-script/transform';
-
 import { bpmnDoc } from './helpers/bpmn-doc.js';
-import {
-  compareModels,
-  type ModelComparison,
-  type NormalizationName,
+import type {
+  ModelComparison,
+  NormalizationName,
 } from './helpers/model-equivalence.js';
-import { onlyProcess, parseToAst, validate } from './helpers/pipeline.js';
+import {
+  MINTED,
+  rebuild,
+  summaryOf,
+  validationOf,
+} from './helpers/modeler-rebuild.js';
 
 const CONDITION = '<bpmn:condition>${amount &gt; 100}</bpmn:condition>';
 
@@ -110,43 +104,16 @@ const doc = (body: string, camunda = false) => {
     : xml;
 };
 
-async function rebuild(xml: string) {
-  const imported = await xmlToIr(xml);
-  const printed = irToDsl(imported.processes);
-  const rebuilt = astToIr(await parseToAst(printed.source));
-  const rebuiltXml = await irToXml(rebuilt).catch((e: unknown) => {
-    if (e instanceof LayoutError) return e.xml;
-    throw e;
-  });
-  const reimported = await xmlToIr(rebuiltXml);
-  return {
-    importWarnings: imported.warnings,
-    source: printed.source,
-    printWarnings: printed.warnings,
-    rebuiltXml,
-    comparison: compareModels(
-      onlyProcess(imported.processes),
-      onlyProcess(reimported.processes),
-    ),
-  };
-}
-
 // What a modeler document needs besides the settings under test: ids for the
 // elements it leaves unnamed, and the order the printer lays elements out in.
-const IDS_AND_NAMES: NormalizationName[][] = [
-  ['synthesized-ids'],
-  ['derived-name'],
-];
 const IDS_ORDER_AND_NAMES: NormalizationName[][] = [
   ['synthesized-ids'],
   ['element-order'],
   ['derived-name'],
 ];
 
-const PROCESS_START_WARNING = {
-  severity: 'warning',
-  message: "setting 'variableEvents' has no effect on a process start",
-};
+const PROCESS_START_WARNING =
+  "warning: setting 'variableEvents' has no effect on a process start";
 
 describe('a conditional event keeps its variable name and events through the round trip', () => {
   it.each<
@@ -155,7 +122,7 @@ describe('a conditional event keeps its variable name and events through the rou
       build: (def: string) => string,
       events: string,
       camunda: boolean,
-      validationWarnings: object[],
+      validationWarnings: string[],
       level: ModelComparison,
       normalizations: NormalizationName[][],
     ]
@@ -176,7 +143,7 @@ describe('a conditional event keeps its variable name and events through the rou
       false,
       [],
       'same',
-      IDS_AND_NAMES,
+      MINTED,
     ],
     [
       'a race branch',
@@ -194,7 +161,7 @@ describe('a conditional event keeps its variable name and events through the rou
       false,
       [],
       'same',
-      IDS_AND_NAMES,
+      MINTED,
     ],
     [
       'a process start, whose variable events have no effect',
@@ -203,7 +170,7 @@ describe('a conditional event keeps its variable name and events through the rou
       false,
       [PROCESS_START_WARNING],
       'same',
-      IDS_AND_NAMES,
+      MINTED,
     ],
     [
       'the camunda spelling of a boundary event',
@@ -243,21 +210,12 @@ describe('a conditional event keeps its variable name and events through the rou
       expect(run.source).toContain(
         `(amount > 100, variableName: "amount", variableEvents: "${events}"`,
       );
-      expect(
-        (await validate(run.source)).diagnostics.map((d) => ({
-          severity: d.severity === 1 ? 'error' : 'warning',
-          message: Diagnostic.getMessageString(d).split('\n')[0],
-        })),
-      ).toEqual(validationWarnings);
+      expect(await validationOf(run.source)).toEqual(validationWarnings);
       expect(run.rebuiltXml.match(/operaton:variable\w+="[^"]*"/g)).toEqual([
         'operaton:variableName="amount"',
         `operaton:variableEvents="${events}"`,
       ]);
-      expect([
-        run.comparison.level,
-        run.comparison.normalizations.map((n) => n.names),
-        run.comparison.differences,
-      ]).toEqual([level, normalizations, []]);
+      expect(summaryOf(run)).toEqual([level, normalizations, []]);
     },
   );
 });

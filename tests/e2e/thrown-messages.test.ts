@@ -6,12 +6,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-import {
-  astToIr,
-  irToXml,
-  UnsupportedEventFeatureError,
-  xmlToIr,
-} from '@bpmn-script/transform';
+import { UnsupportedEventFeatureError, xmlToIr } from '@bpmn-script/transform';
 
 import { startFixture } from '../fixtures/index.js';
 import type { FixtureAdapter } from '../fixtures/index.js';
@@ -22,41 +17,21 @@ import {
 import {
   activitiesByStart,
   completeExternalTask,
+  deployBoth,
   deployFiles,
   externalTasksOf,
   fetchAndLock,
-  historicVariables,
   startWithBusinessKey,
+  variablesOf,
   waitUntilFinished,
 } from '../helpers/engine-rest.js';
-import { parseToAst, printDsl, validationErrors } from '../helpers/pipeline.js';
-
-const NAMESPACES = `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
-                  targetNamespace="http://example.com/thrown-messages"`;
-
-const definitions = (body: string, roots = ''): string =>
-  `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions ${NAMESPACES}>
-${roots}${body}
-</bpmn:definitions>
-`;
-
-const processXml = (key: string, elements: string): string =>
-  `  <bpmn:process id="${key}" isExecutable="true" operaton:historyTimeToLive="P1D">
-${elements}
-  </bpmn:process>`;
-
-const flow = (from: string, to: string): string =>
-  `    <bpmn:sequenceFlow id="Flow_${from}_${to}" sourceRef="${from}" targetRef="${to}" />`;
+import { bpmnDoc, flow } from '../helpers/bpmn-doc.js';
 
 // Four throws in a row: an expression with no reference, a throw with no
 // implementation, an expression behind a reference to no root, and a message
 // end. The variables show which implementations ran.
-const CHAIN = definitions(
-  processXml(
-    'thrown-chain',
-    `    <bpmn:startEvent id="Start" />
+const CHAIN = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:intermediateThrowEvent id="Notify">
       <bpmn:messageEventDefinition id="Notify_def" operaton:expression="\${execution.setVariable('notified', true)}" />
     </bpmn:intermediateThrowEvent>
@@ -73,18 +48,18 @@ ${flow('Start', 'Notify')}
 ${flow('Notify', 'Pass')}
 ${flow('Pass', 'Forward')}
 ${flow('Forward', 'Close')}`,
-  ),
+  '',
+  'thrown-chain',
 );
 
-const EXTERNAL = definitions(
-  processXml(
-    'thrown-external',
-    `    <bpmn:startEvent id="Start" />
+const EXTERNAL = bpmnDoc(
+  `    <bpmn:startEvent id="Start" />
     <bpmn:endEvent id="Close">
       <bpmn:messageEventDefinition id="Close_def" operaton:type="external" operaton:topic="notify" />
     </bpmn:endEvent>
 ${flow('Start', 'Close')}`,
-  ),
+  '',
+  'thrown-external',
 );
 
 const NAMELESS_ROOT = '  <bpmn:message id="Unnamed" />\n';
@@ -148,15 +123,6 @@ ${flow('Wait', 'End')}`,
   ],
 ] as const;
 
-async function rebuild(xml: string): Promise<string> {
-  const {
-    processes: [ir],
-  } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  expect(await validationErrors(dsl)).toEqual([]);
-  return irToXml(astToIr(await parseToAst(dsl)));
-}
-
 describe.skipIf(SKIP)(
   'E2E: a thrown message without a name behaves the same after the round trip',
   () => {
@@ -166,46 +132,29 @@ describe.skipIf(SKIP)(
       fixture = startFixture();
     }, DEPLOY_TIMEOUT_MS);
 
-    async function both<T>(
-      key: string,
-      xml: string,
-      run: (variant: string) => Promise<T>,
-    ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml);
-      const results = {} as Record<'original' | 'rebuilt', T>;
-      for (const [variant, source] of [
-        ['original', xml],
-        ['rebuilt', rebuilt],
-      ] as const) {
-        await deployFiles(fixture, `${key}-${variant}`, {
-          [`${key}.bpmn`]: source,
-        });
-        results[variant] = await run(variant);
-      }
-      return results;
-    }
-
     it(
       'a thrown message without a name runs its implementation and passes the token on, before and after the round trip',
       async () => {
-        const outcomes = await both('thrown-chain', CHAIN, async () => {
-          const { processInstanceId } = await fixture.startProcess(
-            'thrown-chain',
-            {},
-          );
-          expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
-            true,
-          );
-          const variables = await historicVariables(fixture, processInstanceId);
-          return {
-            variables: Object.fromEntries(
-              variables.map((v) => [v.name, v.value]),
-            ),
-            activities: (
-              await activitiesByStart(fixture, processInstanceId)
-            ).sort(),
-          };
-        });
+        const outcomes = await deployBoth(
+          fixture,
+          'thrown-chain',
+          CHAIN,
+          async () => {
+            const { processInstanceId } = await fixture.startProcess(
+              'thrown-chain',
+              {},
+            );
+            expect(await waitUntilFinished(fixture, processInstanceId)).toBe(
+              true,
+            );
+            return {
+              variables: await variablesOf(fixture, processInstanceId),
+              activities: (
+                await activitiesByStart(fixture, processInstanceId)
+              ).sort(),
+            };
+          },
+        );
         const expected = {
           variables: { notified: true, forwarded: true, closed: true },
           activities: [
@@ -224,7 +173,8 @@ describe.skipIf(SKIP)(
     it(
       'an external message end without a name creates the same external task before and after the round trip',
       async () => {
-        const outcomes = await both(
+        const outcomes = await deployBoth(
+          fixture,
           'thrown-external',
           EXTERNAL,
           async (variant) => {
@@ -252,15 +202,14 @@ describe.skipIf(SKIP)(
     it(
       'a thrown message whose reference has an undeclared prefix is refused by Operaton and by the import alike',
       async () => {
-        const xml = definitions(
-          processXml(
-            'thrown-prefix',
-            `    <bpmn:startEvent id="Start" />
+        const xml = bpmnDoc(
+          `    <bpmn:startEvent id="Start" />
     <bpmn:endEvent id="Close">
       <bpmn:messageEventDefinition id="Close_def" messageRef="x:M" operaton:expression="\${execution.setVariable('closed', true)}" />
     </bpmn:endEvent>
 ${flow('Start', 'Close')}`,
-          ),
+          '',
+          'thrown-prefix',
         );
         await expect(
           deployFiles(fixture, 'thrown-prefix', {
@@ -284,7 +233,7 @@ ${flow('Start', 'Close')}`,
     it.each(REFUSED)(
       'a message catch without a name is refused by Operaton and by the import alike: %s',
       async (_title, elements, roots, elementId, engineText) => {
-        const xml = definitions(processXml('catch-refused', elements), roots);
+        const xml = bpmnDoc(elements, roots, 'catch-refused');
         await expect(
           deployFiles(fixture, 'catch-refused', { 'catch-refused.bpmn': xml }),
         ).rejects.toThrow(engineText);
