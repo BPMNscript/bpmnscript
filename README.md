@@ -65,7 +65,7 @@ code --install-extension vscode-bpmnscript-0.3.0.vsix
 
 ### CLI from source
 
-You need Git and Node.js 24.15 or newer (25 is not supported).
+You need Git and Node.js 24.15 or newer, except 25.
 The packages are not published to npm, so build them from the release tag:
 
 ```sh

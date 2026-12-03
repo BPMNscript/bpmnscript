@@ -7,7 +7,7 @@ How to report a bug, suggest a feature and open a pull request is in the [organi
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 24.15 or newer, except 25 (`.nvmrc` pins it, and `nvm use` reads it)
+- [Node.js](https://nodejs.org/) 24.15 or newer, except 25 (`nvm use` reads `.nvmrc`, which selects Node 24)
 - [VS Code](https://code.visualstudio.com/) with the recommended extensions, which VS Code offers on first open
 - [Docker](https://www.docker.com/) for the end-to-end tests ([Podman](https://podman.io/) or [Rancher Desktop](https://rancherdesktop.io/) work too)
 
