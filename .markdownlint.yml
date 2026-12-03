@@ -11,3 +11,7 @@ MD033:
     - sup
     - sub
     - br
+    - h1
+    - picture
+    - source
+    - img
