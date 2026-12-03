@@ -18,6 +18,7 @@ Each source under `spring-boot/processes/` covers one construct or combination, 
 | `service-expression`    | The `expression` service binding, a JUEL expression Operaton evaluates     |
 | `external-task`         | The `topic` binding, against a worker polling `print-label`                |
 | `script-task`           | A `script` task's fenced body, in Groovy                                   |
+| `price-quote`           | A `script` task loaded from `classpath://scripts/quote.groovy`             |
 | `purchasing`            | A `call` activity into `invoice-approval`, with in and out mappings        |
 | `order-handling`        | Sub-process containment, plus interrupting and non-interrupting boundaries |
 | `order-recovery`        | The error and escalation layer, both handler kinds                         |
@@ -38,19 +39,21 @@ Each source under `spring-boot/processes/` covers one construct or combination, 
 | `order-dispatch`        | Conditioned `parallel` branches and an `await` race between two triggers   |
 | `support-ticket`        | Two starts, one plain and one message, entering the same step              |
 | `order-rework`          | A link pair: `emit link` inside an `if`, and the `await link` it jumps to  |
+| `travel-saga`           | Three bookings, each with its own undo step, undone by `emit compensation` |
 | `card-charge`           | A topic-bound step with a priority, properties, and an error mapping       |
 | `plan-selection`        | A task form with a required enum and a length-bounded text field           |
 | `nightly-report`        | An async join, per-run jobs on a repetition, and a shell task              |
 | `outage-notice`         | A mail task, deployed and never started                                    |
 | `expense-claim`         | A `while` loop, an `if`/`else`, and a `parallel` block in one process      |
 | `claim-routing`         | `else fail` closing an `if` chain and a conditioned `parallel` block       |
+| `order-billing`         | Two processes in one file, a `call` resolved inside the same deployment    |
 
 ### End-to-end tests
 
 The tests in `tests/e2e/` use [testcontainers](https://testcontainers.com/) to start the Docker image, deploy compiled BPMN over the Operaton REST API, start instances, and check what the engine does.
 The suite builds the image and starts one engine, and every test file runs against it.
 `deploy-sweep` deploys every golden under `tests/golden/`, every fixture under `tests/fixtures/`, and every example here, once as written and once rebuilt from the tool's own print of it.
-The engine is expected to refuse the `bad-service-task-no-binding` golden, and that golden and `tests/fixtures/error-start.bpmn`, which the importer refuses, deploy only as written.
+The engine is expected to refuse the `bad-service-task-no-binding` golden, and that golden and `tests/fixtures/escalation-start.bpmn`, which the importer refuses, deploy only as written.
 
 The Docker tests run by default, in CI too, and are skipped only when `SKIP_DOCKER_TESTS=true`.
 

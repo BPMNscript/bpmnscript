@@ -13,7 +13,7 @@ import {
   compareModels,
   type ModelReport,
 } from './helpers/model-equivalence.js';
-import { printDsl, roundTrip } from './helpers/pipeline.js';
+import { onlyProcess, printDsl, roundTrip } from './helpers/pipeline.js';
 
 type Pair = [BpmnProcess, BpmnProcess];
 
@@ -56,18 +56,20 @@ describe('comparison report through the real pipeline', () => {
     return [run.ir1, run.ir3];
   };
   const imported = async (ttl?: string) =>
-    (
-      await xmlToIr(
-        bpmnDoc(
-          '    <bpmn:startEvent id="S" />\n' +
-            '    <bpmn:endEvent id="E" />\n' +
-            flow('Flow_S_E', 'S', 'E'),
-        ).replace(
-          ` operaton:historyTimeToLive="${HISTORY_TIME_TO_LIVE}"`,
-          ttl === undefined ? '' : ` operaton:historyTimeToLive="${ttl}"`,
-        ),
-      )
-    ).ir;
+    onlyProcess(
+      (
+        await xmlToIr(
+          bpmnDoc(
+            '    <bpmn:startEvent id="S" />\n' +
+              '    <bpmn:endEvent id="E" />\n' +
+              flow('Flow_S_E', 'S', 'E'),
+          ).replace(
+            ` operaton:historyTimeToLive="${HISTORY_TIME_TO_LIVE}"`,
+            ttl === undefined ? '' : ` operaton:historyTimeToLive="${ttl}"`,
+          ),
+        )
+      ).processes,
+    );
   const fromXml = async (ttl?: string): Promise<Pair> => {
     const original = await imported(ttl);
     return [original, (await roundTrip(printDsl(original))).ir3];
@@ -80,15 +82,9 @@ describe('comparison report through the real pipeline', () => {
 
   it.each<[string, () => Promise<Pair>, ModelReport]>([
     [
-      'XML without a history time to live gains the default, reported as the default-history-time-to-live normalization',
+      'XML without a history time to live keeps it absent with nothing reported',
       () => fromXml(),
-      {
-        level: 'same',
-        normalizations: [
-          { names: ['default-history-time-to-live'], elements: ['p'] },
-        ],
-        differences: [],
-      },
+      unchanged,
     ],
     [
       'XML with the default history time to live keeps it with nothing reported',
@@ -131,7 +127,9 @@ describe('comparison report through the real pipeline', () => {
   });
 
   it('an imported race whose catch events carry modeler ids round-trips with zero remaining differences and names the synthesized-ids normalization', async () => {
-    const { ir: imported } = await xmlToIr(IMPORTED_RACE);
+    const {
+      processes: [imported],
+    } = await xmlToIr(IMPORTED_RACE);
     const reread = (await roundTrip(printDsl(imported))).ir3;
     expect(compareModels(imported, reread)).toEqual({
       level: 'canonical',

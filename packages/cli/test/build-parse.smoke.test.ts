@@ -36,6 +36,8 @@ const INVOICE_APPROVAL_SRC = path.resolve(
   'examples/spring-boot/processes/invoice-approval.bpmnscript',
 );
 
+const TWO_POOLS_BPMN = path.resolve(REPO_ROOT, 'tests/fixtures/two-pools.bpmn');
+
 const GOLDEN_GENERATED_BPMN = path.resolve(
   REPO_ROOT,
   'tests/golden/invoice-approval-generated.bpmn',
@@ -58,14 +60,15 @@ beforeAll(() => {
   parse = parseHelper<Model>(services.BpmnScript);
 });
 
-// A back-edge into a parallel fork (`B -> Fork`), which the decompiler cannot
-// phrase as a `goto`; only hand-built BPMN gets here.
+// A back-edge into an inclusive fork (`B -> Fork`), which the decompiler cannot
+// phrase as a `goto`; only hand-built BPMN gets here. Into a parallel fork the
+// same edge is refused, since the fork would wait for it forever.
 const UNSTRUCTURED_FORK_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   targetNamespace="http://test">
   <bpmn:process id="unstructured" isExecutable="true" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:parallelGateway id="Fork" />
+    <bpmn:inclusiveGateway id="Fork" />
     <bpmn:userTask id="A" name="A" />
     <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
@@ -77,7 +80,8 @@ const UNSTRUCTURED_FORK_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// Two steps with one conditioned outgoing flow each, so both draw the same
+// Two steps with one conditioned outgoing flow each, carrying a take listener
+// the step would run whatever the condition says, so both keep the same
 // dropped-condition warning.
 const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -85,45 +89,53 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
                   targetNamespace="http://test">
   <bpmn:process id="two-conditions" isExecutable="true" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="Start" />
-    <bpmn:userTask id="CheckStock" name="Check stock" />
-    <bpmn:userTask id="ReserveGoods" name="Reserve goods" />
+    <bpmn:intermediateCatchEvent id="CheckStock"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="ReserveGoods"><bpmn:timerEventDefinition><bpmn:timeDuration>PT2H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
     <bpmn:userTask id="ShipOrder" name="Ship order" />
     <bpmn:endEvent id="Done" />
     <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="CheckStock" />
     <bpmn:sequenceFlow id="F1" sourceRef="CheckStock" targetRef="ReserveGoods">
+      <bpmn:extensionElements>
+        <operaton:executionListener class="com.acme.Take" event="take" />
+      </bpmn:extensionElements>
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">\${inStock}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F2" sourceRef="ReserveGoods" targetRef="ShipOrder">
+      <bpmn:extensionElements>
+        <operaton:executionListener class="com.acme.Take" event="take" />
+      </bpmn:extensionElements>
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">\${paid}</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="F3" sourceRef="ShipOrder" targetRef="Done" />
   </bpmn:process>
 </bpmn:definitions>`;
 
-const dropped = (condition: string, step: string): string =>
-  `Warning: condition '\${${condition}}' on the route out of '${step}' was dropped\n` +
-  `  note: it is the only route out of '${step}', and BPMNscript writes conditions only on the branches of a split\n` +
-  '  note: when the condition is false, Operaton stops the original process with an error\n' +
-  '  note: the rebuilt process always continues';
+const dropped = (from: string, to: string): string =>
+  `<dir>/input.bpmn: warning: the condition on the route from '${from}' to '${to}' was left out of the script\n` +
+  '  note: Operaton stops with an error when it is false, while the rebuilt process continues';
 
-// A number field whose default the engine's `LongFormType` cannot convert:
-// imported as written, refused by the validator.
-const DECIMAL_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A second incoming route into a branch of a parallel block, from outside it:
+// the decompiler prints it as a jump, which the validator refuses.
+const JUMP_INTO_BRANCH_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="decimal-default-carry" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="jump-into-branch" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:userTask id="Review">
-      <bpmn:extensionElements>
-        <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1.5" />
-        </operaton:formData>
-      </bpmn:extensionElements>
-    </bpmn:userTask>
+    <bpmn:parallelGateway id="Fk" />
+    <bpmn:parallelGateway id="P" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:userTask id="A" name="A" />
+    <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" />
-    <bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" />
+    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Fk" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Fk" targetRef="P" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fk" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="P" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="P" targetRef="B" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="F6" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="F7" sourceRef="J" targetRef="E" />
   </bpmn:process>
 </bpmn:definitions>`;
 
@@ -161,19 +173,16 @@ describe('bpmns parse', () => {
       'a region the decompiler cannot phrase is written with a hand-repair marker, and both warnings name the split it starts at',
       { text: UNSTRUCTURED_FORK_BPMN },
       [
-        "Warning: gateway 'Fork' was printed as jumps and its split was lost\n" +
-          '  note: the branches leaving it have no form in the script, so a branch leaves as a jump, or as a marker where it opens on something the script cannot name\n' +
-          '  note: a condition weighing a branch is written on its jump\n' +
-          '  note: whether the split opened one branch, every branch whose condition held, or the first to resolve is written nowhere\n' +
-          '  note: a jump ends the path it sits on, so at most one branch is left running\n' +
-          '  note: the marker line above the jumps is where hand-repair starts',
-        "Warning: a route into 'Fork' was left out of the script\n" +
-          '  note: the route has no form in the script, so this part of the script is unstructured\n' +
-          "  note: the marker comment where it belonged names 'Fork' and is where hand-repair starts",
+        "<dir>/input.bpmn: warning: gateway 'Fork' was printed as jumps\n" +
+          '  note: each branch ends its path with a jump, so the rebuilt process runs at most one branch\n' +
+          '  help: hand-repair at the marker comment above the jumps',
+        "<dir>/input.bpmn: warning: a route into 'Fork' was left out of the script\n" +
+          '  note: the script has no form for this route\n' +
+          "  help: hand-repair at the marker comment that refers to 'Fork'",
       ],
       `process unstructured {
   start S
-  // unstructured region: hand-repair required (split Fork degraded to jumps; was parallel)
+  // unstructured region: hand-repair required (split 'Fork' printed as jumps, was inclusive)
   if (true) {
     goto A
   } else {
@@ -182,41 +191,58 @@ describe('bpmns parse', () => {
   user A
   end E
   user B
-  // unstructured region: hand-repair required (dropped edge into Fork)
+  // unstructured region: hand-repair required (route into 'Fork' left out)
 }
 `,
     ],
     [
       'two steps that lost the same thing are told apart by the step each headline names',
       { text: TWO_DROPPED_CONDITIONS_BPMN },
-      [dropped('inStock', 'CheckStock'), dropped('paid', 'ReserveGoods')],
+      [
+        dropped('CheckStock', 'ReserveGoods'),
+        dropped('ReserveGoods', 'ShipOrder'),
+      ],
       `process two-conditions {
   var inStock: any
   var paid: any
   start Start
-  user CheckStock(label: "Check stock")
-  user ReserveGoods(label: "Reserve goods")
+  await timer CheckStock("PT1H") {
+    on take(class: "com.acme.Take")
+  }
+  await timer ReserveGoods("PT2H") {
+    on take(class: "com.acme.Take")
+  }
   user ShipOrder(label: "Ship order")
   end Done
 }
 `,
     ],
     [
-      'a setting the import warning names as an eventual failure is confirmed, after that warning, by re-validating the printed script',
-      { text: DECIMAL_DEFAULT_BPMN },
+      'an error the printed script draws is reported by re-validating it, and the script is still written',
+      { text: JUMP_INTO_BRANCH_BPMN },
       [
-        "Warning: the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\n" +
-          "  note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\n" +
-          '  note: it was imported as written, and the printed script draws an error at the field',
-        'Warning: the printed script draws 1 error(s) when built and needs hand-repair:',
-        "  line 5: the default 1.5 of number field 'amount' is not an integer [1.5]\n" +
-          '    note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+        "<dir>/input.bpmn: warning: the jump into 'A' enters a branch of an 'await' or 'parallel' block\n" +
+          '  note: a branch is entered only through its block, so the printed script draws an error there\n' +
+          '  help: redraw the route in the model, or move the step out of the branch',
+        '<dir>/output.bpmnscript: warning: the printed script has 1 error and needs hand-repair',
+        "<dir>/output.bpmnscript:7:16: error: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
+          "  note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
       ],
-      `process decimal-default-carry {
+      `process jump-into-branch {
   start S
-  user Review {
-    form {
-      amount: number = 1.5
+  parallel {
+    {
+      parallel {
+        {
+          goto A
+        }
+        {
+          user B
+        }
+      }
+    }
+    {
+      user A
     }
   }
   end E
@@ -249,7 +275,7 @@ const KEYWORD_TYPO_SOURCE = 'proces p { user A }\n';
 
 // Declares `amount` as string, then compares it numerically: severity 1.
 const TYPE_MISMATCH_SOURCE = `process type-mismatch {
-  var amount: string
+  var amount: boolean
   start S
   if (amount > 1000) {
     end A
@@ -283,7 +309,7 @@ describe('bpmns build', () => {
       { text: WARNING_ONLY_SOURCE },
       undefined,
       [
-        "Warning: line 3: variable 'amount' is not declared\n" +
+        "<dir>/input.bpmnscript:3:7: warning: variable 'amount' is not declared\n" +
           "  help: add 'var amount: <type>' to the process",
       ],
       'warning-only',
@@ -293,8 +319,7 @@ describe('bpmns build', () => {
       { text: TYPE_MISMATCH_SOURCE },
       1,
       [
-        'Validation errors:',
-        "  line 4: variable 'amount' of type 'string' cannot be used in an ordered comparison with '>' [amount > 1000]",
+        "<dir>/input.bpmnscript:4:7: error: an ordered comparison with '>' cannot use boolean variable 'amount'",
       ],
       undefined,
     ],
@@ -303,8 +328,7 @@ describe('bpmns build', () => {
       { text: KEYWORD_TYPO_SOURCE },
       1,
       [
-        'Validation errors:',
-        "  line 1: unexpected 'proces' outside any process [proces]",
+        "<dir>/input.bpmnscript:1:1: error: unexpected 'proces' outside any process",
       ],
       undefined,
     ],
@@ -316,10 +340,29 @@ describe('bpmns build', () => {
       expect(run.output).toBeUndefined();
       return;
     }
-    expect((await xmlToIr(run.output!)).ir.id).toBe(reimportsAs);
+    expect((await xmlToIr(run.output!)).processes.map((p) => p.id)).toEqual([
+      reimportsAs,
+    ]);
     expect(run.output!.match(/exporterVersion="[^"]*"/g)).toEqual([
       `exporterVersion="${PACKAGE_VERSION}"`,
     ]);
+  });
+});
+
+describe('bpmns parse then bpmns build on a file of several processes', () => {
+  test('one script holds every process, and the build writes them back into one file', async () => {
+    const parsed = await runParse({ file: TWO_POOLS_BPMN });
+    expect(parsed.exit).toBeUndefined();
+    expect(parsed.output!.match(/^process [\w-]+/gm)).toEqual([
+      'process order-fulfilment',
+      'process billing',
+    ]);
+
+    const built = await runBuild({ text: parsed.output! });
+    expect([built.exit, built.stderr]).toEqual([undefined, []]);
+    const { processes } = await xmlToIr(built.output!);
+    expect(processes.map((p) => p.id)).toEqual(['order-fulfilment', 'billing']);
+    expect(built.output!.match(/<bpmn:collaboration /g)).toHaveLength(1);
   });
 });
 
@@ -340,8 +383,8 @@ const VALID_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 const SWAPPED_DSL =
   'process rechnung_prüfen { start S user Prüfung(assignee: "demo") end E }';
 
-const NOT_XML = (preview: string) =>
-  `Error: not an XML document (starts with '${preview}')\n` +
+const NOT_XML = (preview: string) => (inputPath: string) =>
+  `${inputPath}: error: not an XML document (starts with '${preview}')\n` +
   "  help: build a .bpmnscript file with 'bpmns build'";
 
 type GuardCase = {
@@ -389,7 +432,7 @@ const refusesExisting =
       opts: {},
       exit: 2,
       line:
-        `Error: ${outputPath} exists\n` +
+        `error: ${outputPath} exists\n` +
         "  help: pass '--force' to overwrite it, or '-o' for another path",
       check: () =>
         expect(fs.readFileSync(outputPath, 'utf-8')).toBe('PRE-EXISTING'),
@@ -464,7 +507,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: { output: inputPath },
           exit: 2,
-          line: 'Error: the input and the output are the same file',
+          line: 'error: the input and the output are the same file',
           check: () => expect(fs.readFileSync(inputPath, 'utf-8')).toBe(source),
         };
       },
@@ -476,7 +519,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         inputPath: dir,
         opts: {},
         exit: 2,
-        line: `Error: ${dir} is a directory`,
+        line: `error: ${dir} is a directory`,
       }),
     ],
     [
@@ -488,7 +531,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: {},
           exit: 2,
-          line: `Error: file not found: ${inputPath}`,
+          line: `error: file not found: ${inputPath}`,
         };
       },
     ],
@@ -502,7 +545,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: {},
           exit: 2,
-          line: `Error: could not read ${inputPath}: EACCES: permission denied, open '${inputPath}'`,
+          line: `${inputPath}: error: could not read the file: EACCES: permission denied, open '${inputPath}'`,
         };
       },
     ],
@@ -518,7 +561,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: { output: outputPath },
           exit: 2,
-          line: `Error: could not write output to ${outputPath}: EACCES: permission denied, open '${outputPath}'`,
+          line: `error: could not write output to ${outputPath}: EACCES: permission denied, open '${outputPath}'`,
         };
       },
     ],
@@ -546,7 +589,8 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'order.txt',
       VALID_DSL,
       2,
-      'Error: expected a file with one of these extensions: .bpmnscript\n' +
+      (inputPath) =>
+        `${inputPath}: error: expected a file with one of these extensions: .bpmnscript\n` +
         "  help: decompile a .bpmn file with 'bpmns parse'",
     ),
     refusedFile(
@@ -555,7 +599,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'empty.bpmnscript',
       '   \n  \n',
       1,
-      'Error: the file has no process',
+      (inputPath) => `${inputPath}: error: the file has no process`,
     ),
     refusedFile(
       'build: a comment-only source is reported the same way, not as an astToIr internal error',
@@ -563,7 +607,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'comment-only.bpmnscript',
       '// nothing but a comment here\n',
       1,
-      'Error: the file has no process',
+      (inputPath) => `${inputPath}: error: the file has no process`,
     ),
     refusedFile(
       'parse: an empty file is reported plainly, not as an XML parse failure',
@@ -571,7 +615,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'empty.bpmn',
       '',
       2,
-      'Error: the file is empty',
+      (inputPath) => `${inputPath}: error: the file is empty`,
     ),
     refusedFile(
       'parse: binary input is reported, not dumped onto stderr',
@@ -591,16 +635,13 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       NOT_XML(SWAPPED_DSL.slice(0, 40)),
     ),
     refusedFile(
-      'parse: a non-BPMN root names the tag and namespace it expected',
+      'parse: a non-BPMN root behind a comment holding a tag names the root, not the tag in the comment',
       'parse',
       'not-definitions.bpmn',
-      '<html><body>hi</body></html>',
+      '<?xml version="1.0"?><!-- see <b>docs</b> --><html><body>hi</body></html>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<html>'\n" +
-        "  note: BPMN expects '<bpmn:definitions>' in the namespace " +
-        "'http://www.omg.org/spec/BPMN/20100524/MODEL'",
+        `${inputPath}: error: the root '<html>' is not '<bpmn:definitions>'`,
     ),
     refusedFile(
       'parse: a sequence flow whose target names no element exits 2 as unreadable input',
@@ -612,7 +653,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         '</bpmn:process></bpmn:definitions>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: sequence flow 'f' has no resolvable 'targetRef'`,
+        `${inputPath}: error: sequence flow 'f' has no resolvable 'targetRef'`,
     ),
     refusedFile(
       'parse: a wrong bpmn namespace names the namespace it found',
@@ -623,23 +664,21 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         '<bpmn:process id="p"/></bpmn:definitions>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<bpmn:definitions>'\n" +
-        "  note: BPMN expects '<bpmn:definitions>' in the namespace " +
-        "'http://www.omg.org/spec/BPMN/20100524/MODEL'\n" +
-        "  note: the file declares 'xmlns:bpmn=http://example.com/wrong'",
+        `${inputPath}: error: the root '<bpmn:definitions>' is in namespace 'http://example.com/wrong'\n` +
+        "  help: use the namespace 'http://www.omg.org/spec/BPMN/20100524/MODEL'",
     ),
     refusedFile(
-      'parse: an unclosed tag with no closing bracket anywhere is cut to its first line, capped at 200 characters, with any control byte stripped',
+      'parse: an unclosed tag with no closing bracket anywhere is cut to its first line, capped at 100 characters, with any control byte stripped',
       'parse',
       'unclosed.bpmn',
       UNCLOSED_TAG,
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: ` +
-        (
-          `unparsable content ${UNCLOSED_TAG} detected`.slice(0, 200) + '...'
-        ).replace(/\p{C}/gu, ''),
+        `${inputPath}: error: ` +
+        (`unparsable content ${UNCLOSED_TAG} detected`
+          .replace(/\p{C}/gu, '')
+          .slice(0, 97) +
+          '...'),
     ),
   ])('%s', async (_title, action, make) => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'bpmns-guard-'));

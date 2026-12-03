@@ -23,7 +23,7 @@
         <operaton:executionListener event="start" delegateExpression="${assessmentTracker}" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_ValidateClaim_AssessDamage</bpmn:incoming>
-      <bpmn:outgoing>Flow_AssessDamage_PaySettlement</bpmn:outgoing>
+      <bpmn:outgoing>Flow_AssessDamage_Gateway_claim-settlement_3_fork</bpmn:outgoing>
       <bpmn:startEvent id="AssessmentOpened">
         <bpmn:outgoing>Flow_AssessmentOpened_InspectVehicle</bpmn:outgoing>
       </bpmn:startEvent>
@@ -56,15 +56,29 @@
       <bpmn:sequenceFlow id="Flow_AssessmentOpened_InspectVehicle" sourceRef="AssessmentOpened" targetRef="InspectVehicle" />
       <bpmn:sequenceFlow id="Flow_InspectVehicle_AssessmentClosed" sourceRef="InspectVehicle" targetRef="AssessmentClosed" />
     </bpmn:subProcess>
+    <bpmn:parallelGateway id="Gateway_claim-settlement_3_fork">
+      <bpmn:incoming>Flow_AssessDamage_Gateway_claim-settlement_3_fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_claim-settlement_3_fork_PaySettlement</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_claim-settlement_3_fork_NotifyClaimant</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:parallelGateway id="Gateway_claim-settlement_3_join">
+      <bpmn:incoming>Flow_PaySettlement_Gateway_claim-settlement_3_join</bpmn:incoming>
+      <bpmn:incoming>Flow_NotifyClaimant_Gateway_claim-settlement_3_join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_claim-settlement_3_join_ClaimSettled</bpmn:outgoing>
+    </bpmn:parallelGateway>
     <bpmn:serviceTask id="PaySettlement" name="Pay the settlement" operaton:class="com.example.claims.PaySettlementDelegate">
-      <bpmn:incoming>Flow_AssessDamage_PaySettlement</bpmn:incoming>
-      <bpmn:outgoing>Flow_PaySettlement_ClaimSettled</bpmn:outgoing>
+      <bpmn:incoming>Flow_Gateway_claim-settlement_3_fork_PaySettlement</bpmn:incoming>
+      <bpmn:outgoing>Flow_PaySettlement_Gateway_claim-settlement_3_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="NotifyClaimant" name="Notify the claimant" operaton:class="com.example.claims.NotifyClaimantDelegate">
+      <bpmn:incoming>Flow_Gateway_claim-settlement_3_fork_NotifyClaimant</bpmn:incoming>
+      <bpmn:outgoing>Flow_NotifyClaimant_Gateway_claim-settlement_3_join</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:endEvent id="ClaimSettled">
       <bpmn:extensionElements>
         <operaton:executionListener event="end" class="com.example.claims.ArchiveClaim" />
       </bpmn:extensionElements>
-      <bpmn:incoming>Flow_PaySettlement_ClaimSettled</bpmn:incoming>
+      <bpmn:incoming>Flow_Gateway_claim-settlement_3_join_ClaimSettled</bpmn:incoming>
     </bpmn:endEvent>
     <bpmn:subProcess id="EventSubProcess_claim-settlement_5" triggeredByEvent="true">
       <bpmn:extensionElements>
@@ -85,9 +99,23 @@
       <bpmn:sequenceFlow id="Flow_CancelSettlement_WithdrawalClosed" sourceRef="CancelSettlement" targetRef="WithdrawalClosed" />
     </bpmn:subProcess>
     <bpmn:sequenceFlow id="Flow_ClaimFiled_ValidateClaim" sourceRef="ClaimFiled" targetRef="ValidateClaim" />
-    <bpmn:sequenceFlow id="Flow_ValidateClaim_AssessDamage" sourceRef="ValidateClaim" targetRef="AssessDamage" />
-    <bpmn:sequenceFlow id="Flow_AssessDamage_PaySettlement" sourceRef="AssessDamage" targetRef="PaySettlement" />
-    <bpmn:sequenceFlow id="Flow_PaySettlement_ClaimSettled" sourceRef="PaySettlement" targetRef="ClaimSettled" />
+    <bpmn:sequenceFlow id="Flow_ValidateClaim_AssessDamage" sourceRef="ValidateClaim" targetRef="AssessDamage">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="take" class="com.example.claims.RecordValidation">
+          <operaton:field name="auditCategory" stringValue="claim-routing" />
+        </operaton:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_fork_PaySettlement" sourceRef="Gateway_claim-settlement_3_fork" targetRef="PaySettlement">
+      <bpmn:extensionElements>
+        <operaton:executionListener event="take" expression="${auditTrail.branch(&#39;payment&#39;)}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_PaySettlement_Gateway_claim-settlement_3_join" sourceRef="PaySettlement" targetRef="Gateway_claim-settlement_3_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_fork_NotifyClaimant" sourceRef="Gateway_claim-settlement_3_fork" targetRef="NotifyClaimant" />
+    <bpmn:sequenceFlow id="Flow_NotifyClaimant_Gateway_claim-settlement_3_join" sourceRef="NotifyClaimant" targetRef="Gateway_claim-settlement_3_join" />
+    <bpmn:sequenceFlow id="Flow_AssessDamage_Gateway_claim-settlement_3_fork" sourceRef="AssessDamage" targetRef="Gateway_claim-settlement_3_fork" />
+    <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_join_ClaimSettled" sourceRef="Gateway_claim-settlement_3_join" targetRef="ClaimSettled" />
   </bpmn:process>
   <bpmn:message id="Message_ClaimWithdrawn" name="ClaimWithdrawn" />
   <bpmndi:BPMNDiagram id="BPMNDiagram_claim-settlement">
@@ -101,14 +129,23 @@
       <bpmndi:BPMNShape id="AssessDamage_di" bpmnElement="AssessDamage" isExpanded="true">
         <dc:Bounds x="775" y="30" width="550" height="220" />
       </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_claim-settlement_3_fork_di" bpmnElement="Gateway_claim-settlement_3_fork">
+        <dc:Bounds x="1400" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="PaySettlement_di" bpmnElement="PaySettlement">
-        <dc:Bounds x="1375" y="30" width="100" height="80" />
+        <dc:Bounds x="1525" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_claim-settlement_3_join_di" bpmnElement="Gateway_claim-settlement_3_join">
+        <dc:Bounds x="1700" y="45" width="50" height="50" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="ClaimSettled_di" bpmnElement="ClaimSettled">
-        <dc:Bounds x="1557" y="52" width="36" height="36" />
+        <dc:Bounds x="1857" y="52" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="EventSubProcess_claim-settlement_5_di" bpmnElement="EventSubProcess_claim-settlement_5" isExpanded="true">
         <dc:Bounds x="25" y="310" width="550" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NotifyClaimant_di" bpmnElement="NotifyClaimant">
+        <dc:Bounds x="1525" y="310" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_ClaimFiled_ValidateClaim_di" bpmnElement="Flow_ClaimFiled_ValidateClaim">
         <di:waypoint x="93" y="70" />
@@ -118,13 +155,31 @@
         <di:waypoint x="725" y="70" />
         <di:waypoint x="775" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_AssessDamage_PaySettlement_di" bpmnElement="Flow_AssessDamage_PaySettlement">
+      <bpmndi:BPMNEdge id="Flow_AssessDamage_Gateway_claim-settlement_3_fork_di" bpmnElement="Flow_AssessDamage_Gateway_claim-settlement_3_fork">
         <di:waypoint x="1325" y="70" />
-        <di:waypoint x="1375" y="70" />
+        <di:waypoint x="1400" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_PaySettlement_ClaimSettled_di" bpmnElement="Flow_PaySettlement_ClaimSettled">
-        <di:waypoint x="1475" y="70" />
-        <di:waypoint x="1557" y="70" />
+      <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_3_fork_PaySettlement_di" bpmnElement="Flow_Gateway_claim-settlement_3_fork_PaySettlement">
+        <di:waypoint x="1450" y="70" />
+        <di:waypoint x="1525" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_3_fork_NotifyClaimant_di" bpmnElement="Flow_Gateway_claim-settlement_3_fork_NotifyClaimant">
+        <di:waypoint x="1425" y="95" />
+        <di:waypoint x="1425" y="350" />
+        <di:waypoint x="1525" y="350" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_PaySettlement_Gateway_claim-settlement_3_join_di" bpmnElement="Flow_PaySettlement_Gateway_claim-settlement_3_join">
+        <di:waypoint x="1625" y="70" />
+        <di:waypoint x="1700" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_3_join_ClaimSettled_di" bpmnElement="Flow_Gateway_claim-settlement_3_join_ClaimSettled">
+        <di:waypoint x="1750" y="70" />
+        <di:waypoint x="1857" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_NotifyClaimant_Gateway_claim-settlement_3_join_di" bpmnElement="Flow_NotifyClaimant_Gateway_claim-settlement_3_join">
+        <di:waypoint x="1625" y="350" />
+        <di:waypoint x="1725" y="350" />
+        <di:waypoint x="1725" y="95" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="WithdrawalOpened_di" bpmnElement="WithdrawalOpened">
         <dc:Bounds x="132" y="402" width="36" height="36" />

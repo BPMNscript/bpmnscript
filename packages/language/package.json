@@ -43,6 +43,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "chevrotain-allstar": "~0.5.0",
     "langium": "^4.4.2",
     "vscode-languageserver-types": "^3.18.6"
   },

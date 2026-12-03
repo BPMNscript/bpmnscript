@@ -51,6 +51,7 @@ process claim-settlement(
 def grade = claimAmount > 5000 ? "major" : "minor"
 execution.setVariable("mechanicsGrade", grade)
 ```
+        stop
       }
     }
     end InspectionReported

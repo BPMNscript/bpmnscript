@@ -4,15 +4,10 @@
 
 import { it, expect } from 'vitest';
 
-import { astToIr, irToXml, xmlToIr } from '@bpmn-script/transform';
+import { xmlToIr } from '@bpmn-script/transform';
 
-import { compareModels } from './helpers/model-equivalence.js';
-import {
-  parseToAst,
-  printDsl,
-  roundTrip,
-  validationErrors,
-} from './helpers/pipeline.js';
+import { rebuild } from './helpers/modeler-rebuild.js';
+import { roundTrip, validationErrors } from './helpers/pipeline.js';
 
 const TEXT = 'Ask "${approver}" first.\nThen wait.';
 const QUOTED = '"Ask \\"${approver}\\" first.\\nThen wait."';
@@ -42,13 +37,6 @@ const documentedLines = (dsl: string): string[] =>
     .split('\n')
     .filter((line) => line.includes('ocumentation:'))
     .map((line) => line.trim());
-
-async function reimported(xml: string) {
-  const { ir, warnings } = await xmlToIr(xml);
-  const dsl = printDsl(ir);
-  const rebuilt = await xmlToIr(await irToXml(astToIr(await parseToAst(dsl))));
-  return { ir, warnings, dsl, rebuilt: rebuilt.ir };
-}
 
 it.each([
   [
@@ -176,10 +164,10 @@ it.each([
     expect(documentedTags(run.xml)).toEqual([[tag, TEXT]]);
     expect(documentedLines(run.dsl)).toEqual(documentedLines(source));
 
-    const { ir, warnings, dsl, rebuilt } = await reimported(run.xml);
-    expect(warnings).toEqual([]);
-    expect(await validationErrors(dsl)).toEqual([]);
-    expect(compareModels(ir, rebuilt).differences).toEqual([]);
+    const rebuilt = await rebuild(run.xml);
+    expect(rebuilt.importWarnings).toEqual([]);
+    expect(await validationErrors(rebuilt.source)).toEqual([]);
+    expect(rebuilt.comparison.differences).toEqual([]);
   },
 );
 
@@ -196,7 +184,9 @@ it('keeps the documentation apart from the text of a condition moddle drops for 
     'xsi:type="tFormalExpression"',
   );
   expect(unprefixed).not.toBe(xml);
-  const { ir } = await xmlToIr(unprefixed);
+  const {
+    processes: [ir],
+  } = await xmlToIr(unprefixed);
   expect(
     ir.sequenceFlows
       .filter((flow) => flow.conditionExpression !== undefined)
@@ -213,7 +203,10 @@ it('reports the documentation of a repetition variable with no name instead of d
     '<bpmn:inputDataItem>',
   );
   expect(unnamed).not.toBe(xml);
-  const { ir, warnings } = await xmlToIr(unnamed);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(unnamed);
   expect(
     ir.flowElements.flatMap((el) => ('loop' in el ? [el.loop] : [])),
   ).toEqual([{ collection: 'lines' }]);
@@ -240,7 +233,8 @@ it.each([
     'a setting other than conditionDocumentation beside a condition',
     ['if (amount > 1, label: "x") {', '  step A', '}'],
     [
-      "only 'conditionDocumentation' can follow a condition inside its parentheses",
+      "only 'conditionDocumentation' can follow a condition inside its parentheses\n" +
+        "help: a gateway's label goes in the parens after the condition",
     ],
   ],
   [

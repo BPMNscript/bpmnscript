@@ -35,34 +35,26 @@
         <bpmn:outgoing>Flow_Gateway_claim-settlement_3_1_fork_AssessBodywork</bpmn:outgoing>
         <bpmn:outgoing>Flow_Gateway_claim-settlement_3_1_fork_GradeMechanics</bpmn:outgoing>
       </bpmn:parallelGateway>
-      <bpmn:parallelGateway id="Gateway_claim-settlement_3_1_join">
-        <bpmn:incoming>Flow_AssessBodywork_Gateway_claim-settlement_3_1_join</bpmn:incoming>
-        <bpmn:incoming>Flow_GradeMechanics_Gateway_claim-settlement_3_1_join</bpmn:incoming>
-        <bpmn:outgoing>Flow_Gateway_claim-settlement_3_1_join_InspectionReported</bpmn:outgoing>
-      </bpmn:parallelGateway>
       <bpmn:serviceTask id="AssessBodywork" name="Assess the bodywork" operaton:asyncBefore="true" operaton:expression="${bodyworkAssessor.assess(execution)}" operaton:resultVariable="bodyworkReport">
         <bpmn:extensionElements>
           <operaton:failedJobRetryTimeCycle>R3/PT5M</operaton:failedJobRetryTimeCycle>
         </bpmn:extensionElements>
         <bpmn:incoming>Flow_Gateway_claim-settlement_3_1_fork_AssessBodywork</bpmn:incoming>
-        <bpmn:outgoing>Flow_AssessBodywork_Gateway_claim-settlement_3_1_join</bpmn:outgoing>
+        <bpmn:outgoing>Flow_AssessBodywork_InspectionReported</bpmn:outgoing>
       </bpmn:serviceTask>
       <bpmn:scriptTask id="GradeMechanics" name="Grade the mechanical damage" scriptFormat="groovy" operaton:asyncBefore="true" operaton:jobPriority="80" operaton:resultVariable="mechanicsGrade">
         <bpmn:incoming>Flow_Gateway_claim-settlement_3_1_fork_GradeMechanics</bpmn:incoming>
-        <bpmn:outgoing>Flow_GradeMechanics_Gateway_claim-settlement_3_1_join</bpmn:outgoing>
         <bpmn:script>def grade = claimAmount &gt; 5000 ? "major" : "minor"
 execution.setVariable("mechanicsGrade", grade)
 </bpmn:script>
       </bpmn:scriptTask>
       <bpmn:endEvent id="InspectionReported">
-        <bpmn:incoming>Flow_Gateway_claim-settlement_3_1_join_InspectionReported</bpmn:incoming>
+        <bpmn:incoming>Flow_AssessBodywork_InspectionReported</bpmn:incoming>
       </bpmn:endEvent>
       <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_1_fork_AssessBodywork" sourceRef="Gateway_claim-settlement_3_1_fork" targetRef="AssessBodywork" />
-      <bpmn:sequenceFlow id="Flow_AssessBodywork_Gateway_claim-settlement_3_1_join" sourceRef="AssessBodywork" targetRef="Gateway_claim-settlement_3_1_join" />
       <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_1_fork_GradeMechanics" sourceRef="Gateway_claim-settlement_3_1_fork" targetRef="GradeMechanics" />
-      <bpmn:sequenceFlow id="Flow_GradeMechanics_Gateway_claim-settlement_3_1_join" sourceRef="GradeMechanics" targetRef="Gateway_claim-settlement_3_1_join" />
       <bpmn:sequenceFlow id="Flow_InspectionOrdered_Gateway_claim-settlement_3_1_fork" sourceRef="InspectionOrdered" targetRef="Gateway_claim-settlement_3_1_fork" />
-      <bpmn:sequenceFlow id="Flow_Gateway_claim-settlement_3_1_join_InspectionReported" sourceRef="Gateway_claim-settlement_3_1_join" targetRef="InspectionReported" />
+      <bpmn:sequenceFlow id="Flow_AssessBodywork_InspectionReported" sourceRef="AssessBodywork" targetRef="InspectionReported" />
     </bpmn:subProcess>
     <bpmn:intermediateCatchEvent id="Catch_claim-settlement_4" operaton:asyncBefore="true">
       <bpmn:incoming>Flow_InspectVehicle_Catch_claim-settlement_4</bpmn:incoming>
@@ -171,37 +163,37 @@ execution.setVariable("mechanicsGrade", grade)
         <dc:Bounds x="25" y="170" width="550" height="220" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="InspectVehicle_di" bpmnElement="InspectVehicle" isExpanded="true">
-        <dc:Bounds x="925" y="170" width="850" height="360" />
+        <dc:Bounds x="925" y="170" width="700" height="360" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Catch_claim-settlement_4_di" bpmnElement="Catch_claim-settlement_4">
-        <dc:Bounds x="1857" y="192" width="36" height="36" />
+        <dc:Bounds x="1707" y="192" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="OrderRepair_di" bpmnElement="OrderRepair">
-        <dc:Bounds x="1975" y="170" width="100" height="80" />
+        <dc:Bounds x="1825" y="170" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Gateway_claim-settlement_6_split_di" bpmnElement="Gateway_claim-settlement_6_split" isMarkerVisible="true">
-        <dc:Bounds x="2150" y="185" width="50" height="50" />
+        <dc:Bounds x="2000" y="185" width="50" height="50" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="PayoutReviewNeeded_di" bpmnElement="PayoutReviewNeeded">
-        <dc:Bounds x="2307" y="192" width="36" height="36" />
+        <dc:Bounds x="2157" y="192" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Gateway_claim-settlement_6_join_di" bpmnElement="Gateway_claim-settlement_6_join" isMarkerVisible="true">
-        <dc:Bounds x="2450" y="185" width="50" height="50" />
+        <dc:Bounds x="2300" y="185" width="50" height="50" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="ApprovePayout_di" bpmnElement="ApprovePayout">
-        <dc:Bounds x="2575" y="170" width="100" height="80" />
+        <dc:Bounds x="2425" y="170" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Boundary_ApprovePayout_timer_di" bpmnElement="Boundary_ApprovePayout_timer">
-        <dc:Bounds x="2607" y="232" width="36" height="36" />
+        <dc:Bounds x="2457" y="232" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="ClaimSettled_di" bpmnElement="ClaimSettled">
-        <dc:Bounds x="2757" y="192" width="36" height="36" />
+        <dc:Bounds x="2607" y="192" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="NudgeApprover_di" bpmnElement="NudgeApprover">
-        <dc:Bounds x="2725" y="590" width="100" height="80" />
+        <dc:Bounds x="2575" y="590" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="EndEvent_Boundary_ApprovePayout_timer_di" bpmnElement="EndEvent_Boundary_ApprovePayout_timer">
-        <dc:Bounds x="2907" y="612" width="36" height="36" />
+        <dc:Bounds x="2757" y="612" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_ClaimFiled_TriageClaim_di" bpmnElement="Flow_ClaimFiled_TriageClaim">
         <di:waypoint x="93" y="70" />
@@ -227,47 +219,47 @@ execution.setVariable("mechanicsGrade", grade)
         <di:waypoint x="825" y="95" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_InspectVehicle_Catch_claim-settlement_4_di" bpmnElement="Flow_InspectVehicle_Catch_claim-settlement_4">
-        <di:waypoint x="1775" y="210" />
-        <di:waypoint x="1857" y="210" />
+        <di:waypoint x="1625" y="210" />
+        <di:waypoint x="1707" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Catch_claim-settlement_4_OrderRepair_di" bpmnElement="Flow_Catch_claim-settlement_4_OrderRepair">
-        <di:waypoint x="1893" y="210" />
-        <di:waypoint x="1975" y="210" />
+        <di:waypoint x="1743" y="210" />
+        <di:waypoint x="1825" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_OrderRepair_Gateway_claim-settlement_6_split_di" bpmnElement="Flow_OrderRepair_Gateway_claim-settlement_6_split">
-        <di:waypoint x="2075" y="210" />
-        <di:waypoint x="2150" y="210" />
+        <di:waypoint x="1925" y="210" />
+        <di:waypoint x="2000" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_6_split_PayoutReviewNeeded_di" bpmnElement="Flow_Gateway_claim-settlement_6_split_PayoutReviewNeeded">
-        <di:waypoint x="2200" y="210" />
-        <di:waypoint x="2307" y="210" />
+        <di:waypoint x="2050" y="210" />
+        <di:waypoint x="2157" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_6_split_default_di" bpmnElement="Flow_Gateway_claim-settlement_6_split_default">
-        <di:waypoint x="2175" y="235" />
-        <di:waypoint x="2175" y="280" />
-        <di:waypoint x="2475" y="280" />
-        <di:waypoint x="2475" y="235" />
+        <di:waypoint x="2025" y="235" />
+        <di:waypoint x="2025" y="280" />
+        <di:waypoint x="2325" y="280" />
+        <di:waypoint x="2325" y="235" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_PayoutReviewNeeded_Gateway_claim-settlement_6_join_di" bpmnElement="Flow_PayoutReviewNeeded_Gateway_claim-settlement_6_join">
-        <di:waypoint x="2343" y="210" />
-        <di:waypoint x="2450" y="210" />
+        <di:waypoint x="2193" y="210" />
+        <di:waypoint x="2300" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_6_join_ApprovePayout_di" bpmnElement="Flow_Gateway_claim-settlement_6_join_ApprovePayout">
-        <di:waypoint x="2500" y="210" />
-        <di:waypoint x="2575" y="210" />
+        <di:waypoint x="2350" y="210" />
+        <di:waypoint x="2425" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_ApprovePayout_ClaimSettled_di" bpmnElement="Flow_ApprovePayout_ClaimSettled">
-        <di:waypoint x="2675" y="210" />
-        <di:waypoint x="2757" y="210" />
+        <di:waypoint x="2525" y="210" />
+        <di:waypoint x="2607" y="210" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_Boundary_ApprovePayout_timer_NudgeApprover_di" bpmnElement="Flow_Boundary_ApprovePayout_timer_NudgeApprover">
-        <di:waypoint x="2625" y="268" />
-        <di:waypoint x="2625" y="630" />
-        <di:waypoint x="2725" y="630" />
+        <di:waypoint x="2475" y="268" />
+        <di:waypoint x="2475" y="630" />
+        <di:waypoint x="2575" y="630" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_NudgeApprover_EndEvent_Boundary_ApprovePayout_timer_di" bpmnElement="Flow_NudgeApprover_EndEvent_Boundary_ApprovePayout_timer">
-        <di:waypoint x="2825" y="630" />
-        <di:waypoint x="2907" y="630" />
+        <di:waypoint x="2675" y="630" />
+        <di:waypoint x="2757" y="630" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="ReviewRequested_di" bpmnElement="ReviewRequested">
         <dc:Bounds x="132" y="262" width="36" height="36" />
@@ -295,11 +287,8 @@ execution.setVariable("mechanicsGrade", grade)
       <bpmndi:BPMNShape id="AssessBodywork_di" bpmnElement="AssessBodywork">
         <dc:Bounds x="1300" y="240" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Gateway_claim-settlement_3_1_join_di" bpmnElement="Gateway_claim-settlement_3_1_join">
-        <dc:Bounds x="1475" y="255" width="50" height="50" />
-      </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="InspectionReported_di" bpmnElement="InspectionReported">
-        <dc:Bounds x="1632" y="262" width="36" height="36" />
+        <dc:Bounds x="1482" y="262" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="GradeMechanics_di" bpmnElement="GradeMechanics">
         <dc:Bounds x="1300" y="380" width="100" height="80" />
@@ -317,18 +306,9 @@ execution.setVariable("mechanicsGrade", grade)
         <di:waypoint x="1200" y="420" />
         <di:waypoint x="1300" y="420" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_AssessBodywork_Gateway_claim-settlement_3_1_join_di" bpmnElement="Flow_AssessBodywork_Gateway_claim-settlement_3_1_join">
+      <bpmndi:BPMNEdge id="Flow_AssessBodywork_InspectionReported_di" bpmnElement="Flow_AssessBodywork_InspectionReported">
         <di:waypoint x="1400" y="280" />
-        <di:waypoint x="1475" y="280" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_Gateway_claim-settlement_3_1_join_InspectionReported_di" bpmnElement="Flow_Gateway_claim-settlement_3_1_join_InspectionReported">
-        <di:waypoint x="1525" y="280" />
-        <di:waypoint x="1632" y="280" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_GradeMechanics_Gateway_claim-settlement_3_1_join_di" bpmnElement="Flow_GradeMechanics_Gateway_claim-settlement_3_1_join">
-        <di:waypoint x="1400" y="420" />
-        <di:waypoint x="1500" y="420" />
-        <di:waypoint x="1500" y="305" />
+        <di:waypoint x="1482" y="280" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

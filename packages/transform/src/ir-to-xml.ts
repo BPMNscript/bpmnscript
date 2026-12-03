@@ -6,9 +6,13 @@
 
 import {
   ENGINE_KEYS,
-  EXPRESSION_OPEN,
+  EXPRESSION_ANYWHERE,
+  FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
+  VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
 } from '@bpmn-script/language';
 import {
   BpmnModdle,
@@ -20,13 +24,23 @@ import { layoutProcess } from 'bpmn-auto-layout';
 
 import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
+import { holdsAssociations, layoutInputXml } from './compensation-layout.js';
+import {
+  orderOutgoingForLayout,
+  reverseSplitsForLayout,
+} from './layout-order.js';
+import { composePools, processDiagram } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
+  BpmnDocument,
   BpmnProcess,
+  CallableBinding,
   CallActivity,
   CallVariableMapper,
   CallVariableMapping,
   CodeBinding,
+  ConditionValue,
+  ConnectorBinding,
   ErrorMapping,
   EventDefinition,
   ExecutionListener,
@@ -35,23 +49,28 @@ import type {
   FlowContainer,
   FlowElement,
   FormField,
+  FormReference,
   FormFieldConstraint,
-  FormFieldType,
-  Gateway,
+  FormProperty,
   IoParameter,
   IoValue,
   JobSettings,
   ListenerBinding,
+  ScriptSource,
   ScriptValue,
   SequenceFlow,
   ServiceTaskBinding,
   TaskListener,
-  VersionBinding,
+  VariableDeclaration,
 } from './ir/types.js';
 import {
   carriesFields,
+  conditionSource,
+  eachElement,
   eventIdentities,
-  isGateway,
+  FORM_FIELD_TYPE_TO_OPERATON,
+  isActivity,
+  isHandler,
   repeats,
 } from './ir/types.js';
 
@@ -60,9 +79,6 @@ import {
  * definition's category; it never fetches it as a URI.
  */
 const TARGET_NAMESPACE = 'http://bpmnscript.io/processes';
-
-/** Written when a process authors none; the printer omits exactly this value. */
-export const HISTORY_TIME_TO_LIVE = 'P30D';
 
 // Imported statically so the transform has no Node-only code and bundles for
 // the browser as is.
@@ -86,24 +102,186 @@ interface IrToXmlOptions {
   exporterVersion?: string;
 }
 
+/**
+ * One process lays out alone and keeps a diagram on its process. Several share
+ * one collaboration with a pool each, because a viewer opens only a document's
+ * first diagram.
+ */
 export async function irToXml(
-  process: BpmnProcess,
+  document: BpmnDocument,
   options?: IrToXmlOptions,
 ): Promise<string> {
+  const [first] = document;
   const moddle = createModdle();
 
-  // Before the process, so each catch and throw can wire its ref as it is created.
-  const roots = synthesizeRootElements(moddle, process);
+  // Before the processes, so each catch and throw can wire its ref as it is created.
+  const roots = synthesizeRootElements(moddle, document);
+  const processElements = document.map((process) =>
+    buildProcess(moddle, process, roots),
+  );
+  const collaboration =
+    processElements.length > 1
+      ? buildCollaboration(moddle, processElements, roots.taken)
+      : undefined;
 
-  const processAttrs: Record<string, unknown> = {
+  const diagrams =
+    collaboration === undefined
+      ? buildSubProcessExpansionHint(moddle, processElements[0]!)
+      : [];
+  const sharedRoots = [
+    ...roots.errorByCode.values(),
+    ...roots.escalationByCode.values(),
+    ...roots.messageByName.values(),
+    ...roots.signalByName.values(),
+  ];
+  const definitions = moddle.create('bpmn:Definitions', {
+    id: resolveCollision(`Definitions_${first.id}`, roots.taken),
+    targetNamespace: TARGET_NAMESPACE,
+    exporter: 'BPMNscript',
+    exporterVersion: options?.exporterVersion ?? '0.0.0',
+    rootElements: [
+      ...(collaboration !== undefined ? [collaboration] : []),
+      ...processElements,
+      ...sharedRoots,
+    ],
+    ...(diagrams.length > 0 ? { diagrams } : {}),
+  });
+
+  const { xml } = await moddle.toXML(definitions, { format: true });
+
+  // `bpmn-auto-layout` re-parses and drops whatever draws a warning (illegal or
+  // duplicate id) without error, so warnings are surfaced here first.
+  const { warnings } = await createModdle().fromXML(xml);
+  if (warnings.length > 0) {
+    throw new Error(
+      `irToXml produced a document bpmn-moddle cannot read back: ${warnings[0]!.message}`,
+    );
+  }
+
+  // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
+  // deployment on a bounds-less shape, so the fallback drops the diagram.
+  const failed = async (cause: unknown): Promise<never> => {
+    definitions.diagrams = undefined;
+    const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
+      format: true,
+    });
+    throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
+  };
+
+  if (collaboration === undefined && !holdsAssociations(processElements[0]!)) {
+    try {
+      return writtenXml(
+        await layOutWithRetry(processElements, async (reversed) =>
+          layoutProcess(
+            reversed
+              ? (await moddle.toXML(definitions, { format: true })).xml
+              : xml,
+          ),
+        ),
+      );
+    } catch (cause) {
+      return failed(cause);
+    }
+  }
+
+  let laidOut: string[];
+  try {
+    laidOut = await layOutWithRetry(processElements, () =>
+      Promise.all(
+        processElements.map((processElement) =>
+          layoutAlone(moddle, processElement, sharedRoots),
+        ),
+      ),
+    );
+  } catch (cause) {
+    return failed(cause);
+  }
+  definitions.diagrams = [
+    collaboration === undefined
+      ? await processDiagram(moddle, processElements[0]!, laidOut[0]!)
+      : await composePools(moddle, collaboration, laidOut),
+  ];
+  const { xml: laidOutXml } = await moddle.toXML(definitions, { format: true });
+  return writtenXml(laidOutXml);
+}
+
+/**
+ * `attempt(false)` lays out the processes as built. When the library cannot,
+ * `attempt(true)` runs once more with every split's flows listed the other
+ * way round, which the library places differently (see `layout-order.ts`).
+ * The first failure is the one reported.
+ */
+async function layOutWithRetry<T>(
+  processElements: readonly ModdleElement[],
+  attempt: (reversed: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await attempt(false);
+  } catch (first) {
+    for (const processElement of processElements) {
+      reverseSplitsForLayout(processElement);
+    }
+    try {
+      return await attempt(true);
+    } catch {
+      throw first;
+    }
+  }
+}
+
+/**
+ * `bpmn-auto-layout` lays out only a document's first process, so each one is
+ * laid out from a document of its own. The shared roots come along, or the
+ * library's re-parse leaves the process's event references unresolved. Only
+ * the diagram of the result is used, so the layout input may differ from the
+ * written process.
+ */
+async function layoutAlone(
+  moddle: BpmnModdleInstance,
+  processElement: ModdleElement,
+  sharedRoots: readonly ModdleElement[],
+): Promise<string> {
+  const diagrams = buildSubProcessExpansionHint(moddle, processElement);
+  const alone = moddle.create('bpmn:Definitions', {
+    targetNamespace: TARGET_NAMESPACE,
+    rootElements: [processElement, ...sharedRoots],
+    ...(diagrams.length > 0 ? { diagrams } : {}),
+  });
+  return layoutProcess(await layoutInputXml(moddle, alone, processElement));
+}
+
+/** A participant shows its process under the name the process carries. */
+function buildCollaboration(
+  moddle: BpmnModdleInstance,
+  processElements: readonly ModdleElement[],
+  taken: Set<string>,
+): ModdleElement {
+  return moddle.create('bpmn:Collaboration', {
+    id: claimId(`Collaboration_${processElements[0].id}`, taken),
+    participants: processElements.map((processElement) =>
+      moddle.create('bpmn:Participant', {
+        id: claimId(`Participant_${processElement.id}`, taken),
+        name: processElement.name,
+        processRef: processElement,
+      }),
+    ),
+  });
+}
+
+function buildProcess(
+  moddle: BpmnModdleInstance,
+  process: BpmnProcess,
+  documentRoots: RootElementIndex,
+): ModdleElement {
+  const roots = { ...documentRoots, activityRefs: new Map() };
+  const processElement = moddle.create('bpmn:Process', {
     id: process.id,
-    name: process.name ?? humanize(process.id),
+    name: process.name ?? derivedName(process),
     ...documentationChild(moddle, process.documentation),
     isExecutable: process.isExecutable,
-    // Suppressing the default belongs on import: round-trip comparison spreads the
-    // whole container, so suppressing it here would mismatch source and reimport.
-    'operaton:historyTimeToLive':
-      process.historyTimeToLive ?? HISTORY_TIME_TO_LIVE,
+    ...(process.historyTimeToLive !== undefined
+      ? { 'operaton:historyTimeToLive': process.historyTimeToLive }
+      : {}),
     ...(process.versionTag !== undefined
       ? { 'operaton:versionTag': process.versionTag }
       : {}),
@@ -120,47 +298,50 @@ export async function irToXml(
           ),
         }
       : {}),
-    flowElements: buildContainerChildren(moddle, process, roots),
-  };
-  const processElement = moddle.create('bpmn:Process', processAttrs);
-
-  const diagrams = buildSubProcessExpansionHint(moddle, processElement);
-  const definitions = moddle.create('bpmn:Definitions', {
-    id: resolveCollision(`Definitions_${process.id}`, roots.taken),
-    targetNamespace: TARGET_NAMESPACE,
-    exporter: 'BPMNscript',
-    exporterVersion: options?.exporterVersion ?? '0.0.0',
-    rootElements: [
-      processElement,
-      ...roots.errorByCode.values(),
-      ...roots.escalationByCode.values(),
-      ...roots.messageByName.values(),
-      ...roots.signalByName.values(),
-    ],
-    ...(diagrams.length > 0 ? { diagrams } : {}),
+    ...(process.jobPriority !== undefined
+      ? { 'operaton:jobPriority': process.jobPriority }
+      : {}),
+    ...(process.taskPriority !== undefined
+      ? { 'operaton:taskPriority': process.taskPriority }
+      : {}),
+    ...(process.executionListeners !== undefined
+      ? {
+          extensionElements: moddle.create('bpmn:ExtensionElements', {
+            values: buildExecutionListeners(
+              moddle,
+              process.executionListeners,
+              roots,
+            ),
+          }),
+        }
+      : {}),
+    ...buildContainerChildren(moddle, process, roots),
   });
+  resolveActivityRefs(processElement, roots.activityRefs);
+  return processElement;
+}
 
-  const { xml } = await moddle.toXML(definitions, { format: true });
-
-  // `bpmn-auto-layout` re-parses and drops whatever draws a warning (illegal or
-  // duplicate id) without error, so warnings are surfaced here first.
-  const { warnings } = await createModdle().fromXML(xml);
-  if (warnings.length > 0) {
-    throw new Error(
-      `IR to XML produced a document bpmn-moddle cannot re-read: ${warnings[0]!.message}`,
-    );
-  }
-
-  try {
-    return writtenXml(await layoutProcess(xml));
-  } catch (cause) {
-    // The expansion hint has no `dc:Bounds`, and `BpmnParse.parseDIBounds` fails
-    // deployment on a bounds-less shape, so the fallback drops the diagram.
-    definitions.diagrams = undefined;
-    const { xml: xmlWithoutDiagram } = await moddle.toXML(definitions, {
-      format: true,
-    });
-    throw new LayoutError(writtenXml(xmlWithoutDiagram), cause);
+/** The validator refuses a target outside the throw's process, so a miss is an internal bug. */
+function resolveActivityRefs(
+  processElement: ModdleElement,
+  activityRefs: Map<ModdleElement, string>,
+): void {
+  const byId = new Map<string, ModdleElement>();
+  const visit = (container: ModdleElement): void => {
+    for (const element of container.flowElements ?? []) {
+      byId.set(element.id, element);
+      visit(element);
+    }
+  };
+  visit(processElement);
+  for (const [definition, activityRef] of activityRefs) {
+    const target = byId.get(activityRef);
+    if (target === undefined) {
+      throw new Error(
+        `a compensation throw in process '${processElement.id}' targets '${activityRef}' outside that process`,
+      );
+    }
+    definition.activityRef = target;
   }
 }
 
@@ -202,6 +383,8 @@ function escapeAttributeWhitespace(xml: string): string {
   );
 }
 
+type CodeDeclaration = { name: string; code: string; message?: string };
+
 /** `taken` holds every id in the document, the `bpmn:Definitions` id included. */
 interface RootElementIndex {
   errorByCode: Map<string, ModdleElement>;
@@ -209,33 +392,52 @@ interface RootElementIndex {
   messageByName: Map<string, ModdleElement>;
   signalByName: Map<string, ModdleElement>;
   taken: Set<string>;
+  /**
+   * Compensation definitions of the process being built, with the id of the
+   * activity each targets, fresh per process. A target can sit in the block
+   * around the throw, which is created after it, so references resolve once
+   * the process is complete.
+   */
+  activityRefs: Map<ModdleElement, string>;
 }
 
 /**
  * Roots come from usage plus declarations: an unraised declaration and an
- * undeclared code both still emit one, so a hand-built IR deploys.
+ * undeclared code both still emit one, so a hand-built IR deploys. Every
+ * process of the file shares them, as `BpmnParse` parses roots once per file.
  */
 function synthesizeRootElements(
   moddle: BpmnModdleInstance,
-  process: BpmnProcess,
+  document: BpmnDocument,
 ): RootElementIndex {
-  const { errorCodes, escalationCodes, messageNames, signalNames } =
-    eventIdentities(process);
-  const errorDecls = new Map(
-    (process.errorDecls ?? []).map((d) => [d.code, d]),
-  );
-  const escalationDecls = new Map(
-    (process.escalationDecls ?? []).map((d) => [d.code, d]),
-  );
-  for (const code of errorDecls.keys()) errorCodes.add(code);
-  for (const code of escalationDecls.keys()) escalationCodes.add(code);
-
+  const errorCodes = new Set<string>();
+  const escalationCodes = new Set<string>();
+  const messageNames = new Set<string>();
+  const signalNames = new Set<string>();
+  const errorDecls = new Map<string, MergedDeclaration>();
+  const escalationDecls = new Map<string, MergedDeclaration>();
   const taken = new Set<string>();
-  collectElementIds(process, taken);
+  for (const process of document) {
+    const identities = eventIdentities(process);
+    for (const code of identities.errorCodes) errorCodes.add(code);
+    for (const code of identities.escalationCodes) escalationCodes.add(code);
+    for (const name of identities.messageNames) messageNames.add(name);
+    for (const name of identities.signalNames) signalNames.add(name);
+    const thrown = thrownErrorCodes(process);
+    for (const decl of process.errorDecls ?? []) {
+      errorCodes.add(decl.code);
+      mergeDeclaration(errorDecls, decl, thrown.has(decl.code));
+    }
+    for (const decl of process.escalationDecls ?? []) {
+      escalationCodes.add(decl.code);
+      mergeDeclaration(escalationDecls, decl, false);
+    }
+    collectElementIds(process, taken);
+  }
 
   const errorByCode = new Map<string, ModdleElement>();
   for (const code of errorCodes) {
-    const decl = errorDecls.get(code);
+    const decl = errorDecls.get(code)?.decl;
     const attrs: Record<string, unknown> = {
       id: claimRootId('Error_', code, taken),
       name: decl?.name ?? code,
@@ -253,7 +455,7 @@ function synthesizeRootElements(
       code,
       moddle.create('bpmn:Escalation', {
         id: claimRootId('Escalation_', code, taken),
-        name: escalationDecls.get(code)?.name ?? code,
+        name: escalationDecls.get(code)?.decl.name ?? code,
         escalationCode: code,
       }),
     );
@@ -275,7 +477,14 @@ function synthesizeRootElements(
     taken,
   );
 
-  return { errorByCode, escalationByCode, messageByName, signalByName, taken };
+  return {
+    errorByCode,
+    escalationByCode,
+    messageByName,
+    signalByName,
+    taken,
+    activityRefs: new Map(),
+  };
 }
 
 /** The name is the engine-side identity, so every use shares one root. */
@@ -292,6 +501,62 @@ function synthesizeNamedRoots(
     byName.set(name, moddle.create(type, { id, name }));
   }
   return byName;
+}
+
+interface MergedDeclaration {
+  decl: CodeDeclaration;
+  /** A declaration without a message whose process throws the code. */
+  thrownWithout: boolean;
+}
+
+/** Only an error end event carries its root's message; a catch reads the code alone. */
+function thrownErrorCodes(process: BpmnProcess): Set<string> {
+  const codes = new Set<string>();
+  for (const el of eachElement(process)) {
+    if (
+      el.kind === 'endEvent' &&
+      el.eventDefinition?.kind === 'error' &&
+      el.eventDefinition.errorCode !== undefined
+    ) {
+      codes.add(el.eventDefinition.errorCode);
+    }
+  }
+  return codes;
+}
+
+/**
+ * One root per code, named by the first declaration. Its message is what every
+ * error end event of the code throws, so declarations that differ in it are
+ * refused, except a declaration without one whose process never throws it.
+ */
+function mergeDeclaration(
+  byCode: Map<string, MergedDeclaration>,
+  decl: CodeDeclaration,
+  throws: boolean,
+): void {
+  const thrownWithout = decl.message === undefined && throws;
+  const known = byCode.get(decl.code);
+  if (known === undefined) {
+    byCode.set(decl.code, { decl, thrownWithout });
+    return;
+  }
+  const message = known.decl.message ?? decl.message;
+  if (
+    (known.decl.message !== undefined &&
+      decl.message !== undefined &&
+      known.decl.message !== decl.message) ||
+    (message !== undefined && (known.thrownWithout || thrownWithout))
+  ) {
+    const shown = (text: string | undefined): string =>
+      text === undefined ? 'no message' : `'${text}'`;
+    throw new Error(
+      `error code '${decl.code}' has two messages, ${shown(known.decl.message)} and ${shown(decl.message)}`,
+    );
+  }
+  byCode.set(decl.code, {
+    decl: message === undefined ? known.decl : { ...known.decl, message },
+    thrownWithout: known.thrownWithout || thrownWithout,
+  });
 }
 
 function claimRootId(prefix: string, code: string, taken: Set<string>): string {
@@ -339,12 +604,16 @@ function serviceTaskBindingAttrs(
         ...(binding.binding === undefined
           ? {}
           : versionBindingAttrs('operaton:decisionRef', binding.binding)),
+        ...tenantAttr('operaton:decisionRef', binding.tenantId),
         ...(binding.mapDecisionResult === undefined
           ? {}
           : { 'operaton:mapDecisionResult': binding.mapDecisionResult }),
       };
     case 'builtin':
       return { 'operaton:type': binding.type };
+    // The Connect plug-in reads the connector off the extension elements.
+    case 'connector':
+      return {};
   }
 }
 
@@ -377,10 +646,14 @@ function buildEventDefinition(
   roots: RootElementIndex,
   owner: DefinitionOwner = {},
 ): ModdleElement {
-  return moddle.create(
+  const definition = moddle.create(
     EVENT_DEFINITION_TAG[def.kind],
     definitionAttrs(moddle, def, roots, owner),
   );
+  if (def.kind === 'compensation' && def.activityRef !== undefined) {
+    roots.activityRefs.set(definition, def.activityRef);
+  }
+  return definition;
 }
 
 /** No code means no `errorRef`/`escalationRef`: a ref-less definition catches any. */
@@ -414,15 +687,36 @@ function definitionAttrs(
       }
       return attrs;
     }
+    // Operaton reads a thrown message's binding, its fields and its connector,
+    // and a thrown signal's payload, off the definition element.
     case 'message':
       return {
-        messageRef: roots.messageByName.get(def.messageName),
+        ...(def.messageName === undefined
+          ? {}
+          : { messageRef: roots.messageByName.get(def.messageName) }),
         ...(owner.binding === undefined
           ? {}
           : serviceTaskBindingAttrs(owner.binding)),
+        ...definitionExtensions(
+          moddle,
+          owner.binding === undefined
+            ? []
+            : [
+                ...codeBindingFields(owner.binding).map((field) =>
+                  buildField(moddle, field),
+                ),
+                ...(owner.binding.kind === 'connector'
+                  ? [buildConnector(moddle, owner.binding)]
+                  : []),
+              ],
+        ),
       };
     case 'signal':
-      return { signalRef: roots.signalByName.get(def.signalName) };
+      return {
+        signalRef: roots.signalByName.get(def.signalName),
+        ...(def.async === true ? { 'operaton:async': true } : {}),
+        ...definitionExtensions(moddle, buildCallExtensionValues(moddle, def)),
+      };
     case 'timer':
       return {
         [TIMER_KIND_TO_CHILD[def.timerKind]]: formalExpression(
@@ -434,11 +728,17 @@ function definitionAttrs(
       };
     case 'conditional':
       return {
-        condition: formalExpression(
+        condition: conditionExpression(
           moddle,
           def.condition,
           def.conditionDocumentation,
         ),
+        ...(def.variableName === undefined
+          ? {}
+          : { [`operaton:${VARIABLE_NAME_KEY}`]: def.variableName }),
+        ...(def.variableEvents === undefined
+          ? {}
+          : { [`operaton:${VARIABLE_EVENTS_KEY}`]: def.variableEvents }),
       };
     case 'link':
       // The engine correlates link throw and catch by `name` alone; `source`/`target` go unread.
@@ -448,6 +748,17 @@ function definitionAttrs(
     case 'cancel':
       return {};
   }
+}
+
+function definitionExtensions(
+  moddle: BpmnModdleInstance,
+  values: ModdleElement[],
+): { extensionElements?: ModdleElement } {
+  return values.length === 0
+    ? {}
+    : {
+        extensionElements: moddle.create('bpmn:ExtensionElements', { values }),
+      };
 }
 
 function eventDefinitionAttrs(
@@ -468,6 +779,26 @@ function formalExpression(
 ): ModdleElement {
   return moddle.create('bpmn:FormalExpression', {
     body,
+    ...documentationChild(moddle, documentation),
+  });
+}
+
+/**
+ * `BpmnParse` runs a condition with a `language` attribute as a script and
+ * reads its path from `operaton:resource` on the same element.
+ */
+function conditionExpression(
+  moddle: BpmnModdleInstance,
+  condition: ConditionValue,
+  documentation?: string,
+): ModdleElement {
+  if (typeof condition === 'string') {
+    return formalExpression(moddle, condition, documentation);
+  }
+  return moddle.create('bpmn:FormalExpression', {
+    language: condition.format,
+    body: condition.code,
+    'operaton:resource': condition.resource,
     ...documentationChild(moddle, documentation),
   });
 }
@@ -526,12 +857,17 @@ function collectSubProcessElements(container: ModdleElement): ModdleElement[] {
   return result;
 }
 
+interface ContainerChildren {
+  flowElements: ModdleElement[];
+  artifacts?: ModdleElement[];
+}
+
 /** Every node and flow is created before the attach passes, which need moddle objects. */
 function buildContainerChildren(
   moddle: BpmnModdleInstance,
   container: FlowContainer,
   roots: RootElementIndex,
-): ModdleElement[] {
+): ContainerChildren {
   const flowNodeById = new Map<string, ModdleElement>();
   const sequenceFlowById = new Map<string, ModdleElement>();
 
@@ -542,18 +878,71 @@ function buildContainerChildren(
   for (const flow of container.sequenceFlows) {
     sequenceFlowById.set(
       flow.id,
-      createSequenceFlow(moddle, flow, flowNodeById),
+      createSequenceFlow(moddle, flow, flowNodeById, roots),
     );
   }
 
   attachIncomingOutgoing(container, flowNodeById, sequenceFlowById);
   attachDefaultFlows(container, flowNodeById, sequenceFlowById);
   attachBoundaryHosts(container, flowNodeById);
+  const associations = pairCompensationHandlers(
+    moddle,
+    container,
+    flowNodeById,
+    roots.taken,
+  );
+  const nodesInOrder = inEngineParseOrder(container.flowElements).map((n) =>
+    requireById(flowNodeById, n.id),
+  );
+  orderOutgoingForLayout(nodesInOrder);
 
-  return [
-    ...container.flowElements.map((n) => requireById(flowNodeById, n.id)),
-    ...container.sequenceFlows.map((f) => requireById(sequenceFlowById, f.id)),
-  ];
+  return {
+    flowElements: [
+      ...nodesInOrder,
+      ...container.sequenceFlows.map((f) =>
+        requireById(sequenceFlowById, f.id),
+      ),
+    ],
+    ...(associations.length > 0 ? { artifacts: associations } : {}),
+  };
+}
+
+/**
+ * `BpmnParse` reads intermediate throws and event sub-processes in document
+ * order and resolves an `activityRef` it has not met yet only through a later
+ * activity of that id in the block. A repeated step creates just its
+ * multi-instance body there, so it is written before everything that targets
+ * it. End events are read after the activities of their block.
+ */
+function inEngineParseOrder(elements: readonly FlowElement[]): FlowElement[] {
+  const repeated = new Map(
+    elements.flatMap((el) =>
+      'loop' in el && el.loop !== undefined ? [[el.id, el] as const] : [],
+    ),
+  );
+  const written = new Set<FlowElement>();
+  const write = (el: FlowElement | undefined): void => {
+    if (el !== undefined) written.add(el);
+  };
+  for (const el of elements) {
+    for (const target of earlyTargetsOf(el)) write(repeated.get(target));
+    write(el);
+  }
+  return [...written];
+}
+
+function earlyTargetsOf(el: FlowElement): string[] {
+  const targetOf = (node: FlowElement): string[] =>
+    (node.kind === 'intermediateThrowEvent' || node.kind === 'endEvent') &&
+    node.eventDefinition?.kind === 'compensation' &&
+    node.eventDefinition.activityRef !== undefined
+      ? [node.eventDefinition.activityRef]
+      : [];
+  if (el.kind === 'intermediateThrowEvent') return targetOf(el);
+  if (isHandler(el)) {
+    return el.flowElements.flatMap(targetOf);
+  }
+  return [];
 }
 
 function createFlowNode(
@@ -574,6 +963,7 @@ function createFlowNode(
     case 'startEvent': {
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
+        ...formReferenceAttrs(node),
         ...eventDefinitionAttrs(moddle, node.eventDefinition, roots, node),
         ...(node.initiator !== undefined
           ? { 'operaton:initiator': node.initiator }
@@ -616,16 +1006,19 @@ function createFlowNode(
     }
 
     case 'userTask': {
-      const attrs: Record<string, unknown> = { ...baseAttrs };
+      const attrs: Record<string, unknown> = {
+        ...baseAttrs,
+        ...formReferenceAttrs(node),
+      };
       for (const key of USER_TASK_VERBATIM_KEYS) {
         const value = node[key];
-        if (value !== undefined) attrs[`operaton:${key}`] = value;
+        if (value !== undefined) {
+          attrs[`operaton:${key}`] = value;
+        }
       }
-      if (node.formRef !== undefined) {
-        attrs['operaton:formRef'] = node.formRef.key;
-        Object.assign(
-          attrs,
-          versionBindingAttrs('operaton:formRef', node.formRef.binding),
+      if (node.variableDeclarations !== undefined) {
+        attrs.properties = node.variableDeclarations.map((declaration) =>
+          buildPropertyDeclaration(moddle, declaration),
         );
       }
       return moddle.create('bpmn:UserTask', attrs);
@@ -660,8 +1053,11 @@ function createFlowNode(
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
         scriptFormat: node.format,
-        script: node.code,
+        script: scriptBody(node),
       };
+      if (node.resource !== undefined) {
+        attrs['operaton:resource'] = node.resource;
+      }
       if (node.resultVariable !== undefined) {
         attrs['operaton:resultVariable'] = node.resultVariable;
       }
@@ -683,7 +1079,7 @@ function createFlowNode(
     case 'subProcess': {
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        flowElements: buildContainerChildren(moddle, node, roots),
+        ...buildContainerChildren(moddle, node, roots),
       };
       if (node.triggeredByEvent === true) {
         attrs.triggeredByEvent = true;
@@ -695,15 +1091,22 @@ function createFlowNode(
     }
 
     case 'callActivity': {
+      const isCase = node.calls === 'case';
+      const prefix = isCase ? 'operaton:case' : 'operaton:calledElement';
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        calledElement: node.calledElement,
+        ...(isCase
+          ? { 'operaton:caseRef': node.calledElement }
+          : { calledElement: node.calledElement }),
+        ...tenantAttr(prefix, node.tenantId),
       };
-      if (node.binding !== undefined) {
-        Object.assign(
-          attrs,
-          versionBindingAttrs('operaton:calledElement', node.binding),
-        );
+      // The engine has no version-tag lookup for a case, so the call would
+      // fail on every run.
+      if (
+        node.binding !== undefined &&
+        !(isCase && node.binding.kind === 'versionTag')
+      ) {
+        Object.assign(attrs, versionBindingAttrs(prefix, node.binding));
       }
       if (node.mapper !== undefined) {
         attrs[`operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[node.mapper.kind]}`] =
@@ -717,7 +1120,7 @@ function createFlowNode(
     default: {
       const exhaustive: never = node;
       throw new Error(
-        `Unhandled FlowElement kind: ${JSON.stringify(exhaustive)}`,
+        `unhandled FlowElement kind: ${JSON.stringify(exhaustive)}`,
       );
     }
   }
@@ -752,14 +1155,24 @@ export const VARIABLE_MAPPING_ATTR_BY_KIND: Record<
 
 function versionBindingAttrs(
   prefix: string,
-  binding: VersionBinding,
+  binding: CallableBinding,
 ): Record<string, unknown> {
   return {
     [`${prefix}Binding`]: binding.kind,
     ...(binding.kind === 'version'
       ? { [`${prefix}Version`]: binding.version }
       : {}),
+    ...(binding.kind === 'versionTag'
+      ? { [`${prefix}VersionTag`]: binding.versionTag }
+      : {}),
   };
+}
+
+function tenantAttr(
+  prefix: string,
+  tenantId: string | undefined,
+): Record<string, unknown> {
+  return tenantId === undefined ? {} : { [`${prefix}TenantId`]: tenantId };
 }
 
 /**
@@ -786,12 +1199,20 @@ function flowNodeDocumentation(
 }
 
 /**
- * Humanized from the id where the IR has no name, except for synthesized ids
- * (which humanize to noise) and surfaces without a label slot (`emit`,
- * `await`, `on`).
+ * The `name` the export writes on a process or an activity whose IR has none.
+ * Events, gateways and handlers get none: their ids are often synthesized
+ * and humanize to noise. The printer leaves out a label equal to it, so
+ * Operaton stores this name for an original that had none.
  */
+export function derivedName(
+  node: FlowElement | BpmnProcess,
+): string | undefined {
+  if (!('kind' in node)) return humanize(node.id);
+  return isActivity(node) ? humanize(node.id) : undefined;
+}
+
+/** Surfaces without a label slot (`emit`, `await`, `on`) write none. */
 function flowNodeName(node: FlowElement): string | undefined {
-  if (isGateway(node)) return node.name;
   switch (node.kind) {
     case 'intermediateThrowEvent':
     case 'intermediateCatchEvent':
@@ -802,15 +1223,8 @@ function flowNodeName(node: FlowElement): string | undefined {
         : undefined;
     case 'boundaryEvent':
       return undefined;
-    case 'startEvent':
-    case 'endEvent':
-      return node.name;
-    case 'subProcess':
-      return node.triggeredByEvent === true
-        ? node.name
-        : (node.name ?? humanize(node.id));
     default:
-      return node.name ?? humanize(node.id);
+      return node.name ?? derivedName(node);
   }
 }
 
@@ -869,6 +1283,24 @@ function loopCharacteristicsAttrs(
   };
 }
 
+/** One writer for the two owners Operaton opens a form on. */
+function formReferenceAttrs(node: FormReference): Record<string, unknown> {
+  return {
+    ...(node.formKey !== undefined ? { 'operaton:formKey': node.formKey } : {}),
+    ...(node.formRef !== undefined
+      ? {
+          'operaton:formRef': node.formRef.key,
+          ...(node.formRef.binding === undefined
+            ? {}
+            : versionBindingAttrs('operaton:formRef', node.formRef.binding)),
+          ...(node.formRef.version === undefined
+            ? {}
+            : { 'operaton:formRefVersion': node.formRef.version }),
+        }
+      : {}),
+  };
+}
+
 function jobSettingAttrs(node: JobSettings): Record<string, unknown> {
   const attrs: Record<string, unknown> = {};
   for (const key of ENGINE_KEYS) {
@@ -889,7 +1321,7 @@ function retryCycleElement(
       });
 }
 
-/** For carriers with no other extension group (gateways, ADR 0021; loop elements). */
+/** For a loop element, which carries no other extension group. */
 function bareJobSettingAttrs(
   moddle: BpmnModdleInstance,
   node: JobSettings,
@@ -909,9 +1341,6 @@ function engineSettingAttrs(
   node: FlowElement,
   roots: RootElementIndex,
 ): Record<string, unknown> {
-  if (isGateway(node)) {
-    return bareJobSettingAttrs(moddle, node);
-  }
   const attrs = jobSettingAttrs(node);
   const extensionElements = buildExtensionElements(moddle, node, roots);
   if (extensionElements !== undefined) {
@@ -920,8 +1349,6 @@ function engineSettingAttrs(
   return attrs;
 }
 
-type EngineNode = Exclude<FlowElement, Gateway>;
-
 /**
  * One assembler, so a node with two groups cannot have one overwrite the
  * other. Fixed order keeps output byte-stable; nothing contributed writes no
@@ -929,15 +1356,18 @@ type EngineNode = Exclude<FlowElement, Gateway>;
  */
 function buildExtensionElements(
   moddle: BpmnModdleInstance,
-  node: EngineNode,
+  node: FlowElement,
   roots: RootElementIndex,
 ): ModdleElement | undefined {
   const values: ModdleElement[] = [];
-  // Fields configure the implementation, so they precede the io block. A thrown
-  // message's binding has no field slot (ADR 0017).
+  // Fields and a connector configure the implementation, so they precede the
+  // io block. A thrown message's fields sit on its definition instead.
   if (node.kind === 'serviceTask') {
     for (const field of codeBindingFields(node.binding)) {
       values.push(buildField(moddle, field));
+    }
+    if (node.binding.kind === 'connector') {
+      values.push(buildConnector(moddle, node.binding));
     }
   }
   const inputOutput = buildInputOutput(moddle, node);
@@ -955,14 +1385,15 @@ function buildExtensionElements(
   if ('formFields' in node && node.formFields !== undefined) {
     values.push(buildFormData(moddle, node.formFields));
   }
+  if ('formProperties' in node) {
+    values.push(...buildFormProperties(moddle, node.formProperties ?? []));
+  }
   if (node.kind === 'callActivity') {
     values.push(...buildCallExtensionValues(moddle, node));
   }
-  for (const listener of node.executionListeners ?? []) {
-    values.push(
-      buildListener(moddle, 'operaton:ExecutionListener', listener, roots),
-    );
-  }
+  values.push(
+    ...buildExecutionListeners(moddle, node.executionListeners ?? [], roots),
+  );
   if (node.kind === 'userTask') {
     // `BpmnParse.parseTimeoutTaskListener` refuses a timeout listener without an
     // id, so each gets one minted; the importer drops it again.
@@ -987,10 +1418,31 @@ function buildExtensionElements(
     : undefined;
 }
 
+function buildExecutionListeners(
+  moddle: BpmnModdleInstance,
+  listeners: ExecutionListener[],
+  roots: RootElementIndex,
+): ModdleElement[] {
+  return listeners.map((listener) =>
+    buildListener(moddle, 'operaton:ExecutionListener', listener, roots),
+  );
+}
+
+function buildConnector(
+  moddle: BpmnModdleInstance,
+  binding: ConnectorBinding,
+): ModdleElement {
+  const inputOutput = buildInputOutput(moddle, binding);
+  return moddle.create('operaton:Connector', {
+    connectorId: binding.connectorId,
+    ...(inputOutput === undefined ? {} : { inputOutput }),
+  });
+}
+
 /** An empty direction still writes its list; only both absent drops the block. */
 function buildInputOutput(
   moddle: BpmnModdleInstance,
-  node: EngineNode,
+  node: FlowElement | ConnectorBinding,
 ): ModdleElement | undefined {
   const inputs = 'inputParameters' in node ? node.inputParameters : undefined;
   const outputs =
@@ -1056,7 +1508,7 @@ function buildIoValueElement(
       });
     default: {
       const exhaustive: never = value;
-      throw new Error(`Unhandled IoValue kind: ${JSON.stringify(exhaustive)}`);
+      throw new Error(`unhandled IoValue kind: ${JSON.stringify(exhaustive)}`);
     }
   }
 }
@@ -1068,8 +1520,9 @@ function codeBindingFields(
 }
 
 /**
- * `stringValue` is injected verbatim; `expression` (a value opening `${` or
- * `#{`) is evaluated per instantiation and serializes as a child.
+ * `stringValue` is injected verbatim; `expression` (a value holding `${` or
+ * `#{` without `literal`) is evaluated per instantiation, text around the
+ * template included, and serializes as a child.
  */
 function buildField(
   moddle: BpmnModdleInstance,
@@ -1077,7 +1530,7 @@ function buildField(
 ): ModdleElement {
   return moddle.create('operaton:Field', {
     name: field.name,
-    ...(EXPRESSION_OPEN.test(field.value)
+    ...(field.literal !== true && EXPRESSION_ANYWHERE.test(field.value)
       ? { expression: field.value }
       : { stringValue: field.value }),
   });
@@ -1086,7 +1539,7 @@ function buildField(
 function buildListener(
   moddle: BpmnModdleInstance,
   type: 'operaton:ExecutionListener' | 'operaton:TaskListener',
-  listener: ExecutionListener | TaskListener,
+  listener: { event: string; binding: ListenerBinding } | TaskListener,
   roots: RootElementIndex,
   id?: string,
 ): ModdleElement {
@@ -1133,17 +1586,17 @@ function buildScript(
 ): ModdleElement {
   return moddle.create('operaton:Script', {
     scriptFormat: value.format,
-    value: value.code,
+    resource: value.resource,
+    value: scriptBody(value),
   });
 }
 
-export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {
-  string: 'string',
-  number: 'long',
-  boolean: 'boolean',
-  date: 'date',
-  enum: 'enum',
-};
+/** A path makes the engine ignore the body, so an empty one beside it is left out. */
+function scriptBody(source: ScriptSource): string | undefined {
+  return source.code === '' && source.resource !== undefined
+    ? undefined
+    : source.code;
+}
 
 function buildFormData(
   moddle: BpmnModdleInstance,
@@ -1184,7 +1637,60 @@ function buildFormData(
         : {}),
     }),
   );
-  return moddle.create('operaton:FormData', { fields });
+  const businessKey = formFields.find((field) => field.businessKey === true);
+  return moddle.create('operaton:FormData', {
+    ...(businessKey !== undefined ? { businessKey: businessKey.id } : {}),
+    fields,
+  });
+}
+
+/** Each flag is written as `true` or `false`, the one spelling of the engine's ten. */
+function buildFormProperties(
+  moddle: BpmnModdleInstance,
+  formProperties: readonly FormProperty[],
+): ModdleElement[] {
+  const text = (value: string | boolean | undefined): string | undefined =>
+    value === undefined ? undefined : String(value);
+  return formProperties.map((property) =>
+    moddle.create('operaton:FormProperty', {
+      id: property.id,
+      name: property.name,
+      type:
+        property.type === undefined
+          ? undefined
+          : FORM_FIELD_TYPE_TO_OPERATON[property.type],
+      required: text(property.required),
+      readable: text(property.readable),
+      writable: text(property.writable),
+      variable: property.variable,
+      expression: property.expression,
+      datePattern: property.datePattern,
+      default: property.defaultValue,
+      values: (property.values ?? []).map((value) =>
+        moddle.create('operaton:Value', { id: value.id, name: value.label }),
+      ),
+    }),
+  );
+}
+
+/** `BpmnParse.parseProperty` reads `name`; `string` is the engine's default type, so it writes none. */
+function buildPropertyDeclaration(
+  moddle: BpmnModdleInstance,
+  declaration: VariableDeclaration,
+): ModdleElement {
+  const settings = Object.fromEntries(
+    VARIABLE_DECLARATION_ATTRIBUTE_KEYS.filter(
+      (key) => declaration[key] !== undefined,
+    ).map((key) => [`operaton:${key}`, declaration[key]]),
+  );
+  return moddle.create('bpmn:Property', {
+    ...(declaration.id === undefined ? {} : { id: declaration.id }),
+    name: declaration.name,
+    ...(declaration.type === 'string'
+      ? {}
+      : { 'operaton:type': declaration.type }),
+    ...settings,
+  });
 }
 
 /**
@@ -1231,9 +1737,10 @@ function buildConstraint(
   });
 }
 
+/** A thrown signal's payload takes the call activity's `in` forms and order. */
 function buildCallExtensionValues(
   moddle: BpmnModdleInstance,
-  node: CallActivity,
+  node: Pick<CallActivity, 'businessKey' | 'inMappings' | 'outMappings'>,
 ): ModdleElement[] {
   const values: ModdleElement[] = [];
   if (node.businessKey !== undefined) {
@@ -1269,11 +1776,13 @@ function callMappingAttrs(
 }
 
 /**
- * `${amount > 1000}` -> `amount > 1000`. The importer applies the same rule to
- * a flow's `name`.
+ * `${amount > 1000}` -> `amount > 1000`; a script's code, or the path it is
+ * loaded from. The importer applies the same rule to a flow's `name`.
  */
-export function conditionLabel(conditionExpression: string): string {
-  return conditionExpression.replace(/^\$\{([\s\S]*)\}$/, '$1');
+export function conditionLabel(condition: ConditionValue): string {
+  return typeof condition === 'string'
+    ? condition.replace(/^\$\{([\s\S]*)\}$/, '$1')
+    : conditionSource(condition).trim();
 }
 
 /** bpmn-moddle escapes the condition body itself. */
@@ -1281,16 +1790,29 @@ function createSequenceFlow(
   moddle: BpmnModdleInstance,
   flow: SequenceFlow,
   flowNodeById: Map<string, ModdleElement>,
+  roots: RootElementIndex,
 ): ModdleElement {
   const attrs: Record<string, unknown> = {
     id: flow.id,
     sourceRef: requireById(flowNodeById, flow.sourceRef),
     targetRef: requireById(flowNodeById, flow.targetRef),
   };
+  if (flow.takeListeners !== undefined) {
+    attrs.extensionElements = moddle.create('bpmn:ExtensionElements', {
+      values: flow.takeListeners.map((binding) =>
+        buildListener(
+          moddle,
+          'operaton:ExecutionListener',
+          { event: FLOW_LISTENER_EVENT, binding },
+          roots,
+        ),
+      ),
+    });
+  }
   if (flow.conditionExpression !== undefined) {
     // Viewers render `name`, not the condition, so the label makes routing readable.
     attrs.name = conditionLabel(flow.conditionExpression);
-    attrs.conditionExpression = formalExpression(
+    attrs.conditionExpression = conditionExpression(
       moddle,
       flow.conditionExpression,
       flow.conditionDocumentation,
@@ -1329,14 +1851,14 @@ function attachDefaultFlows(
     if (defaultFlowId === undefined) continue;
     if ('loop' in node && repeats(node.loop)) {
       throw new Error(
-        `${node.kind} "${node.id}" is repeated and declares default flow "${defaultFlowId}", which the engine can never take.`,
+        `${node.kind} '${node.id}' repeats, so Operaton never takes its default flow`,
       );
     }
     const owner = requireById(flowNodeById, node.id);
     const defaultFlow = sequenceFlowById.get(defaultFlowId);
     if (defaultFlow === undefined) {
       throw new Error(
-        `${node.kind} "${node.id}" declares default flow "${defaultFlowId}" that does not exist.`,
+        `${node.kind} '${node.id}' declares default flow '${defaultFlowId}', which does not exist`,
       );
     }
     owner.default = defaultFlow;
@@ -1354,19 +1876,63 @@ function attachBoundaryHosts(
     const host = flowNodeById.get(node.attachedToRef);
     if (host === undefined) {
       throw new Error(
-        `BoundaryEvent "${node.id}" is attached to "${node.attachedToRef}", which is not a flow element of this container.`,
+        `boundary event '${node.id}' is attached to '${node.attachedToRef}' outside its container`,
       );
     }
     boundaryElement.attachedToRef = host;
   }
 }
 
+/**
+ * Operaton pairs a compensation boundary with its handler only through an
+ * association, and parses `isForCompensation` activities after every flow, so
+ * a handler with a sequence flow fails deployment. The association sits beside
+ * the boundary: for a repeated host, only there does the engine parse the
+ * handler into the repetition.
+ */
+function pairCompensationHandlers(
+  moddle: BpmnModdleInstance,
+  container: FlowContainer,
+  flowNodeById: Map<string, ModdleElement>,
+  taken: Set<string>,
+): ModdleElement[] {
+  const associations: ModdleElement[] = [];
+  for (const node of container.flowElements) {
+    if (node.kind !== 'boundaryEvent' || node.compensationHandler === undefined)
+      continue;
+    const handlerId = node.compensationHandler;
+    const handler = container.flowElements.find((el) => el.id === handlerId);
+    if (handler === undefined || !isActivity(handler)) {
+      throw new Error(
+        `boundary event '${node.id}' refers to handler '${handlerId}' outside its container`,
+      );
+    }
+    const flow = container.sequenceFlows.find(
+      (f) => f.sourceRef === handlerId || f.targetRef === handlerId,
+    );
+    if (flow !== undefined) {
+      throw new Error(
+        `compensation handler '${handlerId}' has sequence flow '${flow.id}', which Operaton refuses`,
+      );
+    }
+    const handlerElement = requireById(flowNodeById, handlerId);
+    handlerElement.isForCompensation = true;
+    associations.push(
+      moddle.create('bpmn:Association', {
+        id: claimId(`Association_${node.id}`, taken),
+        associationDirection: 'One',
+        sourceRef: requireById(flowNodeById, node.id),
+        targetRef: handlerElement,
+      }),
+    );
+  }
+  return associations;
+}
+
 function requireById<T>(map: Map<string, T>, id: string): T {
   const value = map.get(id);
   if (value === undefined) {
-    throw new Error(
-      `Internal error: no moddle element registered for id "${id}".`,
-    );
+    throw new Error(`no moddle element registered for id '${id}'`);
   }
   return value;
 }

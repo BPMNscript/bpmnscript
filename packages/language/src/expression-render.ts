@@ -23,6 +23,16 @@ import {
   isVarRef,
 } from './generated/ast.js';
 
+/**
+ * `String(5.0)` is `5`, which JUEL reads as a Long, and a comparison with a
+ * Long converts the other side to Long, so a String `"4.5"` there fails where
+ * the decimal converts it to Double.
+ */
+export function decimalLiteralText(value: number): string {
+  const text = String(value);
+  return /[.e]/.test(text) ? text : `${text}.0`;
+}
+
 /** A bare `-5` parses as unary minus, but `Integer.parseInt` reads it as one integer. */
 export function integerLiteralText(node: Expr): string | undefined {
   if (isLiteralInt(node)) {
@@ -73,8 +83,11 @@ export function renderExpressionInner(node: Expr): string {
   if (isVarRef(node)) {
     return node.ref.$refText + node.accessors.map(renderAccessor).join('');
   }
-  if (isLiteralInt(node) || isLiteralDecimal(node)) {
+  if (isLiteralInt(node)) {
     return String(node.value);
+  }
+  if (isLiteralDecimal(node)) {
+    return decimalLiteralText(node.value);
   }
   if (isLiteralString(node)) {
     // The only two escapes JUEL's `Scanner.nextString` accepts; backslash first.
@@ -95,19 +108,26 @@ function renderAccessor(accessor: Accessor): string {
   }
   if (accessor.index === undefined) {
     throw new Error(
-      'renderAccessor: accessor has neither a `prop` nor an `index` (unexpected accessor shape)',
+      "renderAccessor: accessor has neither a 'prop' nor an 'index'",
     );
   }
   return `[${renderExpressionInner(accessor.index)}]`;
 }
 
 /**
+ * Drops every JUEL string literal, so a `}` or an opener inside one is not
+ * read as template structure.
+ */
+export function withoutStringLiterals(text: string): string {
+  return text.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
+}
+
+/**
  * `undefined` for a composite such as `${a} and ${b}`, which the engine
- * evaluates to text. A `}` inside a JUEL string literal is string text.
+ * evaluates to text.
  */
 export function singleTemplateBody(raw: string): string | undefined {
   if (!/^[$#]\{[^]*\}$/.test(raw)) return undefined;
   const body = raw.slice(2, -1);
-  const unquoted = body.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '');
-  return /\}|[$#]\{/.test(unquoted) ? undefined : body;
+  return /\}|[$#]\{/.test(withoutStringLiterals(body)) ? undefined : body;
 }

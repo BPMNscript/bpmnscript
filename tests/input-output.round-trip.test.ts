@@ -148,7 +148,7 @@ it('writes the call activity mappings as siblings of its inputOutput block', () 
       '        <operaton:out source="paymentReference" target="paymentReference" />',
       '      </bpmn:extensionElements>',
       '      <bpmn:incoming>Flow_AuditClaim_PayOut</bpmn:incoming>',
-      '      <bpmn:outgoing>Flow_PayOut_ClaimSettled</bpmn:outgoing>',
+      '      <bpmn:outgoing>Flow_PayOut_ReviewClaim</bpmn:outgoing>',
       '    </bpmn:callActivity>',
     ].join('\n'),
   );

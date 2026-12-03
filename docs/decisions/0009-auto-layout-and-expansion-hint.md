@@ -17,8 +17,9 @@ A nested container is part of the same question, since an embedded sub-process h
 - A textual DSL has no inherent coordinate system for graphical layout.
 - Preserving original DI data through a text-based round-trip is impractical.
 - Generated BPMN XML must be renderable by standard BPMN tools.
-- No layout computation of our own, since a bespoke box-and-offset algorithm would duplicate what a layout library already does.
+- No layout computation of our own beyond a translation and an enclosing box, since a bespoke box-and-offset algorithm would duplicate what a layout library does.
 - DI is presentation only, so nothing about it may touch the semantic element tree or its ids.
+- A viewer opens only the first diagram of a document, so a document of several processes needs one diagram that shows all of them.
 - A process without any sub-process must keep producing byte-identical output, which is the path the export pipeline is tested and deployed against.
 
 ## Considered Options
@@ -39,7 +40,7 @@ It serializes DI-less BPMN XML and hands it to `bpmn-auto-layout`, which lays ou
 Fed DI-less XML containing a `bpmn:subProcess`, the library does not throw, and it does not produce a degraded-but-sane result either: it renders the sub-process as a collapsed box and scatters shapes for its nested children into the root plane, at coordinates that duplicate unrelated top-level elements.
 The output parses and validates, so nothing signals the problem, while a viewer opening the generated diagram shows the sub-process's children floating on top of sibling top-level elements instead of nested inside their parent.
 The library reads an existing shape's `isExpanded` flag before computing bounds, and has nothing to read when no shape pre-existed.
-Supplying that one boolean per sub-process is the smallest input that makes it take the branch it already has for expanded containers.
+Supplying that one boolean per sub-process is the smallest input that makes it take the branch it has for expanded containers.
 
 Before calling `moddle.toXML`, `irToXml` walks the built moddle tree for every `bpmn:SubProcess` element at any nesting depth.
 Only when at least one exists, it attaches a `bpmndi:BPMNDiagram` holding a `bpmndi:BPMNPlane` rooted at the process, which in turn holds one `bpmndi:BPMNShape` per sub-process, each carrying `isExpanded="true"` and a `bpmnElement` reference to its sub-process.
@@ -65,7 +66,14 @@ The same suite pins two-level nesting (inner sub-process inside outer, inner chi
 ## More Information
 
 The hint is built by `buildSubProcessExpansionHint` and `collectSubProcessElements` in `packages/transform/src/ir-to-xml.ts`, called from `irToXml` right before serialization.
-The IR itself carries no layout information (ADR-0007), since the hint is derived purely from the moddle tree built for export and never stored.
+The IR itself carries no layout information ([ADR-0007](0007-intermediate-representation-ast-bpmn.md)), since the hint is derived purely from the moddle tree built for export and never stored.
+
+A document of two or more processes is laid out one process at a time, because `bpmn-auto-layout` lays out only the first process of a document.
+Each process goes through the library from a document of its own, with the shared roots beside it so that the event references resolve, and `composePools` in `packages/transform/src/pool-layout.ts` then draws each result as a pool of one collaboration ([ADR-0036](0036-several-processes-in-one-file.md)).
+The pools stack top to bottom at the same width, each process is translated into its pool, and its shapes and waypoints keep the library's relative coordinates.
+The collaboration carries the single `BPMNDiagram`, and a pool has a shape of its own with `isHorizontal`.
+The only arithmetic of ours is that translation and the enclosing box.
+A document of one process takes the path described above and has no pool.
 
 When `bpmn-auto-layout`'s grid solver throws on a graph it cannot place, `irToXml` raises `LayoutError`.
 It carries the document serialized just before the layout call, with no `bpmndi:` diagram.
@@ -82,9 +90,11 @@ Second, the spread of several boundary events on one host scales with the host's
 The library places the `i`-th of `n` attachers at `host.x + (i + 1) * host.width / (n + 1) - 18`, all on the host's lower edge.
 Two events on a 100 px task therefore sit 33 px apart at their centers while each is 36 px wide.
 In the golden `boundary-events`, the two events on `CheckAddress` (x 625 to 725) span x 640.3 to 676.3 and x 673.7 to 709.7, overlapping by 2.7 px.
-Two events overlap on any host narrower than 108 px, three times an event's width, and every further event narrows the spacing again; the two on the 850 px wide `PackGoods` sub-process land 283 px apart and clear each other.
+Two events overlap on any host narrower than 108 px, three times an event's width, and every further event narrows the spacing again.
+The two on the 850 px wide `PackGoods` sub-process land 283 px apart and clear each other.
 
-Third, a guard clause such as `if (chargeDeclined) { end BookingAbandoned }` keeps the join that only its default flow reaches (ADR-0031).
+Third, a guard clause such as `if (chargeDeclined) { end BookingAbandoned }` keeps the join that only its default flow reaches ([ADR-0031](0031-inclusive-and-event-based-gateways.md)).
 The layouter puts the end event in the cell between the split and that join on the same row, so the default edge runs straight through it.
 The example `booking-attempt`'s `Flow_Gateway_booking-attempt_1_2_split_default` crosses `BookingAbandoned` this way, and the goldens `event-handlers` (`PaymentFailed`) and `transactions` (`BookingAbandoned`) carry the same shape.
-A border-termination pass for the first defect and a boundary-spread pass for the second are both considered options, not committed work; the third goes away with the join elision ADR-0031 defers.
+A border-termination pass for the first defect and a boundary-spread pass for the second are considered options only.
+The third goes away with the join elision [ADR-0031](0031-inclusive-and-event-based-gateways.md) defers.

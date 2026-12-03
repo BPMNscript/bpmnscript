@@ -14,13 +14,14 @@ const GRAMMAR_PATH = fileURLToPath(
 );
 
 const FENCE_RULE =
-  '{ regex: /```[a-zA-Z]+[\\s\\S]*?```/, action: {"token":"FENCED_SCRIPT"} },';
+  '{ regex: /(`{3,})[a-zA-Z]+[\\s\\S]*?(?<!`)\\1(?!`)/, action: {"token":"FENCED_SCRIPT"} },';
 const FENCE_OPEN =
-  '{ regex: /```[a-zA-Z]+/, action: {"token":"FENCED_SCRIPT","next":"@fence"} },';
+  '{ regex: /(`{3,})[a-zA-Z]+/, action: {"token":"FENCED_SCRIPT","next":"@fence.$1"} },';
+// The state's argument ($S2) is the opening run, so only a whole run of the
+// same length pops it.
 const FENCE_STATE = `fence: [
-            { regex: /\`\`\`/, action: {"token":"FENCED_SCRIPT","next":"@pop"} },
+            { regex: /\`+/, action: { cases: { "$0==$S2": {"token":"FENCED_SCRIPT","next":"@pop"}, "@default": {"token":"FENCED_SCRIPT"} } } },
             { regex: /[^\`]+/, action: {"token":"FENCED_SCRIPT"} },
-            { regex: /\`/, action: {"token":"FENCED_SCRIPT"} },
         ],
         `;
 const ELSE_FAIL_RULE =

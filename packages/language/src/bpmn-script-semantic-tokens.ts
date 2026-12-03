@@ -15,11 +15,14 @@ import {
   isEmitStatement,
   isEndEvent,
   isErrorMapping,
+  isFormBlock,
   isFormField,
   isIfStatement,
   isIntermediateCatchEvent,
   isIoParameter,
   isListener,
+  isScriptLiteral,
+  isScriptTask,
   isOnHandler,
   isParallelStatement,
   isRaceBranch,
@@ -35,6 +38,13 @@ export class BpmnScriptSemanticTokenProvider extends AbstractSemanticTokenProvid
   ): void | undefined | 'prune' {
     const keyword = (property: string): void =>
       acceptor({ node, property, type: SemanticTokenTypes.keyword });
+
+    if (
+      (isScriptTask(node) || isListener(node) || isScriptLiteral(node)) &&
+      node.from !== undefined
+    ) {
+      keyword('from');
+    }
 
     if (
       isOnHandler(node) ||
@@ -54,6 +64,10 @@ export class BpmnScriptSemanticTokenProvider extends AbstractSemanticTokenProvid
       keyword('key');
     } else if (isIoParameter(node)) {
       keyword('direction');
+    } else if (isFormBlock(node)) {
+      if (node.kind !== undefined) {
+        keyword('kind');
+      }
     } else if (isFormField(node)) {
       keyword('type');
     } else if (isListener(node)) {

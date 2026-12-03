@@ -10,6 +10,7 @@ import {
   AFTER_SHAPE_MESSAGE,
   alongsideMessage,
   AT_SHAPE_MESSAGE,
+  BLOCK_TAKE_MESSAGE,
   blockMemberMessage,
   booleanDefaultMessage,
   BUILTIN_REQUIRED_FIELDS,
@@ -22,21 +23,34 @@ import {
   cancelEndWithoutHandlerMessage,
   cancelHandlerWithoutEndMessage,
   candidateStarterMessage,
+  CALL_TARGET_BOTH_MESSAGE,
+  CALL_TARGET_MISSING_MESSAGE,
+  CASE_VERSION_TAG_MESSAGE,
+  caseCallMapperMessage,
   catchTriggerMessage,
   COMPENSATE_TYPO_MESSAGE,
+  compensationOnHandlerMessage,
   COMPENSATION_ALONGSIDE_MESSAGE,
   COMPENSATION_BINDINGS_MESSAGE,
-  COMPENSATION_DUPLICATE_MESSAGE,
-  COMPENSATION_HOST_MESSAGE,
   COMPENSATION_NO_CODE_MESSAGE,
   COMPENSATION_PLACEMENT_MESSAGE,
+  COMPENSATION_TARGET_MESSAGE,
   COMPOSITE_OPERAND_MESSAGE,
+  conditionSettingShapeMessage,
   CONDITIONAL_TYPO_MESSAGE,
+  CONNECTOR_ID_TEMPLATE_MESSAGE,
+  connectorBindingMessage,
+  connectorHostMessage,
+  compositeDelegateMessage,
   constraintMisfitMessage,
   createBpmnScriptServices,
   DEAD_LOOP_MESSAGE,
   decisionModifierMessage,
+  diagnosticText,
   DECLARATION_SETTINGS_ONLY_MESSAGE,
+  declarationTemplateMessage,
+  declarationWithoutDstMessage,
+  declarationLinkWithoutSrcMessage,
   dueDateShapeMessage,
   duplicateConditionStartMessage,
   duplicateNamedStartMessage,
@@ -44,6 +58,7 @@ import {
   ELEMENT_FIELD_BINDINGS,
   emitTriggerMessage,
   EMPTY_CODE_MESSAGE,
+  EMPTY_CONNECTOR_ID_MESSAGE,
   EMPTY_STRING_VALUE_MESSAGE,
   emptyEnumMessage,
   emptyFieldMessage,
@@ -53,24 +68,28 @@ import {
   END_TRIGGER_NO_CODE_MESSAGES,
   endTriggerMessage,
   ENGINE_KEYS,
+  GOTO_UNDO_STEP_MESSAGE,
+  gotoHandlerMessage,
   enumDefaultMessage,
   ESCALATION_NO_MESSAGE_MESSAGE,
-  escapedFieldLiteralMessage,
   EVERY_SHAPE_MESSAGE,
   fieldBindingMessage,
   fieldValueMessage,
   flagFalseMessage,
   flagNotTrueMessage,
-  FORM_KEY_AND_REF_MESSAGE,
+  formKeyAndRefMessage,
   formatPlainWordList,
   FORM_NEVER_OFFERED_MESSAGE,
   FORM_REF_BINDING_MESSAGE,
   FORM_REF_MISSING_MESSAGE,
   formFieldDirectionMessage,
   formFieldSettingsOnlyMessage,
+  gatewayTakeMessage,
+  handlerAsListenerMessage,
   HANDLER_DUPLICATE_RULE,
   headerLiteralMessage,
   HISTORY_TIME_TO_LIVE_MESSAGE,
+  HISTORY_TIME_TO_LIVE_NONE,
   booleanShapeMessage,
   hostedHandlerStartMessage,
   hyphenNameMessage,
@@ -84,34 +103,43 @@ import {
   LINK_CATCH_FLOW_MESSAGE,
   LINK_IN_RACE_MESSAGE,
   linkThrowNeverRunsMessage,
+  LINK_AWAIT_PARAMETERS_MESSAGE,
+  LINK_EMIT_PARAMETERS_MESSAGE,
   LISTENER_FIELD_BINDINGS,
   LISTENER_TIMER_PAYLOAD_MESSAGE,
   literalElBindingMessage,
   loopJoinKeyMessage,
   MAP_DECISION_RESULT_UNREAD_MESSAGE,
   MAPPING_HEAD_MESSAGE,
+  MAPPING_PLACEMENT_MESSAGE,
   MAPPING_WHEN_MESSAGE,
   missingBuiltinFieldMessage,
+  NAMED_BOUNDARY_MESSAGE,
   NESTED_START_FORM_MESSAGE,
   NESTED_START_INITIATOR_MESSAGE,
   NESTED_TEMPLATE_MESSAGE,
   noDefaultStartMessage,
   noFieldHostMessage,
+  noFlowToObserveMessage,
   noJobMessage,
   noMappingHostMessage,
   nonBooleanConditionMessage,
   noPerRunJobMessage,
   noPropertyHostMessage,
+  noVarHostMessage,
   numberDefaultMessage,
   onTriggerMessage,
+  processListenerEventMessage,
+  PROCESS_VAR_SETTINGS_MESSAGE,
+  outputParameterRefusedMessage,
   ELSE_FAIL_BESIDE_ELSE_MESSAGE,
   ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE,
   ELSE_FAIL_WITHOUT_CONDITION_MESSAGE,
   elseFailWordMessage,
   PARALLEL_ELSE_BESIDE_UNCONDITIONED_MESSAGE,
   PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE,
+  PARALLEL_ROUTE_TAIL_MESSAGE,
   PARALLEL_SECOND_ELSE_MESSAGE,
-  PARAMETER_HOSTS_MESSAGE,
   PATTERN_LETTERS_MESSAGE,
   PATTERN_VALUE_MESSAGE,
   patternMisfitMessage,
@@ -126,24 +154,41 @@ import {
   resultVariableBindingMessage,
   resultVariableUnreadMessage,
   RETRY_CYCLE_SHAPE_MESSAGE,
+  ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE,
+  ROUTES_ELSE_LAST_MESSAGE,
+  ROUTES_ELSE_ON_REPEATED_MESSAGE,
+  ROUTES_NO_CONDITION_MESSAGE,
+  ROUTES_SECOND_ELSE_MESSAGE,
   RUN_JOB_PRIORITY_MESSAGE,
   runWithoutClauseMessage,
   scriptListenerFieldMessage,
+  SECOND_BUSINESS_KEY_FIELD_MESSAGE,
   SECOND_DEFAULT_START_MESSAGE,
   SECOND_PAREN_VALUE_MESSAGE,
+  SIGNAL_IN_ONLY_MESSAGE,
+  STOP_AFTER_ROUTES_MESSAGE,
+  STOP_FIRST_MESSAGE,
+  stopAfterCompoundMessage,
+  THROW_FIELD_BINDINGS,
   selfAttachedHostMessage,
   settingsOnlyMessage,
   shellFieldExpressionMessage,
   shellFlagValueMessage,
+  shellFlagRefusedMessage,
   START_AFTER_IMPLICIT_START_MESSAGE,
   START_TRIGGER_IN_HANDLER_MESSAGE,
   startMessageExpressionMessage,
   startTriggerMessage,
   templateAsClassMessage,
+  TENANT_BESIDE_DEPLOYMENT_MESSAGE,
   throwTriggerMessage,
   TIMER_PAYLOAD_MESSAGE,
   timerJobKeyTwiceMessage,
   topicBindingMessage,
+  twoUndoBlocksMessage,
+  UNDO_BLOCK_ONE_STEP_MESSAGE,
+  UNDO_STEP_HOST_MESSAGE,
+  REPEATED_UNDO_TARGET_MESSAGE,
   TYPE_VALUE_MESSAGE,
   unknownBuiltinFieldMessage,
   unknownDeclarationKindMessage,
@@ -152,8 +197,10 @@ import {
   VALIDATOR_EMPTY_MESSAGE,
   valuesOnNonEnumMessage,
   VERSION_SHAPE_MESSAGE,
+  START_FORM_VERSION_EXPRESSION_MESSAGE,
   VERSION_TAG_LENGTH_MESSAGE,
   VERSION_TAG_LITERAL_MESSAGE,
+  versionTagClashMessage,
 } from '@bpmn-script/language';
 import {
   BLOCK_HOSTS,
@@ -202,10 +249,13 @@ const rangeOf = (source: string, text: string) => ({
 const warn = (message: string) => `warning: ${message}`;
 const unboundSend = (statement: string) =>
   warn(
-    `'${statement}' sends nothing without a 'class', 'expression', 'delegate', or 'topic'`,
+    `'${statement}' sends nothing without a 'class', 'expression', 'delegate', 'topic', or 'connector'`,
   );
 
 type Case = [title: string, source: string, expected: string[]];
+
+/** End events in BPMN: Operaton refuses to deploy an output parameter on one. */
+const INPUT_ONLY_PARAMETER_HOSTS = new Set(['end', 'throw']);
 
 function checks(concern: string, cases: Case[]): void {
   describe(concern, () => {
@@ -235,12 +285,8 @@ function formFieldRows(
 
 const nonBooleanCondition = (shape: string) =>
   nonBooleanConditionMessage(shape, 'condition');
-const fieldBinding = (subject: string, written?: string) =>
-  fieldBindingMessage(
-    subject,
-    written === undefined ? [] : [written],
-    ELEMENT_FIELD_BINDINGS,
-  );
+const fieldBinding = (subject: string) =>
+  fieldBindingMessage(subject, ELEMENT_FIELD_BINDINGS);
 const formField = (id: string, type: string) => ({ id, type }) as FormField;
 const constraintMisfit = (
   name: string,
@@ -251,18 +297,24 @@ const constraintMisfit = (
 const patternMisfit = (id: string, type: string) =>
   patternMisfitMessage(formField(id, type));
 const valuesOnNonEnum = (id: string, type: string) =>
-  valuesOnNonEnumMessage(formField(id, type));
+  valuesOnNonEnumMessage(type, id);
 
 const typeMismatch = (
   name: string,
   type: string,
   context: string,
   op: string,
-) =>
-  `variable '${name}' of type '${type}' cannot be used in ${context} with '${op}'`;
-const ONE_PROCESS_ONLY =
-  'only one process is supported per file\n' +
-  'help: move additional processes into separate files';
+) => `${context} with '${op}' cannot use ${type} variable '${name}'`;
+const stringAgainstNumber = (name: string, op: string) =>
+  warn(
+    `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
+      'note: Operaton converts the text to a number and fails when it holds none',
+  );
+const messageStartTwice = (name: string) =>
+  `another process in this file starts on message "${name}"\n` +
+  'note: Operaton refuses to deploy two message starts of one name';
+const SHARED_ID_NOTE =
+  'note: the compiled file can hold only one element with that id';
 const noFlowSteps = (name: string) =>
   `process '${name}' has no flow steps\n` +
   'note: a process needs at least one step on its main flow, and handlers alone do not start it';
@@ -274,24 +326,38 @@ const RESERVED_SHAPES =
   `'EventSubProcess_', 'Boundary_', 'Catch_', 'EndEvent_Boundary_', ` +
   `'StartEvent_EventSubProcess_', 'EndEvent_EventSubProcess_', '_di', ` +
   `'BPMNDiagram_', and 'BPMNPlane_'`;
-const reservedName = (name: string) =>
-  `statement name '${name}' matches a reserved id pattern\n` +
+const reservedName = (name: string, subject = 'statement') =>
+  `${subject} name '${name}' matches a reserved id pattern\n` +
   `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`;
-const mintedTerminal = (name: string, role: string, container: string) =>
-  `statement name '${name}' is the id generated for the implicit ${role} event of '${container}'\n` +
+const mintedTerminal = (
+  name: string,
+  role: string,
+  container: string,
+  subject = 'statement',
+) =>
+  `${subject} name '${name}' clashes with the implicit ${role} event of '${container}'\n` +
   'help: choose another name';
 const duplicateVariable = (name: string, process: string) =>
   `variable '${name}' is already declared in process '${process}'`;
 const duplicateStepName = (name: string, process: string) =>
   `step name '${name}' is already used by another step in process '${process}'\n` +
-  `note: 'goto ${name}' would be ambiguous`;
+  `note: 'goto ${name}' cannot tell the two apart`;
+const duplicateHandlerName = (name: string, process: string) =>
+  `name '${name}' is already used in process '${process}'\n` +
+  'note: the compiled file can hold only one element with that id';
 const stepNameEqualsProcess = (name: string) =>
   `step name '${name}' equals the process id\n` +
-  'note: the compiled document can hold only one element with that id';
+  'note: the compiled file can hold only one element with that id';
+const TYPE_CLASH_NOTE =
+  'note: Operaton converts each value on its own and keeps no per-process variable type';
 const catchBindingTypeClash = (name: string, prior: string) =>
-  `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'`;
+  warn(
+    `catch-binding variable '${name}' is typed 'string' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
+  );
 const formFieldTypeClash = (id: string, type: string, prior: string) =>
-  `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'`;
+  warn(
+    `form field '${id}' is typed '${type}' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
+  );
 
 const duplicateSetting = (key: string) => `duplicate setting '${key}'`;
 const notValidOn = (key: string, description: string) =>
@@ -303,20 +369,22 @@ const bindingNotAName = (field: string) =>
   `note: a catch binding names the variable the caught ${field} lands in\n` +
   `help: write '${field}: <name>'`;
 const barewordName = (trigger: string, text: string) =>
-  `a ${trigger} name is the text the engine matches by name, not a declared name\n` +
+  `a ${trigger} name is the text Operaton matches by name, not a declared name\n` +
   `help: write '${trigger}("${text}")'`;
 const quotedBoolean = (key: string) => booleanShapeMessage(key);
 const unquotedText = (key: string) =>
   `setting '${key}' is not a quoted string or a "\${...}" expression\n` +
   'help: put the value in quotes';
-const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', or 'type'`;
-const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'decision'`;
+const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'connector'`;
+const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', 'connector', or 'decision'`;
 /** No `type`: a thrown message has no member block for a built-in behaviour's fields. */
-const THROW_BINDINGS = `'class', 'expression', 'delegate', or 'topic'`;
+const THROW_BINDINGS = `'class', 'expression', 'delegate', 'topic', or 'connector'`;
 const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
   `${subject} declares more than one binding: 'class' and a fenced script body\n` +
   `note: exactly one of ${LISTENER_BINDINGS}, or a fenced script body, is allowed`;
+const emptyListenerExpression =
+  "setting 'expression' is empty\nnote: Operaton evaluates the empty text and does nothing";
 const emptyBinding = (key: string, noun: string) =>
   `setting '${key}' is empty\nhelp: name the ${noun}`;
 const bindingRequired = (subject: string, keys: string, alternative = '') =>
@@ -341,7 +409,7 @@ const formFieldType = (id: string, type: string) =>
   'help: use string, number, boolean, date, or enum';
 
 const noParameters = (description: string) =>
-  `${description} cannot declare an 'input' or 'output' parameter\n${PARAMETER_HOSTS_MESSAGE}`;
+  `${description} cannot declare an 'input' or 'output' parameter\nnote: Operaton refuses to deploy it\nhelp: declare it on a step instead`;
 const duplicateParameter = (direction: string, name: string) =>
   `duplicate '${direction}' parameter '${name}'`;
 const EMPTY_MAP_KEY =
@@ -359,12 +427,15 @@ const codeNotDeclared = (trigger: string, name: string) =>
   `'${name}' is not declared\nhelp: add '${trigger} ${name}' to the process`;
 
 const unsupportedScriptTag = (subject: string, tag: string) =>
-  `${subject} has an unsupported language tag '${tag}'\n` +
-  "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
-  "'rb', 'ruby', or 'feel'";
+  warn(
+    `${subject} has an unsupported language tag '${tag}'\n` +
+      'note: Operaton fails the script on its first run unless a JSR-223 script engine has that name\n' +
+      "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
+      "'rb', 'ruby', 'feel', or 'freemarker'",
+  );
 const emptyScript = (subject: string) =>
   warn(
-    `${subject} has an empty script body\nnote: the engine runs it and it does nothing`,
+    `${subject} has an empty script body\nnote: Operaton runs it and it does nothing`,
   );
 const unterminatedScript = (name: string) =>
   `script task '${name}' has a malformed or unterminated fenced script body\n` +
@@ -372,11 +443,12 @@ const unterminatedScript = (name: string) =>
 
 /** `ScriptingEngines.getScriptEngineForLanguage` lowercases the tag, so a mixed-case alias resolves. */
 const SCRIPT_TAG_MATRIX: ReadonlyArray<
-  readonly [tag: string, refused: boolean]
+  readonly [tag: string, warned: boolean]
 > = [
   ['juel', false],
   ['JavaScript', false],
   ['ecmascript', false],
+  ['freemarker', false],
   ['cobol', true],
 ];
 
@@ -384,10 +456,10 @@ function scriptTagCases(
   buildSource: (tag: string) => string,
   subject: string,
 ): Case[] {
-  return SCRIPT_TAG_MATRIX.map(([tag, refused]) => [
-    `${subject} ${refused ? 'refuses' : 'accepts'} the '${tag}' tag`,
+  return SCRIPT_TAG_MATRIX.map(([tag, warned]) => [
+    `${subject} ${warned ? 'warns on' : 'accepts'} the '${tag}' tag`,
     buildSource(tag),
-    refused ? [unsupportedScriptTag(subject, tag)] : [],
+    warned ? [unsupportedScriptTag(subject, tag)] : [],
   ]);
 }
 
@@ -411,9 +483,6 @@ const reservedWord = (word: string) =>
   `'${word}' is a reserved word and cannot be a plain name here\n` +
   `help: to refer to a variable named '${word}', write the quoted raw expression "\${${word}}"`;
 
-const CALL_PROCESS_REQUIRED =
-  "this call has no 'process' setting naming the process it starts\n" +
-  'help: add \'process: "<id>"\'';
 const BINDING_VALUE = "setting 'binding' must be 'latest' or 'deployment'";
 const BINDING_IS_VERSION =
   "'binding: version' is not a binding mode\n" +
@@ -421,16 +490,19 @@ const BINDING_IS_VERSION =
 const bindingVersionClash = (subject: string) =>
   `${subject} combines 'binding' and 'version'\n` +
   "help: write 'version: <number>' to pin a specific version, or 'binding: latest' or 'binding: deployment' for the other modes";
+const MAPPING_ORDER_NOTE =
+  'note: Operaton applies each mapping in order, so the later one wins';
 const duplicateMapping = (direction: string, target: string) =>
-  `duplicate '${direction}' mapping target '${target}'`;
+  warn(
+    `duplicate '${direction}' mapping target '${target}'\n${MAPPING_ORDER_NOTE}`,
+  );
 const duplicateAllMapping = (direction: string) =>
-  `duplicate '${direction} *' mapping\n` +
-  'note: a direction can copy every variable only once';
+  warn(`duplicate '${direction} *' mapping\n${MAPPING_ORDER_NOTE}`);
 
 const startNotFirst = (name: string) =>
   `'start ${name}' is neither a top-level statement nor the first statement of its block\n` +
   'note: a start event cannot have incoming flows\n' +
-  'note: a start belongs at the top level of its process, or first in its subprocess, attempt block, or event-handler body';
+  'help: make the start the first statement of its process or body';
 const startAfterLiveChain = (name: string) =>
   `the statement before 'start ${name}' still flows on to it\n` +
   'note: a start opens an entry of its own and takes no incoming flow\n' +
@@ -439,7 +511,7 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
   [kind: string, wrap: (body: string) => string]
 > = [
   ['a subprocess', (body) => `process p { subprocess S { ${body} } }`],
-  ['an attempt block', (body) => `process p { attempt S { ${body} } }`],
+  ["an 'attempt' block", (body) => `process p { attempt S { ${body} } }`],
   [
     'a handler body',
     (body) => `process p { error X user T on error(X) { ${body} } }`,
@@ -447,9 +519,8 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
 ];
 const startTriggerInBlock = (kind: string) =>
   `the start of ${kind} cannot carry a trigger\n` +
-  "note: only the process's own start carries a trigger\n" +
-  `note: ${kind} is entered from the step before it\n` +
-  "help: put the trigger on an 'on' handler inside the block if it should react to an event";
+  `note: ${kind} is entered from the step before it, so its start has no trigger\n` +
+  "help: put the trigger on an 'on' handler inside the block";
 const START_CONDITION_REQUIRED =
   'a condition start has no condition\n' +
   "help: write 'start S condition(amount > 100)'";
@@ -460,7 +531,7 @@ const START_CONDITION_ONLY =
   'only a condition start takes a condition expression';
 const startNameRequired = (trigger: string) =>
   `a ${trigger} start has no ${trigger} name\n` +
-  `note: the engine matches ${trigger}s by name`;
+  `note: Operaton matches ${trigger}s by name`;
 const START_PARTICLE_ONLY = 'only a timer start takes a particle';
 
 const unknownParticle = (word: string) =>
@@ -471,15 +542,15 @@ const REPEATING_INTERRUPTS =
 
 const HANDLER_PLACEMENT =
   'this event handler sits inside a branch or loop body\n' +
-  'note: a handler handles events for a whole scope, not for a single branch\n' +
-  'note: it belongs directly in the body of a process, a subprocess, an attempt block, or another event handler';
+  'note: a handler handles events for a whole scope\n' +
+  "help: move it directly into a process, subprocess, 'attempt' block, or handler body";
 const HANDLER_TRAILING =
   'this event handler comes before a step of its body\n' +
   'note: event handlers read like catch blocks\n' +
   'help: move it after the last step of this body';
 const nameless = (trigger: string) =>
   `a ${trigger} handler has no ${trigger} name\n` +
-  `note: the engine matches ${trigger}s by name`;
+  `note: Operaton matches ${trigger}s by name`;
 const CONDITION_REQUIRED =
   'a condition handler has no condition\n' +
   "help: write 'on condition(amount > 100)'";
@@ -491,33 +562,30 @@ const PARTICLE_ONLY = "only 'on timer' takes a particle";
 const noBindings = (trigger: string) =>
   `a ${trigger} carries no code to bind\n` +
   "note: '(code: c)' bindings belong to error and escalation handlers";
-const handlerDuplicate = (trigger: string, caught: string, scope: string) =>
-  `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
-  `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+const handlerDuplicate = (trigger: string, caught: string, scope: string) => {
+  const text =
+    `another 'on ${trigger}' handler already catches ${caught} on scope '${scope}'\n` +
+    `note: ${HANDLER_DUPLICATE_RULE[trigger]}`;
+  return trigger === 'error' ? warn(text) : text;
+};
 const everyEvent = 'every event of this kind';
 const code = (value: string) => `code '${value}'`;
 const eventName = (value: string) => `name '${value}'`;
 const escalationCatchAllBesideCoded = (scope: string) =>
   `an 'on escalation' handler with no code sits beside one with a code on scope '${scope}'\n` +
-  'note: the code-less one would catch every escalation, and Operaton refuses the pair\n' +
+  'note: Operaton refuses to deploy a catch-all escalation handler beside one with a code\n' +
   'help: give both a code, or keep one';
 
 const illegalHost = (name: string, kind: string) =>
   `this boundary event attaches to '${name}', which is ${kind}\n` +
-  'note: a boundary event can only attach to an activity: a user, service, script, ' +
-  'send, or receive task, a step, a decision step, a subprocess, an attempt block, or a call';
+  "note: a boundary event attaches only to a task, a step, a call, a subprocess, or an 'attempt' block";
 const escalationHost = (name: string, kind: string) =>
   `this escalation boundary attaches to '${name}', which is ${kind}\n` +
-  'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task';
-
-const throwCompensationNames = (keyword: 'throw' | 'emit') =>
-  'compensation takes no name\n' +
-  'note: it undoes completed work, so there is nothing to name\n' +
-  `help: write '${keyword} compensation'`;
+  "note: an escalation boundary attaches only to a subprocess, an 'attempt' block, a call, or a user task";
 
 const cancelHost = (name: string, kind: string) =>
   `this cancel handler attaches to '${name}', which is ${kind}\n` +
-  "note: a cancel handler can only attach to an 'attempt' block, since it catches that block being given up";
+  "note: a cancel handler attaches only to an 'attempt' block";
 
 const codeRequired = (
   subject: 'a thrown' | 'an emitted',
@@ -526,12 +594,17 @@ const codeRequired = (
 ) =>
   `${subject} ${trigger} names no code\n` +
   `help: write '${keyword} ${trigger}(<CODE>)'`;
+const emptyThrownMessage =
+  "the thrown message's name is empty\n" +
+  'help: remove the empty name, or write one';
 const noImplementation = (key: string, subject: string) =>
   `setting '${key}' is not valid on ${subject}\n` +
-  'note: an implementation is what makes the engine send a message, so only a message carries one';
+  'note: an implementation sends the message, so only a message throw carries one';
+const nameRequired = (subject: string, kind = 'message') =>
+  `${subject} has no ${kind} name\n` +
+  `note: Operaton matches ${kind}s by name`;
 const awaitNameRequired = (kind: string) =>
-  `an awaited ${kind} has no ${kind} name\n` +
-  `note: the engine matches ${kind}s by name`;
+  nameRequired(`an awaited ${kind}`, kind);
 const AWAIT_CONDITION_REQUIRED =
   'an awaited condition has no condition\n' +
   "help: write 'await condition(amount > 100)'";
@@ -544,7 +617,7 @@ const AWAIT_PARTICLE_ONLY = "only 'await timer' takes a particle";
 
 const linkNoCatch = (name: string) =>
   `no 'await link("${name}")' catches this link\n` +
-  'note: the engine refuses to deploy an emitted link with no catch of its name\n' +
+  'note: Operaton refuses to deploy an emitted link with no catch of its name\n' +
   'help: write one where the flow should continue';
 const linkOtherContainer = (name: string) =>
   `'emit link("${name}")' and its 'await link' sit in different scopes\n` +
@@ -554,7 +627,7 @@ const linkIntoBranch = (name: string, keyword: 'parallel' | 'await') =>
   intoBranchMessage(`emit link("${name}")`, 'emit link', keyword);
 const linkNameTaken = (name: string) =>
   `another 'await link("${name}")' already catches this link\n` +
-  'note: the engine keeps one catch per link name in the whole file, even across subprocesses';
+  'note: Operaton keeps one catch per link name in the whole file, even across subprocesses';
 const linkUnused = (name: string) =>
   `no 'emit link("${name}")' names this catch\n` +
   'note: the catch and the steps after it never run';
@@ -568,15 +641,14 @@ const declarationEmpty = (kind: string, key: string) =>
   `the ${key} of an ${kind} declaration is empty`;
 const alreadyDeclared = (kind: string, name: string) =>
   `'${name}' is already declared in this process\n` +
-  `note: '${kind}(${name})' would be ambiguous`;
+  `note: '${kind}(${name})' cannot tell the two apart`;
 const duplicateDeclaredCode = (kind: string, code: string, owner: string) =>
   `${kind} code '${code}' is already declared by '${owner}'\n` +
   'note: two declarations cannot share a code';
 
 const notAnEngineId = (name: string) =>
-  `'${name}' is not an id Operaton deploys\n` +
-  "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID'\n" +
-  "note: an id is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'";
+  `'${name}' cannot be an element id\n` +
+  "note: an id starts with a letter or '_' and holds only ASCII letters, digits, '_', '-', and '.'";
 
 checks('Validation - names in backticks', [
   [
@@ -594,7 +666,7 @@ checks('Validation - names in backticks', [
     'process p { start S user `Task.1` step `Task.1` end E }',
     [
       "step name 'Task.1' is already used by another step in process 'p'\n" +
-        "note: 'goto `Task.1`' would be ambiguous",
+        "note: 'goto `Task.1`' cannot tell the two apart",
     ],
   ],
   [
@@ -612,9 +684,19 @@ checks('Validation - names in backticks', [
     'process p { var x: number start S if (`x` > 1) { end A } end E }',
     [
       "'x' in backticks is not a variable\n" +
-        'note: backticks spell the name of a step, a process or a code\n' +
+        'note: in an expression, a variable is read by its plain name\n' +
         `help: to refer to a variable named 'x', write the quoted raw expression "\${x}"`,
     ],
+  ],
+  [
+    'a variable no JUEL identifier spells is reached through a string key in the help',
+    'process p { var `a b`: number var `my-var`: number start S if (`a b` > 1 || `my-var` > 1) { end A } end E }',
+    ['a b', 'my-var'].map(
+      (name) =>
+        `'${name}' in backticks is not a variable\n` +
+        'note: in an expression, a variable is read by its plain name\n' +
+        `help: to refer to a variable named '${name}', write the quoted raw expression "\${execution.getVariable('${name}')}"`,
+    ),
   ],
 ]);
 
@@ -635,7 +717,7 @@ checks('Validation - variables in expressions', [
 }`,
     [
       warn(undeclared('amount')),
-      typeMismatch('name', 'string', 'an ordered comparison', '>'),
+      stringAgainstNumber('name', '>'),
       typeMismatch('flag', 'boolean', 'an arithmetic expression', '+'),
     ],
   ],
@@ -660,12 +742,9 @@ checks('Validation - variables in expressions', [
     [noFlowSteps('p')],
   ],
   [
-    "a string-typed variable in an 'on condition' comparison is a type error",
+    "a string-typed variable in an 'on condition' comparison with a number warns",
     `process p { var amount: string on condition(amount > 100) { user A } }`,
-    [
-      noFlowSteps('p'),
-      typeMismatch('amount', 'string', 'an ordered comparison', '>'),
-    ],
+    [noFlowSteps('p'), stringAgainstNumber('amount', '>')],
   ],
 ]);
 
@@ -765,6 +844,11 @@ const CONDITION_POSITIONS: Array<[title: string, at: (c: string) => string]> = [
       `process p { var n: number parallel { if (${c}) { user A } { user B } } }`,
   ],
   [
+    "a step's route",
+    (c) =>
+      `process p { var n: number service S(class: "a.B") then { if (${c}) { user A } } }`,
+  ],
+  [
     'a condition handler',
     (c) => `process p { var n: number user A on condition(${c}) { user B } }`,
   ],
@@ -815,7 +899,7 @@ checks('Validation - a condition must be boolean', [
       nonBooleanCondition('a string'),
       nonBooleanCondition("a variable of type 'json'"),
       'the condition must be boolean, but it is null\n' +
-        "note: the engine throws 'condition expression returns null' when it evaluates it",
+        "note: Operaton throws 'condition expression returns null' when it evaluates it",
       nonBooleanCondition('a number'),
       nonBooleanCondition('an arithmetic expression'),
       nonBooleanCondition('an arithmetic expression'),
@@ -866,24 +950,54 @@ checks('Validation - a template cannot nest another', [
   ],
 ]);
 
-checks('Validation - quoted parameter names', [
+checks('Validation - variable names in backticks', [
   [
-    "a key in backticks is a field or property key, never the variable an 'input' or 'output' sets",
+    'a parameter, a mapping and a catch binding take a name no plain form spells',
     `process p {
-  service S(class: "a.B") { field \`true\` = "x" }
+  var \`c d\`: any
+  start S
+  call C(process: "q") {
+    in \`a b\` = \`c d\`
+    in \`true\` = \`c d\`
+    out \`inputs.b\` = \`e f\`
+  }
   user U {
-    form { f: string { property \`true\` = "yes" } }
     input \`a b\` = 1
     output \`true\` = 2
-    input plain = 3
   }
+  service V(connector: "x") { response \`r.s\` = "x" }
+  end E
+  on U: error(code: \`x y\`, message: \`"1"\`) { goto E }
 }`,
-    ['input', 'output'].map(
-      (direction, i) =>
-        `'${['a b', 'true'][i]}' in backticks is not a variable\n` +
-        `note: an '${direction}' parameter names the variable it sets\n` +
-        'note: backticks spell a key, or the name of a step, a process or a code',
-    ),
+    [],
+  ],
+  [
+    'a mapping source in backticks that no variable declares is declared with backticks in the help',
+    `process p {
+  start S
+  call C(process: "q") { in t = \`c d\` }
+  end E
+}`,
+    [
+      warn(
+        "variable 'c d' is not declared\n" +
+          "help: add 'var `c d`: <type>' to the process",
+      ),
+    ],
+  ],
+  [
+    'a mapping source in backticks with an accessor is an expression, which reads no such name',
+    `process p {
+  var \`c d\`: any
+  start S
+  call C(process: "q") { in t = \`c d\`.e }
+  end E
+}`,
+    [
+      "'c d' in backticks is not a variable\n" +
+        'note: in an expression, a variable is read by its plain name\n' +
+        `help: to refer to a variable named 'c d', write the quoted raw expression "\${execution.getVariable('c d')}"`,
+    ],
   ],
 ]);
 
@@ -900,6 +1014,9 @@ checks('Validation - binding values', [
   service S3(delegate: bean) service T(expression: bean.method) service U3(class: "com.acme.D3") call C4(process: "q", mapper: com.acme.M)
   user U { on start(expression: "bean.run()") }
   user U2 { on start(class: "\${cls}") }
+  service S4(class: "com.\${pkg}.X") call C5(process: "q", mapper: "com.\${pkg}.M")
+  service S5(delegate: "\${a}x") call C6(process: "q", mapperDelegate: "\${a}\${b}")
+  service S6(delegate: "\${bean}") service S7(expression: "\${a}x")
 }`,
     [
       literalElBindingMessage('delegate'),
@@ -911,6 +1028,10 @@ checks('Validation - binding values', [
       emptyBinding('mapperDelegate', 'mapping delegate to resolve'),
       warn(literalElBindingMessage('expression')),
       templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('class', 'delegate'),
+      templateAsClassMessage('mapper', 'mapperDelegate'),
+      compositeDelegateMessage('delegate'),
+      compositeDelegateMessage('mapperDelegate'),
     ],
   ],
   [
@@ -939,13 +1060,17 @@ checks('Validation - binding values', [
   ).map(([key, noun]): Case => [
     `a blank ${key} on a listener`,
     `process p { user U { on start(${key}: " ") } }`,
-    [emptyBinding(key, noun)],
+    [
+      key === 'expression'
+        ? warn(emptyListenerExpression)
+        : emptyBinding(key, noun),
+    ],
   ]),
 ]);
 
 checks('Validation - an escaped literal as a field value', [
   [
-    'an escaped template in a field value is text, not an expression, in every host',
+    'an escaped template in a field value is literal text in every host, and only an empty value is refused',
     `process p {
   service S(class: "com.acme.D") { field x = "\\\${y" }
   service S2(class: "com.acme.D2") { field x = "\\#{y}" field z = " \\\${y}" }
@@ -954,14 +1079,7 @@ checks('Validation - an escaped literal as a field value', [
   user U { on start(class: "com.acme.L") { field x = "\\\${y" } }
   user U2 { on start(class: "com.acme.L2") { field x = "" } }
 }`,
-    [
-      escapedFieldLiteralMessage('x'),
-      escapedFieldLiteralMessage('x'),
-      escapedFieldLiteralMessage('z'),
-      emptyFieldMessage('x'),
-      escapedFieldLiteralMessage('x'),
-      emptyFieldMessage('x'),
-    ],
+    [emptyFieldMessage('x'), emptyFieldMessage('x')],
   ],
 ]);
 
@@ -1099,14 +1217,10 @@ checks('Validation - service, send, and decision bindings', [
     [
       bindingRequired(`service task 'S'`, SERVICE_BINDINGS),
       bindingRequired(`service task 'V'`, SERVICE_BINDINGS),
-      resultVariableBindingMessage('a service task', 'class', 'serviceTask'),
-      resultVariableBindingMessage('a service task', 'delegate', 'serviceTask'),
-      resultVariableBindingMessage('a send task', 'class', 'sendTask'),
-      resultVariableBindingMessage(
-        'a decision step',
-        'delegate',
-        'businessRuleTask',
-      ),
+      resultVariableBindingMessage('a service task', 'class'),
+      resultVariableBindingMessage('a service task', 'delegate'),
+      resultVariableBindingMessage('a send task', 'class'),
+      resultVariableBindingMessage('a decision step', 'delegate'),
       bindingVersionClash('a decision step'),
       BINDING_IS_VERSION,
       MAP_DECISION_RESULT,
@@ -1195,7 +1309,7 @@ const VALUE_SHAPES: ValueShape[] = [
   [
     'priority',
     (v) => `process p { var weight: number user U(priority: ${v}) }`,
-    ['7', '"7"', '"${p}"', 'weight'],
+    ['7', '"7"', '"+7"', '"${p}"', 'weight'],
     ['1.5', '"high"'],
     priorityShapeMessage('priority'),
   ],
@@ -1209,15 +1323,46 @@ const VALUE_SHAPES: ValueShape[] = [
   }).map(([carrier, at]): ValueShape => [
     `version on ${carrier}`,
     at,
-    ['2', '"2"', '"${v}"', '"0${v}"'],
-    ['1.5', '"abc"', '-1', '0', 'v'],
+    ['2', '"2"', '"+2"', '"007"', '"${v}"', '"0${v}"'],
+    ['1.5', '"abc"', '-1', '0', 'v', '" 3"', '"2147483648"'],
     VERSION_SHAPE_MESSAGE,
   ]),
   [
     'dueDate',
     (v) => userWith(`dueDate: ${v}`),
-    ['"P2D"', '"2026-01-01T00:00:00"', '"${d}"'],
-    ['"tomorrow"'],
+    [
+      '"P2D"',
+      '"P-1D"',
+      '"PT1,5S"',
+      '"P"',
+      '"2026-01-01T00:00:00"',
+      '"${d}"',
+      '"2020-12-3"',
+      '"2020-12"',
+      '"2020"',
+      '"2020-${m}-01"',
+      '"20-12-01"',
+      '"+2020-12-03"',
+      '"12020-01-01"',
+      '"20201203"',
+      '"2020-123"',
+      '"2020-w05-1"',
+      '"2020-12-03t10:00"',
+      '"2020-12-03T10:00:00z"',
+      '"2020-12-03T10.5+0100"',
+      '"2020-12-03T"',
+      '"T10:00"',
+    ],
+    [
+      '"tomorrow"',
+      '"Pfoo"',
+      '"2020-12-03Z"',
+      '"T"',
+      '"2020-1234"',
+      '"2020-12-03T10+1"',
+      '"2020-12-03T10+24"',
+      '"1234567890"',
+    ],
     dueDateShapeMessage('dueDate'),
   ],
   [
@@ -1250,6 +1395,11 @@ describe('Validation - values the engine parses when the step runs', () => {
 
 checks('Validation - the mail and shell bindings', [
   [
+    'a shell flag field other than true or false in any case is refused',
+    `process p { service R(type: "shell") { field command = "ls" field cleanEnv = "yes" } }`,
+    [shellFlagRefusedMessage('cleanEnv')],
+  ],
+  [
     "mail and shell task fields validate against each behaviour's own declared shape",
     `process p {
   start S2 emit message("Ack", type: "shell")
@@ -1274,7 +1424,7 @@ checks('Validation - the mail and shell bindings', [
       TYPE_VALUE_MESSAGE,
       TYPE_VALUE_MESSAGE,
       shellFieldExpressionMessage('command'),
-      shellFlagValueMessage('wait'),
+      warn(shellFlagValueMessage('wait')),
       unknownBuiltinFieldMessage('recipient', 'mail'),
       unknownBuiltinFieldMessage('args', 'shell'),
       fieldValueMessage('command'),
@@ -1362,6 +1512,276 @@ checks('Validation - script tasks and fenced scripts', [
   ),
 ]);
 
+const LOAD_WORD =
+  "expected 'from' between the script and its path\n" +
+  'help: write ' +
+  FENCE +
+  'groovy' +
+  FENCE +
+  ' from "classpath://script.groovy"';
+const PATH_EMPTY =
+  'script path is empty\n' +
+  'help: write a classpath:// or deployment:// path, or put the script in the fence';
+const unknownScheme = (scheme: string) =>
+  `unknown script path scheme '${scheme}://'\n` +
+  'note: Operaton loads only classpath:// and deployment:// paths';
+const BODY_BESIDE_PATH =
+  'script body never runs beside a path\n' +
+  'note: Operaton runs the file in its place';
+const JUEL_PATH =
+  'a juel script never evaluates its path\n' +
+  'note: Operaton loads the file named exactly this text';
+
+/** One row per script owner, each holding the fence and path under test. */
+const LOAD_HOSTS: ReadonlyArray<readonly [string, (script: string) => string]> =
+  [
+    ['a script task', (s) => `process p { script T ${s} }`],
+    ['an execution listener', (s) => `process p { user U { on start ${s} } }`],
+    [
+      'an input value',
+      (s) => `process p { service V(topic: "t") { input x = ${s} } }`,
+    ],
+    [
+      'a list item',
+      (s) => `process p { service V(topic: "t") { input x = [${s}] } }`,
+    ],
+  ];
+
+type LoadRow = readonly [
+  title: string,
+  script: string,
+  expected: ReadonlyArray<
+    readonly [severity: string, message: string, at: string]
+  >,
+];
+
+const LOAD_ROWS: readonly LoadRow[] = [
+  [
+    'a classpath path is clean',
+    `${FENCE}groovy${FENCE} from "classpath://a.groovy"`,
+    [],
+  ],
+  [
+    'a deployment path is clean',
+    `${FENCE}groovy${FENCE} from "deployment://a.groovy"`,
+    [],
+  ],
+  ['a plain path is clean', `${FENCE}groovy${FENCE} from "a.groovy"`, []],
+  [
+    'a dynamic path with a scheme-like prefix in groovy is clean',
+    `${FENCE}groovy${FENCE} from "\${base}://a.groovy"`,
+    [],
+  ],
+  [
+    'a dynamic path in groovy is clean',
+    `${FENCE}groovy${FENCE} from "\${p}"`,
+    [],
+  ],
+  [
+    'another word than from is refused',
+    `${FENCE}groovy${FENCE} loads "a.groovy"`,
+    [['error', LOAD_WORD, 'loads']],
+  ],
+  [
+    'an empty path is refused',
+    `${FENCE}groovy${FENCE} from ""`,
+    [['error', PATH_EMPTY, '""']],
+  ],
+  [
+    'a blank path is refused',
+    `${FENCE}groovy${FENCE} from "  "`,
+    [['error', PATH_EMPTY, '"  "']],
+  ],
+  [
+    'an unknown scheme is refused',
+    `${FENCE}groovy${FENCE} from "http://a.groovy"`,
+    [['error', unknownScheme('http'), '"http://a.groovy"']],
+  ],
+  [
+    'a scheme in another case is unknown',
+    `${FENCE}groovy${FENCE} from "Deployment://a.groovy"`,
+    [['error', unknownScheme('Deployment'), '"Deployment://a.groovy"']],
+  ],
+  [
+    'a body beside a path never runs',
+    `${FENCE}groovy\nx = 1\n${FENCE} from "a.groovy"`,
+    [['warning', BODY_BESIDE_PATH, `${FENCE}groovy\nx = 1\n${FENCE}`]],
+  ],
+  [
+    'a dynamic path in juel is never evaluated',
+    `${FENCE}juel${FENCE} from "\${p}"`,
+    [['warning', JUEL_PATH, '"${p}"']],
+  ],
+  [
+    'a juel path beside a body draws both warnings',
+    `${FENCE}JUEL\n\${x}\n${FENCE} from "#{p}"`,
+    [
+      ['warning', BODY_BESIDE_PATH, `${FENCE}JUEL\n\${x}\n${FENCE}`],
+      ['warning', JUEL_PATH, '"#{p}"'],
+    ],
+  ],
+];
+
+describe('Validation - scripts loaded from a file', () => {
+  test.each(
+    LOAD_HOSTS.flatMap(([host, wrap]) =>
+      LOAD_ROWS.map(([title, script, expected]) => ({
+        name: `${host}: ${title}`,
+        source: wrap(script),
+        expected,
+      })),
+    ),
+  )('$name', async ({ source, expected }) => {
+    const { diagnostics, document } = await validate(source);
+    expect(
+      withTextMessages(diagnostics).map((d) => [
+        d.severity === DiagnosticSeverity.Warning ? 'warning' : 'error',
+        d.message,
+        document.textDocument.getText(d.range),
+      ]),
+    ).toEqual(expected);
+  });
+
+  test('a loaded script listener is bound by its script like an inline one', async () => {
+    const loaded = `${FENCE}groovy${FENCE} from "a.groovy"`;
+    expect(
+      await diagnosticsOf(
+        `process p { user U { on start(class: "com.example.L") ${loaded} } }`,
+      ),
+    ).toEqual([scriptListenerBindingConflict(`the 'on start' listener`)]);
+    expect(
+      await diagnosticsOf(
+        `process p { user U { on start ${loaded} { field greeting = "hello" } } }`,
+      ),
+    ).toEqual([scriptListenerFieldMessage(`the 'on start' listener`)]);
+  });
+});
+
+const EMPTY_CONDITION_SCRIPT =
+  "this condition's script is empty\n" +
+  'note: Operaton fails the run whenever it evaluates it';
+const SCRIPT_OUTSIDE_CONDITION = "only 'condition(...)' takes a script";
+const SCRIPT_OUT_OF_PLACE =
+  'a script cannot stand here\n' +
+  "note: only a flow condition, 'condition(...)' and a parameter value take a script in place of an expression";
+
+describe('Validation - a script after a colon', () => {
+  const fence = `${FENCE}groovy x${FENCE}`;
+  test.each([
+    {
+      title: 'as the value of a setting it is one error on the fence',
+      source: `process p { user T(assignee: ${fence}) }`,
+      named: [],
+    },
+    {
+      title: 'after a step name it keeps the errors on the name',
+      source: `process p { user A user A: ${fence} }`,
+      named: [['A: ', duplicateStepName('A', 'p')]],
+    },
+  ])('$title', async ({ source, named }) => {
+    expect(await placedDiagnosticsOf(source)).toEqual([
+      [rangeOf(source, fence), SCRIPT_OUT_OF_PLACE],
+      ...named.map(([before, message]) => [
+        {
+          start: { line: 0, character: source.indexOf(before) },
+          end: { line: 0, character: source.indexOf(before) + 1 },
+        },
+        message,
+      ]),
+    ]);
+  });
+});
+
+checks('Validation - a script condition', [
+  ...CONDITION_POSITIONS.flatMap(([title, at]): Case[] => [
+    [`${title} takes an inline script`, at(`${FENCE}groovy n > 1${FENCE}`), []],
+    [
+      `${title} takes a loaded script`,
+      at(`${FENCE}groovy${FENCE} from "deployment://c.groovy"`),
+      [],
+    ],
+  ]),
+  [
+    'a scripted parallel branch keeps the inclusive-fork rules',
+    `process p { parallel { if (${FENCE}groovy a${FENCE}) { user A } else { user B } } }`,
+    [],
+  ],
+  [
+    'an empty script in an if is refused',
+    `process p { if (${FENCE}groovy${FENCE}) { user A } }`,
+    [EMPTY_CONDITION_SCRIPT],
+  ],
+  [
+    'a whitespace-only script in an awaited condition is refused',
+    `process p { await condition(${FENCE}groovy   ${FENCE}) user A }`,
+    [EMPTY_CONDITION_SCRIPT],
+  ],
+  [
+    'a script with an unknown tag draws the unsupported-tag warning alone',
+    `process p { if (${FENCE}lxs x${FENCE}) { user A } }`,
+    [unsupportedScriptTag('this condition', 'lxs')],
+  ],
+  [
+    'a loaded script condition with an unknown scheme is refused',
+    `process p { if (${FENCE}groovy${FENCE} from "ftp://c") { user A } }`,
+    [unknownScheme('ftp')],
+  ],
+  [
+    'a script as a step setting is refused',
+    `process p { user T(${FENCE}groovy x${FENCE}) }`,
+    [SCRIPT_OUTSIDE_CONDITION],
+  ],
+  [
+    'a script as a message payload is refused',
+    `process p { await message(${FENCE}groovy x${FENCE}) user A }`,
+    [
+      'an awaited message has no message name\n' +
+        'note: Operaton matches messages by name',
+      SCRIPT_OUTSIDE_CONDITION,
+    ],
+  ],
+  [
+    'a script as the second item of a condition trigger is refused',
+    `process p { var n: number await condition(n > 1, ${FENCE}groovy x${FENCE}) user A }`,
+    [SCRIPT_OUTSIDE_CONDITION],
+  ],
+  [
+    'a value after a script payload is a second unkeyed value',
+    `process p { await condition(${FENCE}groovy x${FENCE}, "q") user A }`,
+    [SECOND_PAREN_VALUE_MESSAGE],
+  ],
+  [
+    'a script after a flow condition is the condition-item error alone',
+    `process p { var n: number if (n > 1, ${FENCE}groovy x${FENCE}) { user A } }`,
+    [
+      "only 'conditionDocumentation' can follow a condition inside its parentheses",
+    ],
+  ],
+  [
+    'two conditional starts with one script code collide, whatever the language and whitespace',
+    `process p { start A condition(${FENCE}groovy  a ${FENCE}) start B condition(${FENCE}javascript a${FENCE}) user T }`,
+    [warn(noDefaultStartMessage('p')), duplicateConditionStartMessage('a')],
+  ],
+  [
+    'a script and an expression of identical text collide',
+    `process p { var x: number start A condition(x > 1) start B condition(${FENCE}groovy \${x > 1}${FENCE}) user T }`,
+    [
+      warn(noDefaultStartMessage('p')),
+      duplicateConditionStartMessage('${x > 1}'),
+    ],
+  ],
+  [
+    'two conditional starts loading different files collide, as Operaton keys both by their empty text',
+    `process p { start A condition(${FENCE}groovy${FENCE} from "deployment://a.groovy") start B condition(${FENCE}groovy${FENCE} from "deployment://b.groovy") user T }`,
+    [warn(noDefaultStartMessage('p')), duplicateConditionStartMessage('')],
+  ],
+  [
+    'conditional starts with different script codes coexist',
+    `process p { start A condition(${FENCE}groovy a${FENCE}) start B condition(${FENCE}groovy b${FENCE}) user T }`,
+    [warn(noDefaultStartMessage('p'))],
+  ],
+]);
+
 checks('Validation - goto', [
   [
     'a goto resolves to any flow step kind, or is an unresolved linker error alone',
@@ -1410,7 +1830,7 @@ checks('Validation - a body with no flow steps', [
   start S
   attempt A { }
 }`,
-    [blockNoFlowSteps('an attempt block', 'A')],
+    [blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   [
     'an empty subprocess body names the subprocess head',
@@ -1479,7 +1899,7 @@ checks('Validation - reserved synthesized-id names', [
   subprocess Gateway_x_split { user A }
   subprocess Throw_foo { user B }
   call Catch_x(process: "p")
-  user StartEvent_p  user EndEvent_p
+  user EndEvent_p
   subprocess S { user EndEvent_S }  attempt T { user StartEvent_T }
   user EndEvent_S2  subprocess S2 { user A2 }
   user S_di
@@ -1505,7 +1925,6 @@ checks('Validation - reserved synthesized-id names', [
       reservedName('Gateway_x_split'),
       reservedName('Throw_foo'),
       reservedName('Catch_x'),
-      mintedTerminal('StartEvent_p', 'start', 'p'),
       mintedTerminal('EndEvent_p', 'end', 'p'),
       mintedTerminal('EndEvent_S', 'end', 'S'),
       mintedTerminal('StartEvent_T', 'start', 'T'),
@@ -1527,7 +1946,7 @@ checks('Validation - reserved synthesized-id names', [
   user Throw_p_1
   user EventSubProcess_x
   user Catch_p_1
-  subprocess StartEvent_p { user A }
+  subprocess EndEvent_p { user A }
 }`,
     [
       reservedName('Flow_A_B'),
@@ -1535,9 +1954,55 @@ checks('Validation - reserved synthesized-id names', [
       reservedName('Throw_p_1'),
       reservedName('EventSubProcess_x'),
       reservedName('Catch_p_1'),
-      mintedTerminal('StartEvent_p', 'start', 'p'),
+      mintedTerminal('EndEvent_p', 'end', 'p'),
     ],
   ],
+  [
+    'an authored end may carry the end name, since a body that never falls off its end mints none',
+    'process P { user A end EndEvent_P }',
+    [],
+  ],
+  [
+    'a step may carry the end name once every branch of the last statement ends',
+    'process P { var x: boolean user A if (x) { end F } else { user EndEvent_P end G } }',
+    [],
+  ],
+  [
+    'a step carries the end name while the body falls off its end',
+    'process P { user EndEvent_P }',
+    [mintedTerminal('EndEvent_P', 'end', 'P')],
+  ],
+  [
+    'a step inside a handler carries the end name only where the process mints it',
+    'process P { error X user A end F on error(X) { user EndEvent_P } }',
+    [],
+  ],
+  [
+    'a handler step takes the end name the process falls off its end into',
+    'process P { error X user A on error(X) { user EndEvent_P } }',
+    [mintedTerminal('EndEvent_P', 'end', 'P')],
+  ],
+  [
+    'an authored start may carry the start name, since the body mints none',
+    'process P { start StartEvent_P user A end F }',
+    [],
+  ],
+  [
+    'a step carries the start name while the body opens with a step',
+    'process P { user StartEvent_P end F }',
+    [mintedTerminal('StartEvent_P', 'start', 'P')],
+  ],
+  [
+    'a subprocess ending in an authored end mints no end',
+    'process P { subprocess S { user A end EndEvent_S } end F }',
+    [],
+  ],
+  [
+    'a subprocess falling off its end mints one',
+    'process P { subprocess S { user EndEvent_S } end F }',
+    [mintedTerminal('EndEvent_S', 'end', 'S')],
+  ],
+
   [
     "a modelling tool's default start id is an ordinary name",
     `process p { start StartEvent_1  user EndEvent_1 }`,
@@ -1545,13 +2010,133 @@ checks('Validation - reserved synthesized-id names', [
   ],
 ]);
 
-checks('Validation - one process per file', [
+const errorMessageClash = (other: string): string =>
+  `error code 'X' has ${other} in process 'a'\nnote: BPMNscript writes one error per code, with one message`;
+
+checks('Validation - several processes per file', [
   [
-    'a second process block is one error on the extra block',
-    `process Invoice { start S end E }\nprocess Shipping { start S end E }`,
-    [ONE_PROCESS_ONLY],
+    'processes that share nothing validate clean, a call and a shared message name included',
+    `process Order {
+  start S message("Paid")
+  call Bill(process: "Billing")
+  emit message("Shipped", topic: "ship")
+  end E
+}
+process Billing {
+  start B
+  await message("Shipped")
+  end F
+}`,
+    [],
+  ],
+  [
+    'processes named order_billing, order_t and order_e_1 are not a generated-id shape, since those start with a statement index',
+    `process order { start S end E }\nprocess order_billing { start S2 end E2 }\nprocess order_t { start S3 end E3 }\nprocess order_e_1 { start S4 end E4 }`,
+    [],
+  ],
+  [
+    'a process that only catches an error code may declare it without the message another process throws, in either order',
+    `process a { error X start S service A(class: "x.A") on error(X) { service R(class: "x.R") } }\nprocess b { error X(message: "m") start T throw error(X) }\nprocess c { error X start U service B(class: "x.B") on error(X) { service Q(class: "x.Q") } }`,
+    [],
+  ],
+  [
+    'two processes declare one error with one message, or both without',
+    `process a { error X(message: "m") error Y start S end E }\nprocess b { error X(message: "m") error Y start T end F }`,
+    [],
+  ],
+  [
+    'a link catch of one name in two subprocesses stays the existing error',
+    `process p { subprocess A { emit link("L") await link("L") user U } subprocess B { emit link("L") await link("L") user V } }`,
+    [linkNameTaken('L')],
+  ],
+  [
+    'a goto to a step of another process stays the existing unresolved error',
+    `process a { start S goto Other }\nprocess b { user Other }`,
+    [`no step named 'Other' in this process`],
   ],
 ]);
+
+describe('Validation - what the processes of one file share', () => {
+  test.each<Case>([
+    [
+      'a second process of one name is refused on its name',
+      `process P { start S end E }\nprocess P { start T end F }`,
+      [`another process in this file is named 'P'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step name used in an earlier process is refused on the later step',
+      `process a { start S end E }\nprocess b { start S end F }`,
+      [`step name 'S' is already used in process 'a'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step named like another process is refused',
+      `process a { start S end E }\nprocess b { user a end F }`,
+      [`step name 'a' equals the id of process 'a'\n${SHARED_ID_NOTE}`],
+    ],
+    [
+      'a step named like the implicit start of another process is refused',
+      `process a { user U }\nprocess b { user StartEvent_a end F }`,
+      [mintedTerminal('StartEvent_a', 'start', 'a')],
+    ],
+    [
+      'a link catch of a name another process catches is refused',
+      `process a { emit link("L") await link("L") user U }\nprocess b { emit link("L") await link("L") user V }`,
+      [linkNameTaken('L')],
+    ],
+    [
+      'a message start of a name another process starts on is refused',
+      `process a { start S message("M") end E }\nprocess b { start T message("M") end F }`,
+      [messageStartTwice('M')],
+    ],
+    [
+      'one error code with two messages is refused on the second message',
+      `process a { error X(message: "one") start S end E }\nprocess b { error X(message: "two") start T end F }`,
+      [errorMessageClash('another message')],
+    ],
+    [
+      'one error code with a message, and without one in a process that throws it, is refused on the second declaration',
+      `process a { error X(message: "one") start S end E }\nprocess b { error X start T throw error(X) }`,
+      [errorMessageClash('a message')],
+    ],
+    [
+      'one error code without a message in a process that throws it, and with one, is refused on the second declaration',
+      `process a { error X start S throw error(X) }\nprocess b { error X(message: "two") start T end F }`,
+      [errorMessageClash('no message')],
+    ],
+    [
+      'a process named in a reserved id shape is refused beside another process',
+      `process Flow_S_E { start S end E }\nprocess q { start T end F }`,
+      [reservedName('Flow_S_E', 'process')],
+    ],
+    ...['Catch_up', 'Flow_Model_Empty', 'BPMNPlane_x'].map((name): Case => [
+      `a lone process may take the reserved shape of ${name}, since the lowering claims every id around its name`,
+      `process ${name} { start S end E }`,
+      [],
+    ]),
+    [
+      'a lone process named like a diagram id is refused',
+      `process Pay_di { start S end E }`,
+      [reservedName('Pay_di', 'process')],
+    ],
+    [
+      'a process named like the implicit start of another is refused, in either order',
+      `process q { start S end E }\nprocess StartEvent_x { user U }\nprocess x { user V }\nprocess EndEvent_q { user W }`,
+      [
+        mintedTerminal('StartEvent_x', 'start', 'x', 'process'),
+        mintedTerminal('EndEvent_q', 'end', 'q', 'process'),
+      ],
+    ],
+    [
+      'a process named like an id generated inside another is refused, in either order',
+      `process order_2 { start S end E }\nprocess order { start T end F }`,
+      [
+        `process name 'order_2' has the shape of an id generated inside process 'order'\nhelp: choose another name`,
+      ],
+    ],
+  ])('%s', async (_title, source, expected) => {
+    expect(await diagnosticsOf(source)).toEqual(expected);
+  });
+});
 
 checks('Validation - where a start may sit', [
   [
@@ -1744,6 +2329,313 @@ checks('Validation - duplicate declarations', [
   ],
 ]);
 
+const STOP_ENDS_AFTER: Array<[title: string, before: string]> = [
+  ['a service task', 'service A(class: "a.B")'],
+  ['a user task, a wait state', 'user A(assignee: "demo")'],
+  ['a receive task, a wait state', 'receive A(message: "M")'],
+  ['a subprocess', 'subprocess A { user In }'],
+  ['an awaited message', 'await message("M")'],
+  ['an emitted signal', 'emit signal("S")'],
+  ['a start', 'start A'],
+];
+
+const STOP_AFTER_COMPOUND: Array<[keyword: string, before: string]> = [
+  ['if', 'if (c) { user A } else { user B }'],
+  ['if', 'if (c) { user A }'],
+  ['parallel', 'parallel { { user A } { user B } }'],
+  ['while', 'while (c) { user A }'],
+  ['do', 'do { user A } while (c)'],
+  ['await', 'await { message("M") { user A } signal("S") { user B } }'],
+];
+
+checks("Validation - 'stop'", [
+  ...STOP_ENDS_AFTER.map(([title, before]): Case => [
+    `a path may stop right after ${title}`,
+    `process p { ${before} stop }`,
+    [],
+  ]),
+  [
+    'a branch of a parallel may stop after its step while the other runs on to the join',
+    `process p {
+  parallel { { service A(class: "a.B") stop } { user R } }
+  user Archive
+}`,
+    [],
+  ],
+  [
+    'a path may stop in a subprocess, a handler, a hosted handler and a route',
+    `process p {
+  error E
+  var c: boolean
+  subprocess Sub { service A(class: "a.B") stop }
+  user W
+  service C(class: "a.B") then { if (c) { user X stop } else { user Y } }
+  on error(E) { service N(class: "a.B") stop }
+  on W: timer("PT1H") { service M(class: "a.B") stop }
+}`,
+    [],
+  ],
+  [
+    'a stop as the first statement of a branch has no step to end',
+    `process p { parallel { { stop } { user R } } }`,
+    [STOP_FIRST_MESSAGE],
+  ],
+  ...STOP_AFTER_COMPOUND.map(([keyword, before]): Case => [
+    `a stop after ${before} would end on a join with no way out`,
+    `process p { var c: boolean ${before} stop }`,
+    [stopAfterCompoundMessage(keyword)],
+  ]),
+  ...(
+    [
+      ['a route with a body', 'then { if (c) { user X } }'],
+      ['an empty route', 'then { if (c) { } if (d) { user X } }'],
+      ['routes with an else', 'then { if (c) { user X } else { user Y } }'],
+      [
+        'a route that stops beside one that goes on',
+        'then { if (c) { user X stop } else { user Y } }',
+      ],
+    ] as const
+  ).map(([title, routes]): Case => [
+    `a stop after a step with ${title} has no path of its own to end`,
+    `process p { var c: boolean var d: boolean service C(class: "a.B") ${routes} stop }`,
+    [STOP_AFTER_ROUTES_MESSAGE],
+  ]),
+  ...(
+    [
+      ['an end', 'end Done'],
+      ['a goto', 'user A goto A'],
+      ['another stop', 'user A stop'],
+    ] as const
+  ).map(([title, before]): Case => [
+    `a stop after ${title} is only unreachable`,
+    `process p { ${before} stop }`,
+    [UNREACHABLE],
+  ]),
+  [
+    'a stop may end a while body, while a do body that always stops can never repeat',
+    `process p {
+  var c: boolean
+  while (c) { user A stop }
+  do { user B stop } while (c)
+}`,
+    [DEAD_LOOP_MESSAGE],
+  ],
+  [
+    'a stop at the end of a branch inside a loop is not the loop tail',
+    `process p { var c: boolean while (c) { if (c) { user A stop } user B } }`,
+    [],
+  ],
+]);
+
+const ROUTES_STEP = 'service C(class: "a.B")';
+
+checks("Validation - 'stop' decides what stays reachable", [
+  ...(
+    [
+      [
+        'every branch of an if with else',
+        'if (c) { user A stop } else { user B stop }',
+      ],
+      [
+        'every branch of a parallel',
+        'parallel { { user A stop } { user B stop } }',
+      ],
+      [
+        'every branch of a race',
+        'await { message("M") { user A stop } signal("S") { user B stop } }',
+      ],
+      [
+        'every route of a step with an else',
+        `${ROUTES_STEP} then { if (c) { user X stop } else { user Y stop } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `a step after ${title} stopping can never run`,
+    `process p { var c: boolean ${construct} user Dead }`,
+    [UNREACHABLE],
+  ]),
+  ...(
+    [
+      [
+        'one branch of an if falls through',
+        'if (c) { user A stop } else { user B }',
+      ],
+      ['an if has no else', 'if (c) { user A stop }'],
+      [
+        'one route falls through',
+        `${ROUTES_STEP} then { if (c) { user X stop } else { user Y } }`,
+      ],
+      [
+        'a step has routes and no else',
+        `${ROUTES_STEP} then { if (c) { user X stop } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `a step after a construct stays reachable when ${title}`,
+    `process p { var c: boolean ${construct} user Alive }`,
+    [],
+  ]),
+]);
+
+const REPEATED_STEPS = [
+  ['for each', 'service C for each x in xs (class: "a.B")'],
+  ['for a count', 'service C for 3 (class: "a.B")'],
+] as const;
+
+checks('Validation - routes on a step', [
+  [
+    'routes with a condition and an else, and statements after them, are clean',
+    `process p {
+  var c: boolean
+  var d: boolean
+  ${ROUTES_STEP} then {
+    if (c) { user X }
+    if (d) { service N(class: "a.B") }
+    else { user Y }
+  }
+  user Z
+}`,
+    [],
+  ],
+  [
+    'every step kind takes routes',
+    `process p {
+  var c: boolean
+  user A(assignee: "demo") then { if (c) { user A1 } }
+  step B then { if (c) { user B1 } }
+  send C(class: "a.B") then { if (c) { user C1 } }
+  receive D(message: "M") then { if (c) { user D1 } }
+  decide E(decision: "d") then { if (c) { user E1 } }
+  call F(process: "q") then { if (c) { user F1 } }
+  subprocess G { user G0 } then { if (c) { user G1 } }
+}`,
+    [],
+  ],
+  [
+    'routes with no condition are a parallel block',
+    `process p { ${ROUTES_STEP} then { { user X } } }`,
+    [ROUTES_NO_CONDITION_MESSAGE],
+  ],
+  [
+    'an else beside no condition is the same one error',
+    `process p { ${ROUTES_STEP} then { { user X } else { user Y } } }`,
+    [ROUTES_NO_CONDITION_MESSAGE],
+  ],
+  [
+    'a second else is refused',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } else { user Y } else { user Z } } }`,
+    [ROUTES_SECOND_ELSE_MESSAGE],
+  ],
+  [
+    'an else that is not last is refused',
+    `process p { var c: boolean ${ROUTES_STEP} then { else { user Y } if (c) { user X } } }`,
+    [ROUTES_ELSE_LAST_MESSAGE],
+  ],
+  [
+    'an else beside an unconditioned route could never run',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } { user W } else { user Y } } }`,
+    [ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE],
+  ],
+  ...REPEATED_STEPS.map(([title, step]): Case => [
+    `a repeated step (${title}) takes no else route`,
+    `process p { var c: boolean var xs: json ${step} then { if (c) { user X } else { user Y } } }`,
+    [ROUTES_ELSE_ON_REPEATED_MESSAGE],
+  ]),
+  [
+    'a goto may enter a route, which has no join behind it',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } else { user Y } } goto X }`,
+    [],
+  ],
+  [
+    'a repeated step takes conditioned routes with no else',
+    `process p { var c: boolean var xs: json service C for each x in xs (class: "a.B") then { if (c) { user X } } }`,
+    [],
+  ],
+]);
+
+const ROUTES_PREFIX = 'process p { var c: boolean ';
+
+checks('Validation - routes that end a parallel branch', [
+  ...(
+    [
+      [
+        'two routes that carry on',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } { user D } } user W`,
+      ],
+      [
+        'an empty route beside one that carries on',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { } } } { user D } }`,
+      ],
+      [
+        'two routes beside a sibling branch that stops',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } { user D stop } }`,
+      ],
+      [
+        'routes that end in routes of their own',
+        `parallel { { ${ROUTES_STEP} then { if (c) { service E(class: "a.B") then { if (c) { user X } else { user Y } } } else { user Z stop } } } { user D } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `${title} at the end of a branch of an unconditioned parallel can deadlock its join`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [PARALLEL_ROUTE_TAIL_MESSAGE],
+  ]),
+  ...(
+    [
+      [
+        'one route carries on and the others stop',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y stop } } } { user D } } user W`,
+      ],
+      [
+        'a statement follows the routes',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } user W } { user D } }`,
+      ],
+      [
+        'the branches of the parallel carry conditions',
+        `parallel { if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } if (c) { user D } }`,
+      ],
+      [
+        'the routes sit in a branch of an if inside the branch',
+        `parallel { { if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } else { user Q } } { user D } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `routes at the end of a parallel branch are clean when ${title}`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [],
+  ]),
+]);
+
+// The compiler puts an exclusive merge in front of a fork entered more than
+// once, so each route reaching it starts the branches once.
+checks(
+  'Validation - routes directly before a parallel',
+  (
+    [
+      [
+        'two routes carry on',
+        `${ROUTES_STEP} then { if (c) { user X } else { user Y } } parallel { { user D } { user F } }`,
+      ],
+      [
+        'an empty route sits beside one that carries on',
+        `${ROUTES_STEP} then { if (c) { } else { user Y } } parallel { { user D } { user F } }`,
+      ],
+      [
+        'the routes and the parallel sit in an if branch',
+        `if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } parallel { { user D } { user F } } } else { user Q }`,
+      ],
+      [
+        'nested routes and the parallel sit in a subprocess body',
+        `subprocess Sub { ${ROUTES_STEP} then { if (c) { service E(class: "a.B") then { if (c) { user X } else { user Y } } } else { user Z stop } } parallel { { user D } { user F } } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `routes directly before an unconditioned parallel are clean when ${title}`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [],
+  ]),
+);
+
 checks('Validation - parallel branch heads', [
   [
     'an else branch needs a conditioned sibling to fall back from',
@@ -1806,10 +2698,10 @@ checks("Validation - 'else fail'", [
     "a word other than 'fail' after 'else' is refused on both heads",
     `process p {
   var a: boolean
-  if (a) { user A } else stop
-  parallel { if (a) { user B } if (!a) { user C } else stop }
+  if (a) { user A } else halt
+  parallel { if (a) { user B } if (!a) { user C } else halt }
 }`,
-    [elseFailWordMessage('stop'), elseFailWordMessage('stop')],
+    [elseFailWordMessage('halt'), elseFailWordMessage('halt')],
   ],
   [
     "'else fail' needs a conditioned branch to fail from",
@@ -1965,7 +2857,12 @@ checks('Validation - gateway settings', [
   [
     'a join key on an if whose every branch ends has no join to set',
     `process p { var a: boolean if (a) (joinAsyncBefore: true) { end A } else { end B } }`,
-    [warn(prunedJoinMessage('if statement', 'joinAsyncBefore'))],
+    [
+      warn(
+        "setting 'joinAsyncBefore' has no effect\n" +
+          'note: every branch of this if statement ends its path, so there is no join for it to set',
+      ),
+    ],
   ],
   [
     'a join key on a parallel whose every branch ends has no join to set, and draws no pairing warning on top',
@@ -1978,6 +2875,468 @@ checks('Validation - gateway settings', [
     [],
   ],
 ]);
+
+const LOOP_NOTE = 'note: a loop has one gateway';
+
+checks(
+  'Validation - a gateway takes a label for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a label beside its job settings`,
+        head('label: "Split", asyncBefore: true, retryCycle: "R3/PT1M"'),
+        [],
+      ],
+      [
+        `${kind} takes a bare label, which asks for no async flag and refers to no variable`,
+        head('label: Split'),
+        [],
+      ],
+    ]),
+    ...JOIN_HOSTS.flatMap(([kind, , head]): Case[] => [
+      [
+        `${kind} takes a join label beside the join's job settings`,
+        head('label: "Split", joinLabel: "Merged", joinAsyncBefore: true'),
+        [],
+      ],
+      [
+        `${kind} takes a bare join label, which refers to no variable`,
+        head('joinLabel: Merged'),
+        [],
+      ],
+    ]),
+    ...LOOP_HOSTS.map(([kind, description, head]): Case => [
+      `a join label on ${kind} is the loop-join error, which offers the label`,
+      head('joinLabel: "J"'),
+      [
+        `setting 'joinLabel' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'label'`,
+      ],
+    ]),
+    [
+      'a join label on an if whose every branch ends has no join to name',
+      `process p { var a: boolean if (a) (label: "S", joinLabel: "J") { end A } else { end B } }`,
+      [warn(prunedJoinMessage('if statement', 'joinLabel'))],
+    ],
+    [
+      "a label in the condition's own parens is pointed to the gateway's parens",
+      `process p { var a: boolean if (a, label: "L") { user A } while (a, label: "L") { user B } }`,
+      Array<string>(2).fill(
+        "only 'conditionDocumentation' can follow a condition inside its parentheses\n" +
+          "help: a gateway's label goes in the parens after the condition",
+      ),
+    ],
+  ],
+);
+
+/** Each statement with the given listener lines where it holds them. */
+const GATEWAY_LISTENER_HOSTS: ReadonlyArray<
+  [kind: string, description: string, host: (lines: string) => string]
+> = [
+  [
+    'if',
+    'an if statement',
+    (l) =>
+      `process p { var a: boolean if (a) { ${l} } { user A } else { user C } }`,
+  ],
+  [
+    'while',
+    'a while loop',
+    (l) => `process p { var a: boolean while (a) { ${l} } { user A } }`,
+  ],
+  [
+    'do-while',
+    'a do-while loop',
+    (l) => `process p { var a: boolean do { ${l} } { user A } while (a) }`,
+  ],
+  [
+    'parallel',
+    'a parallel statement',
+    (l) => `process p { parallel { ${l} { user A } { user B } } }`,
+  ],
+  [
+    'await',
+    'an await block',
+    (l) =>
+      `process p { await { ${l} message("M") { user A } signal("S") { user B } } }`,
+  ],
+];
+const isLoop = (kind: string) => kind.includes('while');
+const listenerHostOf = (kind: string) =>
+  GATEWAY_LISTENER_HOSTS.find(([k]) => k === kind)![2];
+
+checks(
+  'Validation - a gateway takes start and end listeners for its split and, where it has one, for its join',
+  [
+    ...GATEWAY_LISTENER_HOSTS.map(([kind, , host]): Case => [
+      `${kind} takes start and end listeners, with fields and a script body`,
+      host(
+        `on start(class: "a.S") { field f = "v" } on end ${FENCE}js\nwork()\n${FENCE} on start(expression: "\${true}")`,
+      ),
+      [],
+    ]),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => !isLoop(kind)).map(
+      ([kind, , host]): Case => [
+        `${kind} takes joinStart and joinEnd listeners for its join`,
+        host('on joinStart(class: "a.J") on joinEnd(delegate: "${j}")'),
+        [],
+      ],
+    ),
+    ...GATEWAY_LISTENER_HOSTS.filter(([kind]) => isLoop(kind)).map(
+      ([kind, description, host]): Case => [
+        `a join listener on ${kind} is the loop-join error, which offers the plain event`,
+        host('on joinStart(class: "a.J") on joinEnd(class: "a.J")'),
+        ['start', 'end'].map(
+          (event) =>
+            `listener event 'join${event[0]!.toUpperCase()}${event.slice(1)}' is not valid on ${description}\n${LOOP_NOTE}\nhelp: write 'on ${event}'`,
+        ),
+      ],
+    ),
+    [
+      "a task listener on a gateway is the user-task error, noting the gateway's events",
+      listenerHostOf('parallel')('on create(class: "a.C")'),
+      [
+        "'on create' is a task listener, which only a user task has\n" +
+          "note: a parallel statement takes 'start', 'end', 'joinStart', or 'joinEnd'",
+      ],
+    ],
+    [
+      'a gateway listener gets the binding check every listener gets',
+      listenerHostOf('while')('on start'),
+      [
+        "the 'on start' listener has no 'class', 'expression', or 'delegate' setting, nor a fenced script body",
+      ],
+    ],
+    [
+      'a join listener on an if whose every branch ends has no join to observe',
+      `process p { var a: boolean if (a) { on start(class: "a.S") on joinEnd(class: "a.J") } { end A } else { end B } }`,
+      [
+        warn(
+          "listener 'on joinEnd' has no effect\n" +
+            'note: every branch of this if statement ends its path, so there is no join for it to run on',
+        ),
+      ],
+    ],
+    ...(
+      [
+        ['a parameter', 'if', 'input x = "v"', []],
+        [
+          'an error mapping',
+          'while',
+          'error E when "${x}"',
+          ["'E' is not declared\nhelp: add 'error E' to the process"],
+        ],
+        ['a variable mapping', 'do-while', 'in y = "v"', []],
+        ['a form', 'if', 'form { f: string }', []],
+        ['a var line', 'while', 'var x: string (id: "P")', []],
+      ] as const
+    ).map(([member, kind, line, others]): Case => [
+      `${member} in the member block of ${kind} is refused, the block holding listeners only`,
+      listenerHostOf(kind)(`on start(class: "a.S") ${line}`),
+      [...others, "a gateway's member block holds listeners only"],
+    ]),
+  ],
+);
+
+const TAKE = 'on take(class: "a.T")';
+/** Flowless kinds by the subject their diagnostic names. */
+const FLOWLESS_HOSTS: Readonly<Record<string, string>> = {
+  end: "'end'",
+  throw: "'throw'",
+};
+const branchHead = (body: string) => `process p { var a: boolean ${body} }`;
+
+checks('Validation - a take listener is valid exactly where a flow starts', [
+  ...BLOCK_HOSTS.map(([kind, , members]): Case => {
+    const flowless = FLOWLESS_HOSTS[kind];
+    return [
+      flowless === undefined
+        ? `the member block of ${kind} takes take listeners, with fields and a script body`
+        : `the member block of ${kind} has no flow leaving it for a take listener`,
+      members(`${TAKE} { field f = "v" } on take ${FENCE}js\nwork()\n${FENCE}`),
+      flowless === undefined
+        ? []
+        : [noFlowToObserveMessage(flowless), noFlowToObserveMessage(flowless)],
+    ];
+  }),
+  [
+    'the member block of a race branch observes the flow leaving its catch',
+    `process p { await { message("M") { ${TAKE} } { user A } signal("S") { user B } } }`,
+    [],
+  ],
+  [
+    'an undo step has no flow leaving it',
+    `process p { user A on A: compensation { user U { ${TAKE} } } }`,
+    [noFlowToObserveMessage('an undo step')],
+  ],
+  [
+    "an undo block's own member block has no flow leaving it",
+    `process p { user A on A: compensation { ${TAKE} } { user U } }`,
+    [noFlowToObserveMessage('an undo block')],
+  ],
+  ...(
+    [
+      [
+        'an if branch',
+        `if (a) { ${TAKE} { field f = "v" } on take(class: "a.U") user A }`,
+      ],
+      [
+        'an else if branch',
+        `if (a) { user A } else if (a == false) { ${TAKE} user B }`,
+      ],
+      ['an else branch', `if (a) { user A } else { ${TAKE} user B }`],
+      ['a parallel branch', `parallel { { ${TAKE} user A } { user B } }`],
+      ['a while body', `while (a) { ${TAKE} user A }`],
+      ['a do body', `do { ${TAKE} user A } while (a)`],
+      [
+        'a parallel branch after the fork listeners',
+        `parallel { on start(class: "g.S") { ${TAKE} user A } { user B } }`,
+      ],
+    ] as const
+  ).map(([branch, body]): Case => [
+    `the head of ${branch} takes take listeners`,
+    branchHead(body),
+    [],
+  ]),
+  [
+    'an if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { ${TAKE} } else { user B }`),
+    [],
+  ],
+  [
+    'an else if branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else if (a == false) { ${TAKE} }`),
+    [],
+  ],
+  [
+    'an else branch holding only a take listener draws no empty-branch warning',
+    branchHead(`if (a) { user A } else { ${TAKE} }`),
+    [],
+  ],
+  [
+    'a parallel branch holding only a take listener draws no empty-branch warning',
+    branchHead(`parallel { { user A } { ${TAKE} } }`),
+    [],
+  ],
+  [
+    'a truly empty branch beside take-only ones still warns',
+    branchHead(
+      `if (a) { ${TAKE} } else if (a == false) { } else { ${TAKE} }
+       parallel { { ${TAKE} } { } }`,
+    ),
+    [
+      warn(emptyBranch(`'else if' branch`)),
+      warn(emptyNumberedBranch(2, 'parallel')),
+    ],
+  ],
+  [
+    'a take listener at a branch head gets the checks every listener gets',
+    branchHead(`if (a) { on take after "PT1H"(class: "a.T") on take user A }`),
+    [
+      LISTENER_PARTICLE_ONLY,
+      bindingRequired(
+        "the 'on take' listener",
+        LISTENER_BINDINGS,
+        ', nor a fenced script body',
+      ),
+    ],
+  ],
+  ...GATEWAY_LISTENER_HOSTS.map(([kind, description, host]): Case => [
+    `the member block of ${kind} refuses a take listener`,
+    host(TAKE),
+    [gatewayTakeMessage(description, kind !== 'await')],
+  ]),
+  ...(
+    [
+      ['after the first step of a branch', `if (a) { user A ${TAKE} }`],
+      ['at the head of a subprocess body', `subprocess S { ${TAKE} user A }`],
+      [
+        'at the head of a handler body',
+        `user A on A: message("M") { ${TAKE} user B }`,
+      ],
+      [
+        'at the head of a race branch body',
+        `await { message("M") { ${TAKE} user A } signal("S") { user B } }`,
+      ],
+    ] as const
+  ).map(([where, body]): Case => [
+    `a take listener ${where} belongs to nothing`,
+    branchHead(body),
+    [BLOCK_TAKE_MESSAGE],
+  ]),
+  [
+    'a take listener at the top of a process is a misplaced process listener',
+    `process p { ${TAKE} { } user A }`,
+    [
+      notValidOn('class', 'an event handler'),
+      processListenerEventMessage('take'),
+    ],
+  ],
+  [
+    'an empty host-less handler at a branch head reads as a listener and says so',
+    branchHead(`if (a) { on error { } on message("M") { } user A }`),
+    [handlerAsListenerMessage('error'), handlerAsListenerMessage('message')],
+  ],
+]);
+
+const declared = (settings: string, rest = '') =>
+  `process p { user U { var x: string (${settings}) } ${rest} }`;
+const DECLARATION = 'a property declaration';
+const idUsed = (id: string) =>
+  `property id '${id}' is already used in this file\n${SHARED_ID_NOTE}`;
+
+checks(
+  'Validation - a user task declares engine properties with var lines and nothing else does',
+  [
+    [
+      'a user task takes a var line with every setting',
+      declared(
+        `id: "Property_1", src: "a", srcExpr: "\${a}", dst: b, dstExpr: "#{b}", link: "c", linkExpr: '\${c}'`,
+      ),
+      [],
+    ],
+    [
+      "a data input association's placeholder property is clean",
+      `process p { user A { var __targetRef_placeholder: string (id: "Property_0u5gswi") } }`,
+      [],
+    ],
+    [
+      'a var line with no settings declares a property by name alone',
+      `process p { user U { var x: json var y: any } }`,
+      [],
+    ],
+    [
+      'a property is no process variable: it declares nothing and clashes with nothing',
+      `process p { var x: number user U { var x: string var y: string } if (y == "a" && x > 1) { user B } }`,
+      [warn(undeclared('y'))],
+    ],
+    // A call's member block admits no var line in the grammar.
+    ...BLOCK_HOSTS.filter(([kind]) => kind !== 'user' && kind !== 'call').map(
+      ([kind, description, members]): Case => [
+        `${kind} refuses a var line`,
+        members('var x: string'),
+        [noVarHostMessage(description)],
+      ],
+    ),
+    [
+      'a process-level var line takes no parens',
+      `process p { var x: string (id: "P") user A }`,
+      [PROCESS_VAR_SETTINGS_MESSAGE],
+    ],
+    [
+      'a declaration refuses an unknown key, a repeated key, a value and a flag',
+      declared('foo: "a", src: "a", src: "b", dst: d, "c", local'),
+      [
+        duplicateSetting('src'),
+        notValidOn('foo', DECLARATION),
+        flagNotValidOn('local', DECLARATION),
+        settingsOnlyMessage(DECLARATION),
+      ],
+    ],
+    ...(
+      [
+        ['src', 'a', '"a"', false],
+        ['dst', 'a', '"a"', false],
+        ['link', 'a', '"a"', false],
+        ['id', 'Property_1', '"Property_1"', false],
+        ['srcExpr', 'a', '"a"', true],
+        ['dstExpr', 'a', '"a"', true],
+        ['linkExpr', 'a', '"a"', true],
+      ] as const
+    ).flatMap(([key, bare, quoted, template]): Case[] => {
+      const dst =
+        (key === 'dst' ? '' : ', dst: d') + (key === 'link' ? ', src: s' : '');
+      return [
+        [
+          `${key} takes a bare word and a quoted string`,
+          `process p { user U { var x: string (${key}: ${bare}${dst}) var y: string (${key === 'id' ? 'id: "Property_2"' : `${key}: ${quoted}`}${dst}) } }`,
+          [],
+        ],
+        [
+          `${key} ${template ? 'takes' : 'refuses'} a template and refuses a number`,
+          `process p { user U { var x: string (${key}: "\${t}"${dst}) var y: string (${key}: 1${dst}) } }`,
+          [
+            ...(template ? [] : [declarationTemplateMessage(key)]),
+            conditionSettingShapeMessage(key),
+          ],
+        ],
+      ];
+    }),
+    [
+      'each setting that gives a starting value needs a dst, which a dstExpr does not stand in for, and a dst alone is clean',
+      `process p { user U {
+        var a: string (src: s)
+        var b: string (srcExpr: "\${s}", dstExpr: "\${t}")
+        var c: string (src: s, link: l)
+        var d: string (linkExpr: "\${l}")
+        var e: string (dst: t)
+        var f: string (src: s, dst: t)
+      } }`,
+      [
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('srcExpr'),
+        declarationWithoutDstMessage('src'),
+        declarationWithoutDstMessage('linkExpr'),
+      ],
+    ],
+    [
+      'a link needs the src it copies, a linkExpr and a link beside a src do not',
+      `process p { user U {
+        var a: string (link: l, dst: t)
+        var b: string (linkExpr: "\${l}", dst: t)
+        var c: string (src: s, link: l, dst: t)
+      } }`,
+      [declarationLinkWithoutSrcMessage()],
+    ],
+    [
+      'a property name and a form field or property id that is a keyword or holds a space go in backticks',
+      `process p { user U {
+        var \`end\`: string (dst: t)
+        var \`my prop\`: any
+        form { \`start\`: string \`a b\`: number }
+        form properties { \`on\`: any \`x y\`: string "L" }
+      } }`,
+      [],
+    ],
+    [
+      'a property id is unique among the ids of the file',
+      `process p { user U { var x: string (id: "P") var y: string (id: "P") var z: string (id: "U") var w: string (id: "p") var v: string (id: "Q") } }
+process q { user Q }`,
+      [idUsed('P'), idUsed('U'), idUsed('p'), idUsed('Q')],
+    ],
+    [
+      'a property id misses the shapes the compiler generates',
+      declared('id: "Flow_a_b"') +
+        `\nprocess q { user Q { var y: string (id: "StartEvent_q") } }`,
+      [
+        `property id 'Flow_a_b' matches a reserved id pattern\n` +
+          `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`,
+        `property id 'StartEvent_q' clashes with the implicit start event of 'q'\n` +
+          'help: choose another name',
+      ],
+    ],
+    [
+      'a property id is a valid element id',
+      declared('id: "1-a"'),
+      [notAnEngineId('1-a')],
+    ],
+  ],
+);
+
+checks(
+  'Validation - a property line takes null on a form field and an external task',
+  [
+    [
+      'a form field property takes null',
+      `process p { start S { form { f: string { property k = null property j = "v" } } } user A }`,
+      [],
+    ],
+    [
+      'an external task property takes null',
+      `process p { service A(topic: "t") { property k = null property j = "v" } }`,
+      [],
+    ],
+  ],
+);
 
 checks('Validation - job-setting pairing', [
   [
@@ -2225,11 +3584,6 @@ checks('Validation - form fields', [
     [oneFormBlock('a start event')],
   ],
   [
-    'a field must agree with a var of the same name',
-    `process p { var amount: string start Begin { form { amount: number "Amount" } } }`,
-    [formFieldTypeClash('amount', 'number', 'string')],
-  ],
-  [
     'a field agreeing with the var is clean',
     `process p { var amount: number start Begin { form { amount: number "Amount" } } }`,
     [],
@@ -2318,6 +3672,11 @@ checks('Validation - form fields', [
     [enumDefaultMessage('plan', 'zzz', ['a', 'b'])],
   ],
   [
+    'a default with text before its template is evaluated, so it is not checked against the ids',
+    `process p { start S { form { plan: enum = "a\${x}" { a "A" } } } }`,
+    [],
+  ],
+  [
     'an expression default is left to the engine',
     `process p { start S { form { plan: enum = "\${plan}" { a } } } }`,
     [],
@@ -2349,6 +3708,160 @@ checks('Validation - form fields', [
   ],
 ]);
 
+const PROPERTY_TYPES = 'string, number, boolean, date, enum, or any';
+const PROPERTY_KEYS =
+  "'required', 'readable', 'writable', 'variable', 'expression', or 'pattern'";
+const VARIABLE_SHAPE =
+  "setting 'variable' is not a quoted name or a bare word\nnote: Operaton reads it as text and never evaluates it\nhelp: write 'variable: \"name\"'";
+const EXPRESSION_SHAPE = `setting 'expression' is not a quoted string or a "\${...}" expression\nhelp: put the value in quotes`;
+const formPropertiesIn = (fields: string) =>
+  `process p { user T { form properties { ${fields} } } }`;
+const unknownFormProperty = (id: string, key: string) =>
+  `unknown form property setting '${key}' on '${id}'\nhelp: write ${PROPERTY_KEYS}`;
+const propertyPatternMisfit = (id: string, type: string) =>
+  `setting 'pattern' does not fit the ${type} form property '${id}'\n` +
+  "note: Operaton reads 'pattern' only on a 'date' form property";
+const propertyValueLines = (id: string, type: string) =>
+  `the ${type} form property '${id}' cannot take value lines\n` +
+  "note: value lines belong on an 'enum' form property";
+const propertyMember = (id: string, direction: string) =>
+  `form property '${id}' cannot take '${direction}' lines\n` +
+  (direction === 'property'
+    ? 'note: a form property has no properties'
+    : "note: its block takes value lines on an 'enum' form property alone");
+
+checks('Validation - form properties', [
+  [
+    'a form properties block takes every engine setting, an untyped property, enum values and a bare variable word',
+    formPropertiesIn(
+      `amount: number "Amount" = 5 (required: true, readable: false, writable: false, variable: "v", expression: "#{bean.x}")
+       plan: enum "Plan" (variable: other) { a "A" b }
+       day: date (pattern: "dd/MM/yyyy", expression: "x")
+       free: any`,
+    ),
+    [],
+  ],
+  [
+    'a form properties block stands beside a form block, and their fields never disagree on a type',
+    `process p { user T { form { a: number } form properties { a: string } } }`,
+    [],
+  ],
+  [
+    'a form properties block stands on the default start',
+    `process p { start S { form properties { a: string } } user T }`,
+    [],
+  ],
+  [
+    'a form word other than properties is refused',
+    `process p { user T { form fields { a: string } } }`,
+    [
+      "unknown form block 'fields'\nhelp: write 'form { }' or 'form properties { }'",
+    ],
+  ],
+  [
+    'a second form properties block is one error, and the form block is counted apart',
+    `process p { user T { form { a: string } form properties { b: string } form properties { c: string } } }`,
+    [
+      "a user task has a second 'form properties' block\nnote: it may declare one 'form properties' block at most",
+    ],
+  ],
+  [
+    'a form properties block on a service task is refused like a form block',
+    `process p { service S(class: "com.x.Y") { form properties { a: string } } }`,
+    [
+      "a service task cannot declare a 'form properties' block\nnote: forms belong on start events and user tasks",
+    ],
+  ],
+  [
+    'a form property type outside the form types and any is refused',
+    formPropertiesIn(`a: json (required: true)`),
+    [
+      `form property 'a' has type 'json', which a form cannot use\nhelp: use ${PROPERTY_TYPES}`,
+    ],
+  ],
+  [
+    'a form field constraint is an unknown key on a form property',
+    formPropertiesIn(
+      `a: number (minlength: 2, readonly: true, businessKey: true)`,
+    ),
+    [
+      unknownFormProperty('a', 'minlength'),
+      unknownFormProperty('a', 'readonly'),
+      unknownFormProperty('a', 'businessKey'),
+    ],
+  ],
+  [
+    'a bare word in a form property parens is not a setting',
+    formPropertiesIn(`a: string (required)`),
+    [
+      warn(undeclared('required')),
+      "'required' in form property 'a' is not a 'key: value' setting",
+    ],
+  ],
+  [
+    'a date pattern fits a date form property alone',
+    formPropertiesIn(
+      `a: string (pattern: "dd/MM/yyyy") b: any (pattern: "dd/MM/yyyy") c: date (pattern: "Q")`,
+    ),
+    [
+      propertyPatternMisfit('a', 'string'),
+      propertyPatternMisfit('b', 'any'),
+      PATTERN_LETTERS_MESSAGE,
+    ],
+  ],
+  [
+    'a flag, a variable and an expression each take their one value shape',
+    formPropertiesIn(
+      `a: string (required: "yes", variable: 1, expression: other) b: string (expression: 1, variable: "${'${x}'}")`,
+    ),
+    [
+      booleanShapeMessage('required'),
+      VARIABLE_SHAPE,
+      EXPRESSION_SHAPE,
+      EXPRESSION_SHAPE,
+      VARIABLE_SHAPE,
+    ],
+  ],
+  [
+    'value lines and member lines are refused off an enum form property',
+    formPropertiesIn(
+      `a: string { x } b: enum { y property k = "v" } c: any { z input i = "1" }`,
+    ),
+    [
+      propertyValueLines('a', 'string'),
+      propertyMember('b', 'property'),
+      propertyValueLines('c', 'any'),
+      propertyMember('c', 'input'),
+    ],
+  ],
+  [
+    'two form properties of one id are one error, whatever their types',
+    formPropertiesIn(`a: string a: number`),
+    ["duplicate form property 'a'"],
+  ],
+  [
+    "a form property, typed or not, declares the variable its 'variable' names, else its id, and nothing when an expression takes the value",
+    `process p {
+      user T { form properties {
+        a: number (variable: total)
+        b: number (variable: "sum")
+        c: number (expression: "\${order.count}")
+        d: number (variable: count, expression: "\${order.count}")
+        e: number
+        f: any
+        g: any (variable: shown)
+      } }
+      if (a > 1 || b > 1 || c > 1 || d > 1 || total > 1 || sum > 1 || count > 1 || e > 1 || f > 1 || shown > 1) { user B }
+    }`,
+    [
+      warn(undeclared('a')),
+      warn(undeclared('b')),
+      warn(undeclared('c')),
+      warn(undeclared('d')),
+    ],
+  ],
+]);
+
 checks('Validation - form field defaults', [
   [
     'a decimal default on a number field is not an integer',
@@ -2361,11 +3874,6 @@ checks('Validation - form field defaults', [
     [numberDefaultMessage('n', '"high"')],
   ],
   [
-    'a quoted word default on a boolean field is neither true nor false',
-    `process p { start S { form { b: boolean = "yes" } } }`,
-    [booleanDefaultMessage('b', '"yes"')],
-  ],
-  [
     'an ISO default on a date field with no pattern reads against the engine default instead',
     `process p { start S { form { d: date = "2026-01-01" } } }`,
     [isoDateDefaultMessage('d', '2026-01-01')],
@@ -2373,6 +3881,11 @@ checks('Validation - form field defaults', [
   [
     'an integer, a literal or quoted boolean, and a date fit to its pattern are clean',
     `process p { start S { form { n: number = 5 b: boolean = true c: boolean = "false" d: date = "2026-01-01" (pattern: "yyyy-MM-dd") e: date = "01/01/2026" } } }`,
+    [],
+  ],
+  [
+    'a default with text before its template is evaluated, so a number field takes it',
+    `process p { start S { form { n: number = "1\${days}" } } }`,
     [],
   ],
   [
@@ -2553,7 +4066,7 @@ checks('Validation - call activities', [
 }`,
     [
       warn(undeclared('callerVar')),
-      CALL_PROCESS_REQUIRED,
+      CALL_TARGET_MISSING_MESSAGE,
       emptyBinding('process', 'process to start'),
       BINDING_IS_VERSION,
       BINDING_VALUE,
@@ -2638,16 +4151,6 @@ checks('Validation - event handlers', [
     [noFlowSteps('p'), EMPTY_CODE_MESSAGE],
   ],
   [
-    'two handlers with one trigger and code are ambiguous',
-    `process p { error X on error(X) { user A } on error(X) { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
-  ],
-  [
-    'two catch-all handlers of one trigger are ambiguous',
-    `process p { on error { user A } on error { user B } }`,
-    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
-  ],
-  [
     'alongside does not separate two handlers catching one code',
     `process p { escalation X on escalation(X) { user A } on escalation(X, alongside) { user B } }`,
     [noFlowSteps('p'), handlerDuplicate('escalation', code('X'), 'p')],
@@ -2671,11 +4174,6 @@ checks('Validation - event handlers', [
     'a binding key filled with a name is the keyed spelling of a binding',
     `process p { error X var c: string on error(X, code: c) { user A } }`,
     [noFlowSteps('p')],
-  ],
-  [
-    'a binding fills a string, so a number-typed var of that name disagrees',
-    `process p { error X var c: number on error(X, code: c) { user A } }`,
-    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
   ],
   [
     'a handler body reading a binding variable is clean',
@@ -2848,7 +4346,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
   },
   {
     particle: 'at',
-    bad: ['tomorrow', '2026-12-01Z'],
+    bad: ['tomorrow', '2026-12-01Z', '2026-12-01T10+1', '2020-123-4'],
     good: [
       '2026-08-01T09:00:00',
       '2026-08-01T09:00:00Z',
@@ -2859,6 +4357,10 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       '2026-W10-1T10:00Z',
       '2026-12-01T',
       'P1W2D',
+      '2020-12-3',
+      '2020-1-2T4:5:6Z',
+      '20-12-3',
+      't10:00z',
     ],
     message: AT_SHAPE_MESSAGE,
   },
@@ -2872,6 +4374,7 @@ const TIMER_PARTICLE_SHAPES: ReadonlyArray<{
       'R3/2026-01-01T00:00:00/PT1H',
       'R/PT1H/2026-12-31T00:00:00',
       'R2/2026-01-01T00:00:00/2026-01-02T00:00:00',
+      'R/2019-05-05T4:30:00Z/PT12H',
     ],
     message: EVERY_SHAPE_MESSAGE,
   },
@@ -2925,7 +4428,7 @@ checks('Validation - boundary hosts', [
   subprocess S2 { user A2 on compensation { user Undo2 } }
   user A3 emit signal Sig("S3") on Sig: error(X) { user B }
 }`,
-    [COMPENSATION_HOST_MESSAGE, illegalHost('Sig', 'an emit statement')],
+    [illegalHost('Sig', 'an emit statement')],
   ],
   ...(
     [
@@ -3140,19 +4643,293 @@ checks('Validation - compensation', [
     [noFlowSteps('p'), COMPENSATION_PLACEMENT_MESSAGE],
   ],
   [
+    'two undo blocks in a handler body are refused for their placement alone',
+    `process p { error X on error(X) { on compensation { user A } on compensation { user B } } }`,
+    [
+      noFlowSteps('p'),
+      COMPENSATION_PLACEMENT_MESSAGE,
+      COMPENSATION_PLACEMENT_MESSAGE,
+    ],
+  ],
+  [
     'two undo blocks in one subprocess merge into one',
     `process p { subprocess S { on compensation { user A } on compensation { user B } } }`,
-    [COMPENSATION_DUPLICATE_MESSAGE, blockNoFlowSteps('a subprocess', 'S')],
+    [twoUndoBlocksMessage('S'), blockNoFlowSteps('a subprocess', 'S')],
   ],
   [
     'two undo blocks in one attempt block merge the same way',
     `process p { attempt A { on compensation { user U1 } on compensation { user U2 } } }`,
-    [COMPENSATION_DUPLICATE_MESSAGE, blockNoFlowSteps('an attempt block', 'A')],
+    [twoUndoBlocksMessage('A'), blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   ...(['throw', 'emit', 'await'] as const).map((keyword): Case => [
     `'${keyword} compensate' is a did-you-mean`,
     `process p { ${keyword} compensate }`,
     [COMPENSATE_TYPO_MESSAGE],
+  ]),
+]);
+
+checks("Validation - a step's undo block and a compensation target", [
+  [
+    'a step at process level takes an undo step',
+    `process p {
+  start S
+  service BookCar(topic: "car")
+  end Done
+  on BookCar: compensation { service CancelCar(topic: "cancel-car") }
+}`,
+    [],
+  ],
+  [
+    'an empty undo block gives its step nothing to undo',
+    `process p { user BookCar on BookCar: compensation { } }`,
+    [],
+  ],
+  [
+    'an undo step that is a subprocess holds anything a subprocess holds',
+    `process p {
+  user BookCar
+  on BookCar: compensation {
+    subprocess Undo { user U1 user U2 on compensation { user U3 } }
+  }
+}`,
+    [],
+  ],
+  [
+    'a repeated step takes an undo step',
+    `process p {
+  var items: json
+  user BookCar for each item in items
+  on BookCar: compensation { user CancelCar }
+}`,
+    [],
+  ],
+  [
+    'a step inside an attempt block takes an undo step',
+    `process p { attempt A { user BookCar on BookCar: compensation { user CancelCar } } }`,
+    [],
+  ],
+  [
+    'a step inside a subprocess or a handler body takes an undo step',
+    `process p {
+  error X
+  subprocess S { user B1 on B1: compensation { user C1 } }
+  user B2
+  on error(X) { user B3 on B3: compensation { user C3 } }
+}`,
+    [],
+  ],
+  [
+    'a compensation target refers to a step, so no variable is read',
+    `process p {
+  user BookCar
+  emit compensation Undo(BookCar)
+  throw compensation(\`BookCar\`)
+  on BookCar: compensation { user CancelCar }
+}`,
+    [],
+  ],
+]);
+
+checks('Validation - an undo block refuses what Operaton refuses', [
+  [
+    'an undo block holds one step',
+    `process p { user A on A: compensation { user U1 user U2 } }`,
+    [UNDO_BLOCK_ONE_STEP_MESSAGE],
+  ],
+  [
+    'an undo block holds a step, never a branch',
+    `process p { var ok: boolean user A on A: compensation { if (ok) { user U } } }`,
+    [UNDO_BLOCK_ONE_STEP_MESSAGE],
+  ],
+  [
+    'a goto cannot enter an undo step',
+    `process p { user A goto Refund on A: compensation { user Refund } }`,
+    [GOTO_UNDO_STEP_MESSAGE],
+  ],
+  [
+    'an undo step cannot host a handler of any kind',
+    `process p {
+  error X
+  user A
+  on A: compensation { user Refund }
+  on Refund: error(X) { user F }
+  on Refund: compensation { user G }
+}`,
+    [UNDO_STEP_HOST_MESSAGE, UNDO_STEP_HOST_MESSAGE],
+  ],
+  [
+    'a subprocess with a host-less undo block takes no second one beside it',
+    `process p {
+  subprocess S { user A on compensation { user U1 } }
+  on S: compensation { user U2 }
+}`,
+    [twoUndoBlocksMessage('S')],
+  ],
+  [
+    'an empty undo block on a subprocess beside its host-less one is a bare boundary Operaton deploys',
+    `process p {
+  subprocess S { user A on compensation { user U1 } }
+  on S: compensation { }
+}`,
+    [],
+  ],
+  [
+    'two undo blocks on one step collide even when one is empty',
+    `process p { user A on A: compensation { } on A: compensation { user U } }`,
+    [twoUndoBlocksMessage('A')],
+  ],
+  [
+    'the undo step of a repeated step cannot be a target, that of a plain step can',
+    `process p {
+  var items: json
+  user Book for each item in items
+  user Rent
+  emit compensation(UndoBook)
+  throw compensation(UndoRent)
+  on Book: compensation { user UndoBook }
+  on Rent: compensation { user UndoRent }
+}`,
+    [REPEATED_UNDO_TARGET_MESSAGE],
+  ],
+  [
+    'a repeated undo step of a plain step cannot be a target either',
+    `process p {
+  user Book
+  emit compensation(Undo)
+  on Book: compensation { service Undo for 2(topic: "t") }
+}`,
+    [REPEATED_UNDO_TARGET_MESSAGE],
+  ],
+  [
+    'a step takes one undo block, repeated or not',
+    `process p {
+  var items: json
+  user A
+  user B for each item in items
+  on A: compensation { user U1 } on A: compensation { user U2 }
+  on B: compensation { user U3 } on B: compensation { user U4 }
+}`,
+    [twoUndoBlocksMessage('A'), twoUndoBlocksMessage('B')],
+  ],
+  [
+    'an undo step takes part in the file-wide name check',
+    `process p { user A user B on A: compensation { user B } }`,
+    [duplicateStepName('B', 'p')],
+  ],
+  [
+    "an undo block on a step cannot run 'alongside' either",
+    `process p { user A on A: compensation(alongside) { user U } }`,
+    [COMPENSATION_ALONGSIDE_MESSAGE],
+  ],
+  [
+    'a compensation target is a bare step name',
+    `process p {
+  var order: json
+  user BookCar
+  emit compensation("BookCar")
+  throw compensation(order.id)
+}`,
+    [COMPENSATION_TARGET_MESSAGE, COMPENSATION_TARGET_MESSAGE],
+  ],
+  [
+    'an undo block takes no target, the throw picks what to undo',
+    `process p { user A user BookCar on A: compensation(BookCar) { user U } }`,
+    [COMPENSATION_NO_CODE_MESSAGE],
+  ],
+]);
+
+const NAMED_HANDLER_BOUNDARY_TRIGGERS = [
+  'error',
+  'escalation',
+  'message("M")',
+  'signal("S")',
+  'timer("PT1H")',
+  'condition(x > 1)',
+];
+
+const handlerOutsideBody = (name: string) =>
+  `'${name}' is inside an 'on error' handler\n` +
+  'note: a boundary event attaches to an activity in its own scope';
+
+checks('Validation - named event handlers', [
+  [
+    'a host-less handler takes a name and a boundary attaches to it, in a process and in a subprocess',
+    `process p {
+  user A
+  subprocess S { user B on error Inner { user C } on Inner: error { user D } }
+  on error H { user E }
+  on H: error { user F }
+}`,
+    [],
+  ],
+  ...NAMED_HANDLER_BOUNDARY_TRIGGERS.map((trigger): Case => [
+    `an 'on H: ${trigger.split('(')[0]}' boundary attaches to a named handler`,
+    `process p { var x: number user A on error H { user B } on H: ${trigger} { user C } }`,
+    [],
+  ]),
+  [
+    'a cancel boundary keeps its attempt-only rule on a handler',
+    `process p { user A on error H { user B } on H: cancel { user C } }`,
+    [cancelHost('H', 'an event handler')],
+  ],
+  [
+    'a compensation boundary cannot attach to a handler',
+    `process p { user A on error H { user B } on H: compensation { user C } }`,
+    [compensationOnHandlerMessage('H')],
+  ],
+  [
+    'a goto cannot enter a handler',
+    `process p { user A goto H on error H { user B } }`,
+    [gotoHandlerMessage('H')],
+  ],
+  [
+    'a handler name shares the id space of steps: unique in the file, an engine id, and not a minted form',
+    `process p {
+  user Dup
+  subprocess S { user X on error Early { user G } }
+  user Early
+  on error Dup { user B }
+  on message Twice("M") { user C }
+  on signal Twice("S") { user D }
+  on timer EventSubProcess_1("PT1H") { user E }
+  on condition \`a b\`(true) { user F }
+}`,
+    [
+      reservedName('EventSubProcess_1'),
+      notAnEngineId('a b'),
+      duplicateHandlerName('Early', 'p'),
+      duplicateHandlerName('Dup', 'p'),
+      duplicateHandlerName('Twice', 'p'),
+    ],
+  ],
+  [
+    'a handler that attaches to a step takes no name',
+    `process p { user Review on Review: error H { user B } }`,
+    [NAMED_BOUNDARY_MESSAGE],
+  ],
+  [
+    'a host in another handler body is out of reach',
+    `process p { user A on error Outer { user B on error H { user C } } on H: error { user D } }`,
+    [handlerOutsideBody('H')],
+  ],
+  [
+    'a known trigger after an unknown word says to attach with a colon',
+    `process p { user Pack on Pack error { user B } }`,
+    [
+      "unknown event kind 'Pack'\nhelp: write 'on Pack: error' to attach to a step",
+    ],
+  ],
+  ...(['message', 'signal'] as const).flatMap((trigger): Case[] => [
+    [
+      `a ${trigger} boundary on a handler shares the subscription scope of a ${trigger} handler inside it`,
+      `process p { user A on error H { user B on ${trigger}("M") { user C } } on H: ${trigger}("M") { user D } }`,
+      [handlerDuplicate(trigger, eventName('M'), 'H')],
+    ],
+    [
+      `two ${trigger} boundaries on one handler collide, a same-name handler of the outer scope does not`,
+      `process p { user A on error H { user B } on ${trigger}("M") { user X } on H: ${trigger}("M") { user C } on H: ${trigger}("M") { user D } }`,
+      [handlerDuplicate(trigger, eventName('M'), 'H')],
+    ],
   ]),
 ]);
 
@@ -3279,6 +5056,99 @@ checks('Validation - the cancel end and its handler', [
   ],
 ]);
 
+const signalOnly = (key: string, subject: string) =>
+  `setting '${key}' is not valid on ${subject}\n` +
+  'note: Operaton reads it only off a thrown signal';
+
+checks('Validation - signal payloads and thrown-message fields', [
+  ...(
+    [
+      [
+        'an emitted signal with async, a business key and every mapping form',
+        'emit signal("S", async: true, businessKey: "${bk}") { in b = a  in local *  in c  in local d = a }',
+      ],
+      [
+        'a thrown signal with async and a copy of every variable',
+        'throw signal("S", async: true) { in * }',
+      ],
+      [
+        'a thrown signal with a bareword business key and a named mapping',
+        'throw signal("S", businessKey: bk) { in b = a }',
+      ],
+      [
+        'an emitted message bound to a class with a field',
+        'emit message("M", class: "a.B") { field f = "x" }',
+      ],
+      [
+        'a thrown message bound to a delegate with a literal field holding an opener',
+        'throw message("M", delegate: "${sender}") { field f = "\\${x}" }',
+      ],
+    ] as const
+  ).map(([title, statement]): Case => [
+    `${title} is clean`,
+    `process p { var a: string var bk: string start S ${statement} }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'a mapping on a user task is refused',
+        'user U { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        'a mapping on an awaited signal is refused',
+        'await signal("S") { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        'a mapping on an emitted message is refused',
+        'emit message("M", class: "a.B") { in a } end E',
+        [MAPPING_PLACEMENT_MESSAGE],
+      ],
+      [
+        "an 'out' mapping on a thrown signal is refused",
+        'emit signal("S") { in a  out b }',
+        [SIGNAL_IN_ONLY_MESSAGE],
+      ],
+      [
+        "'async' on an emitted message is refused",
+        'emit message("M", async: true, class: "a.B") end E',
+        [signalOnly('async', 'an emitted message')],
+      ],
+      [
+        "'businessKey' on a thrown error is refused",
+        'throw error(X, businessKey: "k")',
+        [signalOnly('businessKey', 'a thrown error')],
+      ],
+      [
+        'a field on an expression-bound thrown message is refused',
+        'throw message("M", expression: "${b}") { field f = "x" }',
+        [fieldBindingMessage('a throw statement', THROW_FIELD_BINDINGS)],
+      ],
+      [
+        'a repeated signal mapping target warns as on a call',
+        'emit signal("S") { in x  in x  in *  in * }',
+        [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
+      ],
+    ] as const
+  ).map(([title, statement, expected]): Case => [
+    title,
+    `process p { error X start S ${statement} }`,
+    [...expected],
+  ]),
+  [
+    'a variable read only in a signal mapping or business key must be declared',
+    'process p { start S emit signal("S", businessKey: bk) { in b = a } }',
+    [warn(undeclared('bk')), warn(undeclared('a'))],
+  ],
+  [
+    'a variable read only in a signal mapping or business key counts as a read once declared',
+    'process p { var a: string var bk: string start S emit signal("S", businessKey: bk) { in b = a } }',
+    [],
+  ],
+]);
+
 checks('Validation - throw and emit', [
   [
     "'emit error' redirects to 'throw error', and an emitted signal carries no code",
@@ -3314,17 +5184,32 @@ checks('Validation - throw and emit', [
     ],
   ],
   [
-    'a thrown compensation names nothing',
+    'a thrown compensation targets a step, never a quoted name',
     `process p { throw compensation("X") }`,
-    [throwCompensationNames('throw')],
+    [COMPENSATION_TARGET_MESSAGE],
   ],
-  [
-    'a thrown message with no code names the shape',
-    `process p { start S throw message }`,
+  ...(
     [
-      codeRequired('a thrown', 'message', 'throw'),
-      unboundSend('throw message'),
-    ],
+      ['throw message Done(class: "a.B")', []],
+      ['emit message Notify(expression: "${x}")', []],
+      ['throw message Done', [unboundSend('throw message Done')]],
+      ['throw message', [unboundSend('throw message')]],
+      ['throw message("")', [emptyThrownMessage, unboundSend('throw message')]],
+      ['emit message("", class: "a.B")', [emptyThrownMessage]],
+      ['throw signal', [codeRequired('a thrown', 'signal', 'throw')]],
+      ['emit escalation', [codeRequired('an emitted', 'escalation', 'emit')]],
+      ['await message', [awaitNameRequired('message')]],
+      ['on message { end E }', [nameRequired('a message handler')]],
+    ] satisfies Array<[string, string[]]>
+  ).map(([statement, expected]): Case => [
+    `'${statement}' ${expected.length === 0 ? 'is clean' : 'draws exactly its own diagnostics'}`,
+    `process p { start S ${statement} }`,
+    expected,
+  ]),
+  [
+    'a message start without a name draws the same error as before',
+    'process p { start S message end E }',
+    [nameRequired('a message start')],
   ],
   [
     'a message emitted or thrown without an implementation warns that it sends nothing',
@@ -3432,8 +5317,7 @@ checks('Validation - awaited events', [
       "expected a name after '{'",
       "expected '{' after ')'",
       "expected '=' after 'M'\n" +
-        "note: inside a block, two plain words start a parameter such as 'input name = value'\n" +
-        "note: every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'",
+        "note: two plain words start a parameter, and a step starts with a keyword such as 'user', 'service', 'if', or 'throw'",
       "expected a name after '}'",
       notValidOn('label', 'a branch of an await block'),
       warn(emptyNumberedBranch(1, 'await')),
@@ -3631,7 +5515,7 @@ checks('Validation - start triggers', [
   [
     'an attempt block start is named for its head',
     `process p { start S attempt A { start In message("M") user B } end E }`,
-    [startTriggerInBlock('an attempt block')],
+    [startTriggerInBlock("an 'attempt' block")],
   ],
   [
     "a handler body's start catches what the handler catches",
@@ -3816,10 +5700,10 @@ describe('Validation - paren items, reported in place', () => {
       codeRequired('a thrown', 'error', 'throw'),
     ],
     [
-      'a thrown compensation carries it on the payload it must not name',
+      'a thrown compensation carries it on the quoted target',
       `process p { start S throw compensation(asyncBefore: true, "X") }`,
       '"X"',
-      throwCompensationNames('throw'),
+      COMPENSATION_TARGET_MESSAGE,
     ],
   ])('%s', async (_title, source, item, message) => {
     expect(await placedDiagnosticsOf(source)).toEqual([
@@ -4009,9 +5893,11 @@ describe('Validation - every element with settings and a member block', () => {
         ...(kind === 'call' || FORM_HOSTS.has(kind)
           ? []
           : [noFormBlock(description)]),
-        ...(PARAMETER_HOSTS.has(kind)
-          ? []
-          : [noParameters(description), noParameters(description)]),
+        ...(!PARAMETER_HOSTS.has(kind)
+          ? [noParameters(description), noParameters(description)]
+          : INPUT_ONLY_PARAMETER_HOSTS.has(kind)
+            ? [outputParameterRefusedMessage(description)]
+            : []),
         ...(external ? [] : [noPropertyHostMessage(description)]),
         ...(external || kind === 'call'
           ? []
@@ -4050,7 +5936,7 @@ checks('Validation - input and output parameters', [
 lines": 3, "Grüße 日本": 4 } }
 }`,
     [
-      typeMismatch('count', 'string', 'an ordered comparison', '>='),
+      stringAgainstNumber('count', '>='),
       unknownDirectionMessage('inp', ['input', 'output']),
       duplicateParameter('input', 'a'),
       unsupportedScriptTag(`input 'xs'`, 'cobol'),
@@ -4102,9 +5988,9 @@ checks('Validation - injected fields', [
 }`,
     [
       noFieldHostMessage('a start event'),
-      fieldBinding('a service task', 'expression'),
-      fieldBinding('a service task', 'topic'),
-      fieldBinding('a decision step', 'decision'),
+      fieldBinding('a service task'),
+      fieldBinding('a service task'),
+      fieldBinding('a decision step'),
       fieldValueMessage('greeting'),
       unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
       noFieldHostMessage('a user task'),
@@ -4115,11 +6001,7 @@ checks('Validation - injected fields', [
       fieldValueMessage('body'),
       duplicateParameter('field', 'greeting'),
       unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
-      fieldBindingMessage(
-        `the 'on start' listener`,
-        ['expression'],
-        LISTENER_FIELD_BINDINGS,
-      ),
+      fieldBindingMessage(`the 'on start' listener`, LISTENER_FIELD_BINDINGS),
       scriptListenerFieldMessage(`the 'on start' listener`),
       scriptListenerBindingConflict(`the 'on start' listener`),
       scriptListenerFieldMessage(`the 'on start' listener`),
@@ -4162,16 +6044,175 @@ checks('Validation - external task extras', [
       warn(undeclared('k')),
       warn(undeclared('externalTask')),
       notValidOn('taskPriority', 'an emit statement'),
-      topicBindingMessage('a service task', "'taskPriority'", ['class']),
-      topicBindingMessage('a decision step', "'taskPriority'", ['decision']),
-      topicBindingMessage('a service task', 'a property line', ['class']),
+      topicBindingMessage('a service task', "'taskPriority'"),
+      topicBindingMessage('a decision step', "'taskPriority'"),
+      topicBindingMessage('a service task', 'a property line'),
       propertyValueMessage('k'),
       duplicateParameter('property', 'k'),
-      topicBindingMessage('a service task', 'an error mapping', ['class']),
+      topicBindingMessage('a service task', 'an error mapping'),
       MAPPING_HEAD_MESSAGE,
       MAPPING_WHEN_MESSAGE,
     ],
   ],
+]);
+
+checks('Validation - connector bindings', [
+  ...(
+    [
+      [
+        'a connector-bound service step with request and response lines',
+        `service S(connector: "http-connector") { input base = "http://x" request url = "\${base}/v" request method = "GET" request headers = { Accept: "application/json" } response status = statusCode response body = "\${response}" output ok = "\${status == 200}" }`,
+      ],
+      [
+        'a connector-bound send step',
+        'send N(connector: "mail-send") { request to = "a@b.c" response sent = "${response}" }',
+      ],
+      [
+        'a connector-bound decision step',
+        'decide D(connector: "http-connector") { request url = "http://x" response risk = response }',
+      ],
+      [
+        'a repeated connector step with a response line',
+        'service S for 3 (connector: "http-connector") { response status = statusCode }',
+      ],
+      [
+        'a request name in backticks',
+        'service S(connector: "http-connector") { request `in` = "x" request `Content-Type` = "text/plain" }',
+      ],
+    ] as Array<[title: string, steps: string]>
+  ).map(([title, steps]): Case => [
+    `${title} validates clean`,
+    `process p { ${steps} }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'a request line on a user task is refused for its host',
+        'user U { request url = "x" }',
+        [connectorHostMessage('a user task', 'request')],
+      ],
+      [
+        'a response line on a script task is refused for its host',
+        `script T { response r = "x" } ${FENCE}js\nx = 1\n${FENCE}`,
+        [connectorHostMessage('a script task', 'response')],
+      ],
+      [
+        'a request line beside a class binding names that binding',
+        'service S(class: "com.acme.D") { request url = "x" }',
+        [connectorBindingMessage('a service task', 'request', ['class'])],
+      ],
+      [
+        'a response line on an unbound step has no binding to name',
+        'send N { response r = "x" }',
+        [
+          connectorBindingMessage('a send task', 'response', []),
+          bindingRequired(`send task 'N'`, SERVICE_BINDINGS),
+        ],
+      ],
+      [
+        'an empty connector id is refused',
+        'service S(connector: "")',
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        'a blank connector id is refused',
+        'service S(connector: "  ")',
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        'a template connector id is looked up as written',
+        'service S(connector: "${name}")',
+        [warn(CONNECTOR_ID_TEMPLATE_MESSAGE)],
+      ],
+      [
+        'text around a template in a connector id is looked up as written',
+        'service S(connector: "http-${name}")',
+        [warn(CONNECTOR_ID_TEMPLATE_MESSAGE)],
+      ],
+      [
+        'a connector on an emit is a key there and binds the message',
+        'start S emit message M("X", connector: "x")',
+        [],
+      ],
+      [
+        'a connector on a listener is not a key there',
+        'service S(class: "c.D") { on start(class: "c.L", connector: "x") }',
+        [notValidOn('connector', 'a listener')],
+      ],
+      [
+        'a class beside a connector is two bindings and nothing else',
+        'service S(class: "c.D", connector: "x") { request url = "x" }',
+        [
+          bindingConflict(
+            `service task 'S'`,
+            'class, connector',
+            SERVICE_BINDINGS,
+          ),
+        ],
+      ],
+      [
+        'a field beside a connector names the connector',
+        'service S(connector: "x") { field f = "v" }',
+        [fieldBinding('a service task')],
+      ],
+      [
+        'a property beside a connector names the connector',
+        'service S(connector: "x") { property k = "v" }',
+        [topicBindingMessage('a service task', 'a property line')],
+      ],
+      [
+        'a task priority beside a connector names the connector',
+        'service S(connector: "x", taskPriority: 5)',
+        [topicBindingMessage('a service task', "'taskPriority'")],
+      ],
+      [
+        'a result variable beside a connector is never written',
+        'service S(connector: "x", resultVariable: "r")',
+        [warn(resultVariableUnreadMessage('connector'))],
+      ],
+      [
+        "a connector line's value is shape-checked like an input",
+        'service S(connector: "x") { request q = { "": 1 } response r = "  " }',
+        [EMPTY_MAP_KEY, warn(EMPTY_STRING_VALUE_MESSAGE)],
+      ],
+      [
+        'a request name written twice is a duplicate',
+        'service S(connector: "x") { request url = "a" request url = "b" }',
+        [duplicateParameter('request', 'url')],
+      ],
+      [
+        'an unknown direction on a step without a connector suggests no connector line',
+        'service S(class: "c.D") { reqest url = "x" }',
+        [
+          unknownDirectionMessage('reqest', [
+            'input',
+            'output',
+            'field',
+            'property',
+          ]),
+        ],
+      ],
+      [
+        'an unknown direction on a connector step suggests the connector lines',
+        'service S(connector: "x") { reqest url = "x" }',
+        [
+          unknownDirectionMessage('reqest', [
+            'input',
+            'output',
+            'field',
+            'property',
+            'request',
+            'response',
+          ]),
+        ],
+      ],
+    ] as Array<[title: string, steps: string, expected: string[]]>
+  ).map(([title, steps, expected]): Case => [
+    title,
+    `process p { ${steps} }`,
+    expected,
+  ]),
 ]);
 
 checks(
@@ -4188,6 +6229,14 @@ checks(
       ['taskPriority', '"${p}"', []],
       ['jobPriority', '"7"', []],
       ['taskPriority', 'prio', [warn(undeclared('prio'))]],
+      ['taskPriority', '2147483647', []],
+      ['taskPriority', '-2147483648', []],
+      ['taskPriority', '"+2147483647"', []],
+      ['jobPriority', '"-2147483648"', []],
+      ['taskPriority', '2147483648', [priorityShapeMessage('taskPriority')]],
+      ['taskPriority', '-2147483649', [priorityShapeMessage('taskPriority')]],
+      ['jobPriority', '"2147483648"', [priorityShapeMessage('jobPriority')]],
+      ['jobPriority', '"+-1"', [priorityShapeMessage('jobPriority')]],
     ] as Array<[key: string, value: string, expected: string[]]>
   ).map(([key, value, expected]) => [
     `${key}: ${value}`,
@@ -4198,7 +6247,7 @@ checks(
   ]),
 );
 
-checks('Validation - form references on a user task', [
+checks('Validation - form references', [
   [
     'a form reference and a form key each validate their own binding and version rules',
     `process p {
@@ -4212,7 +6261,7 @@ checks('Validation - form references on a user task', [
   user T8(formRef: "review-form", binding: newest)
 }`,
     [
-      FORM_KEY_AND_REF_MESSAGE,
+      formKeyAndRefMessage('a user task'),
       FORM_REF_BINDING_MESSAGE,
       FORM_REF_MISSING_MESSAGE,
       FORM_REF_MISSING_MESSAGE,
@@ -4220,6 +6269,301 @@ checks('Validation - form references on a user task', [
       BINDING_IS_VERSION,
       BINDING_VALUE,
     ],
+  ],
+  ...(
+    [
+      [
+        'a form key on the process start is clean',
+        'formKey: "embedded:app:forms/start.html"',
+        [],
+      ],
+      [
+        'a form reference with a binding on the process start is clean',
+        'formRef: "start-form", binding: deployment',
+        [],
+      ],
+      [
+        'a start naming its form both ways is refused',
+        'formKey: "k", formRef: "start-form", binding: latest',
+        [formKeyAndRefMessage('a start event')],
+      ],
+      [
+        'a start form reference without a binding is refused',
+        'formRef: "start-form"',
+        [FORM_REF_BINDING_MESSAGE],
+      ],
+      [
+        "a binding on a start without 'formRef' is refused",
+        'binding: latest',
+        [FORM_REF_MISSING_MESSAGE],
+      ],
+      [
+        'a start form reference pinned by binding and version is refused',
+        'formRef: "start-form", binding: latest, version: 2',
+        [bindingVersionClash('a start event')],
+      ],
+      [
+        'a start form reference pinned to a version number is clean',
+        'formRef: "start-form", version: "007"',
+        [],
+      ],
+      ...['"${v}"', '"0${v}"'].map((version): [string, string, string[]] => [
+        `a start form reference pinned to the expression ${version} is refused, since the engine never evaluates it`,
+        `formRef: "start-form", version: ${version}`,
+        [START_FORM_VERSION_EXPRESSION_MESSAGE],
+      ]),
+    ] as Array<[title: string, settings: string, expected: string[]]>
+  ).map(([title, settings, expected]): Case => [
+    title,
+    `process p { start S(${settings}) user T end E }`,
+    expected,
+  ]),
+  ...NESTED_START_CONTAINERS.map(([kind, wrap]): Case => [
+    `a form reference on the start of ${kind} is never shown`,
+    wrap('start In(formRef: "f", binding: latest) user A'),
+    [NESTED_START_FORM_MESSAGE],
+  ]),
+  [
+    'a form key on a start other than the default one is never shown',
+    `process p { start A start B message("M", formKey: "k") user T end E }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE)],
+  ],
+  // Operaton parses a form on the initial start alone, so a reference it never
+  // reads draws only the never-shown diagnostic.
+  ...(
+    [
+      ['both ways', 'formKey: "k", formRef: "f", binding: latest', 2],
+      ['without a binding', 'formRef: "f"', 1],
+      [
+        'pinned by binding and version',
+        'formRef: "f", binding: latest, version: 2',
+        1,
+      ],
+    ] as const
+  ).flatMap(([shape, settings, references]): Case[] => [
+    [
+      `a start form named ${shape} on a start other than the default one draws only the never-shown warning`,
+      `process p { start A start B message("M", ${settings}) user T end E }`,
+      Array.from({ length: references }, () =>
+        warn(FORM_NEVER_OFFERED_MESSAGE),
+      ),
+    ],
+    [
+      `a start form named ${shape} on a nested start draws only the never-shown error`,
+      `process p { subprocess S { start In(${settings}) user A } }`,
+      Array.from({ length: references }, () => NESTED_START_FORM_MESSAGE),
+    ],
+  ]),
+  [
+    'on a start other than the default one, a binding with no formRef and a binding word outside the modes stay errors',
+    `process p { start A start B message("M", binding: latest) start C message("N", formRef: "f", binding: newest) user T end E }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE), FORM_REF_MISSING_MESSAGE, BINDING_VALUE],
+  ],
+  [
+    'after a body not opening with a start, an authored start never shows its form reference',
+    `process p { user T end Done start S message("M", formRef: "f", binding: latest) }`,
+    [warn(FORM_NEVER_OFFERED_MESSAGE)],
+  ],
+]);
+
+/** `on take` and task events cannot open a process listener, so `on` is read as a handler. */
+const handlerParsedFromListener = (event: string) => [
+  "expected '{' after ')'",
+  "expected '}' before the end of the file\nnote: a block is still open",
+  "process 'p' has no flow steps\nnote: a process needs at least one step on its main flow, and handlers alone do not start it",
+  notValidOn('class', 'an event handler'),
+  processListenerEventMessage(event),
+];
+
+const listenerPlacement = (event: string) =>
+  `a process listener 'on ${event}' comes after the first step\n` +
+  'help: move it above the first step';
+
+checks(
+  'Validation - a process listener after the first step',
+  (
+    [
+      ['end', 'with parens', '(class: "x.L")'],
+      ['end', 'with nothing after it', ''],
+      ['start', 'with parens', '(class: "x.L")'],
+      ['start', 'with a script', ` ${FENCE}groovy x${FENCE}`],
+      ['end', 'with a parameter block', '(class: "x.L") { field a = "1" }'],
+      [
+        'start',
+        'with parens and a block of steps',
+        '(class: "x.L") { user Q }',
+      ],
+      ['end', 'with a block of steps', ' { user Q }'],
+      [
+        'end',
+        'with a script and a block of steps',
+        ` ${FENCE}groovy x${FENCE} { user Q }`,
+      ],
+    ] as const
+  ).map(([event, title, rest]): Case => [
+    `'on ${event}' ${title} after the first step draws only the placement error`,
+    `process p {\n  start S\n  on ${event}${rest}\n  user A\n  end E\n}`,
+    [listenerPlacement(event)],
+  ]),
+);
+
+test('a misplaced process listener whose parameter block fails inside keeps the errors that follow', async () => {
+  expect(
+    await diagnosticsOf(
+      'process p {\n  user A\n  on end(class: "x.L") { field a = }\n  user B\n}\nproces q {\n}',
+    ),
+  ).toEqual([
+    listenerPlacement('end'),
+    "expected a value after '='",
+    "unexpected 'proces' outside any process",
+  ]);
+});
+
+describe('Validation - process listeners', () => {
+  test.each<Case>([
+    [
+      'a class listener with an injected field is clean',
+      `on start(class: "com.example.Audit") { field target = "orders" }`,
+      [],
+    ],
+    [
+      'an expression listener is clean',
+      `on end(expression: "\${audit.log(execution)}")`,
+      [],
+    ],
+    [
+      'a script listener is clean',
+      `on start ${FENCE}groovy\nexecution.setVariable("x", 1)\n${FENCE}`,
+      [],
+    ],
+    [
+      'a take listener is not a process listener',
+      `on take(class: "com.example.L")`,
+      handlerParsedFromListener('take'),
+    ],
+    [
+      'a task listener event is not a process listener',
+      `on create(class: "com.example.L")`,
+      handlerParsedFromListener('create'),
+    ],
+    [
+      'a listener with no binding is refused',
+      `on start`,
+      [
+        bindingRequired(
+          `the 'on start' listener`,
+          LISTENER_BINDINGS,
+          ', nor a fenced script body',
+        ),
+      ],
+    ],
+    [
+      'a class listener with a script body has two bindings',
+      `on start(class: "com.example.L") ${FENCE}groovy\nx = 1\n${FENCE}`,
+      [scriptListenerBindingConflict(`the 'on start' listener`)],
+    ],
+    [
+      'an expression listener cannot take an injected field',
+      `on end(expression: "\${audit.log(execution)}") { field target = "orders" }`,
+      [fieldBindingMessage(`the 'on end' listener`, LISTENER_FIELD_BINDINGS)],
+    ],
+    [
+      'a timer clause belongs to a timeout listener alone',
+      `on start after "PT1H"(class: "com.example.L")`,
+      [LISTENER_PARTICLE_ONLY],
+    ],
+  ])('%s', async (_title, listener, expected) => {
+    expect(
+      await diagnosticsOf(`process p {\n  ${listener}\n  user T\n}`),
+    ).toEqual(expected);
+  });
+});
+
+describe('Validation - business key fields', () => {
+  test.each<[title: string, fields: string, expected: string[]]>([
+    [
+      'one business key field is clean',
+      'k: string (businessKey: true) a: string',
+      [],
+    ],
+    [
+      'every business key field after the first is refused',
+      'k: string (businessKey: true) a: string (businessKey: true) b: string (businessKey: true)',
+      [SECOND_BUSINESS_KEY_FIELD_MESSAGE, SECOND_BUSINESS_KEY_FIELD_MESSAGE],
+    ],
+    [
+      "'businessKey: false' says nothing and marks no field",
+      'k: string (businessKey: false) a: string (businessKey: true)',
+      [flagFalseMessage('businessKey')],
+    ],
+    [
+      'a quoted business key flag is refused',
+      'k: string (businessKey: "true")',
+      [flagNotTrueMessage('businessKey')],
+    ],
+  ])('%s', async (_title, fields, expected) => {
+    expect(
+      await diagnosticsOf(
+        `process p { start S { form { ${fields} } } user T }`,
+      ),
+    ).toEqual(expected);
+  });
+
+  test('two forms each take their own business key field', async () => {
+    expect(
+      await diagnosticsOf(`process p {
+  start S { form { k: string (businessKey: true) } }
+  user T { form { k2: string (businessKey: true) } }
+}`),
+    ).toEqual([]);
+  });
+});
+
+checks('Validation - event parameters', [
+  [
+    'an end event maps an input',
+    `process p { user T end E { input x = 1 } }`,
+    [],
+  ],
+  [
+    'an end event cannot map an output',
+    `process p { user T end E { output y = 1 } }`,
+    [outputParameterRefusedMessage('an end event')],
+  ],
+  [
+    'a throw cannot map an output',
+    `process p { error X user T throw error(X) { output y = 1 } }`,
+    [outputParameterRefusedMessage('a throw statement')],
+  ],
+  [
+    'an emit maps an input and an output',
+    `process p { user T emit signal("S") { input a = 1 output b = 2 } end E }`,
+    [],
+  ],
+  [
+    'an await maps an output',
+    `process p { user T await message("M") { output b = 1 } end E }`,
+    [],
+  ],
+  [
+    'a branch of an await block maps an input',
+    `process p { user T await { message("M") { input a = 1 } { user A } timer("PT1H") { user B } } end E }`,
+    [],
+  ],
+  [
+    "an 'emit link' parameter has no effect",
+    `process p { user T emit link("L") { input a = 1 output b = 2 } await link("L") user U }`,
+    [warn(LINK_EMIT_PARAMETERS_MESSAGE), warn(LINK_EMIT_PARAMETERS_MESSAGE)],
+  ],
+  [
+    "an 'await link' takes no parameters",
+    `process p { user T emit link("L") await link("L") { output b = 1 } user U }`,
+    [LINK_AWAIT_PARAMETERS_MESSAGE],
+  ],
+  [
+    'an unknown direction on an end event offers the input direction alone',
+    `process p { user T end E { fld x = 1 } }`,
+    [unknownDirectionMessage('fld', ['input'])],
   ],
 ]);
 
@@ -4304,6 +6648,18 @@ describe('Validation - the timer clause, reported in place', () => {
       LISTENER_TIMER_PAYLOAD_MESSAGE,
     ],
     [
+      'a nested start marks its form key',
+      `process p { subprocess S { start In(formKey: "k") user A } }`,
+      'formKey',
+      NESTED_START_FORM_MESSAGE,
+    ],
+    [
+      'a start other than the default marks its form key',
+      `process p { start A start B message("M", formKey: "k") user T end E }`,
+      'formKey',
+      warn(FORM_NEVER_OFFERED_MESSAGE),
+    ],
+    [
       'a catch is marked on its trigger word',
       `process p { await timer }`,
       'timer',
@@ -4327,6 +6683,31 @@ checks('Validation - process header attributes', [
     `process p(asyncBefore: true) { start S }`,
     [notValidOn('asyncBefore', 'a process header')],
   ],
+  ...(
+    [
+      ['an integer job priority is clean', 'jobPriority: 10', []],
+      ['an expression task priority is clean', 'taskPriority: "${p}"', []],
+      [
+        'a quoted word as job priority is refused',
+        'jobPriority: "high"',
+        [priorityShapeMessage('jobPriority')],
+      ],
+      [
+        'a fraction as job priority is refused',
+        'jobPriority: 1.5',
+        [priorityShapeMessage('jobPriority')],
+      ],
+      [
+        'a bare word as task priority reads a variable, as on a step',
+        'taskPriority: prio',
+        [warn(undeclared('prio'))],
+      ],
+    ] as Array<[title: string, settings: string, expected: string[]]>
+  ).map(([title, settings, expected]): Case => [
+    `process header priorities: ${title}`,
+    `process p(${settings}) { start S }`,
+    expected,
+  ]),
   [
     'a repeated header key is one error',
     `process p(versionTag: "1.0.0", versionTag: "2.0.0") { start S }`,
@@ -4367,9 +6748,35 @@ checks('Validation - process header value shapes', [
     [HISTORY_TIME_TO_LIVE_MESSAGE],
   ],
   [
-    'a versionTag template is stored as its own text, so it is refused',
-    header('versionTag: "${v}"'),
-    [VERSION_TAG_LITERAL_MESSAGE],
+    'a quoted "none" is text the engine cannot parse, and the refusal offers the bare word',
+    header('historyTimeToLive: "none"'),
+    [
+      "setting 'historyTimeToLive' is not a quoted number of days\n" +
+        'note: Operaton reads it as text and refuses to deploy anything else\n' +
+        'help: write "P<n>D", "<n>", or none',
+    ],
+  ],
+  ...[
+    ['alone', header(`historyTimeToLive: ${HISTORY_TIME_TO_LIVE_NONE}`)],
+    [
+      'beside a variable of that name, which it does not refer to',
+      `process p(historyTimeToLive: none) { var none: string start S end E }`,
+    ],
+  ].map(([title, source]): Case => [
+    `a process may set no history time to live, ${title}, and is warned that the engine must supply one or not enforce one`,
+    source!,
+    [
+      warn(
+        "process has no 'historyTimeToLive'\n" +
+          "note: Operaton refuses to deploy it unless its configuration sets a default or turns off 'enforceHistoryTimeToLive'\n" +
+          `help: write 'historyTimeToLive: "P30D"'`,
+      ),
+    ],
+  ]),
+  [
+    'none with an accessor is no keyword value',
+    header('historyTimeToLive: none.days'),
+    [HISTORY_TIME_TO_LIVE_MESSAGE],
   ],
   [
     'a number in versionTag asks for quotes',
@@ -4392,23 +6799,13 @@ checks('Validation - process header value shapes', [
     [VERSION_TAG_LENGTH_MESSAGE],
   ],
   [
-    'a template anywhere in a starter list is stored as a literal id, so it is refused',
-    header(
-      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
-    ),
-    [
-      candidateStarterMessage('candidateStarterUsers'),
-      candidateStarterMessage('candidateStarterGroups'),
-    ],
-  ],
-  [
     'a quoted isStartableInTasklist is refused, since it would lower to nothing',
     header('isStartableInTasklist: "false"'),
     [booleanShapeMessage('isStartableInTasklist')],
   ],
   [
-    'a header label or documentation is a quoted string, never a number or a template',
-    header('label: 3, documentation: "${d}"'),
+    'a header label or documentation is a quoted string, never a number or a bare word',
+    header('label: 3, documentation: foo'),
     [headerLiteralMessage('label'), headerLiteralMessage('documentation')],
   ],
   [
@@ -4524,7 +6921,7 @@ checks('Validation - the repeat clause in scope', [
   user U2 for 3 until (loopCounter >= 2)
   subprocess B for each line in lines { user U3 for 2 }
 }`,
-    [typeMismatch('loopCounter', 'string', 'an ordered comparison', '>=')],
+    [stringAgainstNumber('loopCounter', '>=')],
   ],
   [
     'a process with no clause still warns about a loop variable',
@@ -4591,7 +6988,7 @@ const UNPARSED_SLOT: Array<
   [
     'a `var` name',
     `process p { var while: number start S end E }`,
-    reservedWord('while'),
+    reservedWordAsName('while'),
   ],
   [
     'a `goto` target',
@@ -4742,6 +7139,112 @@ const UNPARSED_SLOT: Array<
   ],
 ];
 
+checks('Validation - shapes the engine deploys and runs are warnings', [
+  [
+    'a form field typed against a var of the same name',
+    `process p { var amount: string start Begin { form { amount: number } } }`,
+    [formFieldTypeClash('amount', 'number', 'string')],
+  ],
+  [
+    'a catch binding typed against a var of the same name',
+    `process p { error X var c: number on error(X, code: c) { user A } }`,
+    [noFlowSteps('p'), catchBindingTypeClash('c', 'number')],
+  ],
+  [
+    'a repeated in target and a repeated in *',
+    `process p { call C(process: "q") { in x in x in * in * } }`,
+    [duplicateMapping('in', 'x'), duplicateAllMapping('in')],
+  ],
+  [
+    'a repeated out target',
+    `process p { call C(process: "q") { out y out y } }`,
+    [duplicateMapping('out', 'y')],
+  ],
+  [
+    'a boolean form default other than true or false',
+    `process p { start S { form { b: boolean = "yes" } } }`,
+    [warn(booleanDefaultMessage('b', '"yes"'))],
+  ],
+  [
+    'a shell flag field in another case deploys and reads as false',
+    `process p { service R(type: "shell") { field command = "ls" field wait = "True" } }`,
+    [warn(shellFlagValueMessage('wait'))],
+  ],
+  [
+    'two catch-all error handlers in one scope',
+    `process p { on error { user A } on error { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', everyEvent, 'p')],
+  ],
+  [
+    'two error handlers with one code in one scope',
+    `process p { error X on error(X) { user A } on error(X) { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('error', code('X'), 'p')],
+  ],
+  [
+    'a template in the starter lists',
+    header(
+      'candidateStarterUsers: "demo, ${starter}", candidateStarterGroups: "#{g}"',
+    ),
+    [
+      warn(candidateStarterMessage('candidateStarterUsers')),
+      warn(candidateStarterMessage('candidateStarterGroups')),
+    ],
+  ],
+  [
+    'an empty expression on a service task stays an error, since the engine reads it as absent',
+    `process p { service S(expression: "") }`,
+    [emptyBinding('expression', 'expression to evaluate')],
+  ],
+  [
+    'a duplicate message handler stays an error, since the engine refuses it',
+    `process p { on message("X") { user A } on message("X") { user B } }`,
+    [noFlowSteps('p'), handlerDuplicate('message', eventName('X'), 'p')],
+  ],
+]);
+
+checks('Validation - rules aligned with what the engine evaluates', [
+  [
+    'a string variable in an ordered comparison with a string literal is clean',
+    `process p { var s: string if (s < "b") { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with another string variable is clean',
+    `process p { var s: string var t: string if (s < t) { user A } }`,
+    [],
+  ],
+  [
+    'a string variable in an ordered comparison with a number literal warns',
+    `process p { var s: string if (s < 3) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a number variable on the left of a string variable warns on the string side',
+    `process p { var s: string var n: number if (n < s) { user A } }`,
+    [stringAgainstNumber('s', '<')],
+  ],
+  [
+    'a boolean variable in an ordered comparison stays an error',
+    `process p { var b: boolean if (b < 3) { user A } }`,
+    [typeMismatch('b', 'boolean', 'an ordered comparison', '<')],
+  ],
+  [
+    'a string variable in an ordered comparison with a date variable stays an error',
+    `process p { var s: string var d: date if (s < d) { user A } }`,
+    [typeMismatch('s', 'string', 'an ordered comparison', '<')],
+  ],
+  [
+    'a hyphenated name in a catch binding is a variable name, never rendered into an expression',
+    `process p { error X var ERROR-CODE: string user M on error(X, code: ERROR-CODE) { user A } }`,
+    [],
+  ],
+  [
+    'reading a hyphenated variable in a condition keeps the hyphen error',
+    `process p { var ERROR-CODE: string if (ERROR-CODE == "X") { user A } }`,
+    [hyphenNameMessage('ERROR-CODE', "execution.getVariable('ERROR-CODE')")],
+  ],
+]);
+
 describe('Validation - an unparsed slot', () => {
   test('no unparsed slot crashes a check or draws a diagnostic naming what it cannot name, and the expected one is drawn once', async () => {
     const problems: string[][] = [];
@@ -4766,6 +7269,529 @@ describe('Validation - an unparsed slot', () => {
       await diagnosticsOf(
         `process p { var until: number var each: number start S end E }`,
       ),
-    ).toEqual([reservedWord('until'), reservedWord('each')]);
+    ).toEqual([reservedWordAsName('until'), reservedWordAsName('each')]);
   });
 });
+
+const STRING_MAPPING_WARNING = warn(
+  `string in error mapping never matches\nhelp: write an expression such as 'when code == "DECLINED"'`,
+);
+
+describe('Validation - error mapping conditions', () => {
+  test.each([
+    ['a quoted string', '"true"', [STRING_MAPPING_WARNING]],
+    ['an empty string', '""', [STRING_MAPPING_WARNING]],
+    ['an expression', 'code == "DECLINED"', []],
+    ['a raw template', '"${x}"', []],
+  ])(
+    '%s as the condition: the exact diagnostics',
+    async (_title, condition, expected) => {
+      expect(
+        await diagnosticsOf(
+          `process p { var code: string error E service V(topic: "t") { error E when ${condition} } }`,
+        ),
+      ).toEqual(expected);
+    },
+  );
+});
+
+const NARROWING_NOTE = 'note: only a condition trigger takes it';
+
+/** Every position that takes a condition trigger, with the settings written beside the condition. */
+const conditionHosts: Array<[host: string, program: (s: string) => string]> = [
+  [
+    'an event handler',
+    (s) =>
+      `process p { var amount: number on condition(amount > 100, ${s}) { user A } }`,
+  ],
+  [
+    'an awaited condition',
+    (s) =>
+      `process p { var amount: number await condition(amount > 100, ${s}) user A }`,
+  ],
+  [
+    'a race branch',
+    (s) =>
+      `process p { var amount: number await { condition(amount > 100, ${s}) { user A } timer("PT1H") { user B } } }`,
+  ],
+  [
+    'a process start',
+    (s) =>
+      `process p { var amount: number start Go condition(amount > 100, ${s}) user A }`,
+  ],
+];
+
+const BOTH_SETTINGS =
+  'variableName: "amount", variableEvents: "create, update"';
+const NO_EFFECT_ON_START = warn(
+  "setting 'variableEvents' has no effect on a process start\n" +
+    "note: the start condition is evaluated without a variable change, so only 'variableName' applies",
+);
+
+const refusedNarrowing = (description: string): string[] =>
+  ['variableName', 'variableEvents'].map(
+    (key) =>
+      `setting '${key}' is not valid on ${description}\n${NARROWING_NOTE}`,
+  );
+
+checks(
+  'Validation - a condition trigger takes variableName and variableEvents on every position and no other trigger does',
+  [
+    ...conditionHosts.map(([host, program]): Case => [
+      `${host} with a condition trigger takes both settings`,
+      program(BOTH_SETTINGS),
+      host === 'a process start'
+        ? [NO_EFFECT_ON_START]
+        : host === 'an event handler'
+          ? [noFlowSteps('p')]
+          : [],
+    ]),
+    [
+      'a timer handler refuses both with the note',
+      `process p { on timer("PT1H", ${BOTH_SETTINGS}) { user A } }`,
+      [noFlowSteps('p'), ...refusedNarrowing('an event handler')],
+    ],
+    [
+      'an awaited timer refuses both with the note',
+      `process p { await timer("PT1H", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('an awaited event'),
+    ],
+    [
+      'a message race branch refuses both with the note',
+      `process p { await { message("M", ${BOTH_SETTINGS}) { user A } timer("PT1H") { user B } } }`,
+      refusedNarrowing('a branch of an await block'),
+    ],
+    [
+      'a message start refuses both with the note',
+      `process p { start Go message("M", ${BOTH_SETTINGS}) user A }`,
+      refusedNarrowing('a start event'),
+    ],
+    [
+      'a repeated key is the duplicate-setting error',
+      `process p { var amount: number await condition(amount > 100, variableName: "a", variableName: "b") user A }`,
+      ["duplicate setting 'variableName'"],
+    ],
+    [
+      'a name used only as a setting value declares nothing and warns of nothing',
+      `process p { await condition(true, variableName: amount) user A }`,
+      [],
+    ],
+    [
+      'the condition item of an if stays refused',
+      `process p { var x: boolean if (x, variableName: "x") { user A } }`,
+      [
+        "only 'conditionDocumentation' can follow a condition inside its parentheses",
+      ],
+    ],
+  ],
+);
+
+const EVENT_LIST_REFUSAL =
+  "variable event '%s' is not one of create, update and delete";
+const eventRefusal = (entry: string) => EVENT_LIST_REFUSAL.replace('%s', entry);
+const EMPTY_ENTRY =
+  'the variable event list has an empty entry from a stray comma';
+const EMPTY_EVENTS = [
+  "setting 'variableEvents' is empty",
+  'help: leave it out to evaluate on every kind of change',
+].join('\n');
+
+checks(
+  'Validation - a variable event list holds only create, update and delete',
+  [
+    ...(
+      [
+        ['two kinds with a space after the comma', '"create, update"'],
+        ['a trailing comma, which adds no entry', '"create,"'],
+        ['a repeated kind, which the engine merges', '"create, create"'],
+        ['a bare word', 'update'],
+        ['all three kinds', '"create,update,delete"'],
+      ] as const
+    ).map(([title, value]): Case => [
+      `${title} is clean`,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [],
+    ]),
+    ...(
+      [
+        [
+          'the empty string is the same as leaving it out',
+          '""',
+          [EMPTY_EVENTS],
+        ],
+        [
+          'a capitalised kind is not a kind',
+          '"Create"',
+          [eventRefusal('Create')],
+        ],
+        [
+          'an unknown kind is refused by name',
+          '"created"',
+          [eventRefusal('created')],
+        ],
+        ['a leading comma adds an empty entry', '",create"', [EMPTY_ENTRY]],
+        ['a blank list is one empty entry', '" "', [EMPTY_ENTRY]],
+        [
+          'a template entry is never a kind',
+          '"${kind}"',
+          [eventRefusal('${kind}')],
+        ],
+        [
+          'a no-break space is not trimmed by the engine',
+          '"create\u00A0"',
+          [eventRefusal('create\\u00A0')],
+        ],
+        [
+          'a lone no-break space is shown by its code, not as a blank',
+          '"\u00A0"',
+          [eventRefusal('\\u00A0')],
+        ],
+        [
+          'a control character inside an entry is shown by its code',
+          '"a\tb"',
+          [eventRefusal('a\\u0009b')],
+        ],
+        [
+          'every bad entry is reported, in order',
+          '"create, Update, , remove"',
+          [eventRefusal('Update'), EMPTY_ENTRY, eventRefusal('remove')],
+        ],
+        [
+          'a value that is no text at all',
+          '5',
+          [
+            "setting 'variableEvents' is not a quoted string or a bare word\nhelp: put the value in quotes",
+          ],
+        ],
+      ] as const
+    ).map(([title, value, expected]): Case => [
+      title,
+      `process p { await condition(true, variableEvents: ${value}) user A }`,
+      [...expected],
+    ]),
+  ],
+);
+
+checks('Validation - a variable name is text the engine compares as written', [
+  ...(
+    [
+      ['a quoted name', '"amount"'],
+      ['a bare word', 'amount'],
+      ['an escaped template, which reads back as that text', '"\\${x}"'],
+      ['a template further in', '"a${x}"'],
+    ] as const
+  ).map(([title, value]): Case => [
+    `${title} is clean`,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [],
+  ]),
+  ...(
+    [
+      [
+        'the empty string would match no variable',
+        '""',
+        [
+          "setting 'variableName' is empty\nhelp: leave it out to evaluate on every variable's change",
+        ],
+      ],
+      [
+        'a raw template is never evaluated',
+        '"${x}"',
+        [
+          'setting \'variableName\' holds a "${...}" template, which Operaton never evaluates\n' +
+            'note: Operaton compares the name as written, so the template text is the name\n' +
+            'help: write "\\${...}" for that text',
+        ],
+      ],
+      [
+        'a hash template is named by its own prefix',
+        '"#{x}"',
+        [
+          'setting \'variableName\' holds a "#{...}" template, which Operaton never evaluates\n' +
+            'note: Operaton compares the name as written, so the template text is the name\n' +
+            'help: write "\\#{...}" for that text',
+        ],
+      ],
+      [
+        'a number is no name',
+        '5',
+        [
+          "setting 'variableName' is not a quoted string or a bare word\nhelp: put the value in quotes",
+        ],
+      ],
+    ] as const
+  ).map(([title, value, expected]): Case => [
+    title,
+    `process p { await condition(true, variableName: ${value}) user A }`,
+    [...expected],
+  ]),
+]);
+
+checks('Validation - variableEvents on a process start has no effect', [
+  [
+    'a start condition with both settings warns once, on variableEvents',
+    `process p { start Go condition(true, variableName: "go", variableEvents: "update") user A }`,
+    [NO_EFFECT_ON_START],
+  ],
+  [
+    'a start condition with variableName alone is clean',
+    `process p { start Go condition(true, variableName: "go") user A }`,
+    [],
+  ],
+]);
+
+const inProcess = (steps: string) => `process p { var tag: string ${steps} }`;
+
+checks(
+  'Validation - a call names one callee and pins it as the engine can resolve',
+  [
+    ...(
+      [
+        [
+          'a case call pinned by version with a tenant is clean',
+          'call C(case: "k", version: 2, tenant: "t")',
+          [],
+        ],
+        [
+          'a process call pinned by a version tag template is clean',
+          'call C(process: "p", versionTag: "${tag}")',
+          [],
+        ],
+        [
+          'a call pinned by latest with a tenant is clean',
+          'call C(process: "p", binding: latest, tenant: "${tag}")',
+          [],
+        ],
+        [
+          'a call naming neither a process nor a case is refused',
+          'call C(binding: latest)',
+          [CALL_TARGET_MISSING_MESSAGE],
+        ],
+        [
+          'a call naming both a process and a case is refused',
+          'call C(process: "p", case: "k")',
+          [CALL_TARGET_BOTH_MESSAGE],
+        ],
+        [
+          'an empty case key is refused as an empty process is',
+          'call C(case: "")',
+          [emptyBinding('case', 'case to start')],
+        ],
+        [
+          'a mapper class beside a case is refused',
+          'call C(case: "k", mapper: "a.B")',
+          [caseCallMapperMessage('mapper')],
+        ],
+        [
+          'a mapper delegate beside a case is refused',
+          'call C(case: "k", mapperDelegate: "${tag}")',
+          [caseCallMapperMessage('mapperDelegate')],
+        ],
+        [
+          'a version tag beside a case is refused',
+          'call C(case: "k", versionTag: "v")',
+          [CASE_VERSION_TAG_MESSAGE],
+        ],
+        [
+          'a version tag beside a binding is refused',
+          'call C(process: "p", binding: latest, versionTag: "v")',
+          [versionTagClashMessage('a call', ['binding', 'versionTag'])],
+        ],
+        [
+          'a version tag beside a version is refused',
+          'call C(process: "p", version: 2, versionTag: "v")',
+          [versionTagClashMessage('a call', ['version', 'versionTag'])],
+        ],
+        [
+          'a tenant beside a deployment binding is dropped with a warning',
+          'call C(process: "p", binding: deployment, tenant: "t")',
+          [warn(TENANT_BESIDE_DEPLOYMENT_MESSAGE)],
+        ],
+        [
+          'an empty tenant is refused',
+          'call C(process: "p", tenant: "")',
+          [emptyBinding('tenant', 'tenant that owns the definition')],
+        ],
+        [
+          'a blank version tag is refused',
+          'call C(process: "p", versionTag: " ")',
+          [emptyBinding('versionTag', 'version tag to pin')],
+        ],
+        [
+          'a bare word tenant and version tag are refused',
+          'call C(process: "p", tenant: acme, versionTag: stable)',
+          [unquotedText('tenant'), unquotedText('versionTag')],
+        ],
+      ] as Array<[title: string, steps: string, expected: string[]]>
+    ).map(([title, steps, expected]): Case => [
+      title,
+      inProcess(steps),
+      expected,
+    ]),
+    [
+      'a decision pinned by version tag and tenant is clean',
+      inProcess('decide D(decision: "r", versionTag: "v", tenant: "t")'),
+      [],
+    ],
+    ...(
+      [
+        [
+          'a decision version tag beside a binding is refused',
+          'decide D(decision: "r", binding: latest, versionTag: "v")',
+          [
+            versionTagClashMessage('a decision step', [
+              'binding',
+              'versionTag',
+            ]),
+          ],
+        ],
+        [
+          'a decision tenant beside a deployment binding is dropped with a warning',
+          'decide D(decision: "r", binding: deployment, tenant: "t")',
+          [warn(TENANT_BESIDE_DEPLOYMENT_MESSAGE)],
+        ],
+        [
+          'an empty decision tenant is refused',
+          'decide D(decision: "r", tenant: "")',
+          [emptyBinding('tenant', 'tenant that owns the definition')],
+        ],
+        [
+          'a tenant on a decision bound by code is read by nothing',
+          'decide D(class: "a.B", tenant: "t")',
+          [decisionModifierMessage('tenant')],
+        ],
+        [
+          'a version tag on a decision bound by code is read by nothing',
+          'decide D(class: "a.B", versionTag: "v")',
+          [decisionModifierMessage('versionTag')],
+        ],
+      ] as Array<[title: string, steps: string, expected: string[]]>
+    ).map(([title, steps, expected]): Case => [
+      title,
+      inProcess(steps),
+      expected,
+    ]),
+  ],
+);
+
+checks(
+  'Validation - a thrown message bound with a connector takes request and response lines',
+  [
+    ...(
+      [
+        ['throw', 'a throw statement'],
+        ['emit', 'an emit statement'],
+      ] as const
+    ).flatMap(([keyword, subject]): Case[] => [
+      [
+        `${keyword} message with a connector and its lines is clean`,
+        `process p { ${keyword} message("M", connector: "c") { request a = 1 response r = "\${response}" } }`,
+        [],
+      ],
+      [
+        `${keyword} message bound to a class refuses a request line`,
+        `process p { ${keyword} message("M", class: "a.B") { request a = 1 } }`,
+        [connectorBindingMessage(subject, 'request', ['class'])],
+      ],
+      [
+        `${keyword} message bound to a topic refuses a response line`,
+        `process p { ${keyword} message("M", topic: "t") { response r = "x" } }`,
+        [connectorBindingMessage(subject, 'response', ['topic'])],
+      ],
+      [
+        `${keyword} message with a connector and a class declares two bindings`,
+        `process p { ${keyword} message("M", connector: "c", class: "a.B") }`,
+        [
+          bindingConflict(
+            keyword === 'throw' ? 'a thrown message' : 'an emitted message',
+            'connector, class',
+            THROW_BINDINGS,
+          ),
+        ],
+      ],
+      [
+        `${keyword} message with a connector refuses a field line`,
+        `process p { ${keyword} message("M", connector: "c") { field f = "x" } }`,
+        [fieldBindingMessage(subject, THROW_FIELD_BINDINGS)],
+      ],
+      [
+        `${keyword} message with an empty connector id is refused`,
+        `process p { ${keyword} message("M", connector: "") }`,
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        `${keyword} signal does not take a connector`,
+        `process p { ${keyword} signal("S", connector: "c") }`,
+        [
+          diagnosticText(
+            `setting 'connector' is not valid on ${keyword === 'throw' ? 'a thrown' : 'an emitted'} signal`,
+            'note: an implementation sends the message, so only a message throw carries one',
+          ),
+        ],
+      ],
+    ]),
+  ],
+);
+
+checks('Validation - a repetition element in backticks declares its variable', [
+  [
+    'the body reads an element written in backticks by its plain name',
+    'process p { var lines: json user U for each `line` in lines { input x = line } }',
+    [],
+  ],
+  [
+    'a body reads no element name when the clause declares none',
+    'process p { var lines: json user U for each in lines { input x = line } }',
+    [warn(undeclared('line'))],
+  ],
+  [
+    'a reserved word is a legal element name, documented like any other',
+    'process p { var users: json user R for each `user` in users (eachDocumentation: "d") }',
+    [],
+  ],
+]);
+
+checks(
+  'Validation - a plain-text slot keeps a leading opener as literal text',
+  [
+    ...(
+      [
+        [
+          'a process header label and documentation holding an opener',
+          'process p(label: "${x}", documentation: "${d}") { start S }',
+          [],
+        ],
+        [
+          'a process header version tag holding an opener',
+          'process p(versionTag: "${x}") { start S }',
+          [],
+        ],
+        [
+          'a process header version tag holding an opener still has the column length',
+          `process p(versionTag: "\${${'v'.repeat(63)}") { start S }`,
+          [VERSION_TAG_LENGTH_MESSAGE],
+        ],
+        [
+          'a process header label that is a number stays refused',
+          'process p(label: 3) { start S }',
+          [headerLiteralMessage('label')],
+        ],
+        [
+          'an error declaration code and message holding an opener',
+          'process p { error E(code: "${x}", message: "${m}") start S }',
+          [],
+        ],
+        [
+          'an escalation declaration code holding an opener',
+          'process p { escalation E(code: "${x}") start S }',
+          [],
+        ],
+        [
+          'an error declaration code that is a bare word stays refused',
+          'process p { error E(code: FOO) start S }',
+          [declarationNotAString('error', 'code')],
+        ],
+      ] as Array<[title: string, source: string, expected: string[]]>
+    ).map(([title, source, expected]): Case => [title, source, expected]),
+  ],
+);

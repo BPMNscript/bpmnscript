@@ -141,6 +141,12 @@ const RENAMES: RenameRow[] = [
     'process p {\n  error Declined\n  service S(topic: "t") { error Declined when true }\n  throw error(Declined)\n  on error(Declined) { end Failed }\n}',
   ],
   [
+    'a step renamed at a compensation target edits the step, the target and the handler host',
+    'process p {\n  service Book(topic: "t")\n  throw compensation(<|>Book)\n  on Book: compensation { service Undo(topic: "u") }\n}',
+    'Reserve',
+    'process p {\n  service Reserve(topic: "t")\n  throw compensation(Reserve)\n  on Reserve: compensation { service Undo(topic: "u") }\n}',
+  ],
+  [
     'a step renamed to an id the plain form cannot spell is written in backticks at every site',
     'process p {\n  user Review\n  goto <|>Review\n  on Review: timer("PT1H") { end Late }\n}',
     'Task.1',
@@ -202,6 +208,14 @@ const DEFINITIONS: Row[] = [
     'process p {\n  user <|`Review`|>\n  goto <|>Review\n}',
   ],
   [
+    "a compensation target goes to the step's name",
+    'process p {\n  service <|Book|>(topic: "t")\n  throw compensation(<|>Book)\n}',
+  ],
+  [
+    "a compensation target goes to the undo step's name",
+    'process p {\n  service Book(topic: "t")\n  emit compensation(<|>Undo)\n  on Book: compensation { service <|Undo|>(topic: "u") }\n}',
+  ],
+  [
     "a thrown code goes to the declaration's name",
     'process p {\n  error <|E|>\n  throw error(<|>E)\n}',
   ],
@@ -232,6 +246,10 @@ const REFERENCES: Row[] = [
     'a step lists its name, the goto and the host',
     'process p {\n  user <|Review|>\n  goto <|><|Review|>\n  on <|Review|>: timer("PT1H") { end Late }\n}',
   ],
+  [
+    'a step lists its name, the host and the compensation target',
+    'process p {\n  service <|Book|>(topic: "t")\n  throw compensation(<|><|Book|>)\n  on <|Book|>: compensation { service Undo(topic: "u") }\n}',
+  ],
 ];
 
 describe('rename', () => {
@@ -252,6 +270,85 @@ describe('rename', () => {
 describe('definition', () => {
   test.each(DEFINITIONS)('%s', async (_title, text) => {
     await definition({ text, index: 0, rangeIndex: 0 });
+  });
+});
+
+const CALLS = 'process orders {\n  call Bill(process: <|"bi<|>lling"|>)\n}\n';
+const BILLING = 'process <|billing|> {\n  user Pay\n}\n';
+
+/**
+ * Each row marks the caret with `<|>`, the string literal under it and, when a
+ * link is expected, the target name with `<|...|>`; the literal is the range
+ * that starts with a quote.
+ */
+const CALL_KEYS: Row[] = [
+  ['a key naming the process below goes to its name', CALLS + BILLING],
+  ['a key naming the process above goes to its name', BILLING + CALLS],
+  [
+    'a key naming the calling process goes to its own name',
+    'process <|billing|> {\n  call Again(process: <|"bi<|>lling"|>)\n}\n',
+  ],
+  [
+    'a single-quoted key goes to the process',
+    "process orders {\n  call Bill(process: <|'bi<|>lling'|>)\n}\n" + BILLING,
+  ],
+  [
+    'a key between two processes goes to the one of that name',
+    BILLING + 'process shipping {\n  user Ship\n}\n' + CALLS,
+  ],
+  [
+    'a key naming no process has no link',
+    CALLS + 'process shipping {\n  user Ship\n}\n',
+  ],
+  [
+    'a raw template key has no link',
+    'process orders {\n  call Bill(process: "<|>${billing}")\n}\n' +
+      BILLING.replace(/<\|(\w+)\|>/, '$1'),
+  ],
+  [
+    'another setting of the call has no link',
+    'process orders {\n  call Bill(process: "x", binding: "bi<|>lling")\n}\n' +
+      'process billing {\n  user Pay\n}\n',
+  ],
+  [
+    'a process key on a step other than a call has no link',
+    'process orders {\n  service S(process: "bi<|>lling")\n}\n' +
+      'process billing {\n  user Pay\n}\n',
+  ],
+];
+
+describe('call process key', () => {
+  test.each(CALL_KEYS)('%s', async (_title, text) => {
+    const { output, indices, ranges } = replaceIndices({ text });
+    const document = await parse(output);
+    const links = await services.lsp.DefinitionProvider!.getDefinition(
+      document,
+      {
+        textDocument: { uri: document.textDocument.uri },
+        position: document.textDocument.positionAt(indices[0]!),
+      },
+    );
+    const toRange = ([start, end]: [number, number]) => ({
+      start: document.textDocument.positionAt(start),
+      end: document.textDocument.positionAt(end),
+    });
+    const [literal, target] = [...ranges].sort(
+      (a, b) =>
+        Number(output[b[0]] === '"' || output[b[0]] === "'") -
+        Number(output[a[0]] === '"' || output[a[0]] === "'"),
+    );
+    expect(links ?? []).toEqual(
+      target === undefined
+        ? []
+        : [
+            {
+              originSelectionRange: toRange(literal!),
+              targetUri: document.textDocument.uri,
+              targetRange: expect.anything(),
+              targetSelectionRange: toRange(target),
+            },
+          ],
+    );
   });
 });
 

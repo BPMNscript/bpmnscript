@@ -1,0 +1,32 @@
+// Two processes in one file. `Bill` calls `billing` with `binding: deployment`,
+// so the engine resolves it among the processes deployed together with this file.
+
+process order-fulfilment {
+  start OrderPlaced {
+    form {
+      amount: number "Order amount"
+    }
+  }
+
+  script ReserveStock ```groovy
+execution.setVariable("reserved", true)
+```
+
+  call Bill(label: "Bill the order", process: "billing", binding: deployment) {
+    in amount
+    out invoiceTotal
+  }
+
+  end OrderBilled
+}
+
+process billing {
+  start BillingRequested
+
+  script ComputeInvoice ```groovy
+def invoiceTotal = amount * 1.2
+execution.setVariable("invoiceTotal", invoiceTotal)
+```
+
+  end InvoiceReady
+}

@@ -6,7 +6,12 @@ import {
 } from '@bpmn-script/language';
 import type { Expr } from '@bpmn-script/language';
 
-import { parseJuel, renderRawFallback } from '../src/juel.js';
+import {
+  bareExpression,
+  parseJuel,
+  renderRawFallback,
+  writtenBackBody,
+} from '../src/juel.js';
 import { parse } from './helpers/parse.js';
 
 // The grammar's reading of `inner` as an `if` condition, or undefined when it does not parse.
@@ -33,6 +38,7 @@ describe('parseJuel: structured classification', () => {
     ['${null}', 'null'],
     ['${42}', '42'],
     ['${3.14}', '3.14'],
+    ['${x < 5.00}', 'x < 5.0'],
     ['${"hello"}', '"hello"'],
     ['${!done}', '!done'],
     ['${-balance}', '-balance'],
@@ -46,7 +52,9 @@ describe('parseJuel: structured classification', () => {
     ['${total % 2}', 'total % 2'],
     ['${ready ? a : b}', 'ready ? a : b'],
     ['${order.items[0].price}', 'order.items[0].price'],
-    ['${flag-name}', 'flag-name'],
+    ['${a-b}', 'a - b'],
+    ['${a-1}', 'a - 1'],
+    ['${productValue-clientCredit<10}', 'productValue - clientCredit < 10'],
     ['${region == "a\\\\b"}', 'region == "a\\\\b"'],
     ['${map["a\\\\b"]}', 'map["a\\\\b"]'],
     ['${greeting == "say \\"hi\\""}', 'greeting == "say \\"hi\\""'],
@@ -66,6 +74,7 @@ describe('parseJuel: structured classification', () => {
 describe('parseJuel: raw classification keeps the verbatim body and its opener', () => {
   it.each([
     ['${execution.getVariable("x")}', 'execution.getVariable("x")', '$'],
+    ["${execution.getVariable('a-b')}", "execution.getVariable('a-b')", '$'],
     ['${obj.method().chained()}', 'obj.method().chained()', '$'],
     ['${a.b.c()}', 'a.b.c()', '$'],
     ['${size(list)}', 'size(list)', '$'],
@@ -173,4 +182,19 @@ describe('parseJuel: a malformed body is raw rather than a throw', () => {
       }
     },
   );
+});
+
+describe('bareExpression and writtenBackBody: a single in-subset template of either opener prints bare and is written back as ${...}', () => {
+  it.each([
+    ['a ${...} template', '${a > 1}', '${a > 1}'],
+    ['a #{...} template', '#{a > 1}', '${a > 1}'],
+    ['a #{...} template padded inside', '#{ a == false }', '${a == false}'],
+    ['a #{...} template padded outside', ' #{a} ', '${a}'],
+    ['a #{...} body outside the subset', '#{bean.check()}', undefined],
+    ['a composite opening with #{', '#{a} && ${b}', undefined],
+    ['text without an opener', 'a > 1', undefined],
+  ])('%s', (_title, body, written) => {
+    expect(bareExpression(body) !== undefined).toBe(written !== undefined);
+    expect(writtenBackBody(body)).toBe(written ?? body);
+  });
 });

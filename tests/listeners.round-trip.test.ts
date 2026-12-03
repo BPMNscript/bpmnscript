@@ -4,12 +4,12 @@ import type {
   FieldInjection,
   FlowContainer,
   FlowElement,
+  CallableBinding,
   ListenerBinding,
-  VersionBinding,
 } from '@bpmn-script/transform';
 
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
-import { allElements } from './helpers/ir-query.js';
+import { allElements, allOf } from './helpers/ir-query.js';
 
 const rt = roundTripFixture('listeners', {
   dslPrimeFrom: 'generated',
@@ -47,7 +47,7 @@ const EXPECTED_FIELDS = [
 
 type AnyBinding =
   | ListenerBinding
-  | VersionBinding
+  | CallableBinding
   | NonNullable<Extract<FlowElement, { kind: 'serviceTask' }>['binding']>;
 
 function fieldsOf(binding: AnyBinding): FieldInjection[] {
@@ -134,6 +134,31 @@ it('keeps every listener and injected field on its carrier at every hop, the scr
     expect(listenerSignatures(ir), label).toEqual(EXPECTED_LISTENERS);
   }
   expect(rt.dslPrime).toContain('```javascript\n' + SCRIPT_BODY + '```');
+});
+
+// `<source> -> <target> <binding>`, for the flows that carry a take listener.
+const EXPECTED_TAKE_LISTENERS = [
+  'ValidateClaim -> AssessDamage class=com.example.claims.RecordValidation',
+  "Gateway_claim-settlement_3_fork -> PaySettlement expression=${auditTrail.branch('payment')}",
+];
+
+it('keeps the take listener on a step and on a parallel branch at every hop, the field injection with it', () => {
+  for (const [label, ir] of rt.hops) {
+    const taken = [ir, ...allOf(ir, 'subProcess')].flatMap((container) =>
+      container.sequenceFlows.flatMap((flow) =>
+        (flow.takeListeners ?? []).map(
+          (binding) =>
+            `${flow.sourceRef} -> ${flow.targetRef} ${bindingSignature(binding)}`,
+        ),
+      ),
+    );
+    expect(taken, label).toEqual(EXPECTED_TAKE_LISTENERS);
+  }
+  expect(rt.frozenXml).toContain(
+    '<operaton:executionListener event="take" class="com.example.claims.RecordValidation">\n' +
+      '          <operaton:field name="auditCategory" stringValue="claim-routing" />\n' +
+      '        </operaton:executionListener>',
+  );
 });
 
 it('writes the timeout listener with the id and timer child BpmnParse.parseTimeoutTaskListener requires, the script verbatim, bindings unprefixed', () => {

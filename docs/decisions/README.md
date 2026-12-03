@@ -2,7 +2,7 @@
 
 Each file in this directory records one design decision behind BPMNscript: the problem, the options weighed, the choice, and what it costs.
 Every record follows the MADR shape in [adr-template.md](adr-template.md), and states the decision as it stands today.
-Where a record names what the engine does, that behaviour was read from Operaton 2.1.0.
+Where a record states what the engine does, that behaviour was read from Operaton 2.1.0.
 The syntax a record mentions is taught in full in the [language reference](../../packages/language/README.md).
 
 | Number                                                                 | Title                                                                                  | Status   |
@@ -35,10 +35,20 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0025](0025-events-at-the-process-boundary.md)                         | Events at the process boundary: starts, ends and throws                                | accepted |
 | [0026](0026-intermediate-catch-events.md)                              | Intermediate catch events                                                              | accepted |
 | [0027](0027-boundary-events-attached-to-an-activity.md)                | Boundary events attached to an activity                                                | accepted |
-| [0028](0028-compensation-as-subprocess-undo-block.md)                  | Compensation as a subprocess undo block                                                | accepted |
+| [0028](0028-compensation-as-subprocess-undo-block.md)                  | Compensation as undo blocks                                                            | accepted |
 | [0029](0029-work-that-can-be-given-up.md)                              | Work that can be given up: `attempt` and `cancel`                                      | accepted |
 | [0030](0030-link-events-for-import-round-trip-symmetry.md)             | Link events for import round-trip symmetry                                             | accepted |
 | [0031](0031-inclusive-and-event-based-gateways.md)                     | Inclusive and event-based gateways                                                     | accepted |
 | [0032](0032-expressions-raw-templates-and-escapes.md)                  | Expressions: raw templates, escapes, and what is lowered as EL                         | accepted |
 | [0033](0033-browser-package-and-shared-conversion.md)                  | A browser package beside the extension, on a shared conversion core                    | accepted |
 | [0034](0034-browser-editor-core-as-source.md)                          | The browser editor core ships as TypeScript source                                     | accepted |
+| [0035](0035-connector-bindings.md)                                     | Connector bindings on service, send and decide steps                                   | accepted |
+| [0036](0036-several-processes-in-one-file.md)                          | Several processes in one file                                                          | accepted |
+| [0037](0037-scripts-loaded-from-a-file.md)                             | Scripts loaded from a file                                                             | accepted |
+| [0038](0038-script-conditions.md)                                      | Conditions that run a script                                                           | accepted |
+| [0039](0039-a-process-without-a-history-time-to-live.md)               | A process without a history time to live                                               | accepted |
+| [0040](0040-what-a-synthesized-gateway-carries.md)                     | What a synthesized gateway carries                                                     | accepted |
+| [0041](0041-property-declarations-on-a-user-task.md)                   | Property declarations on a user task                                                   | accepted |
+| [0042](0042-originals-that-fail-every-run.md)                          | Originals that deploy but hold an element that fails every run                         | accepted |
+| [0043](0043-what-a-call-or-decision-step-pins.md)                      | What a call or decision step pins: a case, a tenant and a version tag                  | accepted |
+| [0044](0044-printing-the-original-flows-of-a-step.md)                  | Printing the original flows of a step: paths that stop and routes on a step            | accepted |

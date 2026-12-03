@@ -1,5 +1,6 @@
 export type {
   FlowContainer,
+  BpmnDocument,
   BpmnProcess,
   FlowElement,
   StartEvent,
@@ -7,6 +8,9 @@ export type {
   UserTask,
   ServiceTask,
   ScriptTask,
+  ScriptSource,
+  ScriptValue,
+  ConditionValue,
   Task,
   ReceiveTask,
   ExclusiveGateway,
@@ -17,6 +21,7 @@ export type {
   SubProcess,
   CallActivity,
   VersionBinding,
+  CallableBinding,
   CallVariableMapping,
   CallVariableMapper,
   SequenceFlow,
@@ -43,12 +48,20 @@ export type {
   FormFieldConstraint,
   FormConstraintName,
   ExtensionProperty,
+  VariableDeclaration,
+  FormProperty,
   ErrorMapping,
   ServiceTaskBinding,
 } from './ir/types.js';
 export type { BuiltinTaskType } from '@bpmn-script/language';
+export { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 
-export { isGateway, gatewayDefaultFlowId } from './ir/types.js';
+export {
+  isGateway,
+  gatewayDefaultFlowId,
+  eventIdentities,
+  repeats,
+} from './ir/types.js';
 
 export {
   makeGatewaySplitId,
@@ -64,12 +77,17 @@ export {
   resolveCollision,
 } from './synthesize-ids.js';
 
-export { parseJuel, renderRawFallback } from './juel.js';
+export {
+  changesAJoin,
+  isAlwaysTaken,
+  isConstantTrueBody,
+} from './route-semantics.js';
+
+export { bareExpression, parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
 
-export { HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
+export { derivedName, irToXml } from './ir-to-xml.js';
 export {
-  CONNECTOR_CONSTRUCT,
   dataConstructDropMessage,
   loopDroppedMessage,
   manualTaskMessage,
@@ -84,7 +102,6 @@ export {
   UnsupportedEventDefinitionError,
   UnsupportedEventFeatureError,
   UnsupportedLoopCharacteristicsError,
-  UnsupportedCollaborationError,
   UnsupportedDocumentError,
   UnsupportedCallActivityError,
   UnsupportedVariableNameError,
@@ -95,10 +112,13 @@ export {
   UnsupportedFormFieldConstraintError,
   UnsupportedErrorMappingError,
   UnsupportedAssignmentError,
+  ElementFailsEveryRunError,
+  ALWAYS_FAILING_SHAPES,
   LayoutError,
   MalformedDocumentError,
   SERVICE_TASK_FORM_ATTRIBUTES,
 } from './errors.js';
+export type { AlwaysFailingShape } from './errors.js';
 
 export { astToIr } from './ast-to-ir.js';
 export {

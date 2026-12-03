@@ -503,7 +503,7 @@ describe('per-element attribution of a dropped extension child', () => {
     <bpmn:serviceTask id="T">
       <bpmn:extensionElements>
         <operaton:failedJobRetryTimeCycle>R3/PT10M</operaton:failedJobRetryTimeCycle>
-        <operaton:formProperty />
+        <operaton:formGroup />
       </bpmn:extensionElements>
     </bpmn:serviceTask>
   </bpmn:process>
@@ -514,8 +514,59 @@ describe('per-element attribution of a dropped extension child', () => {
     expect(extensionValues(elementsOf(process)[0]).map((v) => v.$type)).toEqual(
       ['operaton:FailedJobRetryTimeCycle'],
     );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0].message).toContain('operaton:formProperty');
+    expect(warnings.map((w) => w.message)).toEqual([
+      'unparsable content <operaton:formGroup> detected\n\tline: 8\n\tcolumn: 8\n\tnested error: unknown type <operaton:FormGroup>',
+    ]);
+  });
+});
+
+describe('a form property declares the attributes and enum values DefaultFormHandler reads', () => {
+  it('parses every attribute as text and the values as operaton:Value children, and writes them back', async () => {
+    const fixture = `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:userTask id="T">
+      <bpmn:extensionElements>
+        <operaton:formProperty id="p" name="N" type="enum" required="yes" readable="no" writable="on" variable="v" expression="#{e}" datePattern="dd" default="a">
+          <operaton:value id="a" name="A" />
+        </operaton:formProperty>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const { process, warnings } = await parseProcess(operatonModdle(), fixture);
+    const [property] = extensionValues(elementsOf(process)[0]);
+
+    expect(warnings).toEqual([]);
+    expect(property.$type).toBe('operaton:FormProperty');
+    expect({
+      ...property.$attrs,
+      id: property.get('id'),
+      name: property.get('name'),
+      type: property.get('type'),
+      required: property.get('required'),
+      readable: property.get('readable'),
+      writable: property.get('writable'),
+      variable: property.get('variable'),
+      expression: property.get('expression'),
+      datePattern: property.get('datePattern'),
+      default: property.get('default'),
+      values: (property.get('values') as { id: string; name: string }[]).map(
+        (value) => [value.id, value.name],
+      ),
+    }).toEqual({
+      id: 'p',
+      name: 'N',
+      type: 'enum',
+      required: 'yes',
+      readable: 'no',
+      writable: 'on',
+      variable: 'v',
+      expression: '#{e}',
+      datePattern: 'dd',
+      default: 'a',
+      values: [['a', 'A']],
+    });
   });
 });
 
@@ -559,6 +610,86 @@ describe('a potential starter declares the formal expression BpmnParse.parseStar
         '<bpmn:expression xsi:type="bpmn:tFormalExpression">user(a), group(g)' +
         '</bpmn:expression>',
     );
+  });
+});
+
+describe("a script task's resource is a declared property", () => {
+  it('reads operaton:resource as a property and writes it under the operaton prefix', async () => {
+    const moddle = operatonModdle();
+    const { process, warnings } = await parseProcess(
+      moddle,
+      `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:scriptTask id="Quote" scriptFormat="groovy" operaton:resource="deployment://quote.groovy" />
+  </bpmn:process>
+</bpmn:definitions>`,
+    );
+    const [parsed] = elementsOf(process);
+
+    const { xml } = await moddle.toXML(
+      moddle.create('bpmn:ScriptTask', {
+        id: 'Quote',
+        scriptFormat: 'groovy',
+        resource: 'classpath://quote.groovy',
+      }),
+      { format: false },
+    );
+    expect([warnings, parsed.get('resource'), parsed.$attrs, xml]).toEqual([
+      [],
+      'deployment://quote.groovy',
+      {},
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<bpmn:scriptTask xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+        'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" ' +
+        'id="Quote" scriptFormat="groovy" operaton:resource="classpath://quote.groovy" />',
+    ]);
+  });
+});
+
+describe("a user task's property declares the settings BpmnParse.parsePropertyCustomExtensions reads off it", () => {
+  it('reads the seven operaton attributes as declared strings and writes them back', async () => {
+    const moddle = operatonModdle();
+    const { process, warnings } = await parseProcess(
+      moddle,
+      `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:userTask id="Review">
+      <bpmn:property id="Property_1" name="copy" operaton:type="long" operaton:src="a" operaton:srcExpr="\${b}"
+                     operaton:dst="c" operaton:dstExpr="\${d}" operaton:link="e" operaton:linkExpr="\${f}" />
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>`,
+    );
+    const [property] = elementsOf(process)[0].get(
+      'properties',
+    ) as ModdleElement[];
+    const names = [
+      'type',
+      'src',
+      'srcExpr',
+      'dst',
+      'dstExpr',
+      'link',
+      'linkExpr',
+    ];
+
+    const { xml } = await moddle.toXML(
+      moddle.create('bpmn:Property', { name: 'n', 'operaton:type': 'number' }),
+      { format: false },
+    );
+    expect([
+      warnings,
+      names.map((n) => property.get(`operaton:${n}`)),
+      property.$attrs,
+      xml,
+    ]).toEqual([
+      [],
+      ['long', 'a', '${b}', 'c', '${d}', 'e', '${f}'],
+      {},
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<bpmn:property xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+        'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" name="n" operaton:type="number" />',
+    ]);
   });
 });
 
@@ -625,4 +756,151 @@ describe('a timer definition declares the lock BpmnParse.parseTimer reads off it
     );
     expect(xml).toContain('<bpmn:timerEventDefinition><bpmn:timeDuration>PT1H');
   });
+});
+
+describe('process, start and form data settings the engine reads', () => {
+  const SETTINGS_FIXTURE = `${XML_HEADER}
+  <bpmn:process id="P" operaton:jobPriority="10" operaton:taskPriority="\${p}">
+    <bpmn:startEvent id="ByKey" operaton:formKey="embedded:app:forms/start.html">
+      <bpmn:extensionElements>
+        <operaton:formData businessKey="order">
+          <operaton:formField id="order" type="string" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:startEvent id="ByRef" operaton:formRef="startForm" operaton:formRefBinding="version" operaton:formRefVersion="3" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+  const formDataOf = (start: ModdleElement): ModdleElement =>
+    extensionValues(start)[0];
+
+  // Each row is one element's declared attributes: read as typed properties
+  // (nothing left in `$attrs`), and written as exactly these attributes.
+  it.each<
+    [
+      title: string,
+      select: (process: ModdleElement) => ModdleElement,
+      type: string,
+      values: Record<string, string>,
+      written: string[],
+    ]
+  >([
+    [
+      'the process priorities',
+      (process) => process,
+      'bpmn:Process',
+      { jobPriority: '10', taskPriority: '${p}' },
+      ['operaton:jobPriority="10"', 'operaton:taskPriority="${p}"'],
+    ],
+    [
+      'a start form key',
+      (process) => elementsOf(process)[0],
+      'bpmn:StartEvent',
+      { formKey: 'embedded:app:forms/start.html' },
+      ['operaton:formKey="embedded:app:forms/start.html"'],
+    ],
+    [
+      'a start form reference pinned to a version',
+      (process) => elementsOf(process)[1],
+      'bpmn:StartEvent',
+      { formRef: 'startForm', formRefBinding: 'version', formRefVersion: '3' },
+      [
+        'operaton:formRef="startForm"',
+        'operaton:formRefBinding="version"',
+        'operaton:formRefVersion="3"',
+      ],
+    ],
+    [
+      "a form's business key field",
+      (process) => formDataOf(elementsOf(process)[0]),
+      'operaton:FormData',
+      { businessKey: 'order' },
+      ['businessKey="order"'],
+    ],
+  ])(
+    'the descriptor reads and writes %s as typed attributes',
+    async (_title, select, type, values, written) => {
+      const moddle = operatonModdle();
+      const { process, warnings } = await parseProcess(
+        moddle,
+        SETTINGS_FIXTURE,
+      );
+      expect(warnings).toHaveLength(0);
+      const el = select(process);
+      expect({
+        values: Object.fromEntries(
+          Object.keys(values).map((name) => [name, el.get(name)]),
+        ),
+        attrs: el.$attrs,
+      }).toEqual({ values, attrs: {} });
+
+      const { xml } = await moddle.toXML(moddle.create(type, values), {
+        format: false,
+        preamble: false,
+      });
+      expect(
+        xml.match(/[\w:]+="[^"]*"/g)!.filter((a) => !a.startsWith('xmlns')),
+      ).toEqual(written);
+    },
+  );
+});
+
+describe('a call or decision declares the case, tenant and version tag attributes BpmnParse reads', () => {
+  const PINS_FIXTURE = `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:callActivity id="Case" operaton:caseRef="claims" operaton:caseBinding="version" operaton:caseVersion="2" operaton:caseTenantId="acme" />
+    <bpmn:callActivity id="Proc" calledElement="sub" operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag="v3" operaton:calledElementTenantId="acme" />
+    <bpmn:businessRuleTask id="Rule" operaton:decisionRef="d" operaton:decisionRefBinding="versionTag" operaton:decisionRefVersionTag="v3" operaton:decisionRefTenantId="acme" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+  it.each<[title: string, index: number, type: string, values: string[]]>([
+    [
+      'a case call',
+      0,
+      'bpmn:CallActivity',
+      ['caseRef', 'caseBinding', 'caseVersion', 'caseTenantId'],
+    ],
+    [
+      'a process call',
+      1,
+      'bpmn:CallActivity',
+      [
+        'calledElementBinding',
+        'calledElementVersionTag',
+        'calledElementTenantId',
+      ],
+    ],
+    [
+      'a decision',
+      2,
+      'bpmn:BusinessRuleTask',
+      ['decisionRefBinding', 'decisionRefVersionTag', 'decisionRefTenantId'],
+    ],
+  ])(
+    'the descriptor reads and writes the pins of %s as typed attributes',
+    async (_title, index, type, names) => {
+      const moddle = operatonModdle();
+      const { process, warnings } = await parseProcess(moddle, PINS_FIXTURE);
+      expect(warnings).toHaveLength(0);
+      const el = elementsOf(process)[index];
+      expect(el.$type).toBe(type);
+      expect(el.$attrs).toEqual({});
+
+      const values = Object.fromEntries(
+        names.map((name) => [name, el.get(`operaton:${name}`)]),
+      );
+      expect(Object.values(values).every((v) => typeof v === 'string')).toBe(
+        true,
+      );
+      const { xml } = await moddle.toXML(moddle.create(type, values), {
+        format: false,
+        preamble: false,
+      });
+      expect(
+        xml.match(/operaton:[\w]+="[^"]*"/g)!.map((a) => a.split('=')[0]),
+      ).toEqual(names.map((name) => `operaton:${name}`));
+    },
+  );
 });

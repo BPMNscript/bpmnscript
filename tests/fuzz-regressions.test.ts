@@ -13,6 +13,7 @@ import type {
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import {
+  onlyProcess,
   printDsl,
   roundTrip,
   validate,
@@ -2376,14 +2377,18 @@ async function reversedOrder(source: string): Promise<BpmnProcess> {
 // that collision, so the XML is mutated instead.
 async function mintedSiblingOrder(source: string): Promise<BpmnProcess> {
   const { xml } = await roundTrip(source);
-  const { ir } = await xmlToIr(xml.replaceAll('Boundary_A_signal_2', 'MyB'));
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml.replaceAll('Boundary_A_signal_2', 'MyB'));
   return reversed(ir);
 }
 
 // Two authored ids share no minted rank, so only listing order settles them.
 async function modelListingOrder(source: string): Promise<BpmnProcess> {
   const { xml } = await roundTrip(source);
-  const { ir } = await xmlToIr(
+  const {
+    processes: [ir],
+  } = await xmlToIr(
     xml
       .replaceAll('Boundary_A_signal_2', 'MyC')
       .replaceAll('Boundary_A_signal', 'MyB'),
@@ -2817,7 +2822,7 @@ const PRINTS_AS_WRITTEN: [
 it.each(PRINTS_AS_WRITTEN)(
   '%s',
   async (_title, source, produce, expected = source) => {
-    const printed = irToDsl(await produce(source));
+    const printed = irToDsl([await produce(source)]);
     expect(printed.warnings).toEqual([]);
     expect(printed.source).toBe(expected);
     expect(await validationErrors(printed.source)).toEqual([]);
@@ -2945,7 +2950,9 @@ it.each<[title: string, xml: string, printed: string]>([
 `,
   ],
 ])('%s', async (_title, xml, printed) => {
-  const { ir } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(dsl).toBe(printed);
   expect(await validationErrors(dsl)).toEqual([]);
@@ -2977,7 +2984,9 @@ it('a start entering a step reached only through a printed link hop keeps the fl
       '<bpmn:sequenceFlow id="f7" sourceRef="C" targetRef="M" />',
     ].join('\n'),
   );
-  const { ir } = await xmlToIr(xml);
+  const {
+    processes: [ir],
+  } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(dsl).toBe(`process p {
   var c: any
@@ -3023,15 +3032,15 @@ const elidedEndWarnings = (end: string): PrintWarning[] => [
     category: 'droppedEdge',
     message:
       `a route into '${end}' was left out of the script\n` +
-      'note: the route has no form in the script, so this part of the script is unstructured\n' +
-      `note: the marker comment where it belonged names '${end}' and is where hand-repair starts`,
+      'note: the script has no form for this route\n' +
+      `help: hand-repair at the marker comment that refers to '${end}'`,
   },
   {
     elementId: end,
     category: 'refusedStatement',
     message:
-      `step '${end}' has a name the script keeps for the names it derives itself\n` +
-      'note: the printed script draws an error there when it is read back\n' +
+      `step '${end}' matches a reserved id pattern\n` +
+      'note: the printed script draws an error there\n' +
       'help: rename the step in the model and print it again',
   },
 ];
@@ -3047,28 +3056,30 @@ it.each<
   [
     'a conditional start entering the elided end keeps the end printed before the start',
     async () =>
-      (
-        await xmlToIr(
-          bpmnDoc(
-            [
-              '<bpmn:startEvent id="StartEvent_p" />',
-              conditionalStart('B', 'c'),
-              '<bpmn:userTask id="A" />',
-              '<bpmn:endEvent id="EndEvent_p" />',
-              '<bpmn:sequenceFlow id="f1" sourceRef="StartEvent_p" targetRef="A" />',
-              '<bpmn:sequenceFlow id="f2" sourceRef="A" targetRef="EndEvent_p" />',
-              '<bpmn:sequenceFlow id="f3" sourceRef="B" targetRef="EndEvent_p" />',
-            ].join('\n'),
-          ),
-        )
-      ).ir,
+      onlyProcess(
+        (
+          await xmlToIr(
+            bpmnDoc(
+              [
+                '<bpmn:startEvent id="StartEvent_p" />',
+                conditionalStart('B', 'c'),
+                '<bpmn:userTask id="A" />',
+                '<bpmn:endEvent id="EndEvent_p" />',
+                '<bpmn:sequenceFlow id="f1" sourceRef="StartEvent_p" targetRef="A" />',
+                '<bpmn:sequenceFlow id="f2" sourceRef="A" targetRef="EndEvent_p" />',
+                '<bpmn:sequenceFlow id="f3" sourceRef="B" targetRef="EndEvent_p" />',
+              ].join('\n'),
+            ),
+          )
+        ).processes,
+      ),
     'EndEvent_p',
     `process p {
   var c: any
   user A
   end EndEvent_p
   start B condition(c)
-  // unstructured region: hand-repair required (dropped edge into EndEvent_p)
+  // unstructured region: hand-repair required (route into 'EndEvent_p' left out)
 }
 `,
   ],
@@ -3098,12 +3109,12 @@ it.each<
   }
   end EndEvent_onboarding
   start Start18 condition(order.paid)
-  // unstructured region: hand-repair required (dropped edge into EndEvent_onboarding)
+  // unstructured region: hand-repair required (route into 'EndEvent_onboarding' left out)
 }
 `,
   ],
 ])('%s', async (_title, model, end, expected) => {
-  const printed = irToDsl(await model());
+  const printed = irToDsl([await model()]);
   expect(printed.source).toBe(expected);
   expect(printed.warnings).toEqual(elidedEndWarnings(end));
 });

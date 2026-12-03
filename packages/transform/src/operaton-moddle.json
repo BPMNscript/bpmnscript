@@ -36,6 +36,16 @@
           "name": "isStartableInTasklist",
           "isAttr": true,
           "type": "String"
+        },
+        {
+          "name": "jobPriority",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "taskPriority",
+          "isAttr": true,
+          "type": "String"
         }
       ]
     },
@@ -78,7 +88,7 @@
     {
       "name": "FormSupported",
       "isAbstract": true,
-      "extends": ["bpmn:UserTask"],
+      "extends": ["bpmn:UserTask", "bpmn:StartEvent"],
       "properties": [
         {
           "name": "formKey",
@@ -168,6 +178,16 @@
           "type": "String"
         },
         {
+          "name": "decisionRefVersionTag",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "decisionRefTenantId",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
           "name": "mapDecisionResult",
           "isAttr": true,
           "type": "String"
@@ -185,6 +205,36 @@
         },
         {
           "name": "calledElementVersion",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "calledElementVersionTag",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "calledElementTenantId",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseRef",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseBinding",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseVersion",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseTenantId",
           "isAttr": true,
           "type": "String"
         },
@@ -289,6 +339,11 @@
       "superClass": ["Element"],
       "properties": [
         {
+          "name": "businessKey",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
           "name": "fields",
           "type": "FormField",
           "isMany": true
@@ -337,6 +392,23 @@
           "type": "Value",
           "isMany": true
         }
+      ]
+    },
+    {
+      "name": "FormProperty",
+      "superClass": ["Element"],
+      "properties": [
+        { "name": "id", "isAttr": true, "type": "String" },
+        { "name": "name", "isAttr": true, "type": "String" },
+        { "name": "type", "isAttr": true, "type": "String" },
+        { "name": "required", "isAttr": true, "type": "String" },
+        { "name": "readable", "isAttr": true, "type": "String" },
+        { "name": "writable", "isAttr": true, "type": "String" },
+        { "name": "variable", "isAttr": true, "type": "String" },
+        { "name": "expression", "isAttr": true, "type": "String" },
+        { "name": "datePattern", "isAttr": true, "type": "String" },
+        { "name": "default", "isAttr": true, "type": "String" },
+        { "name": "values", "type": "Value", "isMany": true }
       ]
     },
     {
@@ -601,6 +673,19 @@
       ]
     },
     {
+      "name": "SignalEventDefinition",
+      "isAbstract": true,
+      "extends": ["bpmn:SignalEventDefinition"],
+      "properties": [
+        {
+          "name": "async",
+          "isAttr": true,
+          "type": "Boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "name": "TimerEventDefinition",
       "isAbstract": true,
       "extends": ["bpmn:TimerEventDefinition"],
@@ -611,6 +696,37 @@
           "type": "Boolean",
           "default": true
         }
+      ]
+    },
+    {
+      "name": "ConditionalEventDefinition",
+      "isAbstract": true,
+      "extends": ["bpmn:ConditionalEventDefinition"],
+      "properties": [
+        {
+          "name": "variableName",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "variableEvents",
+          "isAttr": true,
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "PropertyDeclaration",
+      "isAbstract": true,
+      "extends": ["bpmn:Property"],
+      "properties": [
+        { "name": "type", "isAttr": true, "type": "String" },
+        { "name": "src", "isAttr": true, "type": "String" },
+        { "name": "srcExpr", "isAttr": true, "type": "String" },
+        { "name": "dst", "isAttr": true, "type": "String" },
+        { "name": "dstExpr", "isAttr": true, "type": "String" },
+        { "name": "link", "isAttr": true, "type": "String" },
+        { "name": "linkExpr", "isAttr": true, "type": "String" }
       ]
     },
     {
@@ -794,12 +910,29 @@
       ]
     },
     {
-      "name": "ScriptTaskResult",
+      "name": "ScriptTask",
       "isAbstract": true,
       "extends": ["bpmn:ScriptTask"],
       "properties": [
         {
           "name": "resultVariable",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "resource",
+          "isAttr": true,
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "FormalExpression",
+      "isAbstract": true,
+      "extends": ["bpmn:FormalExpression"],
+      "properties": [
+        {
+          "name": "resource",
           "isAttr": true,
           "type": "String"
         }

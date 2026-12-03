@@ -123,7 +123,7 @@
       <bpmn:sequenceFlow id="Flow_CaughtReview_ReviewOrder" sourceRef="CaughtReview" targetRef="ReviewOrder" />
       <bpmn:sequenceFlow id="Flow_ReviewOrder_ReviewHandled" sourceRef="ReviewOrder" targetRef="ReviewHandled" />
     </bpmn:subProcess>
-    <bpmn:subProcess id="EventSubProcess_order-processing_10" triggeredByEvent="true">
+    <bpmn:subProcess id="TimeoutRecovery" triggeredByEvent="true">
       <bpmn:startEvent id="CaughtTimeout">
         <bpmn:outgoing>Flow_CaughtTimeout_RetryCharge</bpmn:outgoing>
         <bpmn:errorEventDefinition errorRef="Error_gateway.timeout" />
@@ -138,7 +138,18 @@
       <bpmn:sequenceFlow id="Flow_CaughtTimeout_RetryCharge" sourceRef="CaughtTimeout" targetRef="RetryCharge" />
       <bpmn:sequenceFlow id="Flow_RetryCharge_TimeoutHandled" sourceRef="RetryCharge" targetRef="TimeoutHandled" />
     </bpmn:subProcess>
-    <bpmn:subProcess id="EventSubProcess_order-processing_11" triggeredByEvent="true">
+    <bpmn:boundaryEvent id="Boundary_TimeoutRecovery_escalation" attachedToRef="TimeoutRecovery">
+      <bpmn:outgoing>Flow_Boundary_TimeoutRecovery_escalation_CancelOrder</bpmn:outgoing>
+      <bpmn:escalationEventDefinition escalationRef="Escalation_ORDER_ABANDONED" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="CancelOrder" name="Cancel the order by hand" operaton:assignee="demo">
+      <bpmn:incoming>Flow_Boundary_TimeoutRecovery_escalation_CancelOrder</bpmn:incoming>
+      <bpmn:outgoing>Flow_CancelOrder_OrderCancelled</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="OrderCancelled">
+      <bpmn:incoming>Flow_CancelOrder_OrderCancelled</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:subProcess id="EventSubProcess_order-processing_12" triggeredByEvent="true">
       <bpmn:startEvent id="CaughtAny">
         <bpmn:outgoing>Flow_CaughtAny_RecordFailure</bpmn:outgoing>
         <bpmn:errorEventDefinition />
@@ -164,6 +175,8 @@
     <bpmn:sequenceFlow id="Flow_Gateway_order-processing_4_join_SettleAccounts" sourceRef="Gateway_order-processing_4_join" targetRef="SettleAccounts" />
     <bpmn:sequenceFlow id="Flow_SettleAccounts_OrderCompleted" sourceRef="SettleAccounts" targetRef="OrderCompleted" />
     <bpmn:sequenceFlow id="Flow_FlagForReview_Throw_order-processing_8" sourceRef="FlagForReview" targetRef="Throw_order-processing_8" />
+    <bpmn:sequenceFlow id="Flow_CancelOrder_OrderCancelled" sourceRef="CancelOrder" targetRef="OrderCancelled" />
+    <bpmn:sequenceFlow id="Flow_Boundary_TimeoutRecovery_escalation_CancelOrder" sourceRef="Boundary_TimeoutRecovery_escalation" targetRef="CancelOrder" />
   </bpmn:process>
   <bpmn:error id="Error_PAYMENT_DECLINED" name="PAYMENT_DECLINED" errorCode="PAYMENT_DECLINED" operaton:errorMessage="The payment was declined by the bank" />
   <bpmn:error id="Error_gateway.timeout" name="GatewayTimeout" errorCode="gateway.timeout" operaton:errorMessage="The payment gateway did not answer" />
@@ -205,11 +218,20 @@
       <bpmndi:BPMNShape id="EventSubProcess_order-processing_9_di" bpmnElement="EventSubProcess_order-processing_9" isExpanded="true">
         <dc:Bounds x="25" y="590" width="550" height="220" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EventSubProcess_order-processing_10_di" bpmnElement="EventSubProcess_order-processing_10" isExpanded="true">
+      <bpmndi:BPMNShape id="TimeoutRecovery_di" bpmnElement="TimeoutRecovery" isExpanded="true">
         <dc:Bounds x="25" y="870" width="550" height="220" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EventSubProcess_order-processing_11_di" bpmnElement="EventSubProcess_order-processing_11" isExpanded="true">
-        <dc:Bounds x="25" y="1150" width="550" height="220" />
+      <bpmndi:BPMNShape id="Boundary_TimeoutRecovery_escalation_di" bpmnElement="Boundary_TimeoutRecovery_escalation">
+        <dc:Bounds x="282" y="1072" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="CancelOrder_di" bpmnElement="CancelOrder">
+        <dc:Bounds x="625" y="1150" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="OrderCancelled_di" bpmnElement="OrderCancelled">
+        <dc:Bounds x="807" y="1172" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EventSubProcess_order-processing_12_di" bpmnElement="EventSubProcess_order-processing_12" isExpanded="true">
+        <dc:Bounds x="25" y="1290" width="550" height="220" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_OrderReceived_CheckStock_di" bpmnElement="Flow_OrderReceived_CheckStock">
         <di:waypoint x="93" y="70" />
@@ -249,22 +271,31 @@
         <di:waypoint x="3575" y="70" />
         <di:waypoint x="3657" y="70" />
       </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Boundary_TimeoutRecovery_escalation_CancelOrder_di" bpmnElement="Flow_Boundary_TimeoutRecovery_escalation_CancelOrder">
+        <di:waypoint x="300" y="1108" />
+        <di:waypoint x="300" y="1190" />
+        <di:waypoint x="625" y="1190" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_CancelOrder_OrderCancelled_di" bpmnElement="Flow_CancelOrder_OrderCancelled">
+        <di:waypoint x="725" y="1190" />
+        <di:waypoint x="807" y="1190" />
+      </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="CaughtAny_di" bpmnElement="CaughtAny">
-        <dc:Bounds x="132" y="1242" width="36" height="36" />
+        <dc:Bounds x="132" y="1382" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="RecordFailure_di" bpmnElement="RecordFailure">
-        <dc:Bounds x="250" y="1220" width="100" height="80" />
+        <dc:Bounds x="250" y="1360" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="FailureHandled_di" bpmnElement="FailureHandled">
-        <dc:Bounds x="432" y="1242" width="36" height="36" />
+        <dc:Bounds x="432" y="1382" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_CaughtAny_RecordFailure_di" bpmnElement="Flow_CaughtAny_RecordFailure">
-        <di:waypoint x="168" y="1260" />
-        <di:waypoint x="250" y="1260" />
+        <di:waypoint x="168" y="1400" />
+        <di:waypoint x="250" y="1400" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_RecordFailure_FailureHandled_di" bpmnElement="Flow_RecordFailure_FailureHandled">
-        <di:waypoint x="350" y="1260" />
-        <di:waypoint x="432" y="1260" />
+        <di:waypoint x="350" y="1400" />
+        <di:waypoint x="432" y="1400" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="CaughtTimeout_di" bpmnElement="CaughtTimeout">
         <dc:Bounds x="132" y="962" width="36" height="36" />

@@ -139,9 +139,9 @@ describe('every template mints its documented form, which the validator reserves
   });
 
   it('every diagram id the writer emits, a sub-process expansion included, is reserved', async () => {
-    const xml = await irToXml(
+    const xml = await irToXml([
       minimalProcess([chainedSub('Sub', [{ kind: 'task', id: 'T' }])]),
-    );
+    ]);
     expect(
       [...xml.matchAll(/<bpmndi:\w+ id="([^"]+)"/g)].map(([, id]) => [
         id,

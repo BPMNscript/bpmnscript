@@ -8,7 +8,12 @@ import { astToIr, irToDsl, xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { compareModels } from './helpers/model-equivalence.js';
-import { parseToAst, roundTrip, validationErrors } from './helpers/pipeline.js';
+import {
+  onlyProcess,
+  parseToAst,
+  roundTrip,
+  validationErrors,
+} from './helpers/pipeline.js';
 
 const flow = (id: string, from: string, to: string, condition?: string) =>
   condition === undefined
@@ -65,9 +70,12 @@ describe("an imported split with no fallback prints as 'else fail'", () => {
   ])(
     '%s whose every route is conditioned compares with no differences and no warning',
     async (_title, xml, split) => {
-      const { ir, warnings } = await xmlToIr(xml);
-      const printed = irToDsl(ir);
-      const rebuilt = astToIr(await parseToAst(printed.source));
+      const {
+        processes: [ir],
+        warnings,
+      } = await xmlToIr(xml);
+      const printed = irToDsl([ir]);
+      const rebuilt = onlyProcess(astToIr(await parseToAst(printed.source)));
       const { level, differences } = compareModels(ir, rebuilt);
 
       expect({

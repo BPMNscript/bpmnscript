@@ -20,7 +20,7 @@ How should BPMNscript register Operaton's extension attributes with `bpmn-moddle
 - Emitted XML must carry the `operaton:` prefix and namespace.
   `camunda:` is accepted for legacy support, but Operaton officially recommends using `operaton:`.
 - Registering two extensions that define the same attribute names on the same BPMN type causes a name collision in `bpmn-moddle`'s extension registry.
-- Only a subset of Operaton's extension attributes is needed as of now; carrying the full Camunda descriptor adds unnecessary complexity.
+- Only a subset of Operaton's extension attributes is needed for the supported subset, and carrying the full Camunda descriptor adds unnecessary complexity.
 - Minimizing external dependencies reduces maintenance burden.
 
 ## Considered Options
@@ -33,7 +33,8 @@ How should BPMNscript register Operaton's extension attributes with `bpmn-moddle
 Chosen option: "Ship a trimmed fork", because it avoids namespace collisions, eliminates fragile string-replacement post-processing, and keeps the descriptor small and auditable.
 The fork is based on `camunda-bpmn-moddle/resources/camunda.json` from the `camunda/camunda-bpmn-moddle` repository on GitHub, with the prefix and namespace URI replaced, cut down to what the compiler writes and the importer has to recognize, and adjusted where the importer must see what a document carries.
 A parameter holds its nested value in a list, since `bpmn-moddle` keeps only the last of two children in a single-valued property without a warning, and `isStartableInTasklist` is text, since Operaton accepts any capitalization of `true`.
-Types the compiler never writes, such as connectors, stay so that the importer recognizes and refuses or reports them.
+Types the compiler never writes stay so that the importer recognizes and refuses or reports them.
+The type that extends `bpmn:ScriptTask` declares `resource` too, since the compiler writes the path of a script loaded from a file there, as `operaton:Script` does.
 
 ### Consequences
 

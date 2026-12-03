@@ -1,4 +1,11 @@
-import { type Module, createGrammarConfig, inject } from 'langium';
+import { LLStarLookaheadStrategy } from 'chevrotain-allstar';
+import {
+  type LangiumCoreServices,
+  type Module,
+  createCompletionParser,
+  createGrammarConfig,
+  inject,
+} from 'langium';
 import {
   createDefaultModule,
   createDefaultSharedModule,
@@ -30,6 +37,7 @@ import {
 } from './bpmn-script-parser-error-message-provider.js';
 import { BpmnScriptSemanticTokenProvider } from './bpmn-script-semantic-tokens.js';
 import { BpmnScriptValueConverter } from './bpmn-script-value-converter.js';
+import { BpmnScriptDefinitionProvider } from './bpmn-script-definition.js';
 import { BpmnScriptHoverProvider } from './bpmn-script-hover.js';
 import {
   BpmnScriptReferences,
@@ -51,11 +59,52 @@ export type BpmnScriptAddedServices = {
 
 export type BpmnScriptServices = LangiumServices & BpmnScriptAddedServices;
 
+/** Both open at an `on` line; Langium suffixes rule names with a zero-width space. */
+const KNOWN_BLOCK_AMBIGUITY =
+  /> in <(?:MANY1|OR1)> inside <Block\u200b*> Rule,\n<on, /;
+
+/**
+ * `Block` settles two ambiguities by taking the first alternative that fits
+ * (a head take line, and `on take(...) { field f = "v" }` after a statement),
+ * and the default lookahead logs each choice to the console on every parse
+ * that meets it. Those two stay silent and any other ambiguity is a warning.
+ * Only the default
+ * strategy gets Langium's `incomplete` flag, the completion parser's guessing
+ * at the end of partial input, so the completion parser is built with its own.
+ */
+function quietLookahead(incomplete: boolean) {
+  return {
+    lookaheadStrategy: new LLStarLookaheadStrategy({
+      logging: (message: string) => {
+        if (!KNOWN_BLOCK_AMBIGUITY.test(message)) console.warn(message);
+      },
+      incomplete,
+    }),
+  };
+}
+
+function withParserConfig<T extends LangiumCoreServices>(
+  services: T,
+  config: ReturnType<typeof quietLookahead>,
+): T {
+  // Langium's services are proxies with no own properties to spread.
+  return Object.create(services, {
+    parser: {
+      value: Object.create(services.parser, {
+        ParserConfig: { value: config },
+      }),
+    },
+  }) as T;
+}
+
 export const BpmnScriptModule: Module<
   BpmnScriptServices,
   PartialLangiumServices & BpmnScriptAddedServices
 > = {
   parser: {
+    ParserConfig: () => quietLookahead(false),
+    CompletionParser: (services) =>
+      createCompletionParser(withParserConfig(services, quietLookahead(true))),
     ParserErrorMessageProvider: (services) =>
       new BpmnScriptParserErrorMessageProvider(services),
     LexerErrorMessageProvider: () => new BpmnScriptLexerErrorMessageProvider(),
@@ -81,6 +130,8 @@ export const BpmnScriptModule: Module<
       new BpmnScriptCompletionProvider(services),
     SemanticTokenProvider: (services) =>
       new BpmnScriptSemanticTokenProvider(services),
+    DefinitionProvider: (services) =>
+      new BpmnScriptDefinitionProvider(services),
     HoverProvider: (services) => new BpmnScriptHoverProvider(services),
     RenameProvider: (services) => new BpmnScriptRenameProvider(services),
     DocumentSymbolProvider: (services) =>

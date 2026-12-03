@@ -172,10 +172,10 @@ describe('server-worker.js bundle', () => {
     expect(result.output).toContain(`exporterVersion="${version}"`);
   });
 
-  it('refuses to decompile a process that starts on an error', async () => {
+  it('refuses to decompile a process that starts on an escalation', async () => {
     const result = await request<{ ok: boolean; kind?: string }>(
       'bpmnscript/decompile',
-      { xml: read('tests/fixtures/error-start.bpmn') },
+      { xml: read('tests/fixtures/escalation-start.bpmn') },
     );
     expect(result).toMatchObject({ ok: false, kind: 'unsupported' });
   });

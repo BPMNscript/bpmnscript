@@ -2,7 +2,8 @@
 
 Write executable business processes as text, compile them to BPMN 2.0 XML, and read existing BPMN files back as text.
 
-> Status: The bachelor thesis this project was created for has finished with release v0.1.1. The repository is now open to any outside contributions
+> Status: The bachelor thesis this project was created for has finished with release v0.1.1.
+> The repository is open to outside contributions.
 > Download the `.vsix` of the VS Code extension from the GitHub Release, or build everything from source as described below.
 > The packages are not published to npm or the VS Code Marketplace.
 
@@ -55,7 +56,8 @@ npm run build
 
 `npm run build` generates the parser from the grammar, compiles every package, and bundles the VS Code extension.
 To check it worked, run `npm test`.
-The suite includes end-to-end tests that boot an Operaton engine in Docker, so it needs a running Docker daemon; set `SKIP_DOCKER_TESTS=true` to skip them ([CONTRIBUTING.md](CONTRIBUTING.md#getting-started)).
+The suite includes end-to-end tests that boot an Operaton engine in Docker, so it needs a running Docker daemon.
+Set `SKIP_DOCKER_TESTS=true` to skip them ([CONTRIBUTING.md](CONTRIBUTING.md#getting-started)).
 
 ## Using the CLI
 
@@ -82,7 +84,7 @@ A validation error on `build` or a BPMN construct the language can't express on 
 Press <kbd>F5</kbd> from the repo root.
 VS Code opens a second window with the extension loaded, where `.bpmnscript` files get:
 
-- syntax highlighting, including the fenced body of a `script` task in its own language (JavaScript, Groovy, Python and Ruby)
+- syntax highlighting, including a fenced script in its own language (JavaScript, Groovy, Python and Ruby)
 - completion, hover, go to definition, find all references, rename, and an outline
 - errors and warnings inline as you type, from the same validator `bpmns build` runs
 - a Convert panel in the sidebar that compiles the open file, opens its counterpart when one exists, or decompiles a `.bpmn` picked from disk
@@ -92,20 +94,22 @@ To install the extension for everyday use, see [Installing](packages/extension/R
 
 ## The language
 
-A file holds one `process` block.
-Steps run top to bottom, so you never write a sequence flow; control flow uses structured statements (`if`, `while`, `parallel`, `goto`), and events read like try/catch with `on`, `throw` and `emit`.
+A file holds one or several `process` blocks, and each compiles to its own executable process in one BPMN file.
+Steps run top to bottom, so you never write a sequence flow.
+Control flow uses structured statements (`if`, `while`, `parallel`, `goto`), and events read like try/catch with `on`, `throw` and `emit`.
 The [language reference](packages/language/README.md) lists every statement, the BPMN element it compiles to, and the settings it takes.
 
-[examples/spring-boot/processes/](examples/spring-boot/processes/) holds the example processes, each covering one construct or combination; [examples/README.md](examples/README.md) says which.
+[examples/spring-boot/processes/](examples/spring-boot/processes/) holds the example processes, each covering one construct or combination, and [examples/README.md](examples/README.md) says which.
 
 ## Round-tripping BPMN XML to BPMNscript
 
 BPMN is a much larger language than BPMNscript, so a `.bpmn` file can hold more than a script has a form for.
 A decompile never changes a process without saying so ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)):
 
-- A construct the language can't express, or one Operaton refuses to deploy, is refused with an error and nothing is written.
-- Content BPMNscript doesn't carry, such as a lane, a pool or a text annotation, is dropped with a warning naming each item.
+- A construct the language can't express, one Operaton refuses to deploy, or one it deploys and then fails on whenever it is evaluated, is refused with an error and nothing is written.
+- Content BPMNscript doesn't carry, such as a lane, a pool or a text annotation, is dropped with a warning listing each item.
 - A construct imported in a changed form gets a warning that says whether the engine runs it differently.
+- A construct the engine deploys and misreads, such as a boolean default it reads as false, is carried as written with a warning.
 - A part of the graph the printer can't fit into a block becomes a `goto`, or a `// unstructured region: hand-repair required` comment where no jump fits, and is warned about.
 
 Engine settings a modeler tunes on a step, such as async continuations, listeners, input/output parameters and forms, import without a warning.
@@ -135,7 +139,7 @@ flowchart LR
     IR -- irToDsl --> SRC
 ```
 
-The IR is a small set of plain TypeScript objects that describe one process in the engine's terms, tied to no file format ([ADR-0007](docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
+The IR is a small set of plain TypeScript objects that describe the processes of one file in the engine's terms, tied to no file format ([ADR-0007](docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
 [packages/transform/README.md](packages/transform/README.md) describes it and the four transforms.
 
 | Library                                                         | Role                                    |
@@ -166,21 +170,22 @@ docs/
 
 ## Limitations
 
-- One executable process per file.
-  A collaboration imports as its one executable process, with a warning per pool and per message flow, and a second executable process refuses the import.
+- A pool name and a message flow have no textual form.
+  A collaboration imports as its executable processes, with a warning per message flow and per pool the rebuild does not draw again, and a file of several processes is rebuilt with one pool per process named after the process.
 - Lanes, data objects, data stores, text annotations and groups have no textual form and are dropped with a warning.
   Process variables are declared with `var` and reach a step through `input` and `output` parameters.
 - An ad hoc sub-process and a complex gateway refuse the import.
 - A standard loop is dropped with a warning, so the activity runs once.
-- A compensation handler is written as an undo block inside a `subprocess`, so a compensation boundary event refuses the import and the message names the rewrite.
-- A `decide` step names a deployed decision table; the table itself is written outside BPMNscript.
+- A compensation boundary event imports with its handler as `on <step>: compensation { }`, and a targeted compensation throw as `compensation(<step>)`.
+  A handler without a boundary event, or one the engine would run outside a repeated step, refuses the import.
+- A `decide` step refers to a deployed decision table, and the table itself is written outside BPMNscript.
 - Hand-placed diagram coordinates are discarded on import without a warning ([ADR-0009](docs/decisions/0009-auto-layout-and-expansion-hint.md)).
 
 [docs/bpmn-coverage.md](docs/bpmn-coverage.md) has the full list.
 
 ## Project status
 
-BPMNscript is being built as a bachelor's thesis at [University of Hamburg](https://www.uni-hamburg.de/), supervised by Dr. Oliver Kopp.
+BPMNscript was built as a bachelor's thesis at [University of Hamburg](https://www.uni-hamburg.de/), supervised by Dr. Oliver Kopp.
 The thesis asks whether a textual DSL can be a practical alternative to graphical BPMN editors for developers who prefer working in code.
 
 Design decisions are written up as [Markdown ADRs](docs/decisions/) using [MADR 4.0.0](https://adr.github.io/madr/), and terms are collected in the [glossary](docs/glossary.md).

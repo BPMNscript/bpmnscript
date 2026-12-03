@@ -14,7 +14,7 @@ import {
   type ReferenceInfo,
   type Scope,
 } from 'langium';
-import { codeTriggerOf } from './paren-items.js';
+import { codeTriggerOf, isStepTarget } from './paren-items.js';
 import {
   isBusinessRuleTask,
   isCallActivity,
@@ -31,6 +31,7 @@ import {
   isSendTask,
   isServiceTask,
   isStartEvent,
+  isStatement,
   isSubProcess,
   isThrowStatement,
   isUserTask,
@@ -54,8 +55,8 @@ import {
 } from './generated/ast.js';
 
 /**
- * An unnamed `throw`/`emit`/`await` gets a synthesized id, so it cannot be
- * referenced or collide.
+ * An unnamed `throw`/`emit`/`await` or event handler gets a synthesized id, so
+ * it cannot be referenced or collide.
  */
 export type NamedStatement =
   | StartEvent
@@ -71,10 +72,12 @@ export type NamedStatement =
   | CallActivity
   | (ThrowStatement & { name: string })
   | (EmitStatement & { name: string })
-  | (IntermediateCatchEvent & { name: string });
+  | (IntermediateCatchEvent & { name: string })
+  | (OnHandler & { name: string });
 
 export function isNamedStatement(node: AstNode): node is NamedStatement {
   return (
+    (isOnHandler(node) && node.name !== undefined) ||
     isStartEvent(node) ||
     isEndEvent(node) ||
     isUserTask(node) ||
@@ -100,25 +103,65 @@ function isFlowContainer(node: AstNode): node is FlowContainer {
 }
 
 /**
+ * The nearest process, subprocess or handler that `node` sits in, found by
+ * climbing from `node`'s parent. The routes of a subprocess hang off the
+ * subprocess node but belong to the flow around it, so they are climbed past.
+ */
+function nearestFlowContainer(node: AstNode): FlowContainer | undefined {
+  let child: AstNode = node;
+  for (
+    let parent = node.$container;
+    parent !== undefined;
+    child = parent, parent = parent.$container
+  ) {
+    if (!isFlowContainer(parent)) continue;
+    if (isSubProcess(parent) && child.$containerProperty === 'routes') continue;
+    return parent;
+  }
+  return undefined;
+}
+
+/**
  * Starts at `node.$container`. A hosted handler is skipped: its body compiles
- * into its host's container.
+ * into its host's container. The routes on a subprocess belong to the
+ * container around the subprocess.
  */
 export function enclosingFlowContainer(
   node: AstNode,
 ): FlowContainer | undefined {
-  let container = AstUtils.getContainerOfType(node.$container, isFlowContainer);
+  let container = nearestFlowContainer(node);
   while (container && isOnHandler(container) && container.host !== undefined) {
-    container = AstUtils.getContainerOfType(
-      container.$container,
-      isFlowContainer,
-    );
+    container = nearestFlowContainer(container);
   }
   return container;
+}
+
+/**
+ * Where Operaton looks up a compensation throw's `activityRef`: the throw's own
+ * block, and for a throw in a host-less handler also the block around it.
+ */
+function compensationScopes(from: AstNode): FlowContainer[] {
+  const own = enclosingFlowContainer(from)!;
+  const outer = isOnHandler(own) ? enclosingFlowContainer(own) : undefined;
+  return outer ? [own, outer] : [own];
+}
+
+function stepsOf(container: FlowContainer): AstNode[] {
+  return AstUtils.streamAllContents(container)
+    .filter(
+      (node) => isStatement(node) && enclosingFlowContainer(node) === container,
+    )
+    .toArray();
 }
 
 /** All four cross-references sit under a `Process`, so neither branch falls back to the default. */
 export class BpmnScriptScopeProvider extends DefaultScopeProvider {
   override getScope(context: ReferenceInfo): Scope {
+    if (isVarRef(context.container) && isStepTarget(context.container)) {
+      return this.createScopeForNodes(
+        compensationScopes(context.container).flatMap(stepsOf),
+      );
+    }
     if (isVarRef(context.container) || isErrorMapping(context.container)) {
       // Never the default scope, which would resolve against both kinds.
       const trigger = codeTriggerOf(context.container);

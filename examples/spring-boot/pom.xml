@@ -56,6 +56,21 @@
       <version>2.0.0-M1</version>
     </dependency>
 
+    <!-- A connector deploys and runs only with the Connect plug-in registered
+         (the starter does that once the class is present) and a connector
+         implementation on the classpath. connectors-all brings the HTTP and
+         SOAP connectors with a shaded HTTP client. -->
+    <dependency>
+      <groupId>org.operaton.bpm</groupId>
+      <artifactId>operaton-engine-plugin-connect</artifactId>
+      <version>2.1.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.operaton.connect</groupId>
+      <artifactId>operaton-connect-connectors-all</artifactId>
+      <version>2.1.0</version>
+    </dependency>
+
     <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>

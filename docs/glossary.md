@@ -8,7 +8,8 @@ Terms that show up across the READMEs, the ADRs, and the code.
   The standard for describing business workflows as diagrams of tasks, gateways, and events.
   BPMNscript compiles to BPMN 2.0 XML.
 - DMN: Decision Model and Notation, the companion standard for decision tables.
-  A `decide` step names a deployed table by its key and reads back what it returns; the `.dmn` artifact itself is authored and deployed outside this tool.
+  A `decide` step refers to a deployed table by its key and reads back what it returns.
+  The `.dmn` artifact itself is authored and deployed outside this tool.
 - Operaton: the process engine this project targets.
   It loads a BPMN file and executes the workflow it describes.
 - Token: BPMN's representation of a thread of execution inside a running process instance.
@@ -17,7 +18,8 @@ Terms that show up across the READMEs, the ADRs, and the code.
   A job carries a priority and, on failure, works through a retry cycle before the engine gives up on it.
 - Java delegate: a Java class implementing Operaton's `JavaDelegate` interface.
   A `service X(class: "...")` step binds to one, and Operaton calls it synchronously in the engine's JVM.
-- External task and worker: an external task is a service task the engine does not run itself; a `service X(topic: "...")` step publishes work under a topic instead.
+- External task and worker: an external task is a service task the engine does not run itself.
+  A `service X(topic: "...")` step publishes work under a topic instead.
   A worker is the separate process that polls Operaton's REST API, fetches work under that topic, and reports it complete or failed.
 - DSL: domain-specific language.
   A small language built for one narrow purpose.
@@ -26,7 +28,8 @@ Terms that show up across the READMEs, the ADRs, and the code.
   The `<bpmndi:...>` part of a BPMN file that stores diagram coordinates, meaning where each box sits.
   BPMNscript generates it on every compile and discards it on import ([ADR-0009](decisions/0009-auto-layout-and-expansion-hint.md)).
 - Multi-instance: the BPMN marker that makes one activity run several times, once per element of a collection or a fixed number of times.
-  BPMNscript writes it from a `for` clause on the step; Operaton keeps the run counters on the repetition and a `loopCounter` on each run.
+  BPMNscript writes it from a `for` clause on the step.
+  Operaton keeps the run counters on the repetition and a `loopCounter` on each run.
 - MIWG: the Model Interchange Working Group.
   It publishes BPMN reference models and interchange conventions, such as explicit `<bpmn:incoming>`/`<bpmn:outgoing>` references on every node, which the exporter follows.
 
@@ -60,5 +63,6 @@ Terms that show up across the READMEs, the ADRs, and the code.
 
 - Golden file: a known-good reference output checked into the repo so a test can diff against it instead of recomputing the expected result.
   See [tests/golden/README.md](../tests/golden/README.md).
-- Monorepo / workspace: this repo holds several npm packages (`packages/*`) in one place; npm "workspaces" link them so they can depend on each other without publishing.
+- Monorepo / workspace: this repo holds several npm packages (`packages/*`) in one place.
+  npm "workspaces" link them so they can depend on each other without publishing.
   See [ADR-0002](decisions/0002-use-mono-repo-structure.md).

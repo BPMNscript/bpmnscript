@@ -10,15 +10,19 @@ import {
   END_TRIGGERS,
   FORM_CONSTRAINT_NAMES,
   formatPlainWordList,
+  formatWordList,
   HANDLER_START_TRIGGERS,
   START_TRIGGERS,
   THROW_TRIGGERS,
+  withArticle,
 } from '@bpmn-script/language';
+import { FORM_FIELD_TYPE_TO_OPERATON } from './ir/types.js';
 
 /**
- * A message is a headline naming what is wrong and where, then one
- * `note: ...` or `help: ...` line per further fact. `detail` fields hold only
- * the short cause the headline quotes, so they stay stable keys to group by.
+ * A message is a headline naming what is wrong and where, then at most one
+ * `note: ...` line and at most one `help: ...` line, which state the engine
+ * behaviour in plain words. `detail` fields hold only the short cause the
+ * headline quotes, so they stay stable keys to group by.
  *
  * Subclasses `declare` their fields so class field initializers cannot
  * overwrite what `Object.assign` wrote after `super()`.
@@ -55,18 +59,8 @@ export function oneLine(text: string): string {
   return text.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
 }
 
-function quotedList(words: readonly string[], conjunction: 'and' | 'or') {
-  return formatPlainWordList(
-    words.map((word) => `'${word}'`),
-    conjunction,
-  );
-}
-
 const SERVICE_TASK_FORMS = [
-  [
-    'a Java class',
-    "'operaton:class' (or the deprecated 'camunda:class' alias)",
-  ],
+  ['a Java class', "'operaton:class', or its deprecated alias 'camunda:class'"],
   ['an expression', "'operaton:expression'"],
   ['a delegate expression', "'operaton:delegateExpression'"],
   [
@@ -78,6 +72,7 @@ const SERVICE_TASK_FORMS = [
     `'operaton:type="mail"' or 'operaton:type="shell"' with their 'operaton:field' children`,
   ],
   ['a decision reference on a business rule task', "'operaton:decisionRef'"],
+  ['a connector', "'operaton:connector' with its 'operaton:connectorId'"],
 ] as const;
 
 export const SERVICE_TASK_FORM_ATTRIBUTES = formatPlainWordList(
@@ -85,25 +80,12 @@ export const SERVICE_TASK_FORM_ATTRIBUTES = formatPlainWordList(
   'and',
 );
 
-function formLines(
-  forms: readonly (readonly [prose: string, attributes: string])[],
-): readonly string[] {
-  return [
-    `note: the supported forms are ${formatPlainWordList(forms.map(([prose]) => prose))}`,
-    `note: their attributes are ${formatPlainWordList(
-      forms.map(([, attributes]) => attributes),
-      'and',
-    )}`,
-  ];
-}
-
-/** Closes a refusal of the execution form itself, not of a setting beside it. */
-export const SERVICE_TASK_FORM_LINES = formLines(SERVICE_TASK_FORMS);
-
-/** A thrown message takes the code and external forms, the first four rows. */
-export const THROWN_MESSAGE_FORM_LINES = formLines(
-  SERVICE_TASK_FORMS.slice(0, 4),
-);
+/**
+ * Closes a refusal of the execution form itself, not of a setting beside it.
+ * It names the forms a service task and a thrown message share.
+ */
+export const SERVICE_TASK_FORM_HELP =
+  "help: set 'operaton:class', 'operaton:expression', 'operaton:delegateExpression', or an external 'operaton:topic'";
 
 /**
  * Operaton applies the same mandatory-discriminator rule to every tag its
@@ -121,7 +103,7 @@ export class UnsupportedServiceTaskFormError extends UnsupportedConstructError {
     ...notes: string[]
   ) {
     super(
-      `${subject.toLowerCase()} '${serviceTaskId}' uses an unsupported execution form: ${construct}`,
+      `${subject.toLowerCase()} '${serviceTaskId}' cannot be imported: ${construct}`,
       notes,
       { serviceTaskId, construct, subject },
     );
@@ -131,57 +113,53 @@ export class UnsupportedServiceTaskFormError extends UnsupportedConstructError {
 export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly fieldId: string;
-  declare readonly fieldType: string;
+  declare readonly fieldType: string | undefined;
 
-  constructor(elementId: string, fieldId: string, fieldType: string) {
+  constructor(
+    elementId: string,
+    fieldId: string,
+    fieldType: string | undefined,
+    noun: 'form field' | 'form property' = 'form field',
+  ) {
     super(
-      `form field '${fieldId}' on '${elementId}' has the unsupported type '${fieldType}'`,
+      `${noun} '${fieldId}' on '${elementId}' has ${fieldType === undefined ? 'no type' : `the unsupported type '${fieldType}'`}`,
       [
-        `note: the supported form field types are ${quotedList(['string', 'long', 'boolean', 'date', 'enum'], 'and')}`,
+        `note: the supported ${noun} types are ${formatWordList(Object.values(FORM_FIELD_TYPE_TO_OPERATON), 'and')}`,
       ],
       { elementId, fieldId, fieldType },
     );
   }
 }
 
-const REGISTERED_VALIDATOR_NAMES = quotedList(
-  FORM_CONSTRAINT_NAMES.filter((name) => name !== 'validator'),
-  'and',
-);
-
 /** Closes a refusal of the constraint's name, not of its config or count. */
 export const FORM_CONSTRAINT_NAME_LINES: readonly string[] = [
-  `note: Operaton registers ${REGISTERED_VALIDATOR_NAMES}, and reads a custom validator class or expression off 'validator'`,
-  "note: 'FormValidators.createValidator' fails the deployment on any other name",
+  `note: Operaton deploys only the names ${formatWordList(FORM_CONSTRAINT_NAMES)}`,
 ];
 
 export class UnsupportedFormFieldConstraintError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly fieldId: string;
-  declare readonly constraintName: string;
+  declare readonly constraintName: string | undefined;
   declare readonly detail: string;
 
   constructor(
     elementId: string,
     fieldId: string,
-    constraintName: string,
+    constraintName: string | undefined,
     detail: string,
     ...notes: string[]
   ) {
-    super(
-      `constraint '${constraintName}' on form field '${fieldId}' of '${elementId}' cannot be imported: ${detail}`,
-      notes,
-      { elementId, fieldId, constraintName, detail },
-    );
+    super(`form field '${fieldId}' on '${elementId}' ${detail}`, notes, {
+      elementId,
+      fieldId,
+      constraintName,
+      detail,
+    });
   }
 }
 
 export const SUPPORTED_KINDS_MESSAGE =
-  'note: BPMNscript imports start and end events, throws, emits, boundary ' +
-  'events, event handlers, plain tasks, user tasks, service tasks, send ' +
-  'tasks, receive tasks, business rule tasks, script tasks, exclusive ' +
-  'gateways, parallel gateways, inclusive gateways, event-based gateways, ' +
-  'embedded subprocesses, attempt blocks, call activities and sequence flows';
+  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and non-complex gateways';
 
 export class UnsupportedElementError extends UnsupportedConstructError {
   declare readonly qname: string;
@@ -197,12 +175,12 @@ export class UnsupportedElementError extends UnsupportedConstructError {
   }
 }
 
-export const PLAIN_NAME_NOTE =
-  "note: a plain name is letters, digits and '_', with '-' between them, and no keyword";
+export const VARIABLE_NAME_RULE =
+  'BPMNscript cannot spell a name with a line break, even in backticks';
 
 /**
  * The engine reads and writes a variable under its exact name, and the script
- * writes one only as a plain name, with no backtick form.
+ * writes any name in backticks except an empty one or one with a line break.
  */
 export class UnsupportedVariableNameError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -211,13 +189,10 @@ export class UnsupportedVariableNameError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, attribute: string, variableName: string) {
-    const detail = `${attribute} names the variable '${oneLine(variableName)}', which BPMNscript cannot write back unchanged`;
+    const detail = `${attribute} has a line break`;
     super(
       `element '${elementId}' cannot be imported: ${detail}`,
-      [
-        'note: BPMNscript writes a variable as a plain name, and this name is not one',
-        PLAIN_NAME_NOTE,
-      ],
+      [`note: ${VARIABLE_NAME_RULE}`],
       { elementId, attribute, variableName, detail },
     );
   }
@@ -228,22 +203,19 @@ export class UnsupportedCallActivityError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `call activity '${elementId}' cannot be imported: ${detail}`,
-      [
-        ...notes,
-        "note: a supported call activity names a 'calledElement', an optional " +
-          "'latest', 'deployment' or 'version' binding, a 'businessKey', a " +
-          "'variableMappingClass' or 'variableMappingDelegateExpression', and " +
-          "in and out mappings using 'source' with 'target', " +
-          `'sourceExpression' with 'target', or 'variables="all"'`,
-      ],
-      { elementId, detail },
-    );
+    super(`call activity '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 
-type EventPosition = 'start' | 'end' | 'intermediate throw' | 'boundary';
+type EventPosition =
+  | 'start'
+  | 'event subprocess start'
+  | 'end'
+  | 'intermediate throw'
+  | 'boundary';
 
 export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -256,31 +228,25 @@ export class UnsupportedEventDefinitionError extends UnsupportedConstructError {
     definitionType: string,
   ) {
     super(
-      `${eventKind} event '${elementId}' carries an unsupported ` +
-        `${friendlyEventDefinition(definitionType)} definition '${definitionType}'`,
+      `${eventKind} event '${elementId}' cannot carry ${withArticle(friendlyEventDefinition(definitionType))} definition`,
       supportedKindsLines(eventKind),
       { elementId, eventKind, definitionType },
     );
   }
 }
 
-/**
- * Compensation refuses earlier. Cancel is named apart since the trigger table
- * does not record that it needs a cancellable host.
- */
-const BOUNDARY_TRIGGERS_BUT_CANCEL = BOUNDARY_TRIGGERS.filter(
-  (word) => word !== 'cancel',
+/** A cancel outside a transaction has a refusal of its own. */
+const END_EVENT_TRIGGERS = [...END_TRIGGERS, ...THROW_TRIGGERS];
+
+const NOT_ON_BOUNDARY = [...END_TRIGGERS, ...EMIT_TRIGGERS].filter(
+  (word) => !(BOUNDARY_TRIGGERS as readonly string[]).includes(word),
 );
 
-const END_EVENT_TRIGGERS = [
-  ...END_TRIGGERS.filter((word) => word !== 'cancel'),
-  ...THROW_TRIGGERS,
-];
+export const HANDLER_TRIGGER_NOTE =
+  'note: an event subprocess has one start event with one trigger';
 
-export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${quotedList(HANDLER_START_TRIGGERS, 'or')} trigger on its single start event`;
-
-export const THROW_CODE_NOTE =
-  'note: throws and emits carry the code or name their kind requires, and compensation carries neither';
+export const THROW_CODE_HELP =
+  'help: refer the throw to a root that declares a code';
 
 export class UnsupportedEventFeatureError extends UnsupportedConstructError {
   declare readonly elementId: string;
@@ -313,25 +279,6 @@ export class UnsupportedLoopCharacteristicsError extends UnsupportedConstructErr
   }
 }
 
-/**
- * Operaton deploys every executable process and the IR holds one. Pools and
- * message flows are diagram data to the engine and only warn.
- */
-export class UnsupportedCollaborationError extends UnsupportedConstructError {
-  declare readonly detail: string;
-
-  constructor(detail: string) {
-    super(
-      `the file contains ${detail}`,
-      [
-        'note: BPMNscript imports one process',
-        "note: 'BpmnParse.parseProcessDefinitions' deploys each of them",
-      ],
-      { detail },
-    );
-  }
-}
-
 export class UnsupportedDocumentError extends UnsupportedConstructError {
   declare readonly detail: string;
 
@@ -345,11 +292,10 @@ export class UnsupportedExtensionFormError extends UnsupportedConstructError {
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `the Operaton extension content on '${elementId}' cannot be imported: ${detail}`,
-      notes,
-      { elementId, detail },
-    );
+    super(`element '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 
@@ -367,45 +313,92 @@ export class UnsupportedFormReferenceError extends UnsupportedConstructError {
 }
 
 /**
- * `parseConditionExpression` runs a condition with a `language` attribute as a
- * script, not UEL, and refuses an `xsi:type` other than `tFormalExpression`.
+ * A sequence-flow condition the engine refuses (`xsi:type` other than
+ * `tFormalExpression`), runs as a script (`language`), or evaluates to text.
  */
 export class UnsupportedConditionExpressionError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly detail: string;
 
   constructor(elementId: string, detail: string, ...notes: string[]) {
-    super(
-      `condition on '${elementId}' cannot be imported: ${detail}`,
-      [
-        ...notes,
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which " +
-          'Operaton evaluates as UEL',
-        'note: a condition of another type, or one Operaton hands to a script ' +
-          'engine, has no spelling in BPMNscript',
-      ],
-      { elementId, detail },
-    );
+    super(`condition on '${elementId}' cannot be imported: ${detail}`, notes, {
+      elementId,
+      detail,
+    });
   }
 }
 
-/** `detail` is the engine's own wording, so the refusal reads as the deployment error would. */
+/**
+ * The shapes the engine source shows failing on every run of an element
+ * (never on some data, a classpath or an API call). A harness groups on this
+ * key, so a key never changes its meaning and a new one needs a refusal site.
+ */
+export const ALWAYS_FAILING_SHAPES = [
+  'flow-condition-without-opener',
+  'flow-condition-text-around-template',
+  'flow-condition-empty',
+  'conditional-event-condition-without-opener',
+  'conditional-event-condition-text-around-template',
+  'conditional-event-condition-empty',
+  'completion-condition-without-opener',
+  'completion-condition-text-around-template',
+  'completion-condition-empty',
+  'delegate-expression-not-one-template',
+  'task-listener-blank-class',
+  'task-property-without-dst',
+  'task-property-link-without-src',
+  'task-date-unreadable',
+  'task-priority-not-a-number',
+  'loop-cardinality-text-around-template',
+  'transaction-without-start',
+  'class-name-holding-expression',
+] as const;
+
+export type AlwaysFailingShape = (typeof ALWAYS_FAILING_SHAPES)[number];
+
+/**
+ * A model Operaton deploys, with an element that fails every time it runs. A
+ * host tells it from every other refusal by this class and its `shape`; the
+ * message names the element and, in its note, the cause.
+ */
+export class ElementFailsEveryRunError extends UnsupportedConstructError {
+  declare readonly elementId: string;
+  declare readonly shape: AlwaysFailingShape;
+
+  constructor(
+    elementId: string,
+    shape: AlwaysFailingShape,
+    subject: string,
+    ...notes: string[]
+  ) {
+    super(`the model deploys, but ${subject} fails every time it runs`, notes, {
+      elementId,
+      shape,
+    });
+  }
+}
+
+/**
+ * A gateway shape without a faithful form. For a deployment failure `detail`
+ * is the engine's own wording, so the refusal reads as that error would.
+ */
 export class UnsupportedGatewayShapeError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly detail: string;
 
-  constructor(elementId: string, detail: string) {
-    super(
-      `exclusive gateway '${elementId}' cannot be imported`,
-      [
-        "note: Operaton's 'BpmnParse.validateExclusiveGateway' fails the " +
-          `deployment with "${detail}"`,
-        'note: no running process exists to write back',
-        'help: give every route but the fallback a condition, and name the ' +
-          "fallback in the gateway's 'default'",
-      ],
-      { elementId, detail },
-    );
+  constructor(
+    elementId: string,
+    detail: string,
+    kind: 'exclusive' | 'parallel' = 'exclusive',
+    lines: readonly string[] = [
+      `note: Operaton refuses to deploy it ("${detail}")`,
+      "help: give every outgoing flow but the default a condition, and name the default in 'default'",
+    ],
+  ) {
+    super(`${kind} gateway '${elementId}' cannot be imported`, lines, {
+      elementId,
+      detail,
+    });
   }
 }
 
@@ -443,21 +436,23 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
   switch (eventKind) {
     case 'start':
       return [
-        'note: a plain start event carries no definition',
-        `note: a process's start supports ${quotedList(START_TRIGGERS, 'or')}`,
-        `note: an event handler's start supports ${quotedList(HANDLER_START_TRIGGERS, 'or')}`,
+        `note: a process start supports ${formatWordList(START_TRIGGERS)}`,
+      ];
+    case 'event subprocess start':
+      return [
+        `note: an event subprocess starts on ${formatWordList(HANDLER_START_TRIGGERS)}`,
       ];
     case 'end':
       return [
-        `note: a typed end event supports ${quotedList(END_EVENT_TRIGGERS, 'or')}, ` +
-          "plus 'cancel' inside a block that can be given up",
+        `note: an end event supports ${formatWordList(END_EVENT_TRIGGERS)}`,
       ];
     case 'intermediate throw':
-      return [`note: an emit supports ${quotedList(EMIT_TRIGGERS, 'or')}`];
+      return [
+        `note: an intermediate throw event supports ${formatWordList(EMIT_TRIGGERS)}`,
+      ];
     case 'boundary':
       return [
-        `note: a boundary event supports ${quotedList(BOUNDARY_TRIGGERS_BUT_CANCEL, 'or')}, ` +
-          "plus 'cancel' on a block that can be given up",
+        `note: a boundary event supports every trigger but ${formatWordList(NOT_ON_BOUNDARY, 'and')}`,
       ];
   }
 }

@@ -11,15 +11,20 @@ import {
   ATTRIBUTE_BLOCK_RULES,
   type BpmnScriptServices,
   CALL_BINDING_VALUES,
+  CONDITION_TRIGGER_KEYS,
   createBpmnScriptServices,
+  DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
   ENGINE_KEYS,
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_TYPES,
+  MAPPING_DIRECTIONS,
+  SIGNAL_THROW_KEYS,
+  THROW_BINDING_KEYS,
   TRIGGER_PAYLOAD,
   VALUE_DOCUMENTATION_KEYS,
 } from '@bpmn-script/language';
-import { BLOCK_HOSTS, caretInSlot } from './helpers/block-hosts.js';
+import { BLOCK_HOSTS, caretInSlot, FENCE } from './helpers/block-hosts.js';
 import { withTextMessages } from './helpers/diagnostics.js';
 
 let services: BpmnScriptServices;
@@ -169,6 +174,11 @@ const ELSE_FAIL: Item = [
   'fail',
 ];
 
+const HANDLERS: Item[] = [
+  ['on', CONSTRUCT, 'on ${1|error,escalation|}(${2:CODE}) {\n\t$0\n}'],
+  ['on message', CONSTRUCT, 'on ${1|message,signal|}("${2:NAME}") {\n\t$0\n}'],
+];
+
 const STATEMENTS: Item[] = [
   START,
   ['end', CONSTRUCT, 'end ${1:name}'],
@@ -177,7 +187,12 @@ const STATEMENTS: Item[] = [
   [
     'script',
     CONSTRUCT,
-    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel|}\n\t$0\n```',
+    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel,freemarker|}\n\t$0\n```',
+  ],
+  [
+    'script from',
+    CONSTRUCT,
+    'script ${1:id} ```${2|juel,javascript,groovy,python,ruby,feel,freemarker|}``` from "${3:classpath://}"',
   ],
   ['step', CONSTRUCT, 'step ${1:id}'],
   ['send', CONSTRUCT, 'send ${1:id}(class: "${2:com.example.Delegate}")'],
@@ -200,8 +215,7 @@ const STATEMENTS: Item[] = [
     'call another process like a function',
     'call ${1:id}(process: "${2:process-id}") {\n\tin ${3:input}\n\tout ${4:result}\n}',
   ],
-  ['on', CONSTRUCT, 'on ${1|error,escalation|}(${2:CODE}) {\n\t$0\n}'],
-  ['on message', CONSTRUCT, 'on ${1|message,signal|}("${2:NAME}") {\n\t$0\n}'],
+  ...HANDLERS,
   ['throw', CONSTRUCT, 'throw ${1|error,escalation|}(${2:CODE})'],
   ['throw message', CONSTRUCT, 'throw ${1|message,signal|}("${2:NAME}")'],
   ['emit', CONSTRUCT, 'emit ${1|escalation|}(${2:CODE})'],
@@ -212,6 +226,7 @@ const STATEMENTS: Item[] = [
     CONSTRUCT,
     'await {\n\t${1|message,signal|}("${2:NAME}") {\n\t\t$3\n\t}\n\t${4|message,signal|}("${5:OTHER}") {\n\t\t$6\n\t}\n}',
   ],
+  ['stop', KEYWORD, 'stop'],
 ];
 
 const HEADER_DECLS: Item[] = [
@@ -228,7 +243,18 @@ const HEADER_DECLS: Item[] = [
   ['escalation', 'declare an escalation code', 'escalation ${1:NAME}'],
 ];
 
-const PROCESS_BODY: Item[] = [...HEADER_DECLS, ...STATEMENTS];
+/** `on` also opens a process listener, which the grammar reaches before any statement. */
+const PROCESS_BODY: Item[] = [
+  ...HEADER_DECLS,
+  ...HANDLERS,
+  ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
+];
+
+/** A block's head listener lines put `on` ahead of the statements there too. */
+const BLOCK_HEAD: Item[] = [
+  ...HANDLERS,
+  ...STATEMENTS.filter((item) => !HANDLERS.includes(item)),
+];
 
 const VARS = 'var amount: number\n  var ok: boolean';
 const VARIABLES: Item[] = [
@@ -243,9 +269,10 @@ const REPEAT_FORMS: Item[] = [
     'for each ${1:item} in ${2:collection}',
   ],
   ['for', 'how often the preceding step runs', 'for ${1:3}'],
+  ['then', KEYWORD, 'then'],
 ];
 
-/** `compensation` joins only inside a subprocess body, `cancel` only on an attempt host; a service task drops `escalation`. */
+/** `compensation` joins inside a subprocess body and after a host, `cancel` only on an attempt host; a service task drops `escalation`. */
 const ON_TRIGGERS: Item[] = [
   ['error', EVENT_WORD, 'error'],
   ['escalation', EVENT_WORD, 'escalation'],
@@ -298,14 +325,24 @@ const RUN_SETTINGS: Item[] = [
   ['runRetryCycle', SETTING, 'runRetryCycle: "${1:R3/PT10M}"'],
 ];
 
-const SPLIT_AND_JOIN_PARENS: Item[] = [...ENGINE_SETTINGS, ...JOIN_SETTINGS];
+const JOIN_LABEL: Item = ['joinLabel', SETTING, 'joinLabel: "${1:label}"'];
+
+/** The split's label and job settings, then the join's. */
+const SPLIT_AND_JOIN_PARENS: Item[] = [
+  LABEL,
+  ...ENGINE_SETTINGS,
+  JOIN_LABEL,
+  ...JOIN_SETTINGS,
+];
 
 /** A loop has one gateway, so no join keys. */
-const LOOP_PARENS: Item[] = ENGINE_SETTINGS;
+const LOOP_PARENS: Item[] = [LABEL, ...ENGINE_SETTINGS];
 
 /** Without the one key the validator refuses on an await head. */
 const AWAIT_PARENS: Item[] = [
+  LABEL,
   ...ENGINE_SETTINGS.filter(([label]) => label !== 'asyncAfter'),
+  JOIN_LABEL,
   ...JOIN_SETTINGS,
 ];
 
@@ -326,6 +363,27 @@ const LISTENER_KEYWORD: Item = [
   'on ${1|start,end|}(class: "${2:com.example.Listener}")',
 ];
 
+const GATEWAY_LISTENER_DETAIL =
+  "run code when this statement's gateway starts or ends";
+
+const gatewayListenerKeyword = (events: string): Item => [
+  'on',
+  GATEWAY_LISTENER_DETAIL,
+  `on \${1|${events}|}(class: "\${2:com.example.Listener}")`,
+];
+
+const SPLIT_AND_JOIN_LISTENER_KEYWORD = gatewayListenerKeyword(
+  'start,end,joinStart,joinEnd',
+);
+
+const LOOP_LISTENER_KEYWORD = gatewayListenerKeyword('start,end');
+
+/**
+ * The caret's tokens cannot tell a member block from the body, so the steps
+ * stay on offer and the gateway listener stands before the handlers.
+ */
+const withGatewayListener = (keyword: Item): Item[] => [keyword, ...BLOCK_HEAD];
+
 const FORM_KEYWORD: Item = ['form', KEYWORD, 'form'];
 
 const FORM_FIELD_PARENS: Item[] = [
@@ -336,6 +394,20 @@ const FORM_FIELD_PARENS: Item[] = [
   ['minlength', SETTING, 'minlength: ${1:1}'],
   ['maxlength', SETTING, 'maxlength: ${1:80}'],
   ['validator', SETTING, 'validator: "${1:com.example.Validator}"'],
+  ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
+  ['businessKey', SETTING, 'businessKey: true'],
+];
+
+const FORM_WORD_ITEMS: Item[] = [
+  ['properties', 'BPMNscript form kind', 'properties'],
+];
+
+const FORM_PROPERTY_PARENS: Item[] = [
+  ['required', SETTING, 'required: true'],
+  ['readable', SETTING, 'readable: false'],
+  ['writable', SETTING, 'writable: false'],
+  ['variable', SETTING, 'variable: "${1:name}"'],
+  ['expression', SETTING, 'expression: "${1:#{bean.value}}"'],
   ['pattern', SETTING, 'pattern: "${1:dd/MM/yyyy}"'],
 ];
 
@@ -356,7 +428,13 @@ const ERROR_MAPPING: Item = [
   'error ${1:CODE} when ${2:condition}',
 ];
 
-const BLOCK_MEMBERS: Item[] = [FORM_KEYWORD, ...PARAMETERS, LISTENER_KEYWORD];
+/** A user task's block, the one taking a form and a var line. */
+const BLOCK_MEMBERS: Item[] = [
+  FORM_KEYWORD,
+  ...PARAMETERS,
+  LISTENER_KEYWORD,
+  HEADER_DECLS[0]!,
+];
 
 const CLASS_BLOCK_MEMBERS: Item[] = [...PARAMETERS, FIELD, LISTENER_KEYWORD];
 
@@ -367,6 +445,25 @@ const TOPIC_BLOCK_MEMBERS: Item[] = [
   ERROR_MAPPING,
 ];
 
+const REQUEST: Item = [
+  'request',
+  "a value sent with the connector's request, never a variable",
+  'request ${1:name} = ${2:value}',
+];
+
+const RESPONSE: Item = [
+  'response',
+  "a variable set from the connector's response",
+  'response ${1:name} = ${2:value}',
+];
+
+const CONNECTOR_BLOCK_MEMBERS: Item[] = [
+  ...PARAMETERS,
+  REQUEST,
+  RESPONSE,
+  LISTENER_KEYWORD,
+];
+
 const BINDINGS: Item[] = [
   ['class', SETTING, 'class: "${1:com.example.Delegate}"'],
   ['expression', SETTING, 'expression: "${1:\\${bean.method(execution)}}"'],
@@ -375,6 +472,11 @@ const BINDINGS: Item[] = [
 
 const TOPIC: Item = ['topic', SETTING, 'topic: "${1:topic-name}"'];
 const TYPE: Item = ['type', SETTING, 'type: "${1|mail,shell|}"'];
+const CONNECTOR: Item = [
+  'connector',
+  SETTING,
+  'connector: "${1:http-connector}"',
+];
 const RESULT_VARIABLE: Item = [
   'resultVariable',
   SETTING,
@@ -383,13 +485,17 @@ const RESULT_VARIABLE: Item = [
 const BINDING: Item = ['binding', SETTING, 'binding: ${1|latest,deployment|}'];
 const TASK_PRIORITY: Item = ['taskPriority', SETTING, 'taskPriority: ${1:50}'];
 const VERSION: Item = ['version', SETTING, 'version: ${1:1}'];
+const VERSION_TAG: Item = ['versionTag', SETTING, 'versionTag: "${1:1.0.0}"'];
+const TENANT: Item = ['tenant', SETTING, 'tenant: "${1:tenant-id}"'];
+const FORM_KEY: Item = ['formKey', SETTING, 'formKey: "${1:form-key}"'];
+const FORM_REF: Item = ['formRef', SETTING, 'formRef: "${1:form-id}"'];
 
 const USER_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
   ['assignee', SETTING, 'assignee: "${1:user}"'],
-  ['formKey', SETTING, 'formKey: "${1:form-key}"'],
-  ['formRef', SETTING, 'formRef: "${1:form-id}"'],
+  FORM_KEY,
+  FORM_REF,
   BINDING,
   VERSION,
   ['candidateGroups', SETTING, 'candidateGroups: "${1:group}"'],
@@ -406,6 +512,7 @@ const SERVICE_PARENS: Item[] = [
   ...BINDINGS,
   TOPIC,
   TYPE,
+  CONNECTOR,
   RESULT_VARIABLE,
   TASK_PRIORITY,
   ...ENGINE_SETTINGS,
@@ -425,8 +532,11 @@ const CALL_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
   ['process', SETTING, 'process: "${1:process-id}"'],
+  ['case', SETTING, 'case: "${1:case-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'businessKey',
     SETTING,
@@ -450,9 +560,12 @@ const DECIDE_PARENS: Item[] = [
   ...BINDINGS,
   TOPIC,
   TYPE,
+  CONNECTOR,
   ['decision', SETTING, 'decision: "${1:decision-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'mapDecisionResult',
     SETTING,
@@ -516,16 +629,32 @@ const PROCESS_PARENS: Item[] = [
     'candidateStarterGroups: "${1:adjusters}"',
   ],
   ['isStartableInTasklist', SETTING, 'isStartableInTasklist: ${1|false,true|}'],
+  ['jobPriority', SETTING, 'jobPriority: ${1:50}'],
+  TASK_PRIORITY,
 ];
 
 const START_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
+  FORM_KEY,
+  FORM_REF,
+  BINDING,
+  VERSION,
   ['initiator', SETTING, 'initiator: "${1:starter}"'],
   ...ENGINE_SETTINGS,
 ];
 
 const LISTENER_PARENS: Item[] = BINDINGS;
+
+const DECLARATION_PARENS: Item[] = [
+  ['id', SETTING, 'id: "${1:id}"'],
+  ['src', SETTING, 'src: "${1:src}"'],
+  ['srcExpr', SETTING, 'srcExpr: "${1:srcExpr}"'],
+  ['dst', SETTING, 'dst: "${1:dst}"'],
+  ['dstExpr', SETTING, 'dstExpr: "${1:dstExpr}"'],
+  ['link', SETTING, 'link: "${1:link}"'],
+  ['linkExpr', SETTING, 'linkExpr: "${1:linkExpr}"'],
+];
 
 const listenerEvent = (event: string): Item => [
   event,
@@ -534,6 +663,8 @@ const listenerEvent = (event: string): Item => [
 ];
 
 const EXECUTION_EVENTS: Item[] = [listenerEvent('start'), listenerEvent('end')];
+
+const TAKE_EVENT: Item = listenerEvent('take');
 
 const TASK_EVENTS: Item[] = [
   ...EXECUTION_EVENTS,
@@ -572,14 +703,48 @@ describe('the completions offered at a caret', () => {
       [...REPEAT_FORMS, ...STATEMENTS],
     ],
     [
+      'the caret after a finished step offers then beside the statements',
+      'process p {\n  service S(class: "a.B") |\n}',
+      [['then', KEYWORD, 'then'], ...STATEMENTS],
+    ],
+    [
+      'a start takes no routes, so it offers its trigger words and no then',
+      'process p {\n  start S |\n}',
+      [
+        ['message', EVENT_WORD, 'message'],
+        ['signal', EVENT_WORD, 'signal'],
+        TIMER,
+        CONDITION,
+        ...STATEMENTS,
+      ],
+    ],
+    [
+      'the routes block offers if and else as the branch heads',
+      'process p {\n  service S(class: "a.B") then {\n    |\n  }\n}',
+      [
+        ['if', CONSTRUCT, 'if (${1:condition}) {\n\t$0\n}'],
+        ['else', KEYWORD, 'else'],
+      ],
+    ],
+    [
       'the top level offers only `process`',
       'pro|',
       [['process', CONSTRUCT, 'process ${1:name} {\n\t$0\n}']],
     ],
     [
-      'the `on` trigger position offers the words a handler catches',
+      'the `on` position at the top of a process offers the process listener events and the words a handler catches',
       'process p {\n  on |\n}',
-      ON_TRIGGERS,
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after a process listener still offers both',
+      'process p {\n  on start(class: "com.example.L")\n  on |\n}',
+      [...EXECUTION_EVENTS, ...ON_TRIGGERS],
+    ],
+    [
+      'the `on` position after the first statement offers the hosts and the words a handler catches',
+      'process p {\n  user U\n  on |\n}',
+      [['U', 'UserTask', 'U', CompletionItemKind.Reference], ...ON_TRIGGERS],
     ],
     [
       'the `throw` trigger position offers the words a throw ends on',
@@ -642,9 +807,48 @@ describe('the completions offered at a caret', () => {
       CATCH_TRIGGERS,
     ],
     [
-      'a race branch header offers every await trigger but link',
+      'a race branch header offers every await trigger but link, and before the first branch a gateway listener',
       'process p {\n  await { |\n}',
-      RACE_TRIGGERS,
+      [SPLIT_AND_JOIN_LISTENER_KEYWORD, ...RACE_TRIGGERS],
+    ],
+    [
+      'before the first parallel branch a gateway listener is offered',
+      'process p {\n  parallel {\n    |\n    { user A }\n    { user B }\n  }\n}',
+      [
+        SPLIT_AND_JOIN_LISTENER_KEYWORD,
+        STATEMENTS.find(([label]) => label === 'if')!,
+        ['else', KEYWORD, 'else'],
+      ],
+    ],
+    [
+      'the member block of an if offers the gateway listener, split and join',
+      'process p {\n  var a: boolean\n  if (a) {\n    |\n  } {\n    user A\n  }\n}',
+      withGatewayListener(SPLIT_AND_JOIN_LISTENER_KEYWORD),
+    ],
+    [
+      'the member block of a while loop offers the loop gateway listener',
+      'process p {\n  var a: boolean\n  while (a) {\n    |\n  } {\n    user A\n  }\n}',
+      withGatewayListener(LOOP_LISTENER_KEYWORD),
+    ],
+    [
+      'the listener event position of a parallel statement offers the split and join events',
+      'process p {\n  parallel {\n    on |\n    { user A }\n    { user B }\n  }\n}',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+    ],
+    [
+      'the first `on` after a do head offers the split events and, since the block may be the body, take, before the handler triggers the parser cannot yet rule out',
+      'process p {\n  var a: boolean\n  do {\n    on |\n  } {\n    user A\n  } while (a)\n}',
+      [...EXECUTION_EVENTS, TAKE_EVENT, ...ON_TRIGGERS],
+    ],
+    [
+      'an `on` after a listener in the member block of an if offers the split and join events alone',
+      'process p {\n  var a: boolean\n  if (a) {\n    on start(class: "a.S")\n    on |\n  } {\n    user A\n  }\n}',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+    ],
+    [
+      'the historyTimeToLive value offers the word for none',
+      'process p(historyTimeToLive: |) {\n  user T\n}',
+      [['none', SETTING_VALUE, 'none']],
     ],
     [
       'the start trigger position offers the kinds a process can start on',
@@ -679,8 +883,29 @@ describe('the completions offered at a caret', () => {
       ],
     ],
     [
-      'the position after the colon offers the triggers the host-less position does',
+      'the host position offers a named handler of the body beside the activities, and an unnamed one is no host',
+      'process p {\n  user Review\n  on error Rollback {\n    end Rolled\n  }\n  on message("M") {\n    end Heard\n  }\n  on |\n}',
+      [
+        ['Review', 'UserTask', 'Review', CompletionItemKind.Reference],
+        ['Rollback', 'OnHandler', 'Rollback', CompletionItemKind.Reference],
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'the position after the colon offers the triggers the host-less position does, and an undo block',
       'process p {\n  user Review\n  on Review: |\n}',
+      [
+        ...ON_TRIGGERS,
+        [
+          'compensation',
+          'the undo block of this subprocess or step',
+          'compensation',
+        ],
+      ],
+    ],
+    [
+      'the position after the colon of a handler on an undo step offers no undo block',
+      'process p {\n  user Review\n  on Review: compensation {\n    user Undo\n  }\n  on Undo: |\n}',
       ON_TRIGGERS,
     ],
     [
@@ -793,16 +1018,36 @@ describe('the completions offered at a caret', () => {
       'process p {\n  service S(topic: "t") {\n    property k = "v"\n    |\n  }\n}',
       TOPIC_BLOCK_MEMBERS,
     ],
+    [
+      'a connector-bound service block offers request and response beside the io directions',
+      'process p {\n  service S(connector: "http-connector") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound decision block offers request and response too',
+      'process p {\n  decide D(connector: "http-connector") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound emitted message block offers request and response too',
+      'process p {\n  user A\n  emit message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound thrown message block offers request and response beside the input direction',
+      'process p {\n  user A\n  throw message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS.filter(([label]) => label !== 'output'),
+    ],
     // The same brace opens the body, so the body position offers no member.
     [
       'a subprocess body offers the statements and no member',
       'process p {\n  subprocess S {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an attempt body offers the statements and no member',
       'process p {\n  attempt A {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a subprocess body offers the statements alone after a step too',
@@ -812,12 +1057,12 @@ describe('the completions offered at a caret', () => {
     [
       'a branch body offers the statements',
       'process p {\n  var a: boolean\n  if (a) {\n    |\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'an unclosed user block still offers the task listener events',
       'process p {\n  user T {\n    on |',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       "a listener's block holds an injected field and nothing else",
@@ -828,12 +1073,12 @@ describe('the completions offered at a caret', () => {
     [
       'a host-less handler block offers no parameter',
       'process p {\n  start S\n  on error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a hosted handler block offers no parameter either',
       'process p {\n  user U\n  on U: error {\n    |\n  } {\n    end Failed\n  }\n}',
-      STATEMENTS,
+      BLOCK_HEAD,
     ],
     [
       'a listener offers the three ways a listener binds',
@@ -851,19 +1096,59 @@ describe('the completions offered at a caret', () => {
       LISTENER_PARENS,
     ],
     [
-      'a user block offers the task listener events as well as the execution ones',
+      'a user block offers the task listener events as well as the execution ones and take',
       'process p {\n  user T {\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
       'a user block offers the task listener events after a preceding member',
       'process p {\n  user T {\n    input x = 1\n    on |\n  }\n}',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
     ],
     [
-      'a service block offers only the execution listener events',
+      'a service block offers the execution listener events and take',
       'process p {\n  service S {\n    on |\n  }\n}',
+      [...EXECUTION_EVENTS, TAKE_EVENT],
+    ],
+    [
+      'an end block offers no take, since no flow leaves an end',
+      'process p {\n  start S\n  end E {\n    on |\n  }\n}',
       EXECUTION_EVENTS,
+    ],
+    [
+      'the head of an else branch offers take before the handler triggers',
+      'process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on |\n  }\n}',
+      [
+        ['A', 'UserTask', 'A', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'the head of a parallel branch offers take before the handler triggers',
+      'process p {\n  parallel {\n    {\n      on |\n      user A\n    }\n    { user B }\n  }\n}',
+      [
+        ['B', 'UserTask', 'B', CompletionItemKind.Reference],
+        TAKE_EVENT,
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
+      'a subprocess body head offers no take',
+      'process p {\n  subprocess S {\n    on |\n    user A\n  }\n}',
+      [
+        ...ON_TRIGGERS,
+        [
+          'compensation',
+          'the undo block of this subprocess or step',
+          'compensation',
+        ],
+      ],
+    ],
+    [
+      'the parens of a var line in a user block offer the declaration keys',
+      'process p {\n  user T {\n    var x: string (|)\n  }\n}',
+      DECLARATION_PARENS,
     ],
     [
       'the VarType slot keeps plain keyword completions, not snippets',
@@ -916,6 +1201,32 @@ describe('the completions offered at a caret', () => {
       [DECLARED_ERROR],
     ],
     [
+      'a compensation target offers the steps of the throw own block and no code, variable or nested step',
+      'process p {\n  error E(message: "m")\n  var v: number\n  user Book\n  subprocess Sub {\n    user Inner\n  }\n  throw compensation(|)\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+        ['Sub', 'SubProcess', 'Sub', CompletionItemKind.Reference],
+      ],
+    ],
+    [
+      'an emitted compensation target offers the steps too',
+      'process p {\n  user Book\n  emit compensation(|)\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+      ],
+    ],
+    [
+      'a target in a host-less handler offers its own steps and those of the block around it',
+      'process p {\n  user Outer\n  subprocess Sub {\n    user Book\n    on compensation {\n      user Undo\n      throw compensation(|)\n    }\n  }\n}',
+      [
+        ...ENGINE_SETTINGS,
+        ['Undo', 'UserTask', 'Undo', CompletionItemKind.Reference],
+        ['Book', 'UserTask', 'Book', CompletionItemKind.Reference],
+      ],
+    ],
+    [
       'a class-bound service block offers no code at the head word, since it maps nothing',
       'process p {\n  error PAYMENT_DECLINED(message: "x")\n  service S(class: "c") {\n    error |\n  }\n}',
       [],
@@ -924,6 +1235,16 @@ describe('the completions offered at a caret', () => {
     [
       'a condition offers the declared variables beside the literal words',
       `process p {\n  ${VARS}\n  if (|) {\n    user A\n  }\n}`,
+      [...LITERALS, ...VARIABLES],
+    ],
+    [
+      'a variable named by a keyword or a space is left out, since an expression reads none by that name',
+      `process p {\n  ${VARS}\n  var \`a b\`: string\n  var \`end\`: string\n  if (|) {\n    user A\n  }\n}`,
+      [...LITERALS, ...VARIABLES],
+    ],
+    [
+      'a variable a parameter or a catch binding sets under a name no plain form spells is left out too',
+      `process p {\n  ${VARS}\n  start S\n  user U {\n    input \`a b\` = 1\n    output \`true\` = 2\n  }\n  end E\n  on U: error(code: \`x.y\`, message: \`"1"\`) { goto E }\n  if (|) {\n    user A\n  }\n}`,
       [...LITERALS, ...VARIABLES],
     ],
     [
@@ -969,7 +1290,7 @@ describe('the completions offered at a caret', () => {
     ],
     [
       'a message name slot offers no variable',
-      `process p {\n  ${VARS}\n  user A\n  throw message(|)\n}`,
+      `process p {\n  ${VARS}\n  user A\n  await message(|)\n}`,
       [],
     ],
     [
@@ -981,6 +1302,21 @@ describe('the completions offered at a caret', () => {
       "a form field's parens offer its settings after a preceding one",
       'process p {\n  start S {\n    form {\n      amount: number (required: true, |)\n    }\n  }\n}',
       FORM_FIELD_PARENS,
+    ],
+    [
+      "a form properties field's parens offer the form property keys and no constraint",
+      'process p {\n  user T {\n    form properties {\n      amount: number (required: true, |)\n    }\n  }\n}',
+      FORM_PROPERTY_PARENS,
+    ],
+    [
+      "a form properties field's block offers no property direction after a value line",
+      'process p {\n  user T {\n    form properties {\n      plan: enum {\n        basic "Basic"\n        |\n      }\n    }\n  }\n}',
+      [],
+    ],
+    [
+      'form offers the properties word beside its block',
+      'process p {\n  user T {\n    form |\n  }\n}',
+      FORM_WORD_ITEMS,
     ],
     [
       "a form field's block offers the property direction after a value line",
@@ -1034,8 +1370,10 @@ const REQUIRED_BINDINGS = new Set([
   'delegate',
   'topic',
   'type',
+  'connector',
   'decision',
   'process',
+  'case',
 ]);
 
 const binds = ([label]: Item) => REQUIRED_BINDINGS.has(label);
@@ -1050,7 +1388,7 @@ const pinsAForm = ([label]: Item) => FORM_REFERENCE_MODIFIERS.has(label);
 const namesAForm = ([label]: Item) => label === 'formRef';
 
 /** Legal only beside `decision`, so their host binds one. */
-const DECISION_MODIFIERS = new Set(['binding', 'version', 'mapDecisionResult']);
+const DECISION_MODIFIERS = new Set(DECISION_MODIFIER_KEYS);
 
 const pinsADecision = ([label]: Item) => DECISION_MODIFIERS.has(label);
 
@@ -1178,9 +1516,38 @@ describe('a scaffold parses and validates once accepted', () => {
       (binding) => `process p {\n  user T {\n    on create(${binding})\n  }\n}`,
     ),
     scaffolds(
+      'the parens of a var line, beside the dst a value source needs',
+      DECLARATION_PARENS,
+      (setting, label) =>
+        `process p {\n  user T {\n    var x: string (${setting}${label === 'dst' ? '' : ', dst: "d"'}${label === 'link' ? ', src: "s"' : ''})\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position at a branch head',
+      [TAKE_EVENT],
+      (listener) =>
+        `process p {\n  var a: boolean\n  if (a) {\n    user A\n  } else {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
       'the listener event position',
-      TASK_EVENTS,
+      [...TASK_EVENTS, TAKE_EVENT],
       (listener) => `process p {\n  user T {\n    on ${listener}\n  }\n}`,
+    ),
+    scaffolds(
+      'the event position of a process listener',
+      EXECUTION_EVENTS,
+      (listener) => `process p {\n  on ${listener}\n  user T\n}`,
+    ),
+    scaffolds(
+      'the event position of a parallel statement',
+      ['start', 'end', 'joinStart', 'joinEnd'].map(listenerEvent),
+      (listener) =>
+        `process p {\n  parallel {\n    on ${listener}\n    { user A }\n    { user B }\n  }\n}`,
+    ),
+    scaffolds(
+      'the parens of an if statement',
+      SPLIT_AND_JOIN_PARENS,
+      (setting) =>
+        `process p {\n  var a: boolean\n  if (a) (${setting}) {\n    user A\n  }\n}`,
     ),
     scaffolds(
       'the trigger position of a handler',
@@ -1198,6 +1565,12 @@ describe('a scaffold parses and validates once accepted', () => {
       FORM_FIELD_PARENS,
       (setting, label) =>
         `process p {\n  start S {\n    form {\n      f: ${fieldTypeTaking(label)} (${setting})\n    }\n  }\n}`,
+    ),
+    scaffolds(
+      'the parens of a form property',
+      FORM_PROPERTY_PARENS,
+      (setting, label) =>
+        `process p {\n  user T {\n    form properties {\n      f: ${label === 'pattern' ? 'date' : 'string'} (${setting})\n    }\n  }\n}`,
     ),
     scaffolds(
       "a form field's block",
@@ -1243,9 +1616,14 @@ describe('an element offers exactly the settings it takes', () => {
         settings,
         'asyncBefore: true, ',
       );
-      // An emitted signal carries no implementation binding.
+      // The throw host sends a message, which takes the implementation
+      // bindings; the emit host is a signal, which takes its payload settings.
       expect(await labelsAt(text, line, character)).toEqual([
-        ...(kind === 'emit' ? [] : rule.own),
+        ...(kind === 'emit'
+          ? SIGNAL_THROW_KEYS
+          : kind === 'throw'
+            ? THROW_BINDING_KEYS
+            : rule.own),
         ...ENGINE_KEYS,
         ...rule.flags,
       ]);
@@ -1253,11 +1631,21 @@ describe('an element offers exactly the settings it takes', () => {
   );
 });
 
+/** A condition trigger's own keys, in the order they are offered. */
+const CONDITION_KEYS = [
+  VALUE_DOCUMENTATION_KEYS.condition,
+  ...CONDITION_TRIGGER_KEYS,
+];
+
 const labels = (items: readonly Item[]): string[] =>
   items.map(([label]) => label);
 
 /** Each continues with a mandatory token, so it cannot parse alone. */
-const PREFIX_WORDS: ReadonlySet<string> = new Set(['goto', 'form']);
+const PREFIX_WORDS: ReadonlySet<string> = new Set([
+  'goto',
+  'form',
+  ...MAPPING_DIRECTIONS,
+]);
 
 describe('offered is a subset of accepted', () => {
   test.each<readonly [string, (inserted: string) => string, string[]]>([
@@ -1276,13 +1664,25 @@ describe('offered is a subset of accepted', () => {
     [
       'a thrown message keeps its bindings',
       (x) => `process p {\n  user A\n  throw message("M", ${x})\n}`,
-      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
     [
-      'an emitted signal takes engine settings alone',
-      (x) => `process p {\n  user A\n  emit signal("S", ${x})\n}`,
-      [...ENGINE_KEYS],
+      'a thrown message offers its settings without waiting for a name',
+      (x) => `process p {\n  user A\n  throw message Done(${x})\n}`,
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
+    [
+      'an awaited message offers nothing until its name is written',
+      (x) => `process p {\n  user A\n  await message(${x})\n}`,
+      [],
+    ],
+    ...(['emit', 'throw'] as const).map(
+      (keyword): readonly [string, (inserted: string) => string, string[]] => [
+        `${keyword === 'emit' ? 'an emitted' : 'a thrown'} signal takes its payload settings and engine settings`,
+        (x) => `process p {\n  user A\n  ${keyword} signal("S", ${x})\n}`,
+        [...SIGNAL_THROW_KEYS, ...ENGINE_KEYS],
+      ],
+    ),
     [
       'an error handler binds both fields after its code',
       (x) =>
@@ -1328,7 +1728,31 @@ describe('offered is a subset of accepted', () => {
       'a condition handler offers settings and the flag after its condition',
       (x) =>
         `process p {\n  var x: number\n  start S\n  on condition(x > 1, ${x}) {\n    end E\n  }\n}`,
-      [...ENGINE_KEYS, VALUE_DOCUMENTATION_KEYS.condition, ALONGSIDE[0]],
+      [...ENGINE_KEYS, ...CONDITION_KEYS, ALONGSIDE[0]],
+    ],
+    [
+      'an awaited condition offers its narrowing keys after its condition and no flag',
+      (x) =>
+        `process p {\n  var x: number\n  await condition(x > 1, ${x})\n  user A\n}`,
+      [...ENGINE_KEYS, ...CONDITION_KEYS],
+    ],
+    [
+      'a condition handler offers settings and the flag after its script',
+      (x) =>
+        `process p {\n  start S\n  on condition(${FENCE}groovy ready${FENCE}, ${x}) {\n    end E\n  }\n}`,
+      [...ENGINE_KEYS, ...CONDITION_KEYS, ALONGSIDE[0]],
+    ],
+    [
+      "a scripted if condition's parentheses offer its documentation key alone",
+      (x) =>
+        `process p {\n  if (${FENCE}groovy ready${FENCE}, ${x}) {\n    user A\n  }\n}`,
+      [VALUE_DOCUMENTATION_KEYS.condition],
+    ],
+    [
+      'a script condition offers nothing inside its fence',
+      (x) =>
+        `process p {\n  ${VARS}\n  if (${FENCE}groovy ${x}${FENCE}) {\n    user A\n  }\n}`,
+      [],
     ],
     [
       'a message handler offers nothing before its name is written',
@@ -1447,10 +1871,26 @@ describe('offered is a subset of accepted', () => {
       labels(TOPIC_BLOCK_MEMBERS),
     ],
     [
+      'a connector-bound service block takes request and response and no field',
+      (x) => `process p {\n  service S(connector: "c") {\n    ${x}\n  }\n}`,
+      labels(CONNECTOR_BLOCK_MEMBERS),
+    ],
+    [
       'an expression-bound service block takes neither',
       (x) =>
         `process p {\n  service S(expression: "\${e}") {\n    ${x}\n  }\n}`,
       [...labels(PARAMETERS), LISTENER_KEYWORD[0]],
+    ],
+    [
+      "a thrown signal's block takes an 'in' mapping and no 'out'",
+      (x) => `process p {\n  user A\n  emit signal("S") {\n    ${x}\n  }\n}`,
+      ['input', 'output', 'on', 'in'],
+    ],
+    [
+      "a class-bound thrown message's block takes a field and no mapping",
+      (x) =>
+        `process p {\n  user A\n  emit message("M", class: "c") {\n    ${x}\n  }\n}`,
+      ['input', 'output', 'field', 'on'],
     ],
     [
       'a user block takes a form and no field',
@@ -1482,21 +1922,30 @@ describe('offered is a subset of accepted', () => {
       ['Inside'],
     ],
     [
-      'a handler on a user task catches the boundary words and no cancel',
-      (x) => `process p {\n  user U\n  on U: ${x} {\n    end Failed\n  }\n}`,
+      'a handler on a named handler catches the boundary words and neither a cancel nor a compensation',
+      (x) =>
+        `process p {\n  user U\n  on error H {\n    user B\n  }\n  on H: ${x} {\n    user Caught\n  }\n}`,
       labels(ON_TRIGGERS),
+    ],
+    [
+      'a handler on a user task catches the boundary words and no cancel',
+      (x) => `process p {\n  user U\n  on U: ${x} {\n    user Caught\n  }\n}`,
+      [...labels(ON_TRIGGERS), 'compensation'],
     ],
     [
       'a handler on an attempt block catches a cancel too',
       (x) =>
-        `process p {\n  attempt A {\n    user B\n  }\n  on A: ${x} {\n    end Failed\n  }\n}`,
-      [...labels(ON_TRIGGERS), 'cancel'],
+        `process p {\n  attempt A {\n    user B\n  }\n  on A: ${x} {\n    user Caught\n  }\n}`,
+      [...labels(ON_TRIGGERS), 'compensation', 'cancel'],
     ],
     [
       'a handler on a service task catches no escalation',
       (x) =>
-        `process p {\n  service U(class: "c")\n  on U: ${x} {\n    end Failed\n  }\n}`,
-      labels(ON_TRIGGERS).filter((word) => word !== 'escalation'),
+        `process p {\n  service U(class: "c")\n  on U: ${x} {\n    user Caught\n  }\n}`,
+      [
+        ...labels(ON_TRIGGERS).filter((word) => word !== 'escalation'),
+        'compensation',
+      ],
     ],
   ])('%s', async (_title, program, expectedLabels) => {
     const { text, line, character } = caretAt(program('|'));
@@ -1525,4 +1974,15 @@ describe('offered is a subset of accepted', () => {
     }
     expect(refused).toEqual([]);
   });
+});
+
+test('a condition start offers its narrowing keys after its condition', async () => {
+  const { text, line, character } = caretAt(
+    'process p {\n  var x: number\n  start S condition(x > 1, |)\n  user A\n}',
+  );
+  expect(await labelsAt(text, line, character)).toEqual([
+    ...ATTRIBUTE_BLOCK_RULES.StartEvent.own,
+    ...ENGINE_KEYS,
+    ...CONDITION_KEYS,
+  ]);
 });

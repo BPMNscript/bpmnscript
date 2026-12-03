@@ -16,6 +16,7 @@ import {
   type CommandOptions,
   buildDocument,
   diagnosticsOf,
+  displayPath,
   fail,
   failInternal,
   formatDiagnostic,
@@ -39,30 +40,34 @@ export async function parseAction(
   try {
     xml = await fs.readFile(resolvedInput, 'utf-8');
   } catch (err) {
-    fail(2, `Error: could not read ${fileName}: ${(err as Error).message}`);
-  }
-
-  const problem = xmlInputProblem(xml);
-  if (problem === EMPTY_INPUT_MESSAGE) fail(2, `Error: ${problem}`);
-  if (problem !== undefined) {
     fail(
       2,
-      `Error: ${problem}\n  help: build a .bpmnscript file with 'bpmns build'`,
+      `${fileName}: error: could not read the file: ${(err as Error).message}`,
     );
   }
 
-  let ir;
+  const problem = xmlInputProblem(xml);
+  if (problem === EMPTY_INPUT_MESSAGE)
+    fail(2, `${fileName}: error: ${problem}`);
+  if (problem !== undefined) {
+    fail(
+      2,
+      `${fileName}: error: ${problem}\n  help: build a .bpmnscript file with 'bpmns build'`,
+    );
+  }
+
+  let processes;
   let warnings: ImportWarning[];
   try {
-    ({ ir, warnings } = await xmlToIr(xml));
+    ({ processes, warnings } = await xmlToIr(xml));
   } catch (err) {
     if (err instanceof UnsupportedConstructError) {
-      fail(1, `Error: ${fileName}: ${indentNotes(err.message)}`);
+      fail(1, `${fileName}: error: ${indentNotes(err.message)}`);
     }
     if (!(err instanceof MalformedDocumentError)) failInternal(err);
     fail(
       2,
-      `Error: failed to parse ${fileName}: ` +
+      `${fileName}: error: ` +
         indentNotes(readableParseError(err.message, xml)),
     );
   }
@@ -70,7 +75,7 @@ export async function parseAction(
   let dsl: string;
   let printWarnings: PrintWarning[];
   try {
-    ({ source: dsl, warnings: printWarnings } = irToDsl(ir));
+    ({ source: dsl, warnings: printWarnings } = irToDsl(processes));
   } catch (err) {
     failInternal(err);
   }
@@ -79,16 +84,16 @@ export async function parseAction(
   console.log(chalk.green(`Parsed: ${outPath}`));
 
   for (const w of [...warnings, ...printWarnings]) {
-    warn(`Warning: ${indentNotes(w.message)}`);
+    warn(`${fileName}: warning: ${indentNotes(w.message)}`);
   }
 
   // Nothing above runs the validator, so rebuilding the written script is what catches an error.
   const rebuilt = await buildDocument(outPath).catch(failInternal);
   const buildErrors = diagnosticsOf(rebuilt, DiagnosticSeverity.Error);
   if (buildErrors.length > 0) {
+    const count = buildErrors.length;
     warn(
-      `Warning: the printed script draws ${buildErrors.length} error(s) ` +
-        'when built and needs hand-repair:',
+      `${displayPath(outPath)}: warning: the printed script has ${count} ${count === 1 ? 'error' : 'errors'} and needs hand-repair`,
     );
     for (const diag of buildErrors) {
       warn(formatDiagnostic(rebuilt, diag));

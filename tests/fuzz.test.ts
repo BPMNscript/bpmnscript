@@ -30,7 +30,7 @@ import type {
 import type { Model } from '@bpmn-script/language';
 import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 
-import { validate } from './helpers/pipeline.js';
+import { onlyProcess, validate } from './helpers/pipeline.js';
 import {
   compareModels,
   stable,
@@ -156,6 +156,8 @@ interface Outcome {
   symptom: string;
   comparison?: ModelComparison;
   importWarnings?: number;
+  /** Import warnings of the first import that report a drop Operaton reads. */
+  engineReadDrops?: number;
   importWarningCategories: string[];
   importWarningMessages: string[];
   unstableLines?: {
@@ -217,7 +219,25 @@ const PROCESS_NAME_PATTERN = new RegExp(PROCESS_NAMES.join('|'), 'g');
  * warns about it and nothing else.
  */
 const UNCAUGHT_CANCEL_WARNING =
-  /^block '[^']+' has an end event that gives it up, but no cancel boundary event\s/;
+  /^transaction '[^']+' has a cancel end but no cancel boundary event\s/;
+
+/**
+ * The exporter names a flow by its condition, and the printer re-renders a
+ * condition's quotes, so the rebuilt name can differ from the generated one by
+ * quote style alone. The importer reports that name change.
+ */
+const QUOTE_ONLY_NAME_CHANGE =
+  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: .*, so the rebuilt flow is named '(.*)'$/s;
+
+function isQuoteOnlyNameChange(w: { category: string; message: string }) {
+  const m = QUOTE_ONLY_NAME_CHANGE.exec(w.message);
+  return (
+    w.category === 'label' &&
+    m !== null &&
+    m[1] !== m[2] &&
+    m[1].replace(/["']/g, "'") === m[2].replace(/["']/g, "'")
+  );
+}
 
 function normalizeMessage(m: string): string {
   return m
@@ -292,7 +312,7 @@ async function compile(text: string): Promise<BpmnProcess> {
   try {
     if (errors.length > 0)
       throw new Error('parse/validation errors: ' + errors[0]);
-    return astToIr(model);
+    return onlyProcess(astToIr(model));
   } finally {
     await dispose();
   }
@@ -348,7 +368,7 @@ async function runPipeline(
   // A layout failure still carries the complete, diagram-less model.
   const serialize = async (ir: BpmnProcess): Promise<string> => {
     try {
-      return await bounded(stage, () => irToXml(ir));
+      return await bounded(stage, () => irToXml([ir]));
     } catch (e) {
       if (!(e instanceof LayoutError)) throw e;
       o.layoutFallback = true;
@@ -378,9 +398,14 @@ async function runPipeline(
     const xml1 = await serialize(ir1);
 
     stage = 'import';
-    const imported = await importXml(xml1);
-    if (imported === undefined) return o;
+    const importedRaw = await importXml(xml1);
+    if (importedRaw === undefined) return o;
+    const imported = {
+      ...importedRaw,
+      warnings: importedRaw.warnings.filter((w) => !isQuoteOnlyNameChange(w)),
+    };
     o.importWarnings = imported.warnings.length;
+    o.engineReadDrops = imported.warnings.filter((w) => w.engineReads).length;
     o.importWarningCategories = [
       ...new Set(imported.warnings.map((w) => w.category)),
     ].sort();
@@ -391,16 +416,16 @@ async function runPipeline(
     stage = 'print';
     const forPrint =
       SHUFFLE === undefined
-        ? imported.ir
+        ? onlyProcess(imported.processes)
         : reorderContainer(
-            imported.ir,
+            onlyProcess(imported.processes),
             SHUFFLE,
             typeof SHUFFLE === 'number'
               ? permutationRng(programSeed, SHUFFLE)
               : () => 0,
             routesShuffled,
           );
-    const printed = irToDsl(forPrint);
+    const printed = irToDsl([forPrint]);
     const dsl1 = printed.source;
     const pw = printed.warnings ?? [];
     o.printWarningCategories = [...new Set(pw.map((w) => w.category))].sort();
@@ -416,7 +441,7 @@ async function runPipeline(
     stage = 'recompile';
     let ir3: BpmnProcess;
     try {
-      ir3 = astToIr(model);
+      ir3 = onlyProcess(astToIr(model));
     } finally {
       await dispose();
     }
@@ -429,7 +454,7 @@ async function runPipeline(
     if (imported2 === undefined) return o;
 
     stage = 'print2';
-    const dsl2 = irToDsl(imported2.ir).source;
+    const dsl2 = irToDsl(imported2.processes).source;
     o.secondPassStable = dsl2 === dsl1;
     if (!o.secondPassStable) o.unstableLines = firstLineDifference(dsl1, dsl2);
 
@@ -851,6 +876,15 @@ describe('round-trip fuzz', () => {
       );
       expect(rows.length).toBe(N);
       expect(failingSeeds).toEqual([]);
+      expect(
+        valid
+          .filter(
+            (r) =>
+              r.outcome?.importWarnings !== undefined &&
+              r.outcome.engineReadDrops !== 0,
+          )
+          .map((r) => r.seed),
+      ).toEqual([]);
       expect(
         Object.keys(importWarningMessages).filter(
           (m) => !UNCAUGHT_CANCEL_WARNING.test(m),

@@ -1,5 +1,6 @@
 import {
   AstUtils,
+  CstUtils,
   GrammarAST,
   GrammarUtils,
   isCompositeCstNode,
@@ -25,35 +26,47 @@ import {
 import {
   isBlock,
   isCodeDecl,
+  isDoWhileStatement,
   isEmitStatement,
+  isFormBlock,
   isFormField,
+  isIfStatement,
   isListener,
   isOnHandler,
+  isParallelStatement,
   isParenValue,
   isProcess,
+  isRaceStatement,
   isSetting,
   isStatement,
   isSubProcess,
   isThrowStatement,
+  isVarDecl,
   isVarRef,
+  isWhileStatement,
   CodeDecl,
   ErrorMapping,
   Listener,
   LiteralBool,
   OnHandler,
+  VariableMapping,
   VarRef,
   type Block,
   type ParenItem,
 } from './generated/ast.js';
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
-  isActivityStatement,
+  hasLeavingFlow,
   isAttemptBlock,
+  isBoundaryHost,
   isEscalationLegalHost,
+  isUndoStep,
   isVariableUse,
+  mappingDirectionsOf,
   NON_VARIABLE_ATTR_KEYS,
 } from './bpmn-script-validator.js';
 import {
+  conditionPayloadOf,
   isStructuralParenKey,
   payloadDocumentationKeyOf,
   payloadItemOf,
@@ -66,12 +79,18 @@ import {
   type VariableSymbolProvider,
 } from './variable-symbol-provider.js';
 import {
+  type AttributeOwner,
   attributeBlockRuleOf,
+  FLOW_LISTENER_EVENT,
+  isGatewayBranchBlock,
+  VARIABLE_DECLARATION_KEYS,
   BOOLEAN_SETTING_KEYS,
   BOUNDARY_TRIGGERS,
+  BUSINESS_KEY_FIELD_KEY,
   CALL_BINDING_VALUES,
   CATCH_TRIGGERS,
   DECLARED_CODE_TRIGGERS,
+  NAMELESS_RAISE_TRIGGERS,
   DECISION_RESULT_MAPPINGS,
   ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
@@ -83,15 +102,30 @@ import {
   EVENT_MESSAGE_FIELD,
   eventBindingFieldsFor,
   EXECUTION_LISTENER_EVENTS,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
+  CONNECTOR_BINDING_KEY,
+  CONNECTOR_DIRECTIONS,
+  REQUEST_DIRECTION,
+  RESPONSE_DIRECTION,
   EXTERNAL_BINDING_KEY,
   FIELD_BINDING_KEYS,
   FIELD_DIRECTION,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_TYPES,
   gatewayStatementRuleOf,
   HANDLER_START_TRIGGERS,
   INPUT_DIRECTION,
-  JOIN_ENGINE_KEYS,
+  GATEWAY_HEAD_KEYS,
+  GATEWAY_JOIN_KEYS,
+  gatewayListenerEventsFor,
+  HISTORY_TIME_TO_LIVE,
+  HISTORY_TIME_TO_LIVE_NONE,
+  isPlainName,
+  LABEL_KEY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
   LISTENER_BINDING_KEYS,
@@ -101,13 +135,18 @@ import {
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
   printName,
+  PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
   PROPERTY_DIRECTION,
   RACE_TRIGGERS,
   RUN_ENGINE_KEYS,
   runSettingKey,
   SCRIPT_FORMAT_ALIASES,
+  SCRIPT_RESOURCE_WORD,
   START_TRIGGERS,
+  SIGNAL_THROW_KEYS,
+  SIGNAL_THROW_TRIGGER,
+  THROW_BINDING_KEYS,
   THROW_BINDING_TRIGGER,
   THROW_TRIGGERS,
   TIMER_PARTICLE_BY_KIND,
@@ -168,7 +207,21 @@ const STRUCTURE_SNIPPETS: Readonly<
   send: 'send ${1:id}(class: "${2:com.example.Delegate}")',
   receive: 'receive ${1:id}(message: "${2:MessageName}")',
   decide: 'decide ${1:id}(decision: "${2:decision-key}")',
-  script: 'script ${1:id} ```${2|' + SCRIPT_LANGUAGES + '|}\n\t$0\n```',
+  script: [
+    {
+      label: 'script',
+      insertText: 'script ${1:id} ```${2|' + SCRIPT_LANGUAGES + '|}\n\t$0\n```',
+    },
+    {
+      label: 'script from',
+      insertText:
+        'script ${1:id} ```${2|' +
+        SCRIPT_LANGUAGES +
+        '|}``` ' +
+        SCRIPT_RESOURCE_WORD +
+        ' "${3:classpath://}"',
+    },
+  ],
   if: 'if (${1:condition}) {\n\t$0\n}',
   while: 'while (${1:condition}) {\n\t$0\n}',
   do: 'do {\n\t$1\n} while (${2:condition})',
@@ -237,7 +290,10 @@ const engineSnippets = (
  */
 const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   label: 'label: "${1:label}"',
+  [joinSettingKey(LABEL_KEY)]: `${joinSettingKey(LABEL_KEY)}: "\${1:label}"`,
   documentation: 'documentation: "${1:documentation}"',
+  variableName: 'variableName: "${1:variable}"',
+  variableEvents: `variableEvents: "\${1|${CONDITIONAL_VARIABLE_EVENTS.join(',')}|}"`,
   ...Object.fromEntries(
     Object.values(VALUE_DOCUMENTATION_KEYS).map((key) => [
       key,
@@ -265,6 +321,7 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   mapperDelegate: 'mapperDelegate: "${1:\\${callMapperBean}}"',
   [EXTERNAL_BINDING_KEY]: `${EXTERNAL_BINDING_KEY}: "\${1:topic-name}"`,
   [TYPE_BINDING_KEY]: `${TYPE_BINDING_KEY}: "\${1|${TYPE_BINDING_VALUES.join(',')}|}"`,
+  [CONNECTOR_BINDING_KEY]: `${CONNECTOR_BINDING_KEY}: "\${1:http-connector}"`,
   taskPriority: 'taskPriority: ${1:50}',
   decision: 'decision: "${1:decision-key}"',
   mapDecisionResult:
@@ -272,11 +329,15 @@ const SETTING_SNIPPETS: Readonly<Record<string, string>> = {
   message: 'message: "${1:MessageName}"',
   resultVariable: 'resultVariable: "${1:result}"',
   process: 'process: "${1:process-id}"',
+  case: 'case: "${1:case-key}"',
+  tenant: 'tenant: "${1:tenant-id}"',
   binding: 'binding: ${1|' + CALL_BINDING_VALUES.join(',') + '|}',
   version: 'version: ${1:1}',
   businessKey: 'businessKey: "${1:\\${execution.processBusinessKey}}"',
+  // A signal throw is synchronous unless written, so only `true` is worth scaffolding.
+  async: 'async: true',
   versionTag: 'versionTag: "${1:1.0.0}"',
-  historyTimeToLive: 'historyTimeToLive: "${1:P30D}"',
+  historyTimeToLive: `historyTimeToLive: "\${1:${HISTORY_TIME_TO_LIVE}}"`,
   candidateStarterUsers: 'candidateStarterUsers: "${1:demo,manager}"',
   candidateStarterGroups: 'candidateStarterGroups: "${1:adjusters}"',
   isStartableInTasklist: 'isStartableInTasklist: ${1|false,true|}',
@@ -298,6 +359,26 @@ const CATCH_BINDING_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: \${1:message}`,
 };
 
+/** A form field's business key is a flag, unlike a call's, which is a value. */
+const FORM_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
+  ...SETTING_SNIPPETS,
+  [BUSINESS_KEY_FIELD_KEY]: `${BUSINESS_KEY_FIELD_KEY}: true`,
+};
+
+/** `readable` and `writable` default to true, so only `false` changes anything. */
+const FORM_PROPERTY_SNIPPETS: Readonly<Record<string, string>> = {
+  ...SETTING_SNIPPETS,
+  readable: 'readable: false',
+  writable: 'writable: false',
+  variable: 'variable: "${1:name}"',
+  expression: 'expression: "${1:#{bean.value}}"',
+};
+
+/** A form field's `property` and value lines have no slot on a form property. */
+const inFormProperties = (field: AstNode): boolean =>
+  isFormBlock(field.$container) &&
+  field.$container.kind === FORM_PROPERTIES_WORD;
+
 const DECLARATION_FIELD_SNIPPETS: Readonly<Record<string, string>> = {
   [EVENT_CODE_FIELD]: `${EVENT_CODE_FIELD}: "\${1:code}"`,
   [EVENT_MESSAGE_FIELD]: `${EVENT_MESSAGE_FIELD}: "\${1:message}"`,
@@ -312,6 +393,7 @@ const settingForms = (
 const SETTING_VALUE_CHOICES: Readonly<Record<string, readonly string[]>> = {
   [TYPE_BINDING_KEY]: TYPE_BINDING_VALUES.map((value) => `"${value}"`),
   binding: CALL_BINDING_VALUES,
+  historyTimeToLive: [HISTORY_TIME_TO_LIVE_NONE],
   mapDecisionResult: DECISION_RESULT_MAPPINGS,
 };
 
@@ -346,11 +428,17 @@ function catchBindingForms(node: AstNode): StructureForm[] {
 const itemsOf = (owner: AstNode): ParenItem[] =>
   (owner as { items?: ParenItem[] }).items ?? [];
 
-/** A throw or emit must name its code even where a handler of that trigger may catch every code. */
+/** A throw or emit must name its code even where a handler of that trigger may catch every code; a message needs no name. */
 function payloadRequired(owner: AstNode): boolean {
   const trigger = triggerWordOf(owner);
   if (trigger === undefined) return false;
   const rule = TRIGGER_PAYLOAD[trigger];
+  if (
+    (isThrowStatement(owner) || isEmitStatement(owner)) &&
+    NAMELESS_RAISE_TRIGGERS.has(trigger)
+  ) {
+    return false;
+  }
   return (
     rule !== undefined &&
     (rule.code === 'required' ||
@@ -367,7 +455,10 @@ function payloadRequired(owner: AstNode): boolean {
  */
 function payloadWritten(owner: AstNode, context: CompletionContext): boolean {
   const items = itemsOf(owner);
-  const payload = payloadItemOf(items) ?? timerParticleOf(items)?.node;
+  const payload =
+    payloadItemOf(items) ??
+    conditionPayloadOf(items) ??
+    timerParticleOf(items)?.node;
   return (
     payload?.$cstNode !== undefined &&
     payload.$cstNode.end <= context.tokenOffset
@@ -442,9 +533,21 @@ function flagWordsFor(node: AstNode): readonly string[] {
 }
 
 /** `undefined` where `node` has no parens of its own, which `owningElement` keys on. */
+/** Every declaration setting is text, a quoted string scaffolded with its own name. */
+const DECLARATION_SNIPPETS: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    VARIABLE_DECLARATION_KEYS.map((key) => [key, `${key}: "\${1:${key}}"`]),
+  );
+
 function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   if (isProcess(node)) {
     return settingForms(PROCESS_HEADER_KEYS);
+  }
+  // A process variable takes no settings.
+  if (isVarDecl(node)) {
+    return isProcess(node.$container)
+      ? []
+      : settingForms(VARIABLE_DECLARATION_KEYS, DECLARATION_SNIPPETS);
   }
   if (isListener(node)) {
     return settingForms([
@@ -453,7 +556,9 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
     ]);
   }
   if (isFormField(node)) {
-    return settingForms(FORM_FIELD_SETTING_KEYS);
+    return inFormProperties(node)
+      ? settingForms(FORM_PROPERTY_SETTING_KEYS, FORM_PROPERTY_SNIPPETS)
+      : settingForms(FORM_FIELD_SETTING_KEYS, FORM_FIELD_SNIPPETS);
   }
   if (isCodeDecl(node)) {
     return settingForms(
@@ -464,17 +569,21 @@ function settingFormsFor(node: AstNode): StructureForm[] | undefined {
   const gateway = gatewayStatementRuleOf(node);
   if (gateway) {
     return settingForms([
-      ...ENGINE_KEYS.filter((key) => !gateway.refuses.includes(key)),
-      ...(gateway.join ? JOIN_ENGINE_KEYS : []),
+      ...GATEWAY_HEAD_KEYS.filter((key) => !gateway.refuses.includes(key)),
+      ...(gateway.join ? GATEWAY_JOIN_KEYS : []),
     ]);
   }
   const rule = attributeBlockRuleOf(node);
   if (!rule) return undefined;
-  // The implementation bindings belong to a thrown or emitted message alone.
+  // The implementation bindings belong to a thrown or emitted message alone,
+  // the payload settings to a thrown or emitted signal.
   const own =
-    (isThrowStatement(node) || isEmitStatement(node)) &&
-    node.trigger !== THROW_BINDING_TRIGGER
-      ? []
+    isThrowStatement(node) || isEmitStatement(node)
+      ? node.trigger === THROW_BINDING_TRIGGER
+        ? THROW_BINDING_KEYS
+        : node.trigger === SIGNAL_THROW_TRIGGER
+          ? SIGNAL_THROW_KEYS
+          : []
       : rule.own;
   return [
     ...catchBindingForms(node),
@@ -495,6 +604,7 @@ function valueDocumentationKeysOf(node: AstNode): string[] {
   const clause = node as { cardinality?: unknown; element?: string };
   return [
     ...(payloadKey === undefined ? [] : [payloadKey]),
+    ...(trigger === 'condition' ? CONDITION_TRIGGER_KEYS : []),
     ...(clause.cardinality === undefined
       ? []
       : [VALUE_DOCUMENTATION_KEYS.count]),
@@ -506,7 +616,7 @@ const writtenKeysOf = (owner: AstNode): ReadonlySet<string> =>
   new Set(settingsOf(itemsOf(owner)).map((setting) => setting.key));
 
 function bindsAField(owner: AstNode): boolean {
-  if (isListener(owner) && owner.script !== undefined) return false;
+  if (isListener(owner) && owner.body !== undefined) return false;
   const keys = writtenKeysOf(owner);
   return FIELD_BINDING_KEYS.some((key) => keys.has(key));
 }
@@ -514,6 +624,10 @@ function bindsAField(owner: AstNode): boolean {
 /** Its worker reads property lines and mappings. */
 const bindsATopic = (owner: AstNode): boolean =>
   writtenKeysOf(owner).has(EXTERNAL_BINDING_KEY);
+
+/** The Connect plug-in reads request and response lines off it. */
+const bindsAConnector = (owner: AstNode): boolean =>
+  writtenKeysOf(owner).has(CONNECTOR_BINDING_KEY);
 
 const mappingOffered = (owner: AstNode): boolean =>
   (attributeBlockRuleOf(owner)?.externalExtras ?? false) && bindsATopic(owner);
@@ -527,7 +641,7 @@ function parameterDirectionsOf(owner: AstNode): readonly string[] {
     return bindsAField(owner) ? [FIELD_DIRECTION] : [];
   }
   if (isFormField(owner)) {
-    return [PROPERTY_DIRECTION];
+    return inFormProperties(owner) ? [] : [PROPERTY_DIRECTION];
   }
   const rule = attributeBlockRuleOf(owner);
   if (!rule) return [];
@@ -536,7 +650,9 @@ function parameterDirectionsOf(owner: AstNode): readonly string[] {
       ? bindsAField(owner)
       : direction === PROPERTY_DIRECTION
         ? bindsATopic(owner)
-        : true,
+        : CONNECTOR_DIRECTIONS.includes(direction)
+          ? bindsAConnector(owner)
+          : true,
   );
 }
 
@@ -597,8 +713,119 @@ function innermostOpenBlockAt(context: CompletionContext): Block | undefined {
 }
 
 /**
+ * The gateway statement whose listener lines the caret stands among: before
+ * the first branch in `parallel` and race braces, in the member block of an
+ * `if`, `while` or `do`. Read off the whole document, since the caret's tokens
+ * alone cannot tell a member block from the body; the innermost statement
+ * wins.
+ */
+function gatewayListenerPositionAt(
+  context: CompletionContext,
+): AstNode | undefined {
+  const offset = context.offset;
+  return AstUtils.streamAst(context.document.parseResult.value)
+    .filter((node) => {
+      if (gatewayStatementRuleOf(node) === undefined) return false;
+      const braces = ownBraces(node);
+      const open = braces.find((brace) => brace.text === '{');
+      if (open === undefined || open.offset >= offset) return false;
+      const end =
+        isParallelStatement(node) || isRaceStatement(node)
+          ? node.branches[0]?.$cstNode?.offset
+          : braces.find((brace) => brace.text === '}')?.offset;
+      return end === undefined || offset <= end;
+    })
+    .toArray()
+    .at(-1);
+}
+
+/**
+ * At `on |` in the first block after an `if`, `while` or `do` head the
+ * recovery ends that block before the handler and hangs the handler after the
+ * statement. The block may still be the member block or the body, unless it
+ * already holds a listener, which no body takes.
+ */
+function gatewayOpeningBefore(
+  handler: OnHandler,
+): { gateway: AstNode; certain: boolean } | undefined {
+  const previous = previousSibling(handler);
+  const block = isIfStatement(previous)
+    ? previous.then
+    : isWhileStatement(previous) || isDoWhileStatement(previous)
+      ? previous.body
+      : undefined;
+  return block?.$cstNode !== undefined &&
+    !closesWithBrace(block.$cstNode) &&
+    block.statements.length === 0
+    ? { gateway: previous as AstNode, certain: block.listeners.length > 0 }
+    : undefined;
+}
+
+function previousSibling(handler: OnHandler): unknown {
+  const siblings = (handler.$container as unknown as Record<string, unknown>)[
+    handler.$containerProperty!
+  ];
+  return Array.isArray(siblings)
+    ? (siblings[siblings.indexOf(handler) - 1] as unknown)
+    : undefined;
+}
+
+/** The braces among a node's own tokens, not those of a node inside it. */
+const ownBraces = (node: AstNode): CstNode[] =>
+  node.$cstNode === undefined
+    ? []
+    : CstUtils.streamCst(node.$cstNode)
+        .filter(
+          (cst) =>
+            isLeafCstNode(cst) &&
+            cst.astNode === node &&
+            (cst.text === '{' || cst.text === '}'),
+        )
+        .toArray();
+
+/**
+ * With only `on` typed the parser has no second token to tell a process
+ * listener from a handler and reads a handler, so the listener events are
+ * offered where a listener may stand: ahead of the process's first statement.
+ */
+function opensProcessBody(handler: OnHandler): boolean {
+  const process = handler.$container;
+  return isProcess(process) && process.body[0] === handler;
+}
+
+/**
+ * As at the process head, a take listener may stand here, on the flow into the
+ * branch. In an unclosed branch the recovery ends the block before the handler
+ * and hangs the handler after the statement, as {@link gatewayOpeningBefore}
+ * describes, so an empty unclosed last block before it counts too.
+ */
+function opensBranchBlock(handler: OnHandler): boolean {
+  const container = handler.$container;
+  if (isBlock(container)) {
+    return (
+      isGatewayBranchBlock(container) && container.statements[0] === handler
+    );
+  }
+  const block = lastBranchBlockOf(previousSibling(handler));
+  return (
+    block?.$cstNode !== undefined &&
+    !closesWithBrace(block.$cstNode) &&
+    block.statements.length === 0
+  );
+}
+
+function lastBranchBlockOf(stmt: unknown): Block | undefined {
+  if (isIfStatement(stmt)) {
+    return stmt.elseBlock ?? stmt.elseIfs.at(-1)?.body ?? stmt.then;
+  }
+  if (isWhileStatement(stmt) || isDoWhileStatement(stmt)) return stmt.body;
+  return isParallelStatement(stmt) ? stmt.branches.at(-1)?.body : undefined;
+}
+
+/**
  * Host-less, `compensation` belongs in a subprocess; hosted, `cancel` only on a
- * transaction. An unresolved host keeps the whole list.
+ * transaction and no undo block on an undo step. An unresolved host keeps the
+ * whole list.
  */
 function handlerTriggerWords(
   handler: OnHandler,
@@ -617,6 +844,7 @@ function handlerTriggerWords(
   if (host === undefined) return words;
   return BOUNDARY_TRIGGERS.filter(
     (word) =>
+      (word !== 'compensation' || !(isUndoStep(host) || isOnHandler(host))) &&
       (word !== 'cancel' || isAttemptBlock(host)) &&
       (word !== 'escalation' || isEscalationLegalHost(host)),
   );
@@ -629,6 +857,14 @@ function handlerTriggerWords(
 function ruleNameOf(node: AstNode): string | undefined {
   return AstUtils.getContainerOfType(node, GrammarAST.isParserRule)?.name;
 }
+
+const opensAHandler = (context: CompletionContext): boolean =>
+  context.features.some(
+    ({ feature }) =>
+      GrammarAST.isKeyword(feature) &&
+      feature.value === 'on' &&
+      ruleNameOf(feature) === OnHandler.$type,
+  );
 
 /** Named by rule, since a datatype rule has no `$type` and `MapKey` assigns `key` too. */
 export const SETTING_KEY_RULE = 'ParenKey';
@@ -708,7 +944,7 @@ const STATEMENT_TRIGGERS: Readonly<
 > = {
   OnHandler: {
     words: ON_TRIGGERS,
-    details: { compensation: 'the undo block of this subprocess' },
+    details: { compensation: 'the undo block of this subprocess or step' },
   },
   ThrowStatement: {
     words: THROW_TRIGGERS,
@@ -760,6 +996,9 @@ const DIRECTION_DETAILS: Readonly<Record<string, string>> = {
     'a value injected into the class, delegate, or built-in behaviour this step names',
   [PROPERTY_DIRECTION]:
     'a value Tasklist or a worker reads off the step, never a variable',
+  [REQUEST_DIRECTION]:
+    "a value sent with the connector's request, never a variable",
+  [RESPONSE_DIRECTION]: "a variable set from the connector's response",
 };
 
 /**
@@ -808,18 +1047,25 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       return;
     }
     // A form field's type admits any word; offer the form types instead of the grammar's var types.
-    if (
-      next.property === 'type' &&
-      AstUtils.getContainerOfType(context.node, isFormField)
-    ) {
+    const typedField = AstUtils.getContainerOfType(context.node, isFormField);
+    if (next.property === 'type' && typedField) {
       if (!GrammarAST.isKeyword(next.feature)) {
         this.acceptWords(
           context,
           acceptor,
-          FORM_FIELD_TYPES,
+          inFormProperties(typedField) ? FORM_PROPERTY_TYPES : FORM_FIELD_TYPES,
           'BPMNscript form type',
         );
       }
+      return;
+    }
+    if (next.property === 'kind' && isFormBlock(context.node)) {
+      this.acceptWords(
+        context,
+        acceptor,
+        [FORM_PROPERTIES_WORD],
+        'BPMNscript form kind',
+      );
       return;
     }
     if (GrammarAST.isCrossReference(next.feature)) {
@@ -855,7 +1101,11 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       }
     }
     if (next.property === 'event' && owner) {
-      this.acceptListenerEvents(context, acceptor, owner);
+      this.acceptListenerEvents(
+        context,
+        acceptor,
+        gatewayListenerPositionAt(context) ?? owner,
+      );
       return;
     }
     if (next.property === 'fail') {
@@ -889,6 +1139,30 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     if (next.property === 'trigger' && nodeType) {
       const triggers = STATEMENT_TRIGGERS[nodeType];
       if (triggers) {
+        if (isOnHandler(context.node)) {
+          const gateway = gatewayListenerPositionAt(context);
+          // No handler stands among a gateway's listener lines.
+          if (gateway) {
+            this.acceptListenerEvents(context, acceptor, gateway);
+            return;
+          }
+          const opening = gatewayOpeningBefore(context.node);
+          if (opening) {
+            this.acceptListenerEvents(context, acceptor, opening.gateway);
+            if (opening.certain) return;
+          }
+          if (opensBranchBlock(context.node)) {
+            this.acceptListenerEventWords(context, acceptor, [
+              FLOW_LISTENER_EVENT,
+            ]);
+          } else if (opensProcessBody(context.node)) {
+            this.acceptListenerEvents(
+              context,
+              acceptor,
+              context.node.$container,
+            );
+          }
+        }
         const words = isOnHandler(context.node)
           ? handlerTriggerWords(context.node, triggers.words, context)
           : triggers.words;
@@ -901,7 +1175,7 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
 
   /**
    * A host resolves against every named statement so the validator can explain
-   * a bad one; only activities are offered.
+   * a bad one; only activities and named event handlers are offered.
    */
   protected override getReferenceCandidates(
     refInfo: ReferenceInfo,
@@ -925,7 +1199,7 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
       .getReferenceCandidates(placed, context)
       .filter(
         (candidate) =>
-          isStatement(candidate.node) && isActivityStatement(candidate.node),
+          isStatement(candidate.node) && isBoundaryHost(candidate.node),
       );
   }
 
@@ -1020,6 +1294,8 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     const process = AstUtils.getContainerOfType(context.node, isProcess);
     if (process === undefined) return;
     for (const { name, type } of this.variables.collect(process).values()) {
+      // An expression reads a variable by its plain name; backticks do not.
+      if (!isPlainName(name)) continue;
       acceptor(context, {
         label: name,
         kind: CompletionItemKind.Variable,
@@ -1112,11 +1388,27 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     owner: AstNode,
   ): void {
     const host = isListener(owner) ? owner.$container : owner;
-    const rule = host && attributeBlockRuleOf(host);
-    if (!rule) {
-      return;
-    }
-    for (const event of listenerEventsFor(rule)) {
+    const gateway = host && gatewayStatementRuleOf(host);
+    const rule = isProcess(host)
+      ? PROCESS_BLOCK_RULE
+      : host && attributeBlockRuleOf(host);
+    const events = gateway
+      ? gatewayListenerEventsFor(gateway)
+      : rule && [
+          ...listenerEventsFor(rule),
+          ...(!isProcess(host) && hasLeavingFlow(host as AttributeOwner)
+            ? [FLOW_LISTENER_EVENT]
+            : []),
+        ];
+    this.acceptListenerEventWords(context, acceptor, events ?? []);
+  }
+
+  private acceptListenerEventWords(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    events: readonly string[],
+  ): void {
+    for (const event of events) {
       // A listener's timer clause precedes its settings, so the tab stops swap on `timeout`.
       const timer = event === 'timeout' ? ' after "${1:PT1H}"' : '';
       const binding = event === 'timeout' ? '${2:' : '${1:';
@@ -1128,26 +1420,75 @@ export class BpmnScriptCompletionProvider extends DefaultCompletionProvider {
     }
   }
 
+  private acceptGatewayListenerKeyword(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    gateway: AstNode,
+  ): void {
+    this.acceptListenerKeyword(
+      context,
+      acceptor,
+      "run code when this statement's gateway starts or ends",
+      gatewayListenerEventsFor(gatewayStatementRuleOf(gateway)!),
+    );
+  }
+
+  private acceptListenerKeyword(
+    context: CompletionContext,
+    acceptor: CompletionAcceptor,
+    detail: string,
+    events: readonly string[],
+  ): void {
+    this.acceptSnippet(context, acceptor, {
+      label: 'on',
+      detail,
+      insertText:
+        'on ${1|' + events.join(',') + '|}(class: "${2:com.example.Listener}")',
+    });
+  }
+
   protected override completionForKeyword(
     context: CompletionContext,
     keyword: GrammarAST.Keyword,
     acceptor: CompletionAcceptor,
   ): void {
-    if (keyword.value === 'on' && ruleNameOf(keyword) === Listener.$type) {
-      this.acceptSnippet(context, acceptor, {
-        label: 'on',
-        detail: 'run code when this step reaches a lifecycle point',
-        insertText:
-          'on ${1|' +
-          EXECUTION_LISTENER_EVENTS.join(',') +
-          '|}(class: "${2:com.example.Listener}")',
-      });
-      return;
+    if (keyword.value === 'on') {
+      const gateway = gatewayListenerPositionAt(context);
+      if (gateway)
+        this.acceptGatewayListenerKeyword(context, acceptor, gateway);
+      // At the head of a block a listener's `on` comes before a handler's and
+      // Langium completes one keyword once, so there the handler forms stand in.
+      if (ruleNameOf(keyword) === Listener.$type && !opensAHandler(context)) {
+        if (!gateway) {
+          this.acceptListenerKeyword(
+            context,
+            acceptor,
+            'run code when this step reaches a lifecycle point',
+            EXECUTION_LISTENER_EVENTS,
+          );
+        }
+        return;
+      }
     }
     // The grammar admits a form block on every member block; the rule says which take one.
     if (keyword.value === 'form') {
       const owner = owningElement(context);
       if (owner && attributeBlockRuleOf(owner)?.forms) {
+        void super.completionForKeyword(context, keyword, acceptor);
+      }
+      return;
+    }
+    // Every member block admits a `var` line; only the process and a user task offer one.
+    if (keyword.value === 'var') {
+      const owner = owningElement(context);
+      const rule = owner && attributeBlockRuleOf(owner);
+      if (rule && !rule.variableDeclarations) return;
+    }
+    // Every member block admits a mapping; the rule, and on a throw the
+    // trigger, say which take one.
+    if (ruleNameOf(keyword) === VariableMapping.$type) {
+      const owner = owningElement(context);
+      if (owner && mappingDirectionsOf(owner).includes(keyword.value)) {
         void super.completionForKeyword(context, keyword, acceptor);
       }
       return;

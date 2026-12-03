@@ -1,0 +1,16 @@
+process price-quote {
+  start QuoteRequested
+  script ComputeQuote(label: "Compute the quote", resultVariable: "quote") ```groovy``` from "deployment://scripts/compute-quote.groovy"
+  user ReviewQuote(label: "Review the quote", assignee: "demo") {
+    input discountRule = ```groovy``` from "${rulesPath}"
+    output reviewed = { "verdict": "${reviewVerdict}", "margin": ```groovy``` from "deployment://scripts/margin.groovy" }
+    on create ```groovy``` from "scripts/assign-owner.groovy"
+  }
+  service SendQuote(label: "Send the quote", class: "com.example.quotes.SendQuoteDelegate") {
+    on start ```groovy``` from "classpath://scripts/open-audit.groovy"
+  }
+  script StampQuote(label: "Stamp the quote") ```groovy
+execution.setVariable("stamped", true)
+```
+  end QuoteSent
+}

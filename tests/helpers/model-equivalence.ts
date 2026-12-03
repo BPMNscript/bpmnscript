@@ -7,12 +7,15 @@
 // workspace packages and `normalize-ir.ts`, with `.ts` extensions.
 
 import {
-  HISTORY_TIME_TO_LIVE,
+  eventIdentities,
   isGateway,
+  isConstantTrueBody,
   isSynthesizedTerminalId,
   parseJuel,
 } from '@bpmn-script/transform';
+import { javaTrim } from '@bpmn-script/language';
 import type {
+  BpmnDocument,
   BpmnProcess,
   FlowContainer,
   FlowElement,
@@ -20,13 +23,14 @@ import type {
 } from '@bpmn-script/transform';
 import {
   NORMALIZATIONS,
+  conditionKey,
   hasOnly,
   isPlainFlow,
   normalizeIr,
   type NormalizationName,
 } from './normalize-ir.ts';
 
-export { NORMALIZATIONS, normalizeIr, type NormalizationName };
+export { NORMALIZATIONS, conditionKey, normalizeIr, type NormalizationName };
 
 export type ModelComparison = 'same' | 'canonical' | 'restructured' | 'changed';
 
@@ -55,7 +59,7 @@ export interface ModelReport {
 }
 
 export function compareModels(a: BpmnProcess, b: BpmnProcess): ModelReport {
-  const bridged = withDefaultTimeToLive(a, b);
+  const bridged = bridge(a, b, new Set());
   const differences = diffModels(reduce(bridged), reduce(b));
   const level: ModelComparison =
     stable(normalizeIr(bridged)) === stable(normalizeIr(b))
@@ -67,19 +71,113 @@ export function compareModels(a: BpmnProcess, b: BpmnProcess): ModelReport {
           : 'changed';
   return {
     level,
-    normalizations: differences.length === 0 ? needed(a, bridged, b) : [],
+    normalizations: differences.length === 0 ? needed(a, b) : [],
     differences,
   };
 }
 
-// One way only: the exporter writes `HISTORY_TIME_TO_LIVE` for an original
-// (`a`) that sets none, so a rebuild (`b`) carrying it is expected. A rebuild
-// that loses a value the original set is a real change.
-function withDefaultTimeToLive(a: BpmnProcess, b: BpmnProcess): BpmnProcess {
-  return a.historyTimeToLive === undefined &&
-    b.historyTimeToLive === HISTORY_TIME_TO_LIVE
-    ? { ...a, historyTimeToLive: HISTORY_TIME_TO_LIVE }
-    : a;
+const LEVELS: readonly ModelComparison[] = [
+  'same',
+  'canonical',
+  'restructured',
+  'changed',
+];
+
+// Processes are paired by id. An unpaired process is a difference and makes
+// the document `changed`; otherwise the worst pair decides the level.
+export function compareDocuments(
+  a: BpmnDocument,
+  b: BpmnDocument,
+): ModelReport {
+  const inB = new Map(b.map((p) => [p.id, p]));
+  const inA = new Set(a.map((p) => p.id));
+  const differences: ElementDifference[] = [];
+  const merged = new Map<string, AppliedNormalization>();
+  let worst = 0;
+  for (const original of a) {
+    const rebuild = inB.get(original.id);
+    if (rebuild === undefined) {
+      differences.push(unpaired(original.id, 'a'));
+      worst = LEVELS.length - 1;
+      continue;
+    }
+    const report = compareModels(original, rebuild);
+    worst = Math.max(worst, LEVELS.indexOf(report.level));
+    differences.push(...report.differences);
+    for (const { names, elements } of report.normalizations) {
+      const key = names.join();
+      merged.set(key, {
+        names,
+        elements: [
+          ...new Set([...(merged.get(key)?.elements ?? []), ...elements]),
+        ].sort(),
+      });
+    }
+  }
+  for (const { id } of b) {
+    if (inA.has(id)) continue;
+    differences.push(unpaired(id, 'b'));
+    worst = LEVELS.length - 1;
+  }
+  return {
+    level: LEVELS[worst],
+    normalizations: differences.length === 0 ? inCompareOrder(merged) : [],
+    differences,
+  };
+}
+
+const unpaired = (id: string, only: 'a' | 'b'): ElementDifference => ({
+  container: id,
+  element: id,
+  only,
+  fields: [],
+});
+
+// `needed` lists single names in `NORMALIZATIONS` order, then groups by size,
+// each in the order its subsets are enumerated.
+function inCompareOrder(
+  merged: ReadonlyMap<string, AppliedNormalization>,
+): AppliedNormalization[] {
+  const rank = (e: AppliedNormalization) =>
+    e.names.map((n) => NORMALIZATIONS.indexOf(n));
+  return [...merged.values()].sort((x, y) => {
+    if (x.names.length !== y.names.length)
+      return x.names.length - y.names.length;
+    const [rx, ry] = [rank(x), rank(y)];
+    const at = rx.findIndex((r, i) => r !== ry[i]);
+    return at < 0 ? 0 : rx[at] - ry[at];
+  });
+}
+
+// A bridge adjusts the original (`a`) one way, and switching its normalization
+// off takes it away.
+function bridge(
+  a: BpmnProcess,
+  b: BpmnProcess,
+  off: ReadonlySet<NormalizationName>,
+): BpmnProcess {
+  return off.has('dangling-error-reference')
+    ? a
+    : withDanglingErrorDeclarations(a, b);
+}
+
+// One way only: an error code the original uses without declaring it (an
+// `errorRef` that resolved to no root) is emitted as a `bpmn:error` of that
+// code, so a rebuild declaration of it is expected. The rebuild cannot invent
+// a message, so a declaration carrying one is a real change, as is a rebuild
+// that loses a declaration the original has.
+function withDanglingErrorDeclarations(
+  a: BpmnProcess,
+  b: BpmnProcess,
+): BpmnProcess {
+  const declared = new Set((a.errorDecls ?? []).map((d) => d.code));
+  const used = eventIdentities(a).errorCodes;
+  const added = (b.errorDecls ?? []).filter(
+    (d) => d.message === undefined && used.has(d.code) && !declared.has(d.code),
+  );
+  return added.length === 0
+    ? a
+    : { ...a, errorDecls: [...(a.errorDecls ?? []), ...added] };
 }
 
 // Expressions are canonicalized before ids: a minted coordinate name embeds
@@ -88,9 +186,10 @@ function reduce(
   ir: BpmnProcess,
   off: ReadonlySet<NormalizationName> = new Set(),
 ): BpmnProcess {
+  const scripted = lowercaseScriptFormats(trimDocumentation(ir));
   const expressions = off.has('expression-parse-trees')
-    ? ir
-    : canonicalExpressions(ir);
+    ? scripted
+    : canonicalExpressions(scripted);
   const normalized = normalizeIr(
     off.has('synthesized-ids')
       ? expressions
@@ -148,39 +247,48 @@ function withoutImplicitEnds<T extends FlowContainer>(container: T): T {
 // `synthesized-ids` off re-labels an existing difference's key, which would
 // read as a new one. A normalization is needed when switching it off alone
 // yields a difference. Two that overlap (each suffices alone) are needed by
-// neither, so the smallest jointly needed groups stand in for them.
-function needed(
-  original: BpmnProcess,
-  bridged: BpmnProcess,
-  b: BpmnProcess,
-): AppliedNormalization[] {
-  const a = (off: ReadonlySet<NormalizationName>) =>
-    off.has('default-history-time-to-live') ? original : bridged;
+// neither, so the smallest jointly needed groups over the names not needed
+// singly stand in for them.
+function needed(original: BpmnProcess, b: BpmnProcess): AppliedNormalization[] {
+  const rebuilds = new Map<string, BpmnProcess>();
+  const rebuild = (off: ReadonlySet<NormalizationName>): BpmnProcess => {
+    const key = [...off].sort().join();
+    if (!rebuilds.has(key)) rebuilds.set(key, reduce(b, off));
+    return rebuilds.get(key)!;
+  };
   const switchedOff = (names: NormalizationName[]) => {
     const off = new Set(names);
-    const added = diffModels(reduce(a(off), off), reduce(b, off));
+    const added = diffModels(
+      reduce(bridge(original, b, off), off),
+      rebuild(off),
+    );
     const elements = [...new Set(added.map(keyOf))].sort();
     return { added: added.length, entry: { names, elements } };
   };
 
-  const singles = NORMALIZATIONS.map((n) => switchedOff([n]))
-    .filter(({ added }) => added > 0)
-    .map(({ entry }) => entry);
-  if (singles.length > 0) return singles;
-
   const allOff = new Set(NORMALIZATIONS);
-  const identicalWithEverythingOff =
-    stable(reduce(original, allOff)) === stable(reduce(b, allOff));
-  if (identicalWithEverythingOff) return [];
+  if (stable(reduce(original, allOff)) === stable(rebuild(allOff))) return [];
 
-  for (let size = 2; size <= NORMALIZATIONS.length; size++) {
-    const groups = subsets(NORMALIZATIONS, size)
-      .map(switchedOff)
-      .filter(({ added }) => added > 0)
-      .map(({ entry }) => entry);
-    if (groups.length > 0) return groups;
+  const singles = NORMALIZATIONS.map((n) => switchedOff([n])).filter(
+    ({ added }) => added > 0,
+  );
+  const rest = NORMALIZATIONS.filter(
+    (n) => !singles.some(({ entry }) => entry.names[0] === n),
+  );
+  const groups: AppliedNormalization[] = [];
+  // Switching every remaining one off at once adds nothing when none of them
+  // is needed, alone or in a group.
+  if (switchedOff(rest).added > 0) {
+    for (let size = 2; size <= rest.length; size++) {
+      for (const names of subsets(rest, size)) {
+        if (groups.some((g) => g.names.every((n) => names.includes(n))))
+          continue;
+        const { added, entry } = switchedOff(names);
+        if (added > 0) groups.push(entry);
+      }
+    }
   }
-  return [];
+  return [...singles.map(({ entry }) => entry), ...groups];
 }
 
 function subsets<T>(xs: readonly T[], size: number): T[][] {
@@ -320,25 +428,98 @@ const EXPRESSION_KEYS =
   /^(conditionExpression|condition|expression|value|source|collection|cardinality|completionCondition|delegateExpression|code|stringValue)$/;
 const EXPRESSION_BODY = /^[$#]\{[\s\S]*\}$/;
 
-// A body in the JUEL subset compares by parse tree; a raw body stays verbatim.
+const INT_TEXT = /^-?\d+$/;
+
+// A body in the JUEL subset compares by parse tree, whichever opener it has,
+// since the engine evaluates `#{` and `${` the same way; a raw body stays
+// verbatim. The `$` prefix is part of the form that callers parse.
+//
+// The engine trims the text of a sequence flow condition and of a conditional
+// event condition (UEL and script alike) before it parses it, reads a
+// condition that is the constant `true` like no condition at all, and parses a
+// loop cardinality without a template as an integer. Other texts, such as
+// completion conditions and script task code, are read as written. The engine
+// trims by `String.trim`, which `javaTrim` mirrors; JavaScript's `trim()`
+// also strips U+00A0 and U+FEFF, which the engine keeps.
 function canonicalExpressions<T>(value: T): T {
   if (Array.isArray(value)) return value.map(canonicalExpressions) as T;
   if (value === null || typeof value !== 'object') return value;
   const o = value as Record<string, unknown>;
   return Object.fromEntries(
-    Object.keys(o).map((k) => {
-      const v = o[k];
-      if (typeof v !== 'string' || !EXPRESSION_KEYS.test(k)) {
-        return [k, canonicalExpressions(v)];
+    Object.keys(o).flatMap((k): [string, unknown][] => {
+      const flowCondition = k === 'conditionExpression' && 'sourceRef' in o;
+      const trimmed =
+        flowCondition || (k === 'condition' && o.kind === 'conditional');
+      const v = trimmed ? trimCondition(o[k]) : o[k];
+      // A property value and the code of another script language are
+      // literals the engine passes on as written.
+      const literal =
+        (k === 'value' && typeof o.key === 'string') ||
+        (k === 'code' && String(o.format).toLowerCase() !== 'juel');
+      if (typeof v !== 'string' || !EXPRESSION_KEYS.test(k) || literal) {
+        return [[k, canonicalExpressions(v)]];
       }
-      const body = v.trim();
-      if (!EXPRESSION_BODY.test(body)) return [k, v];
-      const parsed = parseJuel(body);
+      const text =
+        k === 'cardinality' && isIntCardinality(v) ? `\${${Number(v)}}` : v;
+      if (!EXPRESSION_BODY.test(text)) return [[k, text]];
+      const parsed = parseJuel(text);
+      if (flowCondition && isConstantTrueBody(text)) return [];
       return [
-        k,
-        parsed.kind === 'structured' ? body[0] + stable(parsed.expr) : v,
+        [k, parsed.kind === 'structured' ? '$' + stable(parsed.expr) : text],
       ];
     }),
+  ) as T;
+}
+
+function trimCondition(condition: unknown): unknown {
+  if (typeof condition === 'string') return javaTrim(condition);
+  if (condition !== null && typeof condition === 'object') {
+    const script = condition as { code?: unknown };
+    if (typeof script.code === 'string') {
+      return { ...script, code: javaTrim(script.code) };
+    }
+  }
+  return condition;
+}
+
+// `Integer.parseInt` reads the text as it stands, so no surrounding space.
+function isIntCardinality(text: string): boolean {
+  const n = Number(text);
+  return INT_TEXT.test(text) && n >= -(2 ** 31) && n < 2 ** 31;
+}
+
+// The engine trims each documentation text, so only its trimmed form is
+// content. A whitespace-only text stays present as `""`.
+function trimDocumentation<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(trimDocumentation) as T;
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k,
+      k === 'documentation' && typeof v === 'string'
+        ? javaTrim(v)
+        : trimDocumentation(v),
+    ]),
+  ) as T;
+}
+
+// The engine looks a script engine up by its lower-cased language
+// (`ScriptingEngines.getScriptEngineForLanguage`), so case never matters,
+// wherever the script sits.
+function lowercaseScriptFormats<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(lowercaseScriptFormats) as T;
+  if (value === null || typeof value !== 'object') return value;
+  const o = value as Record<string, unknown>;
+  const scripted =
+    (o.kind === 'script' || o.kind === 'scriptTask') &&
+    typeof o.format === 'string';
+  return Object.fromEntries(
+    Object.entries(o).map(([k, v]) => [
+      k,
+      scripted && k === 'format'
+        ? (v as string).toLowerCase()
+        : lowercaseScriptFormats(v),
+    ]),
   ) as T;
 }
 
@@ -422,7 +603,11 @@ function ownContent(el: object): Record<string, unknown> {
 export function modelSignature(ir: BpmnProcess): string[] {
   return [
     ...new Set(
-      containerSignature(canonicalizeCoordinateIds(canonicalExpressions(ir))),
+      containerSignature(
+        canonicalizeCoordinateIds(
+          canonicalExpressions(lowercaseScriptFormats(trimDocumentation(ir))),
+        ),
+      ),
     ),
   ].sort();
 }
@@ -434,12 +619,13 @@ function containerSignature(container: BpmnProcess): string[] {
     outgoing.set(f.sourceRef, [...(outgoing.get(f.sourceRef) ?? []), f]);
   }
 
-  // A settings-free exclusive gateway is pure routing that a hoist or a loop
-  // printed as a `goto` adds or removes; its flow conditions still label the
-  // route. Any other gateway changes how the route runs.
+  // A settings-free, unnamed exclusive gateway is pure routing that a hoist or
+  // a loop printed as a `goto` adds or removes; its flow conditions still label
+  // the route. Any other gateway changes how the route runs, or carries a
+  // label the route must keep.
   // A join synchronizes its incoming flows, so their number is part of it.
   const gatewayMark = (el: FlowElement): string | undefined => {
-    const { name: _name, ...settings } = ownContent(el);
+    const settings = ownContent(el);
     if (el.kind === 'exclusiveGateway' && Object.keys(settings).length === 1) {
       return undefined;
     }
@@ -465,14 +651,19 @@ function containerSignature(container: BpmnProcess): string[] {
       for (const f of outgoing.get(at) ?? []) {
         const route = [...labels];
         const rank = ranked.includes(f) ? `#${ranked.indexOf(f)} ` : '';
-        if (f.conditionExpression !== undefined) {
-          route.push(`if ${rank}${f.conditionExpression}`);
-        } else if (
+        // The engine never evaluates the condition of a default flow.
+        if (
           source !== undefined &&
           'defaultFlowId' in source &&
           source.defaultFlowId === f.id
         ) {
           route.push('else');
+        } else if (f.conditionExpression !== undefined) {
+          route.push(`if ${rank}${conditionKey(f.conditionExpression)}`);
+        }
+        // Listeners run on this route only, so they label it like a condition.
+        if (f.takeListeners !== undefined) {
+          route.push(`take ${stable(f.takeListeners)}`);
         }
         const target = byId.get(f.targetRef);
         if (target !== undefined && isGateway(target)) {

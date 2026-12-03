@@ -3,8 +3,9 @@
  * reference shows its declaration with no case of its own.
  */
 
-import type { AstNode } from 'langium';
+import { GrammarAST, type AstNode, type MaybePromise } from 'langium';
 import { MultilineCommentHoverProvider } from 'langium/lsp';
+import type { Hover } from 'vscode-languageserver-types';
 import {
   isCodeDecl,
   isLiteralString,
@@ -19,6 +20,9 @@ import {
   attributeBlockRuleOf,
   EVENT_CODE_FIELD,
   EVENT_MESSAGE_FIELD,
+  STEP_ROUTES_WORD,
+  STOP_WORD,
+  withArticle,
 } from './vocabulary.js';
 import { isVariableSymbolNode } from './bpmn-script-references.js';
 import { settingsOf } from './paren-items.js';
@@ -38,8 +42,7 @@ function namedStatementHover(node: NamedStatement): string {
 }
 
 function codeDeclHover(decl: CodeDecl): string {
-  const article = /^[aeiou]/i.test(decl.kind) ? 'an' : 'a';
-  let line = `${article} ${decl.kind} '${decl.name}'`;
+  let line = `${withArticle(decl.kind)} '${decl.name}'`;
   // Not `declaredCodeOf`, which falls back to the name; an empty code is not quoted.
   const code = literalSetting(decl.items, EVENT_CODE_FIELD);
   if (code) line += ` with code "${code}"`;
@@ -55,7 +58,25 @@ function ownHoverContent(node: AstNode): string | undefined {
   return undefined;
 }
 
+const KEYWORD_HOVER: Readonly<Record<string, string>> = {
+  [STOP_WORD]:
+    'ends this path with no end event: the step before it has no outgoing flow, which Operaton ends as it ends a path at an end event',
+  [STEP_ROUTES_WORD]:
+    "conditions on the step's own outgoing flows: Operaton takes every flow whose condition holds, and the else flow only when none does",
+};
+
 export class BpmnScriptHoverProvider extends MultilineCommentHoverProvider {
+  protected override getKeywordHoverContent(
+    node: AstNode,
+  ): MaybePromise<Hover | undefined> {
+    const text = GrammarAST.isKeyword(node)
+      ? KEYWORD_HOVER[node.value]
+      : undefined;
+    return text === undefined
+      ? super.getKeywordHoverContent(node)
+      : { contents: { kind: 'markdown', value: text } };
+  }
+
   protected override async getAstNodeHoverContent(
     node: AstNode,
   ): Promise<string | undefined> {

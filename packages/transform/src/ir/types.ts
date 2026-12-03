@@ -17,6 +17,7 @@ import type {
   THROW_TRIGGERS,
   TimerJobKey,
   TimerKind,
+  VarType,
 } from '@bpmn-script/language';
 import { TIMER_JOB_KEYS } from '@bpmn-script/language';
 
@@ -28,14 +29,17 @@ export interface FlowContainer {
   sequenceFlows: SequenceFlow[];
 }
 
+/** The executable processes of one file, in document order. */
+export type BpmnDocument = readonly [BpmnProcess, ...BpmnProcess[]];
+
 export interface BpmnProcess extends FlowContainer, Named {
   /** Operaton runs only executable processes. */
   isExecutable: true;
   /** Distinct from the engine's deployment version. */
   versionTag?: string;
   /**
-   * Absent only for an imported process that sets none; the exporter then
-   * writes `HISTORY_TIME_TO_LIVE`.
+   * Absent when the process sets none; the compiler writes
+   * `HISTORY_TIME_TO_LIVE` for a script without the setting.
    */
   historyTimeToLive?: string;
   /**
@@ -45,6 +49,15 @@ export interface BpmnProcess extends FlowContainer, Named {
   candidateStarterGroups?: string;
   /** `operaton:isStartableInTasklist`; absent means the engine's default, `true`. */
   isStartableInTasklist?: boolean;
+  /**
+   * `operaton:jobPriority` and `operaton:taskPriority`, an integer or EL
+   * verbatim: the priority of every job and external task in the process
+   * that sets none of its own.
+   */
+  jobPriority?: string;
+  taskPriority?: string;
+  /** In the process's own `extensionElements`, run on the instance's start and end. */
+  executionListeners?: ExecutionListener[];
   /**
    * Codes in use in first-use order, then unused declared ones. Stored, not
    * derived, because a declared code emits its root even when unused and usage
@@ -73,7 +86,8 @@ export type FlowElement =
   | IntermediateCatchEvent
   | BoundaryEvent;
 
-function* eachElement(container: FlowContainer): Generator<FlowElement> {
+/** Every element of the container, nested subprocess contents included. */
+export function* eachElement(container: FlowContainer): Generator<FlowElement> {
   for (const el of container.flowElements) {
     yield el;
     if (el.kind === 'subProcess') yield* eachElement(el);
@@ -149,7 +163,9 @@ export function eventIdentities(container: FlowContainer): EventIdentities {
         }
         break;
       case 'message':
-        identities.messageNames.add(def.messageName);
+        if (def.messageName !== undefined) {
+          identities.messageNames.add(def.messageName);
+        }
         break;
       case 'signal':
         identities.signalNames.add(def.signalName);
@@ -162,6 +178,15 @@ export function eventIdentities(container: FlowContainer): EventIdentities {
 }
 
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
+
+/** The Operaton form type each field type writes. */
+export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {
+  string: 'string',
+  number: 'long',
+  boolean: 'boolean',
+  date: 'date',
+  enum: 'enum',
+};
 
 export type FormConstraintName = (typeof FORM_CONSTRAINT_NAMES)[number];
 
@@ -186,7 +211,65 @@ export interface FormFieldConstraint {
  */
 export interface ExtensionProperty {
   key: string;
-  value: string;
+  /** Absent when the document writes none; the engine stores `null` for it. */
+  value?: string;
+}
+
+/**
+ * A `bpmn:property` on a user task: the engine makes the task a scope and,
+ * when it starts, writes the variable named by `dst` from `src`, `srcExpr`,
+ * `link` or `linkExpr`; nothing reads the type or copies back. The write lands
+ * on the nearest scope that already holds that variable, else on the process
+ * instance, never on the task alone. `link` copies `src` once more and fails
+ * without it.
+ */
+export interface VariableDeclaration {
+  /** The property's `name` attribute. */
+  name: string;
+  /** Written as `operaton:type`; `string` writes none, the engine's default. */
+  type: VarType;
+  /** The property's `id`, when the document has one. */
+  id?: string;
+  /** Outer variable copied when the task starts. */
+  src?: string;
+  /** Expression evaluated against the outer scope for the starting value. */
+  srcExpr?: string;
+  /** Variable the starting value is written to. */
+  dst?: string;
+  /** Expression naming that variable. */
+  dstExpr?: string;
+  /** Outer variable the task's variable is linked to. */
+  link?: string;
+  /** Expression naming the linked variable. */
+  linkExpr?: string;
+}
+
+/**
+ * An `operaton:formProperty`, read from a user task's and the process's own
+ * start event's form handler beside `operaton:formData`.
+ */
+export interface FormProperty {
+  id: string;
+  /** Written as `name`, the label shown for the property. */
+  name?: string;
+  /** Absent for a property without a type, which the engine allows. */
+  type?: FormFieldType;
+  /** Read by the engine on a `date` property only. */
+  datePattern?: string;
+  /** The `operaton:value` entries of an `enum`, in document order. */
+  values?: FormFieldValue[];
+  /** Absent means the engine's default, `false`. */
+  required?: boolean;
+  /** Absent means the engine's default, `true`; false leaves it out of the form data. */
+  readable?: boolean;
+  /** Absent means the engine's default, `true`; false refuses a submitted value. */
+  writable?: boolean;
+  /** The process variable read and written; the property's id when absent. */
+  variable?: string;
+  /** Read and written instead of the variable when set alone. */
+  expression?: string;
+  /** Written as `default`, an expression. */
+  defaultValue?: string;
 }
 
 /**
@@ -204,6 +287,12 @@ export interface FormField {
   values?: FormFieldValue[];
   constraints?: FormFieldConstraint[];
   properties?: ExtensionProperty[];
+  /**
+   * Serialized as the owning `operaton:formData`'s `businessKey`, naming this
+   * field's id; on submit the engine skips that field's conversion and
+   * validation and still stores the value.
+   */
+  businessKey?: true;
 }
 
 /**
@@ -227,11 +316,15 @@ export type EventDefinition =
     }
   | {
       /**
-       * No `activityRef`, so a throw compensates its whole scope.
        * `waitForCompletion` is unmodeled: moddle defaults it to `true` and the
        * engine warns on any other value.
        */
       kind: 'compensation';
+      /**
+       * Only on a throw: compensates this activity of the throw's level
+       * instead of the whole scope.
+       */
+      activityRef?: string;
     }
   | {
       kind: 'terminate';
@@ -241,12 +334,23 @@ export type EventDefinition =
     }
   | {
       kind: 'message';
-      /** Also the dedupe key: one name, one root element. */
-      messageName: string;
+      /**
+       * Keys one root element per name. Absent only on an intermediate throw
+       * or end event, because the engine never reads a thrown message's
+       * reference. A catch, start or boundary always carries one.
+       */
+      messageName?: string;
     }
   | {
       kind: 'signal';
       signalName: string;
+      /**
+       * The payload settings exist only on a throw, where the engine reads
+       * them off the definition element; a catch never carries them.
+       */
+      async?: true;
+      businessKey?: string;
+      inMappings?: CallVariableMapping[];
     }
   | {
       kind: 'timer';
@@ -258,9 +362,12 @@ export type EventDefinition =
     }
   | {
       kind: 'conditional';
-      /** Raw `${...}` body. */
-      condition: string;
+      condition: ConditionValue;
       conditionDocumentation?: string;
+      /** Re-evaluate only on a change of this variable; compared as written. */
+      variableName?: string;
+      /** Kinds of change (create, update, delete) that re-evaluate; comma-separated as written. */
+      variableEvents?: string;
     }
   | {
       kind: 'link';
@@ -350,8 +457,9 @@ export function splitTimerJobSettings<T extends JobSettings>(
 }
 
 /**
- * Gateways extend `JobSettings` directly and take no listeners: a synthesized
- * gateway has no textual identity to author one against.
+ * Every flow node's job settings and execution listeners, gateways included.
+ * The process carries its own listeners in
+ * {@link BpmnProcess.executionListeners}.
  */
 export interface EngineAttributes extends JobSettings {
   executionListeners?: ExecutionListener[];
@@ -444,19 +552,36 @@ export type IoValue =
       entries: { key: string; value: IoValue }[];
     };
 
-export type ScriptValue = {
-  kind: 'script';
+/** Operaton runs the file at `resource` in place of `code` whenever it is set. */
+export interface ScriptSource {
   format: string;
   code: string;
-};
+  resource?: string;
+}
+
+export type ScriptValue = { kind: 'script' } & ScriptSource;
 
 /**
- * A `value` opening with `${` is written as an `operaton:expression` child,
- * anything else as a `stringValue` attribute.
+ * A UEL body with its wrapper (`"${amount > 1000}"`), or the script Operaton
+ * runs for a condition that declares a `language`. The engine trims a
+ * condition's text before running it, so a script's `code` is stored trimmed.
+ */
+export type ConditionValue = string | ScriptValue;
+
+/**
+ * A `value` holding `${` or `#{` anywhere is written as an
+ * `operaton:expression` child (the engine evaluates text around a template as
+ * one string) unless `literal` is set, anything else as a `stringValue`
+ * attribute.
  */
 export interface FieldInjection {
   name: string;
   value: string;
+  /**
+   * Set only when `value` holds `${` or `#{` and the engine injects it as text
+   * (a `stringValue` attribute or an `operaton:string` child).
+   */
+  literal?: true;
 }
 
 /**
@@ -493,10 +618,34 @@ export interface TaskListener {
   timer?: Extract<EventDefinition, { kind: 'timer' }>;
 }
 
-export interface StartEvent extends EngineAttributes, Named {
+/** Shared by a user task and a start, the two owners Operaton opens a form on. */
+export interface FormReference {
+  formKey?: string;
+  formRef?: FormRef;
+}
+
+/**
+ * Operaton refuses a reference without a binding where it parses the form, on
+ * a user task and the initial start. On another start it ignores the
+ * reference, so the authored shape is kept: `binding` may be absent, and
+ * `version` holds a version written beside a `latest` or `deployment` binding.
+ */
+export interface FormRef {
+  key: string;
+  binding?: VersionBinding;
+  version?: string;
+}
+
+/**
+ * A form reference opens only on the process's default start; the engine
+ * ignores one anywhere else.
+ */
+export interface StartEvent extends EngineAttributes, FormReference, Named {
   kind: 'startEvent';
   id: string;
   formFields?: FormField[];
+  /** Read only on the process's own start, never on a sub-process's. */
+  formProperties?: FormProperty[];
   eventDefinition?: EventDefinition;
   /** The variable the engine writes the starting user's id into. */
   initiator?: string;
@@ -510,6 +659,14 @@ export interface EndEvent extends EngineAttributes, Named {
   kind: 'endEvent';
   id: string;
   eventDefinition?: EndEventDefinition;
+  /** In the event's own `operaton:inputOutput`. */
+  inputParameters?: IoParameter[];
+  /**
+   * Always absent: Operaton refuses to deploy an end event with an output
+   * parameter. Declared so code reading both lists off any mapped element
+   * still compiles.
+   */
+  outputParameters?: never;
   /**
    * What actually sends a thrown message; without it the throw only records.
    * Serializes onto the message definition, not the event.
@@ -517,28 +674,32 @@ export interface EndEvent extends EngineAttributes, Named {
   binding?: ServiceTaskBinding;
 }
 
-/** An error has no emit form: raising one always ends its path. */
-export interface IntermediateThrowEvent extends EngineAttributes {
+/**
+ * An error has no emit form: raising one always ends its path. The parameters
+ * serialize onto the event, a thrown message's binding onto its definition.
+ */
+export interface IntermediateThrowEvent extends EngineAttributes, IoMapped {
   kind: 'intermediateThrowEvent';
   id: string;
   eventDefinition: EmitEventDefinition;
   binding?: ServiceTaskBinding;
 }
 
-export interface IntermediateCatchEvent extends EngineAttributes {
+export interface IntermediateCatchEvent extends EngineAttributes, IoMapped {
   kind: 'intermediateCatchEvent';
   id: string;
   eventDefinition: CatchEventDefinition;
 }
 
-export interface UserTask extends EngineAttributes, IoMapped, Activity, Named {
+export interface UserTask
+  extends EngineAttributes, IoMapped, FormReference, Activity, Named {
   kind: 'userTask';
   id: string;
   assignee?: string;
-  formKey?: string;
-  /** Operaton refuses to deploy a form reference without a binding. */
-  formRef?: { key: string; binding: VersionBinding };
   formFields?: FormField[];
+  formProperties?: FormProperty[];
+  /** The engine's `operaton:property` entries, which put the task in a scope of its own. */
+  variableDeclarations?: VariableDeclaration[];
   candidateGroups?: string;
   candidateUsers?: string;
   dueDate?: string;
@@ -570,14 +731,40 @@ export type ServiceTaskBinding =
   | {
       kind: 'decision';
       decisionRef: string;
-      binding?: VersionBinding;
+      binding?: CallableBinding;
+      /** Absent means the caller's own tenant. Text or an expression. */
+      tenantId?: string;
       mapDecisionResult?: DecisionResultMapping;
     }
   | {
       kind: 'builtin';
       type: BuiltinTaskType;
       fields?: FieldInjection[];
-    };
+    }
+  | ConnectorBinding;
+
+/**
+ * Input parameters are written into the connector's request and set no
+ * variable; output parameters read its response and set process variables.
+ * Both lists keep document order and are absent rather than empty.
+ */
+export interface ConnectorBinding {
+  kind: 'connector';
+  connectorId: string;
+  inputParameters?: IoParameter[];
+  outputParameters?: IoParameter[];
+}
+
+/**
+ * The text a condition holds: the UEL body, a script's code, or the path of a
+ * loaded script.
+ */
+export function conditionSource(condition: ConditionValue): string {
+  if (typeof condition === 'string') return condition;
+  return condition.code === '' && condition.resource !== undefined
+    ? condition.resource
+    : condition.code;
+}
 
 /** The IR side of `FIELD_BINDING_KEYS` in the language package. */
 export function carriesFields(
@@ -608,12 +795,11 @@ export interface ServiceTask
 }
 
 export interface ScriptTask
-  extends EngineAttributes, IoMapped, Activity, Named {
+  extends EngineAttributes, IoMapped, Activity, Named, ScriptSource {
   kind: 'scriptTask';
   id: string;
   /** Canonical Operaton `scriptFormat`. */
   format: string;
-  code: string;
   resultVariable?: string;
 }
 
@@ -633,24 +819,24 @@ export interface ReceiveTask
   messageName?: string;
 }
 
-export interface ExclusiveGateway extends JobSettings, Named {
+export interface ExclusiveGateway extends EngineAttributes, Named {
   kind: 'exclusiveGateway';
   id: string;
   defaultFlowId?: string;
 }
 
-export interface ParallelGateway extends JobSettings, Named {
+export interface ParallelGateway extends EngineAttributes, Named {
   kind: 'parallelGateway';
   id: string;
 }
 
-export interface InclusiveGateway extends JobSettings, Named {
+export interface InclusiveGateway extends EngineAttributes, Named {
   kind: 'inclusiveGateway';
   id: string;
   defaultFlowId?: string;
 }
 
-export interface EventBasedGateway extends JobSettings, Named {
+export interface EventBasedGateway extends EngineAttributes, Named {
   kind: 'eventBasedGateway';
   id: string;
 }
@@ -671,6 +857,43 @@ const GATEWAY_KINDS: Record<Gateway['kind'], true> = {
 
 export function isGateway(el: FlowElement): el is Gateway {
   return el.kind in GATEWAY_KINDS;
+}
+
+/** The event sub-process an `on` handler lowers to. */
+export function isHandler(el: FlowElement): el is SubProcess {
+  return el.kind === 'subProcess' && el.triggeredByEvent === true;
+}
+
+/**
+ * Tasks, calls and embedded sub-processes: the kinds `BpmnParse` can mark
+ * `isForCompensation`, and the ones that carry routes and a derived name.
+ */
+export function isActivity(el: FlowElement): el is Extract<
+  FlowElement,
+  {
+    kind:
+      | 'userTask'
+      | 'serviceTask'
+      | 'scriptTask'
+      | 'task'
+      | 'receiveTask'
+      | 'callActivity'
+      | 'subProcess';
+  }
+> {
+  switch (el.kind) {
+    case 'userTask':
+    case 'serviceTask':
+    case 'scriptTask':
+    case 'task':
+    case 'receiveTask':
+    case 'callActivity':
+      return true;
+    case 'subProcess':
+      return !isHandler(el);
+    default:
+      return false;
+  }
 }
 
 export function gatewayDefaultFlowId(gateway: Gateway): string | undefined {
@@ -699,6 +922,14 @@ export interface SubProcess
 
 export type VersionBinding =
   { kind: CallBindingValue } | { kind: 'version'; version: string };
+
+/**
+ * What a call or decision step resolves its callee by: a {@link VersionBinding}
+ * or the version tag the callee carries. Operaton has no tag lookup for a
+ * case, and refuses it on a form reference, so those keep `VersionBinding`.
+ */
+export type CallableBinding =
+  VersionBinding | { kind: 'versionTag'; versionTag: string };
 
 /**
  * `target` is the receiving side: the callee for an in-mapping, the caller for
@@ -730,9 +961,14 @@ export interface CallActivity
   extends EngineAttributes, IoMapped, Activity, Named {
   kind: 'callActivity';
   id: string;
+  /** The process key, or the case key when {@link calls} is `'case'`. */
   calledElement: string;
+  /** Absent calls a process. */
+  calls?: 'case';
   /** Absent means the engine default, latest. */
-  binding?: VersionBinding;
+  binding?: CallableBinding;
+  /** Absent means the caller's own tenant. Text or an expression. */
+  tenantId?: string;
   businessKey?: string;
   mapper?: CallVariableMapper;
   inMappings?: CallVariableMapping[];
@@ -741,15 +977,20 @@ export interface CallActivity
 
 /**
  * Outgoing flow but no incoming, so `cfg-analysis.ts` wires it to the
- * container's virtual entry.
+ * container's virtual entry. A compensation boundary has no flow at all.
  */
 export interface BoundaryEvent extends EngineAttributes {
   kind: 'boundaryEvent';
   id: string;
   /** BPMN requires the host in this same container. */
   attachedToRef: string;
-  /** Never compensation, which BPMN attaches through a `bpmn:association`. */
   eventDefinition: EventDefinition;
+  /**
+   * Id of the activity in the same container the boundary's
+   * `bpmn:association` targets; only with a compensation definition. The
+   * activity has no sequence flow.
+   */
+  compensationHandler?: string;
   /** Stored only when non-interrupting; never with an `error` definition. */
   cancelActivity?: false;
 }
@@ -758,7 +999,11 @@ export interface SequenceFlow {
   id: string;
   sourceRef: string;
   targetRef: string;
-  /** Includes the wrapper, e.g. `"${amount > 1000}"`. */
-  conditionExpression?: string;
+  conditionExpression?: ConditionValue;
   conditionDocumentation?: string;
+  /**
+   * Run in order when a token takes the flow, written as `take` listeners;
+   * the engine never reads an `event` on them.
+   */
+  takeListeners?: ListenerBinding[];
 }

@@ -21,7 +21,12 @@ import type { ImportWarning } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { normalizeIr } from './helpers/normalize-ir.js';
-import { parseToAst, printDsl, validate } from './helpers/pipeline.js';
+import {
+  onlyProcess,
+  parseToAst,
+  printDsl,
+  validate,
+} from './helpers/pipeline.js';
 
 // moddle declares `GlobalScriptTask.script` an attribute where the XSD has an
 // element; the root's unparsable child must not be reported again on the process.
@@ -34,6 +39,7 @@ const FIXTURE = bpmnDoc(
   '    <bpmn:startEvent id="S" />\n' +
     '    <bpmn:exclusiveGateway id="Decide" default="Flow_Decide_Review" />\n' +
     '    <bpmn:manualTask id="SignOff" />\n' +
+    '    <bpmn:userTask id="Escalate" operaton:assignee="demo" />\n' +
     '    <bpmn:userTask id="Review" operaton:assignee="demo">\n' +
     '      <bpmn:standardLoopCharacteristics />\n' +
     '    </bpmn:userTask>\n' +
@@ -46,15 +52,19 @@ const FIXTURE = bpmnDoc(
     // A free variable here would draw an unrelated "not declared" diagnostic.
     '      <bpmn:conditionExpression operaton:resource="deployment://check.groovy">${1 &lt; 2}</bpmn:conditionExpression>\n' +
     '    </bpmn:sequenceFlow>\n' +
+    // The same path beside a language is a loaded script and draws no warning.
+    '    <bpmn:sequenceFlow id="Flow_Decide_Escalate" sourceRef="Decide" targetRef="Escalate">\n' +
+    '      <bpmn:conditionExpression language="groovy" operaton:resource="deployment://check.groovy" />\n' +
+    '    </bpmn:sequenceFlow>\n' +
     '    <bpmn:sequenceFlow id="Flow_Decide_Review" sourceRef="Decide" targetRef="Review" />\n' +
     '    <bpmn:sequenceFlow id="Flow_SignOff_E" sourceRef="SignOff" targetRef="E" />\n' +
+    '    <bpmn:sequenceFlow id="Flow_Escalate_E" sourceRef="Escalate" targetRef="E" />\n' +
     '    <bpmn:sequenceFlow id="Flow_Review_E" sourceRef="Review" targetRef="E" />',
   GLOBAL_SCRIPT_TASK_ROOT,
 );
 
 const IMPORTED_FLOW_NOTE =
-  'note: BPMNscript imports the executable flow and the engine settings on ' +
-  'its steps, and nothing declared or drawn beside it';
+  'note: BPMNscript imports only the executable flow and the Operaton settings of its steps';
 
 const dataDropped = (tag: string, id: string) =>
   dataConstructDropMessage(`'bpmn:${tag}' element '${id}'`);
@@ -90,8 +100,7 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
     category: 'extensionAttribute',
     message:
       "setting 'operaton:resource' on 'Flow_Decide_SignOff' was not imported\n" +
-      "note: it only takes effect alongside a 'language' attribute\n" +
-      'note: on its own the condition runs as the expression written in the body',
+      "note: Operaton reads it only beside a 'language' attribute",
   },
   {
     elementId: 'G3',
@@ -101,12 +110,17 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
 ];
 
 it('a document holding every construct the import converts warns exactly per the contract and prints a clean, equivalent script', async () => {
-  const { ir, warnings } = await xmlToIr(FIXTURE);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(FIXTURE);
   expect(warnings).toEqual(EXPECTED_WARNINGS);
   const dsl = printDsl(ir);
   const { diagnostics } = await validate(dsl);
   expect(diagnostics).toEqual([]);
-  expect(normalizeIr(astToIr(await parseToAst(dsl)))).toEqual(normalizeIr(ir));
+  expect(normalizeIr(onlyProcess(astToIr(await parseToAst(dsl))))).toEqual(
+    normalizeIr(ir),
+  );
 });
 
 // Labels equal to the id in words are the ones an import may wrongly treat as
@@ -139,7 +153,10 @@ it('every label written on a surface that carries one survives XML -> script -> 
         ([, id, name]) => [id, name],
       ),
     );
-  const { ir, warnings } = await xmlToIr(LABELLED);
+  const {
+    processes: [ir],
+    warnings,
+  } = await xmlToIr(LABELLED);
   expect(warnings).toEqual([]);
   const rebuilt = await irToXml(astToIr(await parseToAst(printDsl(ir))));
   const kept = names(rebuilt);
@@ -174,8 +191,8 @@ const oneStep = (id: string, element: string, extra = '') =>
       extra,
   );
 
-const CONNECTOR =
-  '<bpmn:extensionElements><operaton:connector><operaton:connectorId>http-connector' +
+const connector = (id: string) =>
+  `<bpmn:extensionElements><operaton:connector><operaton:connectorId>${id}` +
   '</operaton:connectorId></operaton:connector></bpmn:extensionElements>';
 
 const COMPENSATED_ROOM =
@@ -187,159 +204,91 @@ const COMPENSATED_ROOM =
 const association = (target: string) =>
   `\n    <bpmn:association id="Assoc1" sourceRef="CompensationBoundary" targetRef="${target}" />`;
 
-// Notes several refusals share.
-const CONNECTOR_NOTES = [
-  "note: the Connect plugin runs it in place of whatever 'operaton:class', 'expression', 'delegateExpression' or 'type' names beside it",
-  'note: an engine without the plugin runs that binding instead of it, so the same file has two possible executions',
-  'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, or a decision reference on a business rule task',
-  "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, and 'operaton:decisionRef'",
-];
-const COMPENSATION_BOUNDARY_REFUSAL = [
-  "element 'CompensationBoundary' cannot be imported: a compensation boundary event is not imported",
-  "note: BPMN attaches compensation through 'isForCompensation' and a 'bpmn:association' on the activity being compensated, not a boundary event",
-  "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-].join('\n');
 const SUPPORTED_ELEMENTS_NOTE =
-  'note: BPMNscript imports start and end events, throws, emits, boundary events, event handlers, plain tasks, user tasks, service tasks, send tasks, receive tasks, business rule tasks, script tasks, exclusive gateways, parallel gateways, inclusive gateways, event-based gateways, embedded subprocesses, attempt blocks, call activities and sequence flows';
+  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and non-complex gateways';
 
 describe('every construct the import refuses names itself in its own message', () => {
   it.each([
     [
-      'a scripted condition expression names the language it would run in',
+      'a scripted condition with an empty language states that Operaton refuses to deploy it',
       bpmnDoc(
         '    <bpmn:startEvent id="S" />\n' +
           '    <bpmn:userTask id="T" />\n' +
           '    <bpmn:endEvent id="E" />\n' +
           '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T">\n' +
-          '      <bpmn:conditionExpression language="groovy">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
+          '      <bpmn:conditionExpression language="">${amount &gt; 1000}</bpmn:conditionExpression>\n' +
           '    </bpmn:sequenceFlow>\n' +
           '    <bpmn:sequenceFlow id="Flow_T_E" sourceRef="T" targetRef="E" />',
       ),
       UnsupportedConditionExpressionError,
       [
-        "condition on 'Flow_S_T' cannot be imported: it declares 'language=\"groovy\"'",
-        'note: Operaton runs it in a script engine rather than evaluating it as UEL',
-        "note: BPMNscript writes a condition as a 'tFormalExpression', which Operaton evaluates as UEL",
-        'note: a condition of another type, or one Operaton hands to a script engine, has no spelling in BPMNscript',
+        "condition on 'Flow_S_T' cannot be imported: it declares an empty 'language'",
+        'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
     [
-      'a script task with a deployment resource names the resource',
+      'a script task loading from a scheme Operaton cannot read names the scheme',
       oneStep(
         'Compute',
         '<bpmn:scriptTask id="Compute" scriptFormat="javascript" ' +
-          'operaton:resource="deployment://check.groovy"><bpmn:script>1 + 1</bpmn:script></bpmn:scriptTask>',
+          'operaton:resource="file:///opt/check.js" />',
       ),
       UnsupportedExtensionFormError,
       [
-        "the Operaton extension content on 'Compute' cannot be imported: the script on 'Compute' names an external resource ('deployment://check.groovy')",
-        "note: 'ScriptUtil.getScript' runs the resource in place of the body, and only an inline body can be written here",
+        "element 'Compute' cannot be imported: its script has an unknown scheme",
+        "note: it loads from 'file://', and Operaton loads only classpath:// and deployment:// paths",
       ].join('\n'),
     ],
     [
-      'a connector as the only implementation names the connector',
+      'a connector without an id names the connector',
       oneStep(
         'Notify',
-        `<bpmn:serviceTask id="Notify">${CONNECTOR}</bpmn:serviceTask>`,
+        `<bpmn:serviceTask id="Notify">${connector(' ')}</bpmn:serviceTask>`,
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'Notify' uses an unsupported execution form: an 'operaton:connector' element",
-        ...CONNECTOR_NOTES,
+        "service task 'Notify' cannot be imported: it has a connector without a 'connectorId'",
+        'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
     [
-      'a connector beside a class names the connector, not the class',
+      'a class with a result variable beside a connector names the class, not the connector',
       oneStep(
         'NotifyBeta',
-        `<bpmn:serviceTask id="NotifyBeta" operaton:class="com.example.Svc">${CONNECTOR}</bpmn:serviceTask>`,
+        `<bpmn:serviceTask id="NotifyBeta" operaton:class="com.example.Svc" operaton:resultVariable="r">${connector('http-connector')}</bpmn:serviceTask>`,
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'NotifyBeta' uses an unsupported execution form: an 'operaton:connector' element",
-        ...CONNECTOR_NOTES,
+        "service task 'NotifyBeta' cannot be imported: its class has a result variable",
+        "note: Operaton refuses to deploy it (\"'resultVariableName' not supported for serviceTask elements using 'class'\")",
       ].join('\n'),
     ],
     [
-      'an unpaired isForCompensation activity falls back to the general wording',
-      oneStep(
-        'CancelReservation',
-        '<bpmn:serviceTask id="CancelReservation" operaton:class="com.example.Cancel" isForCompensation="true" />',
-      ),
-      UnsupportedEventFeatureError,
-      [
-        "element 'CancelReservation' cannot be imported: 'isForCompensation=\"true\"' marks this activity as excluded from normal flow",
-        "note: that is BPMN's boundary-event compensation-handler pattern, which BPMNscript cannot import",
-        "help: wrap the steps in their own subprocess and target it with 'on compensation'",
-      ].join('\n'),
-    ],
-    [
-      'an unpaired compensation boundary event falls back to the general wording',
-      oneStep('ReserveRoom', COMPENSATED_ROOM),
-      UnsupportedEventFeatureError,
-      COMPENSATION_BOUNDARY_REFUSAL,
-    ],
-    [
-      'a paired compensation triple names the compensated activity, the boundary, and the handler',
+      'a compensation handler without a boundary event names the handler',
       oneStep(
         'ReserveRoom',
-        COMPENSATED_ROOM +
-          '\n    <bpmn:userTask id="CancelReservation" isForCompensation="true" />',
-        association('CancelReservation'),
+        '<bpmn:serviceTask id="ReserveRoom" operaton:class="com.example.Reserve" />\n' +
+          '    <bpmn:serviceTask id="CancelReservation" operaton:class="com.example.Cancel" isForCompensation="true" />',
       ),
       UnsupportedEventFeatureError,
       [
-        "element 'CompensationBoundary' cannot be imported: boundary event 'CompensationBoundary' compensates 'ReserveRoom' through the handler 'CancelReservation' its 'bpmn:association' targets",
-        'note: a compensation boundary event is not imported',
-        'help: write it by hand instead',
-        '    subprocess Compensated_ReserveRoom {',
-        '      service ReserveRoom(class: "com.example.Reserve")',
-        '      on compensation {',
-        '        user CancelReservation',
-        '      }',
-        '    }',
+        "element 'CancelReservation' cannot be imported: the compensation handler has no boundary event",
+        'note: Operaton never runs it',
+        'help: connect it to a compensation boundary event of the activity it compensates',
       ].join('\n'),
     ],
     [
-      'a compensation association pointing at a non-handler falls back to the general wording',
+      'a compensation association pointing at a non-handler names the boundary and the target',
       oneStep(
         'ReserveRoom',
         COMPENSATED_ROOM + '\n    <bpmn:task id="NotAHandler" />',
         association('NotAHandler'),
       ),
       UnsupportedEventFeatureError,
-      COMPENSATION_BOUNDARY_REFUSAL,
-    ],
-    [
-      'an activityRef on a compensation definition names the attribute',
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          '    <bpmn:userTask id="T" />\n' +
-          '    <bpmn:endEvent id="ThrowUndo">\n' +
-          '      <bpmn:compensateEventDefinition id="d" activityRef="T" />\n' +
-          '    </bpmn:endEvent>\n' +
-          '    <bpmn:sequenceFlow id="Flow_S_T" sourceRef="S" targetRef="T" />\n' +
-          '    <bpmn:sequenceFlow id="Flow_T_ThrowUndo" sourceRef="T" targetRef="ThrowUndo" />',
-      ),
-      UnsupportedEventFeatureError,
       [
-        "element 'ThrowUndo' cannot be imported: a compensation definition targets one activity by reference ('activityRef=\"T\"')",
-        'note: BPMNscript always addresses the enclosing scope and cannot target a single activity',
-      ].join('\n'),
-    ],
-    [
-      'waitForCompletion="false" names the attribute',
-      bpmnDoc(
-        '    <bpmn:startEvent id="S" />\n' +
-          '    <bpmn:endEvent id="ThrowUndo">\n' +
-          '      <bpmn:compensateEventDefinition id="d" waitForCompletion="false" />\n' +
-          '    </bpmn:endEvent>\n' +
-          '    <bpmn:sequenceFlow id="Flow_S_ThrowUndo" sourceRef="S" targetRef="ThrowUndo" />',
-      ),
-      UnsupportedEventFeatureError,
-      [
-        "element 'ThrowUndo' cannot be imported: a compensation definition sets 'waitForCompletion=\"false\"'",
-        'note: BPMNscript only imports the default behaviour, which waits for the compensation to complete',
+        "element 'CompensationBoundary' cannot be imported: its handler is not marked for compensation",
+        'note: Operaton refuses to deploy it ("compensation boundary catch must be connected to element with isForCompensation=true")',
+        "help: mark 'NotAHandler' with 'isForCompensation=\"true\"'",
       ].join('\n'),
     ],
     [

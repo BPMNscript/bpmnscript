@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_order-notification" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+  <bpmn:process id="order-notification" name="Order Notification" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="OrderPlaced">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="orderId" label="Order number" type="string" />
+          <operaton:formField id="customerMail" label="Customer address" type="string" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_OrderPlaced_PostOrder</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="PostOrder" name="Post the order to the shop">
+      <bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>http-connector</operaton:connectorId>
+          <operaton:inputOutput>
+            <operaton:inputParameter name="url">https://shop.example.com/orders</operaton:inputParameter>
+            <operaton:inputParameter name="method">POST</operaton:inputParameter>
+            <operaton:inputParameter name="headers">
+              <operaton:map>
+                <operaton:entry key="Content-Type">application/json</operaton:entry>
+                <operaton:entry key="Accept">application/json</operaton:entry>
+              </operaton:map>
+            </operaton:inputParameter>
+            <operaton:inputParameter name="payload">${orderId}</operaton:inputParameter>
+            <operaton:outputParameter name="status">${statusCode}</operaton:outputParameter>
+            <operaton:outputParameter name="shopOrderId">
+              <operaton:script scriptFormat="javascript">JSON.parse(response).id
+</operaton:script>
+            </operaton:outputParameter>
+          </operaton:inputOutput>
+        </operaton:connector>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_OrderPlaced_PostOrder</bpmn:incoming>
+      <bpmn:outgoing>Flow_PostOrder_MailCustomer</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sendTask id="MailCustomer" name="Mail the customer">
+      <bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>mail-send</operaton:connectorId>
+          <operaton:inputOutput>
+            <operaton:inputParameter name="to">${customerMail}</operaton:inputParameter>
+            <operaton:inputParameter name="subject">Your order was received</operaton:inputParameter>
+            <operaton:inputParameter name="text">Thank you for your order.</operaton:inputParameter>
+          </operaton:inputOutput>
+        </operaton:connector>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_PostOrder_MailCustomer</bpmn:incoming>
+      <bpmn:outgoing>Flow_MailCustomer_RateAddress</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:businessRuleTask id="RateAddress" name="Rate the delivery address">
+      <bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>soap-http-connector</operaton:connectorId>
+        </operaton:connector>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_MailCustomer_RateAddress</bpmn:incoming>
+      <bpmn:outgoing>Flow_RateAddress_ReportDelivery</bpmn:outgoing>
+    </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="ReportDelivery" name="Report the delivery">
+      <bpmn:extensionElements>
+        <operaton:connector>
+          <operaton:connectorId>http-connector</operaton:connectorId>
+          <operaton:inputOutput>
+            <operaton:inputParameter name="url">${reportBase}/deliveries</operaton:inputParameter>
+            <operaton:inputParameter name="Content Type">text/plain</operaton:inputParameter>
+            <operaton:outputParameter name="reportStatus">${statusCode}</operaton:outputParameter>
+          </operaton:inputOutput>
+        </operaton:connector>
+        <operaton:inputOutput>
+          <operaton:inputParameter name="reportBase">https://reports.example.com</operaton:inputParameter>
+          <operaton:outputParameter name="reported">${reportStatus == 200}</operaton:outputParameter>
+        </operaton:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_RateAddress_ReportDelivery</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReportDelivery_AnnounceShipment</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:intermediateThrowEvent id="AnnounceShipment">
+      <bpmn:incoming>Flow_ReportDelivery_AnnounceShipment</bpmn:incoming>
+      <bpmn:outgoing>Flow_AnnounceShipment_NotificationSent</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="Message_OrderShipped">
+        <bpmn:extensionElements>
+          <operaton:connector>
+            <operaton:connectorId>http-connector</operaton:connectorId>
+            <operaton:inputOutput>
+              <operaton:inputParameter name="url">https://shop.example.com/hooks/shipped</operaton:inputParameter>
+              <operaton:inputParameter name="method">POST</operaton:inputParameter>
+              <operaton:outputParameter name="hookStatus">${statusCode}</operaton:outputParameter>
+            </operaton:inputOutput>
+          </operaton:connector>
+        </bpmn:extensionElements>
+      </bpmn:messageEventDefinition>
+    </bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="NotificationSent" name="The customer is notified">
+      <bpmn:incoming>Flow_AnnounceShipment_NotificationSent</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_OrderPlaced_PostOrder" sourceRef="OrderPlaced" targetRef="PostOrder" />
+    <bpmn:sequenceFlow id="Flow_PostOrder_MailCustomer" sourceRef="PostOrder" targetRef="MailCustomer" />
+    <bpmn:sequenceFlow id="Flow_MailCustomer_RateAddress" sourceRef="MailCustomer" targetRef="RateAddress" />
+    <bpmn:sequenceFlow id="Flow_RateAddress_ReportDelivery" sourceRef="RateAddress" targetRef="ReportDelivery" />
+    <bpmn:sequenceFlow id="Flow_ReportDelivery_AnnounceShipment" sourceRef="ReportDelivery" targetRef="AnnounceShipment" />
+    <bpmn:sequenceFlow id="Flow_AnnounceShipment_NotificationSent" sourceRef="AnnounceShipment" targetRef="NotificationSent" />
+  </bpmn:process>
+  <bpmn:message id="Message_OrderShipped" name="OrderShipped" />
+  <bpmndi:BPMNDiagram id="BPMNDiagram_order-notification">
+    <bpmndi:BPMNPlane id="BPMNPlane_order-notification" bpmnElement="order-notification">
+      <bpmndi:BPMNShape id="OrderPlaced_di" bpmnElement="OrderPlaced">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="PostOrder_di" bpmnElement="PostOrder">
+        <dc:Bounds x="175" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="MailCustomer_di" bpmnElement="MailCustomer">
+        <dc:Bounds x="325" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="RateAddress_di" bpmnElement="RateAddress">
+        <dc:Bounds x="475" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReportDelivery_di" bpmnElement="ReportDelivery">
+        <dc:Bounds x="625" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="AnnounceShipment_di" bpmnElement="AnnounceShipment">
+        <dc:Bounds x="807" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NotificationSent_di" bpmnElement="NotificationSent">
+        <dc:Bounds x="957" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_OrderPlaced_PostOrder_di" bpmnElement="Flow_OrderPlaced_PostOrder">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="175" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_PostOrder_MailCustomer_di" bpmnElement="Flow_PostOrder_MailCustomer">
+        <di:waypoint x="275" y="70" />
+        <di:waypoint x="325" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_MailCustomer_RateAddress_di" bpmnElement="Flow_MailCustomer_RateAddress">
+        <di:waypoint x="425" y="70" />
+        <di:waypoint x="475" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_RateAddress_ReportDelivery_di" bpmnElement="Flow_RateAddress_ReportDelivery">
+        <di:waypoint x="575" y="70" />
+        <di:waypoint x="625" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReportDelivery_AnnounceShipment_di" bpmnElement="Flow_ReportDelivery_AnnounceShipment">
+        <di:waypoint x="725" y="70" />
+        <di:waypoint x="807" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_AnnounceShipment_NotificationSent_di" bpmnElement="Flow_AnnounceShipment_NotificationSent">
+        <di:waypoint x="843" y="70" />
+        <di:waypoint x="957" y="70" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

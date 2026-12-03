@@ -4,22 +4,33 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { EmptyFileSystem } from 'langium';
+import { AstUtils, EmptyFileSystem, GrammarAST } from 'langium';
 import {
+  ATTRIBUTE_BLOCK_RULES,
   CATCH_TRIGGERS,
   ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
   END_TRIGGERS,
   EXECUTION_LISTENER_EVENTS,
   FLAG_WORD_RULE,
+  fenceFor,
+  formPropertyBoolean,
+  LISTENER_BINDING_KEYS,
   ON_TRIGGERS,
+  parameterDirectionsFor,
+  SERVICE_TASK_BINDING_KEYS,
   SETTING_KEY_RULE,
   splitFencedScript,
   START_TRIGGERS,
   TASK_LISTENER_EVENTS,
+  TEMPLATE_START,
+  THROW_BINDING_KEYS,
   THROW_TRIGGERS,
   createBpmnScriptServices,
+  DECISION_MODIFIER_KEYS,
   reservedWordsOf,
+  STEP_ROUTES_WORD,
+  STOP_WORD,
 } from '@bpmn-script/language';
 
 const TEXTMATE_GRAMMAR = fileURLToPath(
@@ -76,6 +87,29 @@ describe('lists that must not drift apart', () => {
     expect(listenerEvents.filter((event) => triggers.has(event))).toEqual([]);
   });
 
+  test('a process listener takes exactly the execution listener events', () => {
+    const grammar =
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.Grammar;
+    const rule = grammar.rules.find((r) => r.name === 'ProcessListener');
+    const event = AstUtils.streamAst(rule!)
+      .filter(GrammarAST.isAssignment)
+      .find((assignment) => assignment.feature === 'event');
+    const words = AstUtils.streamAst(event!)
+      .filter(GrammarAST.isKeyword)
+      .map((keyword) => keyword.value)
+      .toArray();
+    expect(words).toEqual([...EXECUTION_LISTENER_EVENTS]);
+  });
+
+  test('the routes word and `stop` are grammar keywords', () => {
+    const reserved = reservedWordsOf(
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.Grammar,
+    );
+    expect(
+      [STEP_ROUTES_WORD, STOP_WORD].filter((word) => reserved.has(word)),
+    ).toEqual(['then', 'stop']);
+  });
+
   test('the completion provider names datatype rules the grammar has', () => {
     const services = createBpmnScriptServices(EmptyFileSystem);
     const rules = new Set(
@@ -84,6 +118,90 @@ describe('lists that must not drift apart', () => {
     expect(
       [SETTING_KEY_RULE, FLAG_WORD_RULE].filter((name) => !rules.has(name)),
     ).toEqual([]);
+  });
+});
+
+describe('binding keys and parameter directions', () => {
+  test('a throw takes a connector but no type, a listener neither, and the call and decision pins stay in print order', () => {
+    const withParameters = Object.entries(ATTRIBUTE_BLOCK_RULES)
+      .map(([type, rule]) => [type, parameterDirectionsFor(rule)] as const)
+      .filter(([, directions]) => directions.length > 0);
+    expect({
+      service: SERVICE_TASK_BINDING_KEYS,
+      throw: THROW_BINDING_KEYS,
+      listener: LISTENER_BINDING_KEYS,
+      call: ATTRIBUTE_BLOCK_RULES.CallActivity.own,
+      decision: DECISION_MODIFIER_KEYS,
+      directions: Object.fromEntries(withParameters),
+    }).toEqual({
+      service: [
+        'class',
+        'expression',
+        'delegate',
+        'topic',
+        'type',
+        'connector',
+      ],
+      throw: ['class', 'expression', 'delegate', 'topic', 'connector'],
+      listener: ['class', 'expression', 'delegate'],
+      call: [
+        'label',
+        'documentation',
+        'process',
+        'case',
+        'binding',
+        'version',
+        'versionTag',
+        'tenant',
+        'businessKey',
+        'mapper',
+        'mapperDelegate',
+      ],
+      decision: [
+        'binding',
+        'version',
+        'versionTag',
+        'tenant',
+        'mapDecisionResult',
+      ],
+      directions: {
+        EndEvent: ['input'],
+        UserTask: ['input', 'output'],
+        ServiceTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        ScriptTask: ['input', 'output'],
+        GenericTask: ['input', 'output'],
+        SendTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        ReceiveTask: ['input', 'output'],
+        BusinessRuleTask: [
+          'input',
+          'output',
+          'field',
+          'property',
+          'request',
+          'response',
+        ],
+        SubProcess: ['input', 'output'],
+        CallActivity: ['input', 'output'],
+        ThrowStatement: ['input', 'field', 'request', 'response'],
+        EmitStatement: ['input', 'output', 'field', 'request', 'response'],
+        IntermediateCatchEvent: ['input', 'output'],
+        RaceBranch: ['input', 'output'],
+      },
+    });
   });
 });
 
@@ -200,6 +318,196 @@ describe('splitFencedScript', () => {
   });
 });
 
+const ticks = (count: number): string => '`'.repeat(count);
+
+describe('fence length', () => {
+  test.each<
+    readonly [
+      title: string,
+      source: string,
+      tokens: readonly string[],
+      split: { tag: string; code: string },
+    ]
+  >([
+    [
+      'a three-backtick fence runs past a four-run in its body',
+      `${ticks(3)}js a${ticks(4)}b${ticks(3)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'js', code: ` a${ticks(4)}b` },
+    ],
+    [
+      'a three-backtick fence closes at its first three-run',
+      `${ticks(3)}js a${ticks(3)} user B`,
+      ['FENCED_SCRIPT', 'user', 'ID'],
+      { tag: 'js', code: ' a' },
+    ],
+    [
+      'a four-backtick fence encloses a three-run',
+      `${ticks(4)}js\nx = "${ticks(3)}"\n${ticks(4)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'js', code: `x = "${ticks(3)}"\n` },
+    ],
+    [
+      'a four-backtick fence encloses a five-run and a body ending on a shorter run',
+      `${ticks(4)}groovy\nx${ticks(5)}y${ticks(3)}\n${ticks(4)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'groovy', code: `x${ticks(5)}y${ticks(3)}\n` },
+    ],
+    [
+      'a five-backtick fence encloses three- and four-runs',
+      `${ticks(5)}py\n${ticks(3)}a${ticks(4)}\n${ticks(5)}`,
+      ['FENCED_SCRIPT'],
+      { tag: 'py', code: `${ticks(3)}a${ticks(4)}\n` },
+    ],
+  ])('%s', (_title, source, tokens, split) => {
+    const lexer =
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.parser.Lexer;
+    const lexed = lexer.tokenize(source);
+    expect({
+      errors: lexed.errors.length,
+      tokens: lexed.tokens.map((t) => t.tokenType.name),
+      split: splitFencedScript(lexed.tokens[0]!.image),
+    }).toEqual({ errors: 0, tokens, split });
+  });
+
+  test.each<readonly [title: string, code: string, fence: string]>([
+    ['an empty body takes three', '', ticks(3)],
+    ['a body holding runs of one and two takes three', 'a`b``c', ticks(3)],
+    ['a body holding a three-run takes four', `x = "${ticks(3)}"`, ticks(4)],
+    [
+      'a body holding three- and four-runs takes five',
+      `${ticks(3)} ${ticks(4)}`,
+      ticks(5),
+    ],
+    ['a body holding only a five-run takes three', `a${ticks(5)}b`, ticks(3)],
+  ])(
+    'fenceFor picks the shortest fence that fits: %s',
+    (_title, code, fence) => {
+      const source = `${fence}js\n${code}\n${fence}`;
+      const lexed =
+        createBpmnScriptServices(
+          EmptyFileSystem,
+        ).BpmnScript.parser.Lexer.tokenize(source);
+      expect([
+        fenceFor(code),
+        lexed.tokens.map((t) => splitFencedScript(t.image)),
+      ]).toEqual([fence, [{ tag: 'js', code: `${code}\n` }]]);
+    },
+  );
+});
+
+test("a form property's boolean reads exactly the engine's ten spellings, case-sensitively", () => {
+  const read = (words: string[]) =>
+    words.map((word) => [word, formPropertyBoolean(word) ?? 'refused']);
+  expect(
+    read([
+      'true',
+      'enabled',
+      'on',
+      'active',
+      'yes',
+      'false',
+      'disabled',
+      'off',
+      'inactive',
+      'no',
+      'True',
+      'NO',
+      '1',
+      '',
+      'toString',
+    ]),
+  ).toEqual([
+    ['true', true],
+    ['enabled', true],
+    ['on', true],
+    ['active', true],
+    ['yes', true],
+    ['false', false],
+    ['disabled', false],
+    ['off', false],
+    ['inactive', false],
+    ['no', false],
+    ['True', 'refused'],
+    ['NO', 'refused'],
+    ['1', 'refused'],
+    ['', 'refused'],
+    ['toString', 'refused'],
+  ]);
+});
+
+/** The Monarch tokenizer the web editor runs, which no package exports by path. */
+const MONARCH = new URL(
+  '../../../node_modules/@codingame/monaco-vscode-editor-api/vscode/src/vs/editor/standalone/common/monarch/',
+  import.meta.url,
+).href;
+
+/** Each line as written, the text Monarch colours as a fence in brackets. */
+async function monarchFences(lines: readonly string[]): Promise<string[]> {
+  // Variable specifiers keep tsc out of the generated grammar and the untyped lexer.
+  const grammar = '../syntaxes/bpmn-script.monarch.ts';
+  const compiler = `${MONARCH}monarchCompile.js`;
+  const tokenizer = `${MONARCH}monarchLexer.js`;
+  const { default: definition } = (await import(grammar)) as {
+    default: unknown;
+  };
+  const { compile } = (await import(compiler)) as {
+    compile: (id: string, definition: unknown) => unknown;
+  };
+  type Tokenized = {
+    tokens: { offset: number; type: string }[];
+    endState: unknown;
+  };
+  const { MonarchTokenizer } = (await import(tokenizer)) as {
+    MonarchTokenizer: new (...args: unknown[]) => {
+      getInitialState(): unknown;
+      tokenize(line: string, hasEOL: boolean, state: unknown): Tokenized;
+    };
+  };
+  const configuration = {
+    getValue: () => 20_000,
+    onDidChangeConfiguration: () => ({ dispose() {} }),
+  };
+  const monarch = new MonarchTokenizer(
+    {},
+    {},
+    'bpmn-script',
+    compile('bpmn-script', definition),
+    configuration,
+  );
+  let state = monarch.getInitialState();
+  return lines.map((line) => {
+    const { tokens, endState } = monarch.tokenize(line, true, state);
+    state = endState;
+    return tokens
+      .map(({ offset, type }, index) => {
+        const text = line.slice(offset, tokens[index + 1]?.offset);
+        return type.startsWith('FENCED-SCRIPT') ? `[${text}]` : text;
+      })
+      .join('');
+  });
+}
+
+describe('the Monarch grammar closes a fence on a run as long as its opening', () => {
+  test.each<readonly [title: string, lines: readonly string[]]>([
+    [
+      'three backticks across lines, a four-run inside',
+      ['script S [```js]', '[a````b]', '[```] user A'],
+    ],
+    [
+      'four backticks across lines, a three-run inside',
+      ['script S [````js]', '[x = "```"]', '[````] user A'],
+    ],
+    [
+      'five backticks on one line, three- and four-runs inside',
+      ['script S [`````py ```a```` `````] user A'],
+    ],
+  ])('%s', async (_title, expected) => {
+    const lines = expected.map((line) => line.replace(/[[\]]/g, ''));
+    expect(await monarchFences(lines)).toEqual(expected);
+  });
+});
+
 describe('the Monarch grammar patch', () => {
   test('keeps the keyword list, the fence state and the else-fail rule first', async () => {
     // A variable specifier keeps tsc out of the generated, gitignored file.
@@ -219,4 +527,18 @@ describe('the Monarch grammar patch', () => {
       `(else)(\\s+)(${ELSE_FAIL_WORD})`,
     );
   });
+});
+
+test('TEMPLATE_START opens exactly the quoted values the grammar lexes as a raw template', () => {
+  const grammar = readFileSync(
+    fileURLToPath(new URL('../src/bpmn-script.langium', import.meta.url)),
+    'utf8',
+  );
+  const source = /terminal RAW_TEMPLATE: \/(.*)\/;/.exec(grammar)?.[1];
+  const rawTemplate = new RegExp(`^(?:${source})$`);
+  const bodies = ['${x}', '#{x}', ' ${x}', 'a${x}', '$x}', '{x}', '${x} tail'];
+
+  expect(bodies.map((body) => [body, rawTemplate.test(`"${body}"`)])).toEqual(
+    bodies.map((body) => [body, TEMPLATE_START.test(body)]),
+  );
 });

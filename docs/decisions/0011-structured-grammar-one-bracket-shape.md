@@ -24,7 +24,8 @@ Which surface should BPMNscript use, and which shape should every element in it 
 
 - The thesis goal is a textual DSL that serves developers who prefer working in code.
 - IDE support, meaning inline errors, type-aware validation, and jump-to-definition, is far richer for a real expression AST than for opaque condition strings.
-- Authoring a flat graph requires the same mental model as a BPMN diagram; a structured language is closer to how developers already write sequential logic.
+- Authoring a flat graph requires the same mental model as a BPMN diagram.
+  A structured language is closer to how developers write sequential logic.
 - The round-trip direction (BPMN XML to DSL) needs a `goto`-capable fallback for unstructured graphs, and the structured surface accommodates this naturally.
 - A JUEL-subset expression sub-language parsed to a real AST is needed to enable type-check diagnostics on condition expressions.
 - One rule an author can derive the next line from, rather than several rules indexed by position.
@@ -46,14 +47,15 @@ Which surface should BPMNscript use, and which shape should every element in it 
 
 ## Decision Outcome
 
-Chosen option: structured code-like syntax with brackets and blocks, because it matches how developers already write sequential logic, and because the two delimiters are what make a shape carry the distinction a position-indexed spelling fails to make.
-Conditions become a real expression AST, which is what makes type-check diagnostics possible; `goto` slots into the same surface as the decompilation fallback for unstructured BPMN graphs.
+Chosen option: structured code-like syntax with brackets and blocks, because it matches how developers write sequential logic, and because the two delimiters are what make a shape carry the distinction a position-indexed spelling fails to make.
+Conditions become a real expression AST, which is what makes type-check diagnostics possible.
+`goto` slots into the same surface as the decompilation fallback for unstructured BPMN graphs.
 
 The shape is `verb Id(attributes) { children }`.
 `( )` holds the scalar settings that describe the element.
 `{ }` holds everything with internal structure, which means the flow inside a container and the member lists on a step.
 An element with no members has no brace, so `user Review(label: "Review the order", assignee: "demo")` is a complete statement, and an element with no settings has no parens.
-It adds no reserved words, and the `:` inside the parens is the separator the form block and the `var` declaration already use.
+It adds no reserved words, and the `:` inside the parens is the separator the form block and the `var` declaration use.
 
 The shape alone leaves four things open.
 A handler keeps the colon after its host, as in `on Pack: error(OUT_OF_STOCK, code: c)`, for the reason [ADR-0027](0027-boundary-events-attached-to-an-activity.md) gives.
@@ -73,7 +75,7 @@ The parens therefore hold a payload, then keyed settings, then bare flags, told 
 - Good, because the DSL reads and writes like program code (`if`/`while`/`parallel`), and an author who has seen one element can write any other.
 - Good, because conditions are a first-class expression AST, enabling type-check validation and jump-to-definition for variable references.
 - Good, because `parallel { { } { } }` maps directly to AND fork/join pairs, making parallel-gateway support natural to author.
-- Good, because `goto` as a residual form keeps decompilation total: every imported graph prints as source, and an edge with no name to jump to is dropped with a marker line and a warning (ADR-0014).
+- Good, because `goto` as a residual form keeps decompilation total: every imported graph prints as source, and an edge with no name to jump to is dropped with a marker line and a warning ([ADR-0014](0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md)).
 - Good, because the printer emits one shape rather than choosing a spelling per position, which removes a class of difference between an authored file and a generated one.
 - Good, because a `{` opens children and nothing else, so the delimiter alone says whether a construct nests.
 - Bad, because settings lists are longer and wrap.
@@ -82,7 +84,7 @@ The parens therefore hold a payload, then keyed settings, then bare flags, told 
 - Bad, because a bare timer payload means a duration, so `timer("P1D")` and `timer(every: "P1D")` differ by a word while their strings look identical.
 - Bad, because an event binding written `code: c` is not distinguishable by shape from a setting, so the rule that a binding declares a variable while a setting reads one lives in the validator rather than in the grammar.
 - Bad, because a lone identifier in parens is a payload rather than a flag, which `condition(ready)` needs an ordering rule to resolve rather than a shape.
-- Bad, because a flag is only bare to the reader: `alongside`, `sequentially` and `local` are keywords and never lex as identifiers, so the grammar names the legal flags rather than accepting any word in that position.
+- Bad, because a flag is only bare to the reader: `alongside`, `sequentially` and `local` are keywords and never lex as identifiers, so the grammar lists the legal flags rather than accepting any word in that position.
 - Bad, because the four TextMate grammars cannot import the vocabulary, so each needs a test that fails when it drifts.
 
 ### Confirmation

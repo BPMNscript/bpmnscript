@@ -8,7 +8,7 @@ import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 import type { BpmnProcess, FlowContainer } from '@bpmn-script/transform';
 
 import { compareModels } from './helpers/model-equivalence.js';
-import { parseToAst, validate } from './helpers/pipeline.js';
+import { onlyProcess, parseToAst, validate } from './helpers/pipeline.js';
 
 interface Ids {
   process: string;
@@ -66,7 +66,7 @@ function flowNodeIds(container: FlowContainer): string[] {
 
 async function compiled(source: string): Promise<BpmnProcess> {
   const xml = await irToXml(astToIr(await parseToAst(source)));
-  return (await xmlToIr(xml)).ir;
+  return onlyProcess((await xmlToIr(xml)).processes);
 }
 
 describe('an id the plain form cannot spell round-trips in backticks', () => {
@@ -82,19 +82,20 @@ describe('an id the plain form cannot spell round-trips in backticks', () => {
     ['a hyphen before a dot', { task: '_x-.y' }, { task: '`_x-.y`' }],
   ])('%s', async (_title, ids, printed) => {
     const imported = await xmlToIr(document({ ...PLAIN, ...ids }));
+    const importedIr = onlyProcess(imported.processes);
     expect(imported.warnings).toEqual([]);
 
-    const { source, warnings } = irToDsl(imported.ir);
+    const { source, warnings } = irToDsl(imported.processes);
     expect(warnings).toEqual([]);
     expect(source).toBe(script({ ...PLAIN, ...printed }));
     expect((await validate(source)).diagnostics).toEqual([]);
 
     const rebuilt = await compiled(source);
     expect([rebuilt.id, ...flowNodeIds(rebuilt).sort()]).toEqual([
-      imported.ir.id,
-      ...flowNodeIds(imported.ir).sort(),
+      importedIr.id,
+      ...flowNodeIds(importedIr).sort(),
     ]);
-    expect(compareModels(imported.ir, rebuilt).differences).toEqual([]);
+    expect(compareModels(importedIr, rebuilt).differences).toEqual([]);
   });
 
   it('an error name with a space is kept as the declared name', async () => {
@@ -110,7 +111,8 @@ describe('an id the plain form cannot spell round-trips in backticks', () => {
       '  </bpmn:process>\n' +
       '</bpmn:definitions>';
     const imported = await xmlToIr(xml);
-    const { source, warnings } = irToDsl(imported.ir);
+    const importedIr = onlyProcess(imported.processes);
+    const { source, warnings } = irToDsl(imported.processes);
     expect([imported.warnings, warnings]).toEqual([[], []]);
     expect(source).toBe(
       'process P {\n' +
@@ -120,12 +122,12 @@ describe('an id the plain form cannot spell round-trips in backticks', () => {
         '}\n',
     );
     expect((await validate(source)).diagnostics).toEqual([]);
-    expect((await compiled(source)).errorDecls).toEqual(imported.ir.errorDecls);
+    expect((await compiled(source)).errorDecls).toEqual(importedIr.errorDecls);
   });
 
   it('an id with a colon is refused on import, since Operaton refuses it', async () => {
     await expect(
       xmlToIr(document({ ...PLAIN, task: 'ns:Task' })),
-    ).rejects.toThrow("the id 'ns:Task' is not an id Operaton deploys");
+    ).rejects.toThrow("'ns:Task' cannot be an element id");
   });
 });

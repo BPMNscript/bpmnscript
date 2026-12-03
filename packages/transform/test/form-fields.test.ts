@@ -7,12 +7,15 @@ import { UnsupportedFormFieldTypeError } from '../src/errors.js';
 import { expectRefusal } from './helpers/expect-refusal.js';
 import type {
   BpmnProcess,
+  ExtensionProperty,
   FormConstraintName,
   FormField,
+  ServiceTask,
   StartEvent,
   UserTask,
 } from '../src/ir/types.js';
-import { ir } from './helpers/parse.js';
+import { ir, validate } from './helpers/parse.js';
+import { operatonDoc } from './helpers/bpmn-doc.js';
 
 const startOf = (process: BpmnProcess): StartEvent =>
   process.flowElements.find((e) => e.kind === 'startEvent') as StartEvent;
@@ -53,7 +56,7 @@ describe('form fields', () => {
       },
     ]);
 
-    const xml = await irToXml(process);
+    const xml = await irToXml([process]);
     expect(
       xml.match(/<operaton:formData>[\s\S]*?<\/operaton:formData>/g),
     ).toEqual([
@@ -66,9 +69,12 @@ describe('form fields', () => {
         '        </operaton:formData>',
     ]);
 
-    const { ir: reimported, warnings } = await xmlToIr(xml);
+    const {
+      processes: [reimported],
+      warnings,
+    } = await xmlToIr(xml);
     expect(warnings.filter((w) => /form/i.test(w.message))).toEqual([]);
-    const reparsed = await ir(irToDsl(process).source);
+    const reparsed = await ir(irToDsl([process]).source);
     for (const back of [reimported, reparsed]) {
       expect(startOf(back).formFields).toEqual(startOf(process).formFields);
       expect(userOf(back).formFields).toEqual(userOf(process).formFields);
@@ -76,7 +82,7 @@ describe('form fields', () => {
   });
 
   it('refuse on import a type the script cannot express, naming the five it takes', async () => {
-    const xml = await irToXml(await ir(SOURCE));
+    const xml = await irToXml([await ir(SOURCE)]);
     const err = await expectRefusal<UnsupportedFormFieldTypeError>(
       xmlToIr(xml.replace('type="long"', 'type="double"')),
       UnsupportedFormFieldTypeError,
@@ -160,5 +166,193 @@ describe('astToIr: constraints, values, pattern and properties lower to the fiel
     expect(startOf(process).formFields).toEqual<FormField[]>([
       { id: 'f', type: 'number', constraints: [{ name, config }] },
     ]);
+  });
+});
+
+describe('a property without a value', () => {
+  const FORM_FIELD_XML = operatonDoc`
+    <bpmn:startEvent id="S" />
+    <bpmn:userTask id="Review">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="note" type="string">
+            <operaton:properties>
+              <operaton:property id="hint" />
+              <operaton:property id="group" value="x" />
+            </operaton:properties>
+          </operaton:formField>
+        </operaton:formData>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="Review" />`;
+
+  const EXTERNAL_XML = operatonDoc`
+    <bpmn:startEvent id="S" />
+    <bpmn:serviceTask id="Charge" operaton:type="external" operaton:topic="t">
+      <bpmn:extensionElements>
+        <operaton:properties>
+          <operaton:property name="gateway" />
+          <operaton:property name="currency" value="EUR" />
+        </operaton:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="Charge" />`;
+
+  const propertiesOf = (
+    process: BpmnProcess,
+    kind: 'form' | 'external',
+  ): ExtensionProperty[] | undefined => {
+    if (kind === 'form') return userOf(process).formFields?.[0]?.properties;
+    const task = process.flowElements.find((e) => e.kind === 'serviceTask');
+    const binding = (task as ServiceTask).binding;
+    return binding.kind === 'external' ? binding.properties : undefined;
+  };
+
+  it.each([
+    {
+      title:
+        'a form field property keeps a null entry beside a valued one, in order',
+      xml: FORM_FIELD_XML,
+      kind: 'form' as const,
+      imported: [{ key: 'hint' }, { key: 'group', value: 'x' }],
+      printed: ['property hint = null', 'property group = "x"'],
+      exported: [
+        '<operaton:property id="hint" />',
+        '<operaton:property id="group" value="x" />',
+      ],
+    },
+    {
+      title:
+        'an external task property keeps a null entry beside a valued one, in order',
+      xml: EXTERNAL_XML,
+      kind: 'external' as const,
+      imported: [{ key: 'gateway' }, { key: 'currency', value: 'EUR' }],
+      printed: ['property gateway = null', 'property currency = "EUR"'],
+      exported: [
+        '<operaton:property name="gateway" />',
+        '<operaton:property name="currency" value="EUR" />',
+      ],
+    },
+  ])('$title', async ({ xml, kind, imported, printed, exported }) => {
+    const { processes, warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([]);
+    expect(propertiesOf(processes[0], kind)).toStrictEqual(imported);
+
+    const { source } = irToDsl(processes);
+    expect(
+      source
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('property ')),
+    ).toEqual(printed);
+    expect(propertiesOf(await ir(source), kind)).toStrictEqual(imported);
+
+    const written = await irToXml(processes);
+    expect(
+      written.match(/<operaton:property [^>]*\/>/g)?.map((s) => s.trim()),
+    ).toEqual(exported);
+  });
+
+  it('a quoted "null" stays the text null', async () => {
+    const process = await ir(
+      `process p { start S { form { f: string { property a = "null" } } } }`,
+    );
+    expect(startOf(process).formFields?.[0].properties).toStrictEqual([
+      { key: 'a', value: 'null' },
+    ]);
+  });
+});
+
+describe('form properties', () => {
+  // Compiled from the parsed tree: the validator's form properties rules are not applied here.
+  const PROPERTIES_SOURCE = `process loan {
+  start RequestReceived {
+    form properties { amount: number "Loan amount" = 5 (required: true) }
+  }
+  user Approve {
+    form { note: string }
+    form properties {
+      kind: enum "Kind" { basic "Basic" plus }
+      memo: any
+      due: date (pattern: "yyyy-MM-dd", readable: false)
+    }
+  }
+}`;
+
+  it('an id or a task property name in backticks compiles to the text between them and exports as the attribute', async () => {
+    const process = await ir(
+      'process p { start S { form properties { `start`: string `a b`: any } } user T { var `end`: string (dst: "d") } }',
+    );
+    expect(startOf(process).formProperties).toEqual([
+      { id: 'start', type: 'string' },
+      { id: 'a b' },
+    ]);
+    expect(userOf(process).variableDeclarations).toEqual([
+      { name: 'end', type: 'string', dst: 'd' },
+    ]);
+    const xml = await irToXml([process]);
+    expect(
+      xml.match(/<operaton:formProperty [^>]*\/>/g)?.map((s) => s.trim()),
+    ).toEqual([
+      '<operaton:formProperty id="start" type="string" />',
+      '<operaton:formProperty id="a b" />',
+    ]);
+    expect(xml.match(/<bpmn:property [^>]*\/>/g)).toEqual([
+      '<bpmn:property name="end" operaton:dst="d" />',
+    ]);
+  });
+
+  it('a form field, a form property and a task property named by a keyword or a space print in backticks that re-parse and validate', async () => {
+    const process = await ir(
+      'process p { start S { form { `start`: string } form properties { `end`: string `a b`: any } } user T { var `a b`: string (dst: "d") } }',
+    );
+    const { source } = irToDsl([process]);
+    expect(source.split('\n').filter((line) => /`/.test(line))).toEqual([
+      '      `start`: string',
+      '      `end`: string',
+      '      `a b`: any',
+      '    var `a b`: string (dst: "d")',
+    ]);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
+  it('a condition reading form properties declares no variable of theirs, and one a property does not write is declared as any', async () => {
+    const process = await ir(
+      `process p {
+  start S { form properties { f: any g: number h: string (variable: total) e: string (expression: "#{bean.e}") } }
+  if (f == 1 || g == 1 || total == 1 || e == 1) { user A }
+  end E
+}`,
+    );
+    const { source } = irToDsl([process]);
+    expect(source.split('\n').filter((line) => /^\s*var /.test(line))).toEqual([
+      '  var e: any',
+    ]);
+    const { diagnostics } = await validate(source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+  });
+
+  it('compile to formProperties beside form fields, export as operaton:formProperty, and import back unchanged with no warning', async () => {
+    const process = await ir(PROPERTIES_SOURCE);
+    const xml = await irToXml([process]);
+    expect(
+      xml.match(/<operaton:formProperty [^>]*\/?>/g)?.map((s) => s.trim()),
+    ).toEqual([
+      '<operaton:formProperty id="amount" name="Loan amount" type="long" required="true" default="5" />',
+      '<operaton:formProperty id="kind" name="Kind" type="enum">',
+      '<operaton:formProperty id="memo" />',
+      '<operaton:formProperty id="due" type="date" readable="false" datePattern="yyyy-MM-dd" />',
+    ]);
+
+    const { processes, warnings } = await xmlToIr(xml);
+    expect(warnings).toEqual([]);
+    for (const [back, original] of [
+      [startOf(processes[0]), startOf(process)],
+      [userOf(processes[0]), userOf(process)],
+    ] as const) {
+      expect(back.formProperties).toEqual(original.formProperties);
+      expect(back.formFields).toEqual(original.formFields);
+    }
   });
 });

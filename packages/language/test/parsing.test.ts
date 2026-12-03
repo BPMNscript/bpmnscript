@@ -1,9 +1,11 @@
-import { beforeAll, describe, expect, test } from 'vitest';
-import { EmptyFileSystem } from 'langium';
+import { beforeAll, describe, expect, test, vi } from 'vitest';
+import { AstUtils, DocumentValidator, EmptyFileSystem } from 'langium';
 import { parseHelper } from 'langium/test';
 import { FENCE } from './helpers/block-hosts.js';
+import { withTextMessages } from './helpers/diagnostics.js';
 import { formatParseFailure } from './helpers/parse-failure.js';
 import type {
+  Expr,
   Model,
   IfStatement,
   UserTask,
@@ -17,11 +19,25 @@ import type {
   ReceiveTask,
   BusinessRuleTask,
   CallActivity,
+  RaceStatement,
+  VariableMapping,
+  Statement,
+  Listener,
+  Block,
+  ParallelStatement,
+  WhileStatement,
+  DoWhileStatement,
 } from '@bpmn-script/language';
 import {
+  attributeBlockRuleOf,
+  conditionPayloadOf,
   createBpmnScriptServices,
+  isDynamicScriptPath,
+  parameterDirectionsFor,
   printName,
   renderExpression,
+  reservedWordsOf,
+  scriptResourceScheme,
   settingsOf,
 } from '@bpmn-script/language';
 
@@ -81,6 +97,20 @@ async function parseErrors(source: string): Promise<string[]> {
   return [...lexerErrors, ...parserErrors].map((e) => e.message);
 }
 
+/** The syntax errors as an author sees them, after the document validator has reworded or dropped any. */
+async function syntaxDiagnostics(source: string): Promise<string[]> {
+  const syntaxCodes: unknown[] = [
+    DocumentValidator.LexingError,
+    DocumentValidator.ParsingError,
+  ];
+  const document = await parse(source, { validation: true });
+  return withTextMessages(
+    (document.diagnostics ?? []).filter((diagnostic) =>
+      syntaxCodes.includes(diagnostic.data?.code),
+    ),
+  ).map((diagnostic) => diagnostic.message);
+}
+
 async function expectBody(source: string, body: string | string[]) {
   const model = await parseModel(source);
   expect(model.processes).toHaveLength(1);
@@ -97,7 +127,7 @@ async function expectProcess(source: string, process: string) {
 
 async function parseCondition(expr: string) {
   const model = await parseModel(`process p { if (${expr}) { user A } }`);
-  return (model.processes[0]!.body[0] as IfStatement).condition;
+  return (model.processes[0]!.body[0] as IfStatement).condition as Expr;
 }
 
 async function statementAt<T>(source: string, index = 0): Promise<T> {
@@ -154,6 +184,75 @@ describe('Parsing - process header', () => {
   ])('%s', async (_title, source, expected) => {
     await expectProcess(source, expected);
   });
+
+  test.each<
+    readonly [
+      title: string,
+      opening: string,
+      expected: { listeners: string[]; decls: string[]; body: string[] },
+    ]
+  >([
+    [
+      'listeners before the declarations',
+      `on start(class: "a.Started") on end(expression: "\${audit.done()}")
+  var amount: number
+  start S`,
+      {
+        listeners: ['start', 'end'],
+        decls: ['VarDecl'],
+        body: ['StartEvent'],
+      },
+    ],
+    [
+      'listeners interleaved with the declarations',
+      `var amount: number
+  on start(class: "a.Started") { field greeting = "hello" }
+  error OUT_OF_STOCK
+  on end(delegate: "\${bean}")
+  start S
+  end E`,
+      {
+        listeners: ['start', 'end'],
+        decls: ['VarDecl', 'CodeDecl'],
+        body: ['StartEvent', 'EndEvent'],
+      },
+    ],
+    [
+      'a script listener with no statement after it',
+      `on end ${FENCE}groovy
+execution.setVariable("x", 1)
+${FENCE}`,
+      { listeners: ['end'], decls: [], body: [] },
+    ],
+    [
+      'an opening message handler stays a handler',
+      `on message(M) { start X user A }
+  start S`,
+      { listeners: [], decls: [], body: ['OnHandler', 'StartEvent'] },
+    ],
+    [
+      'an opening handler with an empty body stays a handler',
+      `on signal("Cancelled") { }
+  on error { }
+  start S`,
+      {
+        listeners: [],
+        decls: [],
+        body: ['OnHandler', 'OnHandler', 'StartEvent'],
+      },
+    ],
+  ])(
+    'a process body opens with listeners and declarations in any order before its first statement: %s',
+    async (_title, opening, expected) => {
+      const [process] = (await parseModel(`process p {\n  ${opening}\n}`))
+        .processes;
+      expect({
+        listeners: process!.listeners.map((listener) => listener.event),
+        decls: process!.decls.map((decl) => decl.$type),
+        body: process!.body.map((statement) => statement.$type),
+      }).toEqual(expected);
+    },
+  );
 });
 
 describe('Parsing - control flow and containers', () => {
@@ -181,7 +280,7 @@ describe('Parsing - control flow and containers', () => {
         'IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]))',
         'WhileStatement(condition=VarRef(ref=->rejected), body=Block(statements=[UserTask(name="R")]))',
         'DoWhileStatement(body=Block(statements=[UserTask(name="R")]), condition=VarRef(ref=->again))',
-        'ParallelStatement(branches=[ParallelBranch(condition=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=10000)), body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[ServiceTask(name="B")])), ParallelBranch(otherwise=true, body=Block(statements=[UserTask(name="C")]))])',
+        'ParallelStatement(branches=[ParallelBranch(condition=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="10000")), body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[ServiceTask(name="B")])), ParallelBranch(otherwise=true, body=Block(statements=[UserTask(name="C")]))])',
         'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")])), ParallelBranch(body=Block(statements=[UserTask(name="C")]))])',
         'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]), elseBlock=Block(statements=[UserTask(name="B")]))])), ParallelBranch(body=Block(statements=[UserTask(name="C")]))])',
         'IfStatement(condition=VarRef(ref=->a), then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))], fail="fail")',
@@ -220,7 +319,7 @@ describe('Parsing - control flow and containers', () => {
         'CallActivity(name="Fulfilment", items=[Setting(key="label", value=LiteralString(value="Fulfil order")), Setting(key="process", value=LiteralString(value="fulfilment-process")), Setting(key="binding", value=VarRef(ref=->deployment)), Setting(key="businessKey", value=RawExpr(raw="${execution.processBusinessKey}"))], mappings=[VariableMapping(direction="in", all=true), VariableMapping(direction="in", target="orderId"), VariableMapping(direction="in", target="total", source=Additive(left=VarRef(ref=->amount), op="+", right=VarRef(ref=->tax))), VariableMapping(direction="in", local=true, target="vip", source=VarRef(ref=->vipFlag)), VariableMapping(direction="out", target="shipmentId"), VariableMapping(direction="out", target="shipped", source=VarRef(ref=->confirmed))])',
         'CallActivity(name="X", items=[Setting(key="process", value=LiteralString(value="p"))])',
         'CallActivity(name="X")',
-        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], mappings=[VariableMapping(direction="in", target="a")], params=[IoParameter(direction="input", name="b", value=LiteralInt(value=1))])',
+        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], mappings=[VariableMapping(direction="in", target="a")], params=[IoParameter(direction="input", name="b", value=LiteralInt(value="1"))])',
       ],
     ],
   ])('%s', async (_title, source, expected) => {
@@ -240,15 +339,291 @@ describe('Parsing - gateway settings', () => {
   await (retryCycle: "R3/PT10M") { message("M") { user A } timer("PT1H") { user B } }
 }`,
       [
-        'IfStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncBefore", value=LiteralBool(value="true")), Setting(key="joinJobPriority", value=LiteralInt(value=20))], then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))])',
+        'IfStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncBefore", value=LiteralBool(value="true")), Setting(key="joinJobPriority", value=LiteralInt(value="20"))], then=Block(statements=[UserTask(name="A")]), elseIfs=[ElseIf(condition=VarRef(ref=->b), body=Block(statements=[UserTask(name="B")]))])',
         'WhileStatement(condition=VarRef(ref=->a), items=[Setting(key="asyncAfter", value=LiteralBool(value="true"))], body=Block(statements=[UserTask(name="A")]))',
         'DoWhileStatement(body=Block(statements=[UserTask(name="A")]), condition=VarRef(ref=->a), items=[Setting(key="exclusive", value=LiteralBool(value="false"))])',
-        'ParallelStatement(items=[Setting(key="jobPriority", value=LiteralInt(value=5))], branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
+        'ParallelStatement(items=[Setting(key="jobPriority", value=LiteralInt(value="5"))], branches=[ParallelBranch(body=Block(statements=[UserTask(name="A")])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
         'RaceStatement(items=[Setting(key="retryCycle", value=LiteralString(value="R3/PT10M"))], branches=[RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block(statements=[UserTask(name="A")])), RaceBranch(trigger="timer", items=[ParenValue(value=LiteralString(value="PT1H"))], body=Block(statements=[UserTask(name="B")]))])',
       ],
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);
+  });
+
+  /** Each listener as its event (with a parameter count when it has some), each body as its first statement. */
+  function gatewayMembers(statement: Statement) {
+    const node = statement as Statement & {
+      listeners?: Listener[];
+      then?: Block;
+      elseIfs?: { body: Block }[];
+      elseBlock?: Block;
+      body?: Block;
+      branches?: { body: Block }[];
+    };
+    const bodies = [
+      node.then,
+      ...(node.elseIfs ?? []).map((elseIf) => elseIf.body),
+      node.elseBlock,
+      node.body,
+      ...(node.branches ?? []).map((branch) => branch.body),
+    ].filter((body) => body !== undefined);
+    return {
+      listeners: (node.listeners ?? []).map((listener) =>
+        listener.params.length > 0
+          ? `${listener.event}{${listener.params.length}}`
+          : listener.event,
+      ),
+      bodies: bodies.map((body) => {
+        const first = body.statements[0];
+        return first ? `${first.$type} ${(first as UserTask).name}` : 'empty';
+      }),
+    };
+  }
+
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      listeners: readonly string[],
+      bodies: readonly string[],
+    ]
+  >([
+    [
+      'parallel braces hold split and join listeners before the branches',
+      'parallel { on start(class: "a.S")  on joinEnd(class: "a.J")  { user A } { user B } }',
+      ['start', 'joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if takes a member block between head and then-block',
+      'if (x) { on start(class: "a.S") } { user A } else { user B }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an if without a member block keeps its then-block',
+      'if (x) { user A }',
+      [],
+      ['UserTask A'],
+    ],
+    [
+      'an if whose then-block holds only a listener is not a member block',
+      'if (x) { on end(class: "a.E") } else { user B }',
+      [],
+      ['empty', 'UserTask B'],
+    ],
+    [
+      'a take line in a block before the then-block is in the member block',
+      'if (x) { on take(class: "a.T") } { user A }',
+      ['take'],
+      ['UserTask A'],
+    ],
+    [
+      'an if with settings takes its member block after the parens',
+      'if (x) (label: "L") { on joinEnd(class: "a.J") } { user A } else if (y) { user B }',
+      ['joinEnd'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a while takes a member block between head and body',
+      'while (x) { on end(class: "a.E") } { user A }',
+      ['end'],
+      ['UserTask A'],
+    ],
+    [
+      'a do takes a member block between keyword and body',
+      'do { on start(class: "a.S") } { user A } while (x)',
+      ['start'],
+      ['UserTask A'],
+    ],
+    [
+      'race braces hold listeners before the branches',
+      'await (asyncBefore: true) { on end(class: "a.E")  timer("PT1H") { user A }  message("M") { user B } }',
+      ['end'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty block after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") {} { user A } { user B } }',
+      ['start'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'a block of parameters after a parallel listener is its parameter block',
+      'parallel { on start(class: "a.S") { input x = 1 } { user A } { user B } }',
+      ['start{1}'],
+      ['UserTask A', 'UserTask B'],
+    ],
+    [
+      'an empty first branch after a parallel listener follows its written parameter block',
+      'parallel { on start(class: "a.S") {} {} { user B } }',
+      ['start'],
+      ['empty', 'UserTask B'],
+    ],
+  ])('%s', async (_title, statement, listeners, bodies) => {
+    expect(
+      gatewayMembers(
+        await statementAt<Statement>(`process p { ${statement} }`),
+      ),
+    ).toEqual({ listeners, bodies });
+  });
+
+  const TAKE = 'on take(class: "a.B") { field f = "v" }';
+  const TAKE_SHAPE =
+    'Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))], params=[IoParameter(direction="field", name="f", value=LiteralString(value="v"))])';
+
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      blockOf: (statement: Statement) => Block,
+      expected: string,
+    ]
+  >([
+    [
+      'the then-block of an if',
+      `if (x) { ${TAKE} user A } else { user B }`,
+      (s) => (s as IfStatement).then,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'an else-if block',
+      `if (x) { user A } else if (y) { ${TAKE} user B }`,
+      (s) => (s as IfStatement).elseIfs[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="B")])`,
+    ],
+    [
+      'an else block holding nothing but the listener',
+      `if (x) { user A } else { ${TAKE} }`,
+      (s) => (s as IfStatement).elseBlock!,
+      `Block(listeners=[${TAKE_SHAPE}])`,
+    ],
+    [
+      'a parallel branch',
+      `parallel { { ${TAKE} user A } { user B } }`,
+      (s) => (s as ParallelStatement).branches[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a parallel branch after a fork listener, which a statement keeps from being its parameter block',
+      `parallel { on start(class: "g") { ${TAKE} user A } { user B } }`,
+      (s) => (s as ParallelStatement).branches[0]!.body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a while body',
+      `while (x) { ${TAKE} ${TAKE} user A }`,
+      (s) => (s as WhileStatement).body,
+      `Block(listeners=[${TAKE_SHAPE}, ${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a do body',
+      `do { ${TAKE} user A } while (x)`,
+      (s) => (s as DoWhileStatement).body,
+      `Block(listeners=[${TAKE_SHAPE}], statements=[UserTask(name="A")])`,
+    ],
+    [
+      'a listener without a brace after a step, as before',
+      'if (x) { user A on take(class: "a.B") }',
+      (s) => (s as IfStatement).then,
+      'Block(statements=[UserTask(name="A")], listeners=[Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))])])',
+    ],
+    [
+      'a braced line after a step stays a handler, as before',
+      `if (x) { user A ${TAKE} }`,
+      (s) => (s as IfStatement).then,
+      'Block(statements=[UserTask(name="A"), OnHandler(trigger="take", items=[Setting(key="class", value=LiteralString(value="a.B"))], body=Block(params=[IoParameter(direction="field", name="f", value=LiteralString(value="v"))]))])',
+    ],
+  ])(
+    'a listener at the head of a branch block is a listener, fields included: %s',
+    async (_title, statement, blockOf, expected) => {
+      expect(
+        shape(
+          blockOf(await statementAt<Statement>(`process p { ${statement} }`)),
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  // A fresh parser per row: the lookahead reports an ambiguity only the first
+  // time it computes the prediction, then caches it.
+  test.each([
+    [
+      'a take line at the head of a branch block',
+      'if (x) { on take(class: "a.T") user A }',
+    ],
+    [
+      'a braced take line after a step, which reads as a listener or a handler',
+      `if (x) { user A ${TAKE} }`,
+    ],
+  ])('parsing %s writes nothing to the console', async (_title, statement) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const fresh = parseHelper<Model>(
+        createBpmnScriptServices(EmptyFileSystem).BpmnScript,
+      );
+      await fresh(`process p { ${statement} }`);
+      expect([...log.mock.calls, ...warn.mock.calls]).toEqual([]);
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  // The lookahead's message shape, as chevrotain-allstar builds it.
+  const ambiguity = (production: string, rule: string, prefix = 'on, ID') =>
+    `Ambiguous Alternatives Detected: <0, 1> in <${production}> inside <${rule}\u200b> Rule,\n` +
+    `<${prefix}> may appears as a prefix path in all these alternatives.`;
+
+  test.each([
+    [
+      'the head take loop of a block stays silent',
+      ambiguity('MANY1', 'Block'),
+      false,
+    ],
+    [
+      'the listener-or-handler choice of a block stays silent',
+      ambiguity('OR1', 'Block'),
+      false,
+    ],
+    [
+      'another decision of a block is reported',
+      ambiguity('OR2', 'Block'),
+      true,
+    ],
+    [
+      'the same decision of a block on a line not opening with on is reported',
+      ambiguity('OR1', 'Block', 'ID, ID'),
+      true,
+    ],
+    [
+      'a decision of another rule is reported',
+      ambiguity('OR1', 'Process'),
+      true,
+    ],
+  ])('a lookahead ambiguity: %s', (_title, message, reported) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // The strategy keeps the callback in a private field.
+      const strategy = createBpmnScriptServices(EmptyFileSystem).BpmnScript
+        .parser.ParserConfig?.lookaheadStrategy as unknown as {
+        logging: (message: string) => void;
+      };
+      strategy.logging(message);
+      expect(warn.mock.calls).toEqual(reported ? [[message]] : []);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a subprocess member block keeps its listener and its body', async () => {
+    await expectBody(
+      'process p { subprocess S { on message("M") {} } { user B } }',
+      [
+        'SubProcess(name="S", listeners=[Listener(event="message", items=[ParenValue(value=LiteralString(value="M"))])], body=Block(statements=[UserTask(name="B")]))',
+      ],
+    );
   });
 });
 
@@ -274,7 +649,7 @@ describe('Parsing - the event layer', () => {
         'OnHandler(trigger="error", body=Block)',
         'OnHandler(trigger="escalation", body=Block)',
         'OnHandler(trigger="timer", items=[Setting(key="every", value=LiteralString(value="R/PT10M")), Flag(flag="alongside")], body=Block)',
-        'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100)))], body=Block)',
+        'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100")))], body=Block)',
       ],
     ],
     [
@@ -295,7 +670,7 @@ describe('Parsing - the event layer', () => {
         'OnHandler(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=VarRef(ref=->limit))), Flag(flag="alongside")], body=Block)',
         'OnHandler(trigger="error", items=[ParenValue(value=VarRef(ref=->X))], body=Block)',
         'UserTask(name="Pack"), OnHandler(host=->Pack, trigger="error", items=[ParenValue(value=VarRef(ref=->OUT_OF_STOCK)), Setting(key="code", value=VarRef(ref=->c)), Setting(key="message", value=VarRef(ref=->m))], body=Block(statements=[ServiceTask(name="R", items=[Setting(key="class", value=LiteralString(value="x.Y"))])]))',
-        'UserTask(name="Review"), OnHandler(host=->Review, trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100))), Flag(flag="alongside")], body=Block)',
+        'UserTask(name="Review"), OnHandler(host=->Review, trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100"))), Flag(flag="alongside")], body=Block)',
         'UserTask(name="Review"), OnHandler(host=->Review, trigger="message", items=[ParenValue(value=LiteralString(value="Cancelled")), Flag(flag="alongside")], body=Block)',
       ],
     ],
@@ -376,7 +751,7 @@ describe('Parsing - the event layer', () => {
 }`,
       [
         'IntermediateCatchEvent(trigger="timer", items=[Setting(key="at", value=LiteralString(value="2026-08-01T09:00:00"))])',
-        'IntermediateCatchEvent(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=100)))])',
+        'IntermediateCatchEvent(trigger="condition", items=[ParenValue(value=Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="100")))])',
         'IntermediateCatchEvent(trigger="message", name="Named", items=[ParenValue(value=LiteralString(value="M"))]), UserTask(name="U")',
         'RaceStatement(branches=[RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block(statements=[ServiceTask(name="S")])), RaceBranch(trigger="timer", items=[ParenValue(value=LiteralString(value="P3D"))], body=Block(statements=[UserTask(name="U")]))]), UserTask(name="W")',
         'RaceStatement(branches=[RaceBranch(trigger="signal", items=[ParenValue(value=LiteralString(value="S"))], forms=[FormBlock], body=Block(statements=[ServiceTask(name="P")])), RaceBranch(trigger="message", items=[ParenValue(value=LiteralString(value="M"))], body=Block), RaceBranch(trigger="condition", items=[ParenValue(value=VarRef(ref=->x))], body=Block(statements=[EndEvent(name="E")]))])',
@@ -401,6 +776,7 @@ describe('Parsing - soft words stay plain identifiers', () => {
         'timer',
         'condition',
         'external',
+        'from',
       ] as const
     ).map((word): Row => [
       `\`${word}\` names a variable`,
@@ -465,7 +841,7 @@ describe('Parsing - expressions', () => {
     [
       '`amount > 1000` parses to a Relational node whose operands are nodes, not strings',
       'amount > 1000',
-      'Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value=1000))',
+      'Relational(left=VarRef(ref=->amount), op=">", right=LiteralInt(value="1000"))',
     ],
     [
       '`order.total` parses to a VarRef with one dot-accessor',
@@ -475,7 +851,7 @@ describe('Parsing - expressions', () => {
     [
       '`items[0]` parses to a VarRef with an index-accessor',
       'items[0]',
-      'VarRef(ref=->items, accessors=[Accessor(index=LiteralInt(value=0))])',
+      'VarRef(ref=->items, accessors=[Accessor(index=LiteralInt(value="0"))])',
     ],
     [
       'a method call falls back to the raw template, read without its quotes',
@@ -492,6 +868,25 @@ describe('Parsing - expressions', () => {
       '"${fn(\\"a\\", \'b\')}"',
       'RawExpr(raw="${fn(\\"a\\", \'b\')}")',
     ],
+    ...(
+      [
+        [
+          'text before the opener keeps the quoted string a string, which a slot reads as text or as a template',
+          '"Hello ${name}"',
+          'LiteralString(value="Hello ${name}")',
+        ],
+        [
+          'several templates opening the string are one raw template',
+          '"${a} and ${b}"',
+          'RawExpr(raw="${a} and ${b}")',
+        ],
+        [
+          'an escaped leading opener is a string',
+          '"\\${orderId}"',
+          'LiteralString(value="${orderId}")',
+        ],
+      ] as const
+    ).map((row): Row => [...row]),
     [
       'a ternary parses to a Ternary node over three expressions',
       'flag ? a : b',
@@ -519,7 +914,7 @@ describe('Parsing - expressions', () => {
     ).map((word): Row => [
       `\`${word}\` is an ordinary identifier in expression position`,
       `${word} > 2`,
-      `Relational(left=VarRef(ref=->${word}), op=">", right=LiteralInt(value=2))`,
+      `Relational(left=VarRef(ref=->${word}), op=">", right=LiteralInt(value="2"))`,
     ]),
     [
       'the raw-template fallback carries a reserved word as an identifier',
@@ -591,11 +986,11 @@ describe('Parsing - element settings and member blocks', () => {
         'ServiceTask(name="A", items=[Setting(key="class", value=VarRef(ref=->com, accessors=[Accessor(prop="example"), Accessor(prop="invoice"), Accessor(prop="AutoApproveDelegate")]))])',
         'UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="a")), Setting(key="assignee", value=LiteralString(value="b"))])',
         'UserTask(name="T")',
-        'StartEvent(name="Begin", forms=[FormBlock(fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value=0))])]), UserTask(name="Approve", items=[Setting(key="assignee", value=LiteralString(value="demo"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])])',
-        'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", label="Plan", defaultValue=LiteralString(value="basic"), items=[Setting(key="required", value=LiteralBool(value="true")), Setting(key="minlength", value=LiteralInt(value=2))], values=[EnumValue(id="basic", label="Basic"), EnumValue(id="plus")], params=[IoParameter(direction="property", name="description", value=LiteralString(value="Sets the fee"))])])])',
+        'StartEvent(name="Begin", forms=[FormBlock(fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value="0"))])]), UserTask(name="Approve", items=[Setting(key="assignee", value=LiteralString(value="demo"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])])',
+        'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", label="Plan", defaultValue=LiteralString(value="basic"), items=[Setting(key="required", value=LiteralBool(value="true")), Setting(key="minlength", value=LiteralInt(value="2"))], values=[EnumValue(id="basic", label="Basic"), EnumValue(id="plus")], params=[IoParameter(direction="property", name="description", value=LiteralString(value="Sets the fee"))])])])',
         'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="plan", type="enum", values=[EnumValue(id="family"), EnumValue(id="property", label="Property")], params=[IoParameter(direction="property", name="x", value=LiteralString(value="y"))])])])',
         'StartEvent(name="S", forms=[FormBlock(fields=[FormField(id="blob", type="whatever", label="Blob")])])',
-        'UserTask(name="T", items=[Setting(key="wibble", value=LiteralInt(value=1))])',
+        'UserTask(name="T", items=[Setting(key="wibble", value=LiteralInt(value="1"))])',
       ],
     ],
     [
@@ -617,9 +1012,9 @@ describe('Parsing - element settings and member blocks', () => {
         'ThrowStatement(trigger="error", items=[ParenValue(value=LiteralString(value="X")), Setting(key="asyncBefore", value=LiteralBool(value="true"))]), EmitStatement(trigger="signal", name="Sig", items=[Setting(key="asyncAfter", value=LiteralBool(value="true"))]), IntermediateCatchEvent(trigger="message", items=[ParenValue(value=LiteralString(value="M")), Setting(key="exclusive", value=LiteralBool(value="false"))])',
         'EmitStatement(trigger="signal", name="Sig"), SubProcess(name="S", body=Block(statements=[UserTask(name="A")]))',
         'IntermediateCatchEvent(trigger="message"), SubProcess(name="S", body=Block(statements=[UserTask(name="A")]))',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[LiteralInt(value=1), LiteralInt(value=2)]))])',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value=1))]))])',
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value=1))]), MapLiteral(entries=[MapEntry(key="k", value=ListLiteral(items=[LiteralInt(value=2), LiteralInt(value=3)]))])]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[LiteralInt(value="1"), LiteralInt(value="2")]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value="1"))]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral(items=[MapLiteral(entries=[MapEntry(key="k", value=LiteralInt(value="1"))]), MapLiteral(entries=[MapEntry(key="k", value=ListLiteral(items=[LiteralInt(value="2"), LiteralInt(value="3")]))])]))])',
         'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ListLiteral), IoParameter(direction="output", name="b", value=MapLiteral)])',
       ],
     ],
@@ -646,12 +1041,12 @@ ${FENCE}
   end E { on end(delegate: "\${bean}") }
 }`,
       [
-        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k-1", value=LiteralInt(value=1))]))])',
+        'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=MapLiteral(entries=[MapEntry(key="k-1", value=LiteralInt(value="1"))]))])',
         'ServiceTask(name="S", params=[IoParameter(direction="input", name="a", value=ScriptLiteral(body="```groovy\\n1 + 1\\n```"))])',
         'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="A"))]), Listener(event="end", items=[Setting(key="expression", value=RawExpr(raw="${b.m()}"))])])',
         'UserTask(name="T", listeners=[Listener(event="timeout", particle="after", time="PT1H", items=[Setting(key="class", value=LiteralString(value="X"))])])',
-        'UserTask(name="T", listeners=[Listener(event="end", script="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
-        'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))], params=[IoParameter(direction="field", name="greeting", value=LiteralString(value="hello"))]), Listener(event="end", script="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
+        'UserTask(name="T", listeners=[Listener(event="end", body="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
+        'ServiceTask(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))], params=[IoParameter(direction="field", name="greeting", value=LiteralString(value="hello"))]), Listener(event="end", body="```groovy\\nexecution.setVariable(\\"x\\", 1)\\n```")])',
         'SubProcess(name="S", listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="X"))])], body=Block(statements=[UserTask(name="U")]))',
         'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="q"))], listeners=[Listener(event="start", items=[Setting(key="class", value=LiteralString(value="X"))])]), EndEvent(name="E", listeners=[Listener(event="end", items=[Setting(key="delegate", value=RawExpr(raw="${bean}"))])])',
       ],
@@ -664,7 +1059,34 @@ ${FENCE}
     on create(class: "com.acme.L")
     }
 }`,
-      '[UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="demo")), Setting(key="exclusive", value=LiteralBool(value="false"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])], params=[IoParameter(direction="input", name="a", value=LiteralInt(value=1))], listeners=[Listener(event="create", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))])])]',
+      '[UserTask(name="T", items=[Setting(key="assignee", value=LiteralString(value="demo")), Setting(key="exclusive", value=LiteralBool(value="false"))], forms=[FormBlock(fields=[FormField(id="ok", type="boolean", label="OK?")])], params=[IoParameter(direction="input", name="a", value=LiteralInt(value="1"))], listeners=[Listener(event="create", items=[Setting(key="class", value=LiteralString(value="com.acme.L"))])])]',
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(source, expected);
+  });
+
+  test.each<BodyRow>([
+    [
+      'a user task member block holds var lines, with and without settings, among its other members',
+      `process p { user Review {
+  var draft: string
+  on take(class: "a.B")
+  var copy: json (id: "Property_1", src: "order", dstExpr: "\${x}")
+} }`,
+      [
+        'UserTask(name="Review", vars=[VarDecl(name="draft", type="string"), VarDecl(name="copy", type="json", items=[Setting(key="id", value=LiteralString(value="Property_1")), Setting(key="src", value=LiteralString(value="order")), Setting(key="dstExpr", value=RawExpr(raw="${x}"))])], listeners=[Listener(event="take", items=[Setting(key="class", value=LiteralString(value="a.B"))])])',
+      ],
+    ],
+    [
+      'a form block takes an optional word after form, beside a plain one',
+      `process p { user Review {
+  form properties { amount: number "Amount" = 0 (readable: false) state: enum { open "Open" } }
+  form { ok: boolean }
+  form foo { }
+} }`,
+      [
+        'UserTask(name="Review", forms=[FormBlock(kind="properties", fields=[FormField(id="amount", type="number", label="Amount", defaultValue=LiteralInt(value="0"), items=[Setting(key="readable", value=LiteralBool(value="false"))]), FormField(id="state", type="enum", values=[EnumValue(id="open", label="Open")])]), FormBlock(fields=[FormField(id="ok", type="boolean")]), FormBlock(kind="foo")])',
+      ],
     ],
   ])('%s', async (_title, source, expected) => {
     await expectBody(source, expected);
@@ -694,7 +1116,7 @@ describe("Parsing - an external task's extras", () => {
     [
       'an external task takes a priority, property lines and error mappings among its members',
       `process p { error E service V(topic: "t", taskPriority: 42) { property k = "v" error E when externalTask.errorMessage == "declined" property j = "w" } }`,
-      'Process(name="p", decls=[CodeDecl(kind="error", name="E")], body=[ServiceTask(name="V", items=[Setting(key="topic", value=LiteralString(value="t")), Setting(key="taskPriority", value=LiteralInt(value=42))], params=[IoParameter(direction="property", name="k", value=LiteralString(value="v")), IoParameter(direction="property", name="j", value=LiteralString(value="w"))], errorMappings=[ErrorMapping(trigger="error", code=->E, when="when", condition=Equality(left=VarRef(ref=->externalTask, accessors=[Accessor(prop="errorMessage")]), op="==", right=LiteralString(value="declined")))])])',
+      'Process(name="p", decls=[CodeDecl(kind="error", name="E")], body=[ServiceTask(name="V", items=[Setting(key="topic", value=LiteralString(value="t")), Setting(key="taskPriority", value=LiteralInt(value="42"))], params=[IoParameter(direction="property", name="k", value=LiteralString(value="v")), IoParameter(direction="property", name="j", value=LiteralString(value="w"))], errorMappings=[ErrorMapping(trigger="error", code=->E, when="when", condition=Equality(left=VarRef(ref=->externalTask, accessors=[Accessor(prop="errorMessage")]), op="==", right=LiteralString(value="declined")))])])',
     ],
     [
       'a bare condition ends where the next member starts',
@@ -770,10 +1192,10 @@ describe('Parsing - repeat clause', () => {
       [
         'UserTask(name="U", element="line", collection=VarRef(ref=->lines))',
         'UserTask(name="U", collection=VarRef(ref=->lines))',
-        'UserTask(name="U", cardinality=LiteralInt(value=3))',
-        'UserTask(name="U", cardinality=LiteralInt(value=2), element="line", collection=VarRef(ref=->lines))',
+        'UserTask(name="U", cardinality=LiteralInt(value="3"))',
+        'UserTask(name="U", cardinality=LiteralInt(value="2"), element="line", collection=VarRef(ref=->lines))',
         'UserTask(name="U", element="line", collection=VarRef(ref=->lines), sequential=true)',
-        'UserTask(name="U", element="line", collection=VarRef(ref=->lines), completion=Relational(left=VarRef(ref=->nrOfCompletedInstances), op=">=", right=LiteralInt(value=2)))',
+        'UserTask(name="U", element="line", collection=VarRef(ref=->lines), completion=Relational(left=VarRef(ref=->nrOfCompletedInstances), op=">=", right=LiteralInt(value="2")))',
         'UserTask(name="U", element="line", collection=RawExpr(raw="${order.lines}"), sequential=true, completion=VarRef(ref=->done), items=[Setting(key="label", value=LiteralString(value="Label")), Setting(key="assignee", value=LiteralString(value="demo"))])',
         'StartEvent(name="S"), UserTask(name="U", element="line", collection=VarRef(ref=->lines)), EndEvent(name="E")',
       ],
@@ -815,7 +1237,7 @@ describe('Parsing - repeat clause', () => {
         program('for 2 each line in lines sequentially until (done)'),
       );
       expect(task.$type).toBe(type);
-      expect((task.cardinality as LiteralInt).value).toBe(2);
+      expect((task.cardinality as LiteralInt).value).toBe('2');
       expect(task.element).toBe('line');
       expect((task.collection as VarRef).ref.$refText).toBe('lines');
       expect(task.sequential).toBe(true);
@@ -833,13 +1255,13 @@ const reservedWord = (word: string) =>
   `'${word}' is a reserved word and cannot be a plain name here\n` +
   `help: to refer to a variable named '${word}', write the quoted raw expression "\${${word}}"`;
 
-const STEP_KEYWORD_NOTE =
-  "note: every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+const STEP_KEYWORDS = "a keyword such as 'user', 'service', 'if', or 'throw'";
+const STEP_KEYWORD_NOTE = `note: every step starts with ${STEP_KEYWORDS}`;
 
 const notAStepKeyword = (word: string) =>
   `'${word}' is neither a known declaration nor a step keyword\n` +
-  "note: a declaration starting with a plain word is 'error' or 'escalation' followed by the name it declares\n" +
-  STEP_KEYWORD_NOTE;
+  "note: a declaration starts with 'error' or 'escalation', and a step with " +
+  STEP_KEYWORDS;
 
 const stepKeywordOnly = (word: string) =>
   `'${word}' is not a step keyword\n${STEP_KEYWORD_NOTE}`;
@@ -851,6 +1273,11 @@ const notATypeWord = (word: string) =>
 const UNCLOSED_BLOCK =
   "expected '}' before the end of the file\nnote: a block is still open";
 
+const LISTENER_BLOCK_MESSAGE =
+  'a listener takes its binding in the parens\n' +
+  'note: the block after a listener holds parameters only\n' +
+  "help: write it as 'on <event>(class: ...)'";
+
 const REPEAT_CLAUSE_GUIDANCE =
   "a repeat clause ('for ...') follows a statement that does not take one\n" +
   'note: a repeat clause attaches to the step that repeats\n' +
@@ -858,14 +1285,94 @@ const REPEAT_CLAUSE_GUIDANCE =
 
 const VAR_PLACEMENT_GUIDANCE =
   "a variable declaration ('var ...') comes after the first step\n" +
-  'note: declarations come before the first step of the process\n' +
-  'help: move it above the first statement';
+  'help: move it above the first step';
+
+describe('Parsing - handler names, repetition elements, stop and routes', () => {
+  test.each<BodyRow>([
+    [
+      'a handler takes a name between its trigger and payload, and a boundary attaches by that name',
+      `start S
+on error ErrorHandler(CODE) { }
+on ErrorHandler: error { }
+on error { }
+on error \`Rollback Handler\` { }
+on Review: timer("PT1H") { }
+on message Paid("Paid") { }`,
+      [
+        'StartEvent(name="S")',
+        'OnHandler(trigger="error", name="ErrorHandler", items=[ParenValue(value=VarRef(ref=->CODE))], body=Block)',
+        'OnHandler(host=->ErrorHandler, trigger="error", body=Block)',
+        'OnHandler(trigger="error", body=Block)',
+        'OnHandler(trigger="error", name="Rollback Handler", body=Block)',
+        'OnHandler(host=->Review, trigger="timer", items=[ParenValue(value=LiteralString(value="PT1H"))], body=Block)',
+        'OnHandler(trigger="message", name="Paid", items=[ParenValue(value=LiteralString(value="Paid"))], body=Block)',
+      ],
+    ],
+    [
+      'a repetition element is a name, so a keyword or a template can be written in backticks',
+      `user A for each \`user\` in users
+user B for 3 each \`\${x}\` in xs
+user C for each in xs`,
+      [
+        'UserTask(name="A", element="user", collection=VarRef(ref=->users))',
+        'UserTask(name="B", cardinality=LiteralInt(value="3"), element="${x}", collection=VarRef(ref=->xs))',
+        'UserTask(name="C", collection=VarRef(ref=->xs))',
+      ],
+    ],
+    [
+      'stop is a statement that takes no name, in a block and in a branch',
+      `user A
+stop
+parallel { { service S(class: "a.B") stop } { user B } }`,
+      [
+        'UserTask(name="A")',
+        'StopStatement',
+        'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[ServiceTask(name="S", items=[Setting(key="class", value=LiteralString(value="a.B"))]), StopStatement])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
+      ],
+    ],
+    [
+      'an activity takes routes after its settings, its member block, its script and its body, and parses as before without them',
+      `service Check(class: "a.B") then { if (x) { } }
+user A { input a = 1 } then { if (a) { } else { } }
+script Sc \`\`\`js\n1\n\`\`\` then { { } }
+subprocess Sp { user Inner } then { if (y) { } { } }
+call C(process: "p") then { if (z) { } }
+user Plain
+end E`,
+      [
+        'ServiceTask(name="Check", items=[Setting(key="class", value=LiteralString(value="a.B"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->x), body=Block)]))',
+        'UserTask(name="A", params=[IoParameter(direction="input", name="a", value=LiteralInt(value="1"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->a), body=Block), ParallelBranch(otherwise=true, body=Block)]))',
+        'ScriptTask(name="Sc", body="```js\\n1\\n```", routes=StepRoutes(word="then", branches=[ParallelBranch(body=Block)]))',
+        'SubProcess(name="Sp", body=Block(statements=[UserTask(name="Inner")]), routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->y), body=Block), ParallelBranch(body=Block)]))',
+        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->z), body=Block)]))',
+        'UserTask(name="Plain")',
+        'EndEvent(name="E")',
+      ],
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(`process p {\n${source}\n}`, expected);
+  });
+
+  test('a step with `then` and no branch block is a parse error at the end of the line', async () => {
+    expect(await syntaxDiagnostics('process p { user A then }')).toEqual([
+      "expected '{' after 'then'",
+    ]);
+  });
+});
 
 describe('Parsing - sources the parser rejects', () => {
   test.each<readonly [string, string, readonly string[]]>([
     [
       'parallel requires at least two branches',
       `process p { parallel { { user A } } }`,
+      [
+        "expected 'if', '{', or 'else' after '}'",
+        "unexpected '}' outside any process",
+      ],
+    ],
+    [
+      'an empty first branch directly after a parallel listener is read as its parameter block',
+      `process p { parallel { on start(class: "a.S") {} { user B } } }`,
       [
         "expected 'if', '{', or 'else' after '}'",
         "unexpected '}' outside any process",
@@ -894,6 +1401,14 @@ describe('Parsing - sources the parser rejects', () => {
       ["expected a name after '}'", "unexpected '}' outside any process"],
     ],
     [
+      'a process listener takes start or end alone: any other word opens a handler, which needs a body',
+      `process p { on take(class: "a.Taken") start S }`,
+      [
+        "expected '{' after ')'",
+        "expected '}' before the end of the file\nnote: a block is still open",
+      ],
+    ],
+    [
       '`attempt` is reserved: it does not name a step',
       `process p { user attempt }`,
       [reservedWordAsName('attempt'), "expected a name after 'attempt'"],
@@ -901,12 +1416,15 @@ describe('Parsing - sources the parser rejects', () => {
     [
       '`attempt` is reserved: it does not name a variable',
       `process p { var attempt: string }`,
-      [reservedWord('attempt'), "expected a name after 'attempt'"],
+      [reservedWordAsName('attempt'), "expected a name after 'attempt'"],
     ],
     [
       '`await` is reserved: it does not name a variable',
       `process p { var await: string }`,
-      [reservedWord('await'), "expected a name, '(', or '{' after 'await'"],
+      [
+        reservedWordAsName('await'),
+        "expected a name, '(', or '{' after 'await'",
+      ],
     ],
     [
       'a colon with no trigger after it is rejected',
@@ -948,6 +1466,15 @@ describe('Parsing - sources the parser rejects', () => {
       'a trailing comma in a list is rejected',
       `process p { service S { input a = [1, ] } }`,
       ["expected a value after ','"],
+    ],
+    [
+      'a lone word in a block is no member, and no setting either',
+      `process p { user U { assignee } }`,
+      [
+        "'assignee' does not open a block member\n" +
+          'note: a block holds parameters, fields, mappings, listeners and forms',
+        "unexpected '}' outside any process",
+      ],
     ],
     [
       'a trailing comma in a map is rejected',
@@ -999,8 +1526,8 @@ describe('Parsing - sources the parser rejects', () => {
       `process p { if (a) { user B usr A } }`,
       [
         "expected '=' after 'A'\n" +
-          "note: inside a block, two plain words start a parameter such as 'input name = value'\n" +
-          STEP_KEYWORD_NOTE,
+          'note: two plain words start a parameter, and a step starts with ' +
+          STEP_KEYWORDS,
       ],
     ],
     [
@@ -1035,6 +1562,11 @@ describe('Parsing - sources the parser rejects', () => {
   var amount: number
 }`,
       [VAR_PLACEMENT_GUIDANCE],
+    ],
+    [
+      "a boundary handler on 'end' is a reserved trigger, not a misplaced listener",
+      `process p {\n  start S\n  on S: end { }\n  end E\n}`,
+      [reservedWord('end'), "expected a name after 'end'"],
     ],
     ...(
       [
@@ -1142,7 +1674,9 @@ describe('Parsing - a slot has one spelling', () => {
       `process p { user U { assignee = "demo" } }`,
       `process p { user U(assignee: "demo") }`,
       [
-        "expected 'form', a name, or 'on' after '{'",
+        "'assignee' does not open a block member\n" +
+          'note: a block holds parameters, fields, mappings, listeners and forms\n' +
+          "help: write a setting in the parens, as '(assignee: ...)'",
         "unexpected '}' outside any process",
       ],
     ],
@@ -1156,7 +1690,25 @@ describe('Parsing - a slot has one spelling', () => {
       'a listener binding is written in the parens, not in a block of its own',
       `process p { user U { on create { class = "com.acme.L" } } }`,
       `process p { user U { on create(class: "com.acme.L") } }`,
-      [stepKeywordOnly('class')],
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding in a block is reported once however deep the listener sits',
+      `process p { subprocess S { user U { on create(class: "a") { class = "x" } } } user V }`,
+      `process p { subprocess S { user U { on create(class: "a") } } user V }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding after a timer is written in the parens, not in a block',
+      `process p { user U { on timeout after "PT1H" { class = "x" } } }`,
+      `process p { user U { on timeout after "PT1H" (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
+    ],
+    [
+      'a listener binding behind a comment is still the listener slip',
+      `process p { user U { on create /* audit */ { class = "x" } } }`,
+      `process p { user U { on create /* audit */ (class: "x") } }`,
+      [LISTENER_BLOCK_MESSAGE],
     ],
     [
       'a process label is a setting on the head, not a header declaration',
@@ -1204,7 +1756,7 @@ describe('Parsing - a slot has one spelling', () => {
       'a handler times its timer in the parens',
       `process p { on timer after "PT1H" { user A } }`,
       `process p { on timer("PT1H") { user A } }`,
-      ["expected '{' after 'timer'", stepKeywordOnly('after')],
+      ["expected '{' after 'after'"],
     ],
     [
       'a handler marks itself non-interrupting with a flag in the parens',
@@ -1247,7 +1799,496 @@ describe('Parsing - a slot has one spelling', () => {
       ],
     ],
   ])('%s', async (_title, refused, taken, refusal) => {
-    expect(await parseErrors(refused)).toEqual(refusal);
-    expect(await parseErrors(taken)).toEqual([]);
+    expect(await syntaxDiagnostics(refused)).toEqual(refusal);
+    expect(await syntaxDiagnostics(taken)).toEqual([]);
   });
+
+  test.each<readonly [title: string, source: string, refusal: string[]]>([
+    [
+      'a brace opening a member block twice',
+      `process p { user U { { input x = 1 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a parameter',
+      `process p { user U { input x = 1 {} } }`,
+      ["expected '}' after '1'", "unexpected '}' outside any process"],
+    ],
+    [
+      'a brace after a form',
+      `process p { subprocess S { form { f: string } { input x = 1 } } { user A } }`,
+      ["expected '}' after '}'", "unexpected '{' outside any process"],
+    ],
+    [
+      'a brace after a listener that took its own parameter block',
+      `process p { user U { on create(class: "a") { input x = 1 } { input y = 2 } } }`,
+      ["expected '}' after '{'", "unexpected '}' outside any process"],
+    ],
+  ])(
+    'a stray brace that follows no listener head is no listener slip: %s',
+    async (_title, source, refusal) => {
+      expect(await syntaxDiagnostics(source)).toEqual(refusal);
+    },
+  );
+});
+
+describe('Parsing - the member block of an event', () => {
+  // Operaton refuses to deploy an end event with an output parameter, and
+  // `throw` writes an end event.
+  test('each event kind takes the parameter directions Operaton accepts, and only a throw or emit takes mappings', async () => {
+    const [process] = (
+      await parseModel(`process p {
+  start S
+  emit signal("Ping")
+  await message("Pong")
+  await { message("Left") { user L } timer("PT1H") { user R } }
+  throw escalation(LATE)
+  end E
+}`)
+    ).processes;
+    const [start, emit, wait, race, thrown, end] = process!.body;
+    expect(
+      [start, emit, wait, (race as RaceStatement).branches[0], thrown, end].map(
+        (node) => {
+          const rule = attributeBlockRuleOf(node!)!;
+          return [node!.$type, parameterDirectionsFor(rule), rule.mappings];
+        },
+      ),
+    ).toEqual([
+      ['StartEvent', [], false],
+      [
+        'EmitStatement',
+        ['input', 'output', 'field', 'request', 'response'],
+        true,
+      ],
+      ['IntermediateCatchEvent', ['input', 'output'], false],
+      ['RaceBranch', ['input', 'output'], false],
+      ['ThrowStatement', ['input', 'field', 'request', 'response'], true],
+      ['EndEvent', ['input'], false],
+    ]);
+  });
+
+  // The validator places a mapping by the owner and its trigger; the parser
+  // takes one in every member block.
+  test.each<
+    readonly [
+      title: string,
+      statement: string,
+      mappings: readonly (readonly [
+        direction: string,
+        local: boolean,
+        all: boolean,
+        target: string | undefined,
+        source: string | undefined,
+      ])[],
+      params: readonly string[],
+      listeners: number,
+    ]
+  >([
+    [
+      'an emitted signal holds mappings beside a parameter and a listener',
+      'emit signal("S") { in b = a  in local *  input x = 1  on start(class: "a.L") }',
+      [
+        ['in', false, false, 'b', 'a'],
+        ['in', true, true, undefined, undefined],
+      ],
+      ['x'],
+      1,
+    ],
+    [
+      'a thrown signal holds mappings beside its payload settings',
+      'throw signal("S", async: true, businessKey: "k") { in b = order.total  out c  in * }',
+      [
+        ['in', false, false, 'b', 'order.total'],
+        ['out', false, false, 'c', undefined],
+        ['in', false, true, undefined, undefined],
+      ],
+      [],
+      0,
+    ],
+    [
+      'an emitted message holds a mapping beside a field',
+      'emit message("M", class: "a.B") { out r = s  field f = "x" }',
+      [['out', false, false, 'r', 's']],
+      ['f'],
+      0,
+    ],
+    [
+      'a user task holds a mapping beside a parameter',
+      'user T { in a  output y = 1 }',
+      [['in', false, false, 'a', undefined]],
+      ['y'],
+      0,
+    ],
+  ])('%s', async (_title, statement, mappings, params, listeners) => {
+    const owner = await statementAt<{
+      mappings: VariableMapping[];
+      params: { name: string }[];
+      listeners: unknown[];
+    }>(`process p { ${statement} }`);
+    expect(
+      owner.mappings.map((mapping) => [
+        mapping.direction,
+        mapping.local,
+        mapping.all,
+        mapping.target,
+        mapping.source?.$cstNode?.text,
+      ]),
+    ).toEqual(mappings);
+    expect(owner.params.map((param) => param.name)).toEqual(params);
+    expect(owner.listeners).toHaveLength(listeners);
+  });
+});
+
+describe('Parsing - a script loaded from a file', () => {
+  /** Every node carrying a script, as the three properties a loaded script fills. */
+  async function scriptSources(source: string) {
+    const model = await parseModel(source);
+    return AstUtils.streamAst(model)
+      .filter(
+        (node) =>
+          ['ScriptTask', 'Listener', 'ScriptLiteral'].includes(node.$type) &&
+          'body' in node &&
+          node.body !== undefined,
+      )
+      .map((node) => {
+        const { $type, body, from, resource } = node as unknown as Record<
+          string,
+          unknown
+        >;
+        return { $type, body, from, resource };
+      })
+      .toArray();
+  }
+
+  const LOADED = `${FENCE}groovy${FENCE}`;
+  const loaded = (
+    $type: string,
+    resource: string,
+    body = LOADED,
+  ): Record<string, unknown> => ({ $type, body, from: 'from', resource });
+
+  test.each<
+    readonly [
+      title: string,
+      source: string,
+      expected: Record<string, unknown>[],
+    ]
+  >([
+    [
+      'a script task',
+      `process p { script Quote(resultVariable: "price") ${LOADED} from "classpath://scripts/quote.groovy" }`,
+      [loaded('ScriptTask', 'classpath://scripts/quote.groovy')],
+    ],
+    [
+      'a script task with a member block before the fence',
+      `process p { script Quote { input total = 1 } ${LOADED} from "deployment://quote.groovy" user U }`,
+      [loaded('ScriptTask', 'deployment://quote.groovy')],
+    ],
+    [
+      'an execution listener',
+      `process p { user U { on start ${LOADED} from "deployment://audit.groovy" } }`,
+      [loaded('Listener', 'deployment://audit.groovy')],
+    ],
+    [
+      'a timeout listener, its timer clause first',
+      `process p { user U { on timeout after "PT8H" ${LOADED} from "x" } }`,
+      [loaded('Listener', 'x')],
+    ],
+    [
+      'a task listener followed by a parameter line',
+      `process p { user U {
+  on create ${LOADED} from "scripts/assign.groovy"
+  input x = 1
+} }`,
+      [loaded('Listener', 'scripts/assign.groovy')],
+    ],
+    [
+      'an input value whose path is a raw template',
+      `process p { user U { input total = ${FENCE}python${FENCE} from "\${scriptPath}" } }`,
+      [loaded('ScriptLiteral', '${scriptPath}', `${FENCE}python${FENCE}`)],
+    ],
+    [
+      'an output value',
+      `process p { user U { output total = ${LOADED} from "deployment://total.groovy" } }`,
+      [loaded('ScriptLiteral', 'deployment://total.groovy')],
+    ],
+    [
+      'a list item beside a loaded and an inline one',
+      `process p { user U { input xs = [${LOADED} from "a.groovy", ${FENCE}groovy 1${FENCE}] } }`,
+      [
+        loaded('ScriptLiteral', 'a.groovy'),
+        {
+          $type: 'ScriptLiteral',
+          body: `${FENCE}groovy 1${FENCE}`,
+          from: undefined,
+          resource: undefined,
+        },
+      ],
+    ],
+    [
+      'a map value',
+      `process p { user U { input m = { k: ${LOADED} from "#{p}" } } }`,
+      [loaded('ScriptLiteral', '#{p}')],
+    ],
+    [
+      'a connector request value',
+      `process p { service S(connector: "http-connector") { request url = ${LOADED} from "classpath://url.groovy" } }`,
+      [loaded('ScriptLiteral', 'classpath://url.groovy')],
+    ],
+    [
+      'an inline fence followed by a parameter line stays fence plus parameter',
+      `process p { user U {
+  on start ${FENCE}groovy x = 1${FENCE}
+  input x = 1
+} }`,
+      [
+        {
+          $type: 'Listener',
+          body: `${FENCE}groovy x = 1${FENCE}`,
+          from: undefined,
+          resource: undefined,
+        },
+      ],
+    ],
+  ])('%s parses its fence, word and path', async (_title, source, expected) => {
+    expect(await scriptSources(source)).toEqual(expected);
+  });
+
+  test('the clause adds no reserved word', async () => {
+    expect([...reservedWordsOf(services.BpmnScript.Grammar)].sort()).toEqual([
+      'alongside',
+      'any',
+      'attempt',
+      'await',
+      'boolean',
+      'call',
+      'date',
+      'decide',
+      'do',
+      'each',
+      'else',
+      'emit',
+      'end',
+      'false',
+      'for',
+      'form',
+      'goto',
+      'if',
+      'in',
+      'json',
+      'local',
+      'null',
+      'number',
+      'on',
+      'out',
+      'parallel',
+      'process',
+      'receive',
+      'script',
+      'send',
+      'sequentially',
+      'service',
+      'start',
+      'step',
+      'stop',
+      'string',
+      'subprocess',
+      'then',
+      'throw',
+      'true',
+      'until',
+      'user',
+      'var',
+      'while',
+    ]);
+  });
+
+  test.each<
+    readonly [
+      title: string,
+      format: string,
+      path: string,
+      scheme: string | undefined,
+      dynamic: boolean,
+    ]
+  >([
+    [
+      'a plain path has no scheme',
+      'groovy',
+      'scripts/a.groovy',
+      undefined,
+      false,
+    ],
+    ['a classpath path', 'groovy', 'classpath://a.groovy', 'classpath', false],
+    [
+      'a deployment path',
+      'groovy',
+      'deployment://a.groovy',
+      'deployment',
+      false,
+    ],
+    [
+      'the scheme keeps its case',
+      'groovy',
+      'Deployment://a.groovy',
+      'Deployment',
+      false,
+    ],
+    ['an unknown scheme', 'groovy', 'http://host/a.groovy', 'http', false],
+    [
+      'a dollar template in groovy is dynamic',
+      'groovy',
+      '${p}',
+      undefined,
+      true,
+    ],
+    ['a hash template in python is dynamic', 'python', '#{p}', undefined, true],
+    [
+      'a template in juel, any case, is a file name',
+      'JUEL',
+      '${p}',
+      undefined,
+      false,
+    ],
+    [
+      'a template after a leading space is dynamic',
+      'groovy',
+      ' ${p}',
+      undefined,
+      true,
+    ],
+  ])('%s', (_title, format, path, scheme, dynamic) => {
+    expect([
+      scriptResourceScheme(path),
+      isDynamicScriptPath(format, path),
+    ]).toEqual([scheme, dynamic]);
+  });
+});
+
+const SCRIPT_HERE =
+  'a script cannot stand here\n' +
+  "note: only a flow condition, 'condition(...)' and a parameter value take a script in place of an expression";
+
+describe('Parsing - a condition is an expression or a fenced script', () => {
+  type Locate = (process: Model['processes'][number]) => unknown;
+  const first = (process: Model['processes'][number]) => process.body[0] as any;
+  const positions: readonly [string, (c: string) => string, Locate][] = [
+    ['if', (c) => `if (${c}) { user A }`, (p) => first(p).condition],
+    [
+      'else if',
+      (c) => `if (a) { user A } else if (${c}) { user B }`,
+      (p) => first(p).elseIfs[0].condition,
+    ],
+    ['while', (c) => `while (${c}) { user A }`, (p) => first(p).condition],
+    [
+      'do ... while',
+      (c) => `do { user A } while (${c})`,
+      (p) => first(p).condition,
+    ],
+    [
+      'a parallel branch',
+      (c) => `parallel { if (${c}) { user A } { user B } }`,
+      (p) => first(p).branches[0].condition,
+    ],
+    [
+      'await condition(...)',
+      (c) => `await condition W(${c})`,
+      (p) => conditionPayloadOf(first(p).items),
+    ],
+  ];
+  const forms: readonly [string, string, Record<string, unknown>][] = [
+    ['an expression', 'a > 1', { $type: 'Relational' }],
+    [
+      'a single-line fence',
+      `${FENCE}groovy a > 1${FENCE}`,
+      { $type: 'ScriptLiteral', body: `${FENCE}groovy a > 1${FENCE}` },
+    ],
+    [
+      'a multi-line fence',
+      `${FENCE}groovy\nimport x.Y\nY.ok()\n${FENCE}`,
+      {
+        $type: 'ScriptLiteral',
+        body: `${FENCE}groovy\nimport x.Y\nY.ok()\n${FENCE}`,
+      },
+    ],
+    [
+      'a loaded fence',
+      `${FENCE}javascript${FENCE} from "classpath://d.js"`,
+      {
+        $type: 'ScriptLiteral',
+        body: `${FENCE}javascript${FENCE}`,
+        from: 'from',
+        resource: 'classpath://d.js',
+      },
+    ],
+  ];
+
+  test.each(
+    positions.flatMap(([where, wrap, locate]) =>
+      forms.map(
+        ([form, condition, expected]) =>
+          [
+            `${where} holds ${form}`,
+            wrap(condition),
+            locate,
+            expected,
+          ] as const,
+      ),
+    ),
+  )('%s', async (_title, statement, locate, expected) => {
+    const model = await parseModel(`process p { var a: any ${statement} }`);
+    const node = locate(model.processes[0]!) as Record<string, unknown>;
+    const { $type, body, from, resource } = node;
+    expect(
+      Object.fromEntries(
+        Object.entries({ $type, body, from, resource }).filter(
+          ([, v]) => v !== undefined,
+        ),
+      ),
+    ).toEqual(expected);
+  });
+
+  test.each<BodyRow>([
+    [
+      'a fenced condition keeps its documentation as the one condition item',
+      `process p { if (${FENCE}groovy a${FENCE}, conditionDocumentation: "d") { } }`,
+      `[IfStatement(condition=ScriptLiteral(body="${FENCE}groovy a${FENCE}"), conditionItems=[Setting(key="conditionDocumentation", value=LiteralString(value="d"))], then=Block)]`,
+    ],
+    [
+      'a fence parses in any settings parens, for the validator to refuse',
+      `process p { user T(${FENCE}groovy x${FENCE}) }`,
+      `[UserTask(name="T", items=[ScriptLiteral(body="${FENCE}groovy x${FENCE}")])]`,
+    ],
+    [
+      'an expression payload stays a plain value',
+      'process p { await condition W(1 > 0) }',
+      '[IntermediateCatchEvent(trigger="condition", name="W", items=[ParenValue(value=Relational(left=LiteralInt(value="1"), op=">", right=LiteralInt(value="0")))])]',
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(source, expected);
+  });
+
+  test.each<readonly [string, string, readonly string[]]>([
+    [
+      'a completion condition',
+      `process p { user T for 3 until (${FENCE}groovy x${FENCE}) }`,
+      [`32: ${FENCE}groovy x${FENCE}: ${SCRIPT_HERE}`],
+    ],
+    [
+      'an error mapping',
+      `process p { service S(class: "a.B") { error E when ${FENCE}groovy x${FENCE} } }`,
+      [`51: ${FENCE}groovy x${FENCE}: ${SCRIPT_HERE}`],
+    ],
+  ])(
+    'a fenced script is a parse error in %s',
+    async (_title, source, expected) => {
+      const { parserErrors } = (await parse(source)).parseResult;
+      expect(
+        parserErrors.map(
+          (e) => `${e.token.startOffset}: ${e.token.image}: ${e.message}`,
+        ),
+      ).toEqual(expected);
+    },
+  );
 });

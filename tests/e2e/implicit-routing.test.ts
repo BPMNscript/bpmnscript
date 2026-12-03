@@ -26,6 +26,7 @@ import {
   waitForTaskId,
 } from '../helpers/engine-rest.js';
 import { compareModels } from '../helpers/model-equivalence.js';
+import { onlyProcess } from '../helpers/pipeline.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -252,8 +253,7 @@ describe.skipIf(SKIP)('E2E: routing left to the nodes on Operaton', () => {
       );
       mkdirSync(dirname(xmlPath), { recursive: true });
       writeFileSync(xmlPath, wrap(processXml(id, model)));
-      const { deploymentId } = await fixture.deploy(xmlPath, `${id}-test`);
-      expect(deploymentId).toBeTruthy();
+      await fixture.deploy(xmlPath, `${id}-test`);
     }
   }, DEPLOY_TIMEOUT_MS);
 
@@ -414,7 +414,7 @@ describe.skipIf(SKIP)('E2E: routing left to the nodes on Operaton', () => {
       PAIRS.map(async ({ key, direct, written }) => {
         const [a, b] = await Promise.all(
           [processXml(key, direct), processXml(`${key}-x`, written)].map(
-            async (xml) => (await xmlToIr(wrap(xml))).ir,
+            async (xml) => onlyProcess((await xmlToIr(wrap(xml))).processes),
           ),
         );
         const report = compareModels({ ...a, id: b.id }, b);

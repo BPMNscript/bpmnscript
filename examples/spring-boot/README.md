@@ -7,12 +7,13 @@ It's also a hands-on demo: the `demo` profile deploys the compiled example proce
 
 ## Stack
 
-| Component   | Version        | Notes                                                                         |
-| ----------- | -------------- | ----------------------------------------------------------------------------- |
-| Spring Boot | 4.0.6          |                                                                               |
-| Operaton    | 2.1.0          | `operaton-bpm-spring-boot-starter` plus `-rest` and `-webapp` for the webapps |
-| Java        | 17             |                                                                               |
-| Database    | H2 (in-memory) |                                                                               |
+| Component   | Version        | Notes                                                                                   |
+| ----------- | -------------- | --------------------------------------------------------------------------------------- |
+| Spring Boot | 4.0.6          |                                                                                         |
+| Operaton    | 2.1.0          | `operaton-bpm-spring-boot-starter` plus `-rest` and `-webapp` for the webapps           |
+| Java        | 17             |                                                                                         |
+| Database    | H2 (in-memory) |                                                                                         |
+| Connect     | 2.1.0          | `operaton-engine-plugin-connect` with the HTTP and SOAP connectors, for connector steps |
 
 ## Build and run locally
 
@@ -39,13 +40,13 @@ docker stop bpmnscript-invoice && docker rm bpmnscript-invoice
 
 The deployment and lifecycle calls the fixture adapter makes:
 
-| Method | Path                                              | Purpose                                                          |
-| ------ | ------------------------------------------------- | ---------------------------------------------------------------- |
-| `GET`  | `/engine-rest/engine`                             | Health check; returns 200 with `[{"name":"default"}]` when ready |
-| `POST` | `/engine-rest/deployment/create`                  | Deploy a BPMN XML file (multipart/form-data)                     |
-| `POST` | `/engine-rest/process-definition/key/{key}/start` | Start a process instance by definition key                       |
-| `GET`  | `/engine-rest/task?processInstanceId={id}`        | List active user tasks for a process instance                    |
-| `POST` | `/engine-rest/task/{id}/complete`                 | Complete a user task, optionally setting variables               |
+| Method | Path                                              | Purpose                                                              |
+| ------ | ------------------------------------------------- | -------------------------------------------------------------------- |
+| `GET`  | `/engine-rest/engine`                             | Health check that returns 200 with `[{"name":"default"}]` when ready |
+| `POST` | `/engine-rest/deployment/create`                  | Deploy a BPMN XML file (multipart/form-data)                         |
+| `POST` | `/engine-rest/process-definition/key/{key}/start` | Start a process instance by definition key                           |
+| `GET`  | `/engine-rest/task?processInstanceId={id}`        | List active user tasks for a process instance                        |
+| `POST` | `/engine-rest/task/{id}/complete`                 | Complete a user task, optionally setting variables                   |
 
 The assertions query more of the same API through `tests/helpers/engine-rest.ts`.
 
@@ -85,7 +86,7 @@ Re-run this whenever you edit or add a `.bpmnscript`.
 ### 3. Start the engine (demo profile)
 
 The `demo` profile turns on classpath auto-deployment and serves the web apps.
-It needs a JDK 17 and Maven on `PATH`; the Docker variant below needs neither.
+It needs a JDK 17 and Maven on `PATH`, and the Docker variant below needs neither.
 From `examples/spring-boot/`, either run it with Maven:
 
 ```bash
@@ -143,7 +144,7 @@ The manual-assessment task's form shows the pre-seeded `assessorRes`: set it to 
 Inputs to try:
 
 - `creditScore = 750`, `amount = 5000`: all three rate low.
-  Both externals rating low already grants acceptance, but the assessor task still appears because the internal rating is low, so complete it to let the instance finish.
+  Both externals rating low is enough to grant acceptance, but the assessor task still appears because the internal rating is low, so complete it to let the instance finish.
 - `creditScore = 720`, `amount = 60000`: S1 low, S2 high, internal low, so the assessor decides.
   `assessorRes = low` accepts, `high` rejects.
 - `creditScore = 400`, `amount = 60000`: nothing rates low, so it goes straight to reject with no human step.
@@ -152,7 +153,8 @@ Inputs to try:
 
 1. Write a `.bpmnscript` and drop it in [`processes/`](processes).
 2. For a service task that only needs to run and continue, point it at the generic delegate: `service DoThing(label: "Do thing", class: "com.example.demo.LogDelegate")`.
-   For real behavior, such as setting variables or branching, add a `JavaDelegate` under `src/main/java/` and reference its class instead; the [`com.example.loan`](src/main/java/com/example/loan) delegates are the model.
+   For real behavior, such as setting variables or branching, add a `JavaDelegate` under `src/main/java/` and reference its class instead.
+   The [`com.example.loan`](src/main/java/com/example/loan) delegates are the model.
 3. Recompile (step 2) and restart the engine (step 3), and the new process shows up in Cockpit and Tasklist.
 
 ## Configuration notes
@@ -160,4 +162,5 @@ Inputs to try:
 Classpath auto-deployment is off by default (`operaton.bpm.auto-deployment-enabled: false`), so the tests deploy everything over REST and every run starts from an empty engine.
 The `demo` profile (`application-demo.yml`) turns it on to deploy the compiled processes at startup.
 The history level is `audit`, which records the task and variable history the end-to-end assertions read.
+`src/main/resources/scripts/` holds the Groovy files a script loaded from `classpath://scripts/...` reads, such as the one `price-quote` runs.
 H2 runs in memory, so process state lives only as long as the container, and the two-stage Dockerfile ships only the fat jar on a plain JRE.

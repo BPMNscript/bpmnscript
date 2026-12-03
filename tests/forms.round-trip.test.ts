@@ -1,9 +1,36 @@
 import { it, expect } from 'vitest';
 
-import type { BpmnProcess, FormField } from '@bpmn-script/transform';
+import type {
+  BpmnProcess,
+  FormField,
+  FormProperty,
+  VariableDeclaration,
+} from '@bpmn-script/transform';
 
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
 import { elementById } from './helpers/ir-query.js';
+
+function formPropertiesOf(
+  container: BpmnProcess,
+  id: string,
+): FormProperty[] | undefined {
+  const el = elementById(container, id);
+  if (el.kind !== 'startEvent' && el.kind !== 'userTask') {
+    throw new Error(`expected '${id}' to carry form properties`);
+  }
+  return el.formProperties;
+}
+
+function declarationsOf(
+  container: BpmnProcess,
+  id: string,
+): VariableDeclaration[] | undefined {
+  const el = elementById(container, id);
+  if (el.kind !== 'userTask') {
+    throw new Error(`expected '${id}' to be a user task`);
+  }
+  return el.variableDeclarations;
+}
 
 function formFieldsOf(
   container: BpmnProcess,
@@ -90,6 +117,7 @@ const CONFIRM_PAYMENT_FORM: FormField[] = [
     properties: [
       { key: 'placeholder', value: 'Filled in by accounting' },
       { key: 'help', value: 'Leave it empty; accounting fills it in' },
+      { key: 'hidden' },
     ],
   },
   {
@@ -99,6 +127,71 @@ const CONFIRM_PAYMENT_FORM: FormField[] = [
     constraints: [{ name: 'required' }],
   },
 ];
+
+const APPLIED_PROPERTIES: FormProperty[] = [
+  {
+    id: 'channel',
+    name: 'Contact channel',
+    type: 'enum',
+    values: [{ id: 'mail', label: 'Mail' }, { id: 'phone' }],
+    required: true,
+    writable: false,
+    variable: 'contactChannel',
+    defaultValue: 'mail',
+  },
+];
+
+const CONFIRM_PAYMENT_PROPERTIES: FormProperty[] = [
+  {
+    id: 'paidOn',
+    name: 'Paid on',
+    type: 'date',
+    datePattern: 'dd.MM.yyyy',
+    readable: false,
+  },
+  {
+    id: 'receipt',
+    name: 'Receipt number',
+    expression: '#{receipts.next()}',
+    defaultValue: 'none',
+  },
+];
+
+const CONFIRM_PAYMENT_DECLARATIONS: VariableDeclaration[] = [
+  {
+    name: 'invoiceRef',
+    type: 'string',
+    id: 'Property_invoice',
+    src: 'invoiceNumber',
+    dst: 'invoiceRef',
+  },
+];
+
+it('keeps form properties and the task property declaration at every hop and through import', () => {
+  for (const [label, ir] of [
+    ...rt.hops,
+    ['imported', rt.irFromImport],
+  ] as const) {
+    expect(formPropertiesOf(ir, 'Applied'), label).toStrictEqual(
+      APPLIED_PROPERTIES,
+    );
+    expect(formPropertiesOf(ir, 'ConfirmPayment'), label).toStrictEqual(
+      CONFIRM_PAYMENT_PROPERTIES,
+    );
+    expect(declarationsOf(ir, 'ConfirmPayment'), label).toStrictEqual(
+      CONFIRM_PAYMENT_DECLARATIONS,
+    );
+  }
+  for (const fragment of [
+    '<operaton:formProperty id="channel" name="Contact channel" type="enum" required="true" writable="false" variable="contactChannel" default="mail">',
+    '<operaton:formProperty id="paidOn" name="Paid on" type="date" readable="false" datePattern="dd.MM.yyyy" />',
+    '<operaton:formProperty id="receipt" name="Receipt number" expression="#{receipts.next()}" default="none" />',
+    '<operaton:property id="hidden" />',
+    '<bpmn:property id="Property_invoice" name="invoiceRef" operaton:src="invoiceNumber" operaton:dst="invoiceRef" />',
+  ]) {
+    expect(rt.frozenXml).toContain(fragment);
+  }
+});
 
 it('keeps every field extension at every hop and through import, written properties, validation, values in that order', () => {
   for (const [label, ir] of [

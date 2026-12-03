@@ -1,4 +1,4 @@
-import { HISTORY_TIME_TO_LIVE } from '../../src/ir-to-xml.js';
+import { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 import type { BuiltinTaskType } from '@bpmn-script/language';
 import type {
   BoundaryEvent,
@@ -196,7 +196,13 @@ export const processIr = (
   id: string,
   flowElements: FlowElement[],
   sequenceFlows: SequenceFlow[] = [],
-): BpmnProcess => ({ id, isExecutable: true, flowElements, sequenceFlows });
+): BpmnProcess => ({
+  id,
+  isExecutable: true,
+  historyTimeToLive: HISTORY_TIME_TO_LIVE,
+  flowElements,
+  sequenceFlows,
+});
 
 export const minimalProcess = (
   flowElements: FlowElement[],
@@ -299,10 +305,10 @@ export const eventHandler = (
     { kind: 'endEvent', id: `${id}_End` },
   ]);
 
-// The IR xmlToIr produces from tests/golden/invoice-approval-handwritten.bpmn. The process name is absent
-// because "Invoice Approval" equals humanize("invoice-approval"), which import drops as derivable.
+// The IR xmlToIr produces from tests/golden/invoice-approval-handwritten.bpmn.
 export const HANDWRITTEN_IMPORT_IR: BpmnProcess = {
   id: 'invoice-approval',
+  name: 'Invoice Approval',
   isExecutable: true,
   historyTimeToLive: HISTORY_TIME_TO_LIVE,
   flowElements: [

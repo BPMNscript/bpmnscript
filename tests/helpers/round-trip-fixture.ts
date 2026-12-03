@@ -12,7 +12,13 @@ import { DiagnosticSeverity } from 'vscode-languageserver-types';
 
 import { expectSoundLayout } from './di-bounds.js';
 import { normalizeIr } from './normalize-ir.js';
-import { irHops, parseToAst, printDsl, validate } from './pipeline.js';
+import {
+  irHops,
+  onlyProcess,
+  parseToAst,
+  printDsl,
+  validate,
+} from './pipeline.js';
 import type { IrHops } from './pipeline.js';
 
 const GOLDEN_DIR = resolve(
@@ -57,18 +63,21 @@ export function roundTripFixture(
   beforeAll(async () => {
     rt.fixtureSrc = read('bpmnscript');
     rt.frozenXml = read('bpmn');
-    rt.ir1 = astToIr(await parseToAst(rt.fixtureSrc));
-    rt.generatedXml = await irToXml(rt.ir1);
-    ({ ir: rt.ir2 } = await xmlToIr(
+    rt.ir1 = onlyProcess(astToIr(await parseToAst(rt.fixtureSrc)));
+    rt.generatedXml = await irToXml([rt.ir1]);
+    const { processes } = await xmlToIr(
       options.dslPrimeFrom === 'frozen' ? rt.frozenXml : rt.generatedXml,
-    ));
+    );
+    rt.ir2 = onlyProcess(processes);
     rt.dslPrime = printDsl(rt.ir2);
-    rt.ir3 = astToIr(await parseToAst(rt.dslPrime));
+    rt.ir3 = onlyProcess(astToIr(await parseToAst(rt.dslPrime)));
     rt.hops = irHops(rt.ir1, rt.ir2, rt.ir3);
     if (options.importPath === true) {
       const imported = await xmlToIr(rt.frozenXml);
       rt.importWarnings = imported.warnings;
-      rt.irFromImport = astToIr(await parseToAst(printDsl(imported.ir)));
+      rt.irFromImport = onlyProcess(
+        astToIr(await parseToAst(printDsl(onlyProcess(imported.processes)))),
+      );
     }
   });
 

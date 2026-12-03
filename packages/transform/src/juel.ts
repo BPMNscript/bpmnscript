@@ -10,10 +10,16 @@
  * to itself.
  */
 
-import { ID_TERMINAL, isPlainName } from '@bpmn-script/language';
+import {
+  decimalLiteralText,
+  isPlainName,
+  singleTemplateBody,
+  TEMPLATE_START,
+} from '@bpmn-script/language';
 
 export type JuelNode =
-  | { kind: 'int'; value: number }
+  /** Decimal digits: JUEL reads an integer as a Long, which a `number` cannot hold exactly. */
+  | { kind: 'int'; value: string }
   | { kind: 'decimal'; value: number }
   | { kind: 'string'; value: string }
   | { kind: 'bool'; value: 'true' | 'false' }
@@ -31,7 +37,7 @@ export type JuelNode =
 
 export type Accessor = { prop: string } | { index: JuelNode };
 
-export type BinaryOp =
+type BinaryOp =
   | '||'
   | '&&'
   | '=='
@@ -47,7 +53,7 @@ export type BinaryOp =
   | '%';
 
 /** Raw `text` is the body without its wrapper; `open` is the wrapper's first char (`$` if none). */
-export type ExprResult =
+type ExprResult =
   | { kind: 'structured'; expr: JuelNode }
   | { kind: 'raw'; text: string; open: '$' | '#' };
 
@@ -92,15 +98,39 @@ export function escapeQuoted(value: string): string {
 }
 
 /**
- * Operaton evaluates `#{...}` and `${...}` alike, so a structured `#{...}`
- * body prints bare and is rewritten inside `${...}`.
+ * The parse of a body that prints as bare DSL, `undefined` for one that prints
+ * as a quoted template. Only a single `${...}` or `#{...}` template inside the
+ * subset qualifies: a bare body lowers to `${...}`, which the engine evaluates
+ * like `#{...}`, and a composite stays quoted to keep its text.
  */
-const OPEN_WRAPPER = /^[$#]\{/;
+export function bareExpression(
+  body: string,
+): Extract<ExprResult, { kind: 'structured' }> | undefined {
+  const trimmed = body.trim();
+  if (
+    !TEMPLATE_START.test(trimmed) ||
+    singleTemplateBody(trimmed) === undefined
+  ) {
+    return undefined;
+  }
+  const result = parseJuel(trimmed);
+  return result.kind === 'structured' ? result : undefined;
+}
+
+/**
+ * The text the rebuild holds for a structured body: a bare-printing body
+ * compiles to `${...}` around its rendered expression, any other body is
+ * written as it stands.
+ */
+export function writtenBackBody(body: string): string {
+  const bare = bareExpression(body);
+  return bare === undefined ? body : `\${${renderRawFallback(bare)}}`;
+}
 
 function stripWrapper(body: string): string | undefined {
   const trimmed = body.trim();
   if (
-    OPEN_WRAPPER.test(trimmed) &&
+    TEMPLATE_START.test(trimmed) &&
     trimmed.endsWith('}') &&
     trimmed.length >= 3
   ) {
@@ -115,7 +145,7 @@ function stripWrapper(body: string): string | undefined {
  */
 function stripWrapperLenient(body: string): string {
   const trimmed = body.trim();
-  return OPEN_WRAPPER.test(trimmed) ? trimmed.slice(2) : trimmed;
+  return TEMPLATE_START.test(trimmed) ? trimmed.slice(2) : trimmed;
 }
 
 type TokenType =
@@ -131,7 +161,9 @@ const MULTI_CHAR_OPS = ['||', '&&', '==', '!=', '<=', '>='];
 const SINGLE_CHAR_OPS = ['<', '>', '+', '-', '*', '/', '%', '!', '?', ':'];
 const PUNCT = ['(', ')', '[', ']', '.'];
 
-const ID_REGEX = new RegExp(`^${ID_TERMINAL.source}`, ID_TERMINAL.flags);
+// A JUEL identifier is a Java identifier, so `a-b` is a subtraction. The
+// DSL's own ID terminal admits an inner hyphen and would read one variable.
+const ID_REGEX = /^[_a-zA-Z]\w*/;
 const DECIMAL_REGEX = /^[0-9]+\.[0-9]+/;
 const INT_REGEX = /^[0-9]+/;
 
@@ -232,10 +264,12 @@ function readString(
   while (i < input.length) {
     const ch = input[i];
     if (ch === '\\') {
-      if (i + 1 >= input.length) {
+      // `Scanner.nextString` refuses any other escape.
+      const escaped = input[i + 1];
+      if (escaped !== '\\' && escaped !== quote) {
         return undefined;
       }
-      value += input[i + 1];
+      value += escaped;
       i += 2;
       continue;
     }
@@ -312,9 +346,13 @@ class Parser {
     }
 
     switch (tok.type) {
-      case 'int':
+      case 'int': {
         this.pos++;
-        return { kind: 'int', value: Number(tok.value) };
+        // `Parser.parseInteger` takes `Long.valueOf`, so JUEL refuses a larger one.
+        const value = BigInt(tok.value);
+        if (value > LONG_MAX) throw new ParseError('integer out of Long range');
+        return { kind: 'int', value: value.toString() };
+      }
       case 'decimal':
         this.pos++;
         return { kind: 'decimal', value: Number(tok.value) };
@@ -404,11 +442,14 @@ class Parser {
 
 class ParseError extends Error {}
 
+const LONG_MAX = 2n ** 63n - 1n;
+
 function renderNode(node: JuelNode): string {
   switch (node.kind) {
     case 'int':
+      return node.value;
     case 'decimal':
-      return String(node.value);
+      return decimalLiteralText(node.value);
     case 'string':
       // Langium's `convertEscapeCharacter` drops the backslash before unknown
       // characters, so only `\\` reads back as a backslash; operaton-juel's

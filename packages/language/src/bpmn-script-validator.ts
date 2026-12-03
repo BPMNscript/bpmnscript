@@ -6,7 +6,6 @@
 
 import {
   AstUtils,
-  GrammarUtils,
   type AstNode,
   type ValidationAcceptor,
   type ValidationChecks,
@@ -44,15 +43,19 @@ import type {
   RaceBranch,
   RaceStatement,
   Relational,
+  ScriptLiteral,
   ScriptTask,
   SendTask,
   ServiceTask,
   Setting,
   StartEvent,
   Statement,
+  StepRoutes,
+  StopStatement,
   SubProcess,
   ThrowStatement,
   UserTask,
+  VarDecl,
   VarRef,
   VarType,
   WhileStatement,
@@ -60,14 +63,17 @@ import type {
 import {
   caughtBindingsOf,
   codeTriggerOf,
+  conditionPayloadOf,
   configuredSettingsOf,
   declaredCodeOf,
   flagOf,
   flagsOf,
   hasExpressionPayload,
   hasFlag,
-  hasQuotedPayload,
   isCodePosition,
+  isConditionTriggerKey,
+  isRefusedCode,
+  isStepTarget,
   nameTriggerOf,
   payloadItemOf,
   payloadTextOf,
@@ -75,6 +81,7 @@ import {
   timerParticleOf,
   timerPayloadOf,
   type TimerPayload,
+  triggerWordOf,
 } from './paren-items.js';
 import {
   isAccessor,
@@ -93,11 +100,13 @@ import {
   isGotoStatement,
   isIfStatement,
   isIntermediateCatchEvent,
+  isIoParameter,
   isListener,
   isLiteralBool,
   isLiteralDecimal,
   isLiteralInt,
   isLiteralNull,
+  isListLiteral,
   isLiteralString,
   isLogical,
   isMapEntry,
@@ -115,6 +124,8 @@ import {
   isScriptLiteral,
   isServiceTask,
   isStartEvent,
+  isStatement,
+  isStopStatement,
   isSubProcess,
   isTernary,
   isThrowStatement,
@@ -122,6 +133,7 @@ import {
   isUserTask,
   isVarDecl,
   isVariableMapping,
+  type VariableMapping,
   isVarRef,
   isWhileStatement,
 } from './generated/ast.js';
@@ -133,34 +145,66 @@ import {
 } from './expression-render.js';
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
-  ATTEMPT_BLOCK_RULE,
   ASYNC_FLAG_KEYS,
   ATTRIBUTE_BLOCK_RULES,
+  type AttributeBlockRule,
   attributeBlockRuleOf,
+  type AttributeOwner,
   BOOLEAN_SETTING_KEYS,
   BUILTIN_FIELD_NAMES,
   BUILTIN_REQUIRED_FIELDS,
+  type BuiltinTaskType,
+  BUSINESS_KEY_FIELD_KEY,
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
+  CALL_TARGET_KEYS,
+  CALLABLE_VERSION_KEYS,
+  TENANT_KEY,
+  VERSION_TAG_KEY,
+  MAPPING_DIRECTIONS,
   CATCH_TRIGGERS,
+  CONDITION_TRIGGER_KEYS,
+  CONDITIONAL_VARIABLE_EVENTS,
+  CONDITIONAL_VARIABLE_EVENTS_LIST,
+  VARIABLE_EVENTS_KEY,
+  VARIABLE_NAME_KEY,
+  visibleEntry,
+  CONNECTOR_BINDING_KEY,
+  CONNECTOR_DIRECTIONS,
   DATE_PATTERN_KEY,
-  DECLARED_CODE_TRIGGERS,
-  DOCUMENTATION_KEY,
   DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
+  DECLARED_CODE_TRIGGERS,
+  NAMELESS_RAISE_TRIGGERS,
   diagnosticText,
+  DOCUMENTATION_KEY,
+  DUE_DATE_TEXT,
+  ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_NOTE,
+  ENGINE_ID_TEXT,
   ENGINE_KEYS,
+  GATEWAY_HEAD_KEYS,
+  GATEWAY_JOIN_KEYS,
+  GATEWAY_JOIN_LISTENER_EVENTS,
+  gatewayListenerEventsFor,
+  GATEWAY_LISTENER_EVENTS,
+  HISTORY_TIME_TO_LIVE,
+  HISTORY_TIME_TO_LIVE_NONE,
+  LABEL_KEY,
   engineSpellings,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
   EVENT_BINDING_FIELD_SET,
   EVENT_BINDING_FIELDS,
   EVENT_MESSAGE_FIELD,
-  EXECUTION_LISTENER_EVENTS,
+  FLOW_LISTENER_EVENT,
   EXPRESSION_ANYWHERE,
+  isVersionText,
+  nestsTemplate,
+  TEMPLATE_BODIES,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
   EXTERNAL_TASK_EL_NAME,
@@ -171,17 +215,20 @@ import {
   FORM_CONSTRAINT_TYPES,
   FORM_FIELD_SETTING_KEYS,
   FORM_FIELD_TYPES,
-  formFieldVariableType,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_SETTING_KEYS,
+  FORM_PROPERTY_TYPES,
+  FORM_PROPERTY_VARIABLE_KEY,
   formatPlainWordList,
   formatWordList,
+  formFieldVariableType,
   gatewayStatementRuleOf,
-  ELSE_FAIL_WORD,
-  ENGINE_ID_TEXT,
-  printName,
   INPUT_DIRECTION,
   IO_DIRECTIONS,
-  JOIN_ENGINE_KEYS,
-  JOIN_KEY_BY_ENGINE_KEY,
+  ISO_DATE_ONLY_TEXT,
+  ISO_DATE_TIME_BODY,
+  isJavaInt,
+  JODA_PERIOD_BODY,
   joinSettingKey,
   JUEL_LITERAL_WORDS,
   JUEL_RESERVED_WORDS,
@@ -190,18 +237,31 @@ import {
   ON_TRIGGERS,
   OUTPUT_DIRECTION,
   parameterDirectionsFor,
+  printName,
+  PROCESS_BLOCK_RULE,
   PROCESS_HEADER_KEYS,
-  STARTABLE_KEY,
+  PROCESS_NON_PRIORITY_HEADER_KEYS,
   PROPERTY_DIRECTION,
+  type RequiredFieldGroup,
+  RESPONSE_DIRECTION,
   RUN_ENGINE_KEYS,
   runSettingKey,
+  isDynamicScriptPath,
   SCRIPT_FORMAT_ALIASES,
+  SCRIPT_RESOURCE_SCHEMES,
+  SCRIPT_RESOURCE_WORD,
+  scriptResourceScheme,
+  type ScriptSourceNode,
   scriptFormatOf,
   SERVICE_TASK_BINDING_KEYS,
   SHELL_FLAG_FIELDS,
   SHELL_FLAG_LITERALS,
   splitFencedScript,
+  SIGNAL_MAPPING_DIRECTIONS,
+  SIGNAL_THROW_KEYS,
+  SIGNAL_THROW_TRIGGER,
   START_TRIGGERS,
+  STARTABLE_KEY,
   TASK_LISTENER_EVENTS,
   TASK_PRIORITY_KEY,
   THROW_BINDING_KEYS,
@@ -211,17 +271,28 @@ import {
   TIMER_PARTICLES,
   type TimerParticle,
   TRIGGER_PAYLOAD,
+  type TriggerPayloadRule,
   TYPE_BINDING_KEY,
   TYPE_BINDING_VALUES,
   USER_TASK_DUE_DATE_KEYS,
   USER_TASK_PRIORITY_KEY,
   USER_TASK_VERBATIM_KEYS,
+  variableEventEntries,
   VALUE_DOCUMENTATION_KEYS,
-  type AttributeBlockRule,
-  type AttributeOwner,
-  type BuiltinTaskType,
-  type RequiredFieldGroup,
-  type TriggerPayloadRule,
+  headListenersOf,
+  isGatewayBranchBlock,
+  VARIABLE_DECLARATION_EXPRESSION_KEYS,
+  VARIABLE_DECLARATION_ID_KEY,
+  VARIABLE_DECLARATION_KEYS,
+  declarationSourceWithoutDst,
+  DECLARATION_WITHOUT_DST_NOTE,
+  CASE_CALL_MAPPER_NOTE,
+  ONE_UNDO_BLOCK_NOTE,
+  COMPENSATION_HANDLER_BOUNDARY_NOTE,
+  FAILS_EVERY_RUN_NOTE,
+  declarationLinkWithoutSrc,
+  DECLARATION_LINK_WITHOUT_SRC_NOTE,
+  withArticle,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -255,6 +326,8 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     ParallelStatement: validator.checkParallelStatement,
     RaceStatement: validator.checkRaceStatement,
     GotoStatement: validator.checkGotoStatement,
+    StopStatement: validator.checkStopStatement,
+    StepRoutes: validator.checkStepRoutes,
     SubProcess: validator.checkSubProcess,
     CallActivity: validator.checkCallActivity,
     OnHandler: validator.checkOnHandler,
@@ -263,13 +336,18 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     IntermediateCatchEvent: validator.checkIntermediateCatchEvent,
     ParenValue: validator.checkParenValue,
     ParenItem: validator.checkConditionItem,
+    ScriptLiteral: validator.checkScriptLiteral,
     Block: validator.checkBlock,
-    IoParameter: validator.checkIoParameterName,
   };
   registry.register(checks, validator);
 }
 
-type VersionPinnedElement = CallActivity | BusinessRuleTask | UserTask;
+const CALL_MAPPER_KEYS: readonly string[] = Object.values(
+  CALL_MAPPER_KEY_BY_KIND,
+);
+
+type VersionPinnedElement =
+  CallActivity | BusinessRuleTask | UserTask | StartEvent;
 
 /** A race branch is the same header with a body, so both share the payload rules. */
 type CatchHeader = IntermediateCatchEvent | RaceBranch;
@@ -288,11 +366,12 @@ type GatewayStatement =
  * keys and `businessKey` stay out because a bareword there lowers to `${...}`.
  */
 export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
-  ...PROCESS_HEADER_KEYS,
+  ...PROCESS_NON_PRIORITY_HEADER_KEYS,
+  'formKey',
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,
-  'process',
+  ...CALL_TARGET_KEYS,
   ...USER_TASK_VERBATIM_KEYS.filter((key) => key !== USER_TASK_PRIORITY_KEY),
   ...engineSpellings('retryCycle'),
   'resultVariable',
@@ -300,7 +379,24 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   'validator',
   ...Object.values(CALL_MAPPER_KEY_BY_KIND),
   ...Object.values(VALUE_DOCUMENTATION_KEYS),
+  ...CONDITION_TRIGGER_KEYS,
+  joinSettingKey(LABEL_KEY),
+  ...VARIABLE_DECLARATION_KEYS,
+  FORM_PROPERTY_VARIABLE_KEY,
 ]);
+
+const CONDITIONAL_VARIABLE_EVENT_SET: ReadonlySet<string> = new Set(
+  CONDITIONAL_VARIABLE_EVENTS,
+);
+
+/** A quoted string, a bare word or a template reads as the text the engine receives. */
+function conditionSettingText(value: Expr): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  if (isVarRef(value) && value.accessors.length === 0) {
+    return value.ref.$refText;
+  }
+  return isRawExpr(value) ? value.raw : undefined;
+}
 
 const TIMER_JOB_KEYS_WITHOUT_PRIORITY: readonly string[] =
   TIMER_JOB_KEYS.filter((key) => key !== 'jobPriority');
@@ -325,15 +421,6 @@ const TEXT_ATTR_KEYS: ReadonlySet<string> = new Set([
   ...USER_TASK_DUE_DATE_KEYS,
 ]);
 
-/**
- * `DueDateBusinessCalendar` reads a `P...` period or an ISO date-time; anything
- * else fails task creation.
- */
-const DUE_DATE_TEXT = /^(P|\d{4}-\d{2}-\d{2})/;
-
-/** `version` names no variable, so a bare name is refused; a raw template computes one. */
-const VERSION_TEXT = /^[1-9]\d*$/;
-
 /** `ParseUtil.parseHistoryTimeToLive`: `P<n>D`, else `Integer.parseInt`. */
 const HISTORY_TIME_TO_LIVE_TEXT = /^(P\d+D|\d+)$/;
 
@@ -345,16 +432,6 @@ const VERSION_TAG_MAX_LENGTH = 64;
  * XML Schema duration, which has no `W` and throws on a bare `P` or empty `T`.
  */
 const ISO_DURATION_BODY = String.raw`(?:P\d+W|P(?!$)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)`;
-
-/** Joda's `ISOPeriodFormat.standard`, read under `at`; it takes `W` beside the other fields. */
-const JODA_PERIOD_BODY = String.raw`P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?`;
-
-/**
- * Joda's `dateTimeParser`: the zone sits inside the `T` group, so
- * `2026-12-01T` parses and `2026-12-01Z` does not. Joda's looser spellings
- * stay refused.
- */
-const ISO_DATE_TIME_BODY = String.raw`(?:\d{4}(-\d{2}(-\d{2})?)?|\d{4}-\d{3}|\d{4}-W\d{2}(-\d)?)(T(\d{2}(:\d{2}(:\d{2})?)?([.,]\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?`;
 
 /**
  * `DurationHelper.parseDurationOrTime`: a duration with optional end, or a
@@ -394,9 +471,6 @@ const NON_NEGATIVE_INT_TEXT = /^\d+$/;
 const PATTERN_LETTERS_TEXT =
   /^(?:'[^']*'|[^A-Za-z]|[GyYMLwWDdFEuaHkKhmsSzZX])*$/;
 
-/** Refused as a date default unless `pattern` overrides the engine's "dd/MM/yyyy". */
-const ISO_DATE_ONLY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
-
 const ON_TRIGGERS_SET: ReadonlySet<string> = new Set(ON_TRIGGERS);
 const END_TRIGGERS_SET: ReadonlySet<string> = new Set(END_TRIGGERS);
 const CATCH_TRIGGERS_SET: ReadonlySet<string> = new Set(CATCH_TRIGGERS);
@@ -407,24 +481,31 @@ const START_TRIGGERS_SET: ReadonlySet<string> = new Set(START_TRIGGERS);
 const THROW_TRIGGERS_SET: ReadonlySet<string> = new Set(THROW_TRIGGERS);
 const EMIT_TRIGGERS_SET: ReadonlySet<string> = new Set(EMIT_TRIGGERS);
 const ENGINE_KEY_SET: ReadonlySet<string> = new Set(ENGINE_KEYS);
-const JOIN_ENGINE_KEY_SET: ReadonlySet<string> = new Set(JOIN_ENGINE_KEYS);
 const RUN_ENGINE_KEY_SET: ReadonlySet<string> = new Set(RUN_ENGINE_KEYS);
 const ENGINE_KEY_BY_RUN_KEY: Readonly<Record<string, string>> =
   Object.fromEntries(ENGINE_KEYS.map((key) => [runSettingKey(key), key]));
 /** No per-run spelling exists (see `RUN_ENGINE_KEYS`), so it draws its own refusal. */
 const RUN_JOB_PRIORITY_KEY = runSettingKey('jobPriority');
-const SPLIT_AND_JOIN_KEY_SET: ReadonlySet<string> = new Set([
-  ...ENGINE_KEYS,
-  ...JOIN_ENGINE_KEYS,
+const GATEWAY_HEAD_KEY_SET: ReadonlySet<string> = new Set(GATEWAY_HEAD_KEYS);
+const GATEWAY_JOIN_KEY_SET: ReadonlySet<string> = new Set(GATEWAY_JOIN_KEYS);
+const GATEWAY_SPLIT_AND_JOIN_KEY_SET: ReadonlySet<string> = new Set([
+  ...GATEWAY_HEAD_KEYS,
+  ...GATEWAY_JOIN_KEYS,
 ]);
-const ENGINE_KEY_BY_JOIN_KEY: Readonly<Record<string, string>> =
+const HEAD_KEY_BY_JOIN_KEY: Readonly<Record<string, string>> =
   Object.fromEntries(
-    Object.entries(JOIN_KEY_BY_ENGINE_KEY).map(([key, join]) => [join, key]),
+    GATEWAY_HEAD_KEYS.map((key) => [joinSettingKey(key), key]),
+  );
+const GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    GATEWAY_LISTENER_EVENTS.map((event) => [joinSettingKey(event), event]),
   );
 const IO_DIRECTION_SET: ReadonlySet<string> = new Set(IO_DIRECTIONS);
+const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
+  CONNECTOR_DIRECTIONS,
+);
 const FIELD_BINDING_KEY_SET: ReadonlySet<string> = new Set(FIELD_BINDING_KEYS);
-const FIELDLESS_BINDING_KEYS: readonly string[] =
-  BUSINESS_RULE_BINDING_KEYS.filter((key) => !FIELD_BINDING_KEY_SET.has(key));
+const SIGNAL_THROW_KEY_SET: ReadonlySet<string> = new Set(SIGNAL_THROW_KEYS);
 const LISTENER_BINDING_KEY_SET: ReadonlySet<string> = new Set(
   LISTENER_BINDING_KEYS,
 );
@@ -441,42 +522,55 @@ const FORM_FIELD_TYPE_SET: ReadonlySet<string> = new Set(FORM_FIELD_TYPES);
 const FORM_FIELD_SETTING_KEY_SET: ReadonlySet<string> = new Set(
   FORM_FIELD_SETTING_KEYS,
 );
-const EXECUTION_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
-  EXECUTION_LISTENER_EVENTS,
+const FORM_PROPERTY_SETTING_KEY_SET: ReadonlySet<string> = new Set(
+  FORM_PROPERTY_SETTING_KEYS,
+);
+const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
+  GATEWAY_JOIN_LISTENER_EVENTS,
 );
 const TASK_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   TASK_LISTENER_EVENTS,
 );
-/**
- * Read off the block rules so the message matches what is enforced; `attempt`
- * has no row of its own.
- */
-export const PARAMETER_HOSTS_MESSAGE = `note: parameters belong on ${formatPlainWordList(
-  [...Object.values(ATTRIBUTE_BLOCK_RULES), ATTEMPT_BLOCK_RULE]
-    .filter((rule) => rule.parameters)
-    .map((rule) => rule.description),
-  'and',
-)}`;
-
+// A start event and an event subprocess: `BpmnParse` refuses an
+// `operaton:inputOutput` on either.
 const noParameterHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot declare an 'input' or 'output' parameter`,
-    PARAMETER_HOSTS_MESSAGE,
+    'note: Operaton refuses to deploy it',
+    'help: declare it on a step instead',
   );
+
+export const outputParameterRefusedMessage = (description: string) =>
+  diagnosticText(
+    `${description} cannot take an output parameter`,
+    'note: Operaton refuses to deploy it',
+    'help: map the value on the step before it',
+  );
+
+export const LINK_EMIT_PARAMETERS_MESSAGE = diagnosticText(
+  "an 'emit link' parameter has no effect",
+  'note: Operaton creates no activity for a link throw, so it never runs the mapping',
+);
+
+export const LINK_AWAIT_PARAMETERS_MESSAGE = diagnosticText(
+  "an 'await link' takes no parameters",
+  'note: BPMNscript has no mapping on a link catch',
+  'help: map the value on the step after it',
+);
 
 export const REPEATED_OUTPUT_MESSAGE = diagnosticText(
   "a repeated step cannot map an 'output' parameter",
-  'note: the engine refuses to deploy an output mapping on a repeated step',
+  'note: Operaton refuses to deploy an output mapping on a repeated step',
   'help: move the mapping to a step after the repetition',
 );
 
 /** A listener has no row of its own, so it is added back. */
-const FIELD_HOSTS_MESSAGE = `note: an injected field belongs on ${Object.values(
-  ATTRIBUTE_BLOCK_RULES,
-)
-  .filter((rule) => rule.fields)
-  .map((rule) => rule.description)
-  .join(', ')}, and on a listener`;
+const FIELD_HOSTS_MESSAGE = `note: fields go on ${formatPlainWordList([
+  ...Object.values(ATTRIBUTE_BLOCK_RULES)
+    .filter((rule) => rule.fields)
+    .map((rule) => rule.description),
+  'a listener',
+])}`;
 
 export const noFieldHostMessage = (description: string) =>
   diagnosticText(
@@ -484,20 +578,13 @@ export const noFieldHostMessage = (description: string) =>
     FIELD_HOSTS_MESSAGE,
   );
 
-/**
- * Names only the fieldless bindings written, since a listener takes neither
- * `topic` nor `decision`.
- */
 export const fieldBindingMessage = (
   subject: string,
-  written: readonly string[],
   takes: { keys: readonly string[]; targets: string },
 ) =>
   diagnosticText(
     `${subject} has a field but no ${formatWordList(takes.keys)} binding to inject it into`,
-    `note: the engine injects a field into ${takes.targets} that binding names`,
-    written.length > 0 &&
-      `note: the binding written with ${formatWordList(written)} receives no fields`,
+    `note: Operaton injects fields only into ${takes.targets}`,
   );
 
 export const ELEMENT_FIELD_BINDINGS = {
@@ -510,8 +597,19 @@ export const LISTENER_FIELD_BINDINGS = {
   targets: 'the class or the delegate',
 };
 
-const fieldlessBindingsOf = (attrs: readonly Setting[]): string[] =>
-  bindingKeysOf(attrs, FIELDLESS_BINDING_KEYS);
+/** A throw never writes a built-in `type`, so only a class or a delegate receives its fields. */
+export const THROW_FIELD_BINDINGS = {
+  keys: FIELD_BINDING_KEYS.filter((key) => THROW_BINDING_KEYS.includes(key)),
+  targets: 'the class or the delegate',
+};
+
+export const MAPPING_PLACEMENT_MESSAGE =
+  'a mapping stands only on a call or a thrown signal';
+
+export const SIGNAL_IN_ONLY_MESSAGE = diagnosticText(
+  `a thrown signal takes ${formatWordList(SIGNAL_MAPPING_DIRECTIONS)} mappings only`,
+  'note: Operaton hands the payload to the catching side and reads nothing back',
+);
 
 /** `parseExternalServiceTask`, their one reader, runs for `operaton:type="external"` alone. */
 const EXTERNAL_HOSTS_PHRASE = `${formatPlainWordList(
@@ -529,20 +627,47 @@ export const noPropertyHostMessage = (description: string) =>
 export const noMappingHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot map a reported failure`,
-    `note: an 'error <Code> when <condition>' line belongs on ${EXTERNAL_HOSTS_PHRASE}`,
-    'note: only an external worker reports a failure',
+    `note: only an external worker reports a failure, so it belongs on ${EXTERNAL_HOSTS_PHRASE}`,
   );
 
-export const topicBindingMessage = (
-  subject: string,
-  item: string,
+/** `ConnectorParseListener` reads a connector off these elements alone. */
+const CONNECTOR_HOSTS_PHRASE = `${formatPlainWordList(
+  Object.values(ATTRIBUTE_BLOCK_RULES)
+    .filter((rule) => rule.connector)
+    .map((rule) => rule.description),
+)} bound with '${CONNECTOR_BINDING_KEY}'`;
+
+export const connectorHostMessage = (description: string, direction: string) =>
+  diagnosticText(
+    `${description} cannot declare a '${direction}' line`,
+    `note: a ${formatPlainWordList(CONNECTOR_DIRECTIONS)} line belongs on ${CONNECTOR_HOSTS_PHRASE}`,
+  );
+
+export const connectorBindingMessage = (
+  description: string,
+  direction: string,
   written: readonly string[],
 ) =>
   diagnosticText(
-    `${subject} has ${item} but no 'topic' binding`,
-    `note: the engine reads ${item} only for a step handed to an external worker`,
+    `${description} has a '${direction}' line but no '${CONNECTOR_BINDING_KEY}' binding`,
     written.length > 0 &&
-      `note: the binding written with ${formatWordList(written)} hands the step to no worker`,
+      `note: the binding written with ${formatWordList(written)} calls no connector`,
+  );
+
+export const EMPTY_CONNECTOR_ID_MESSAGE = diagnosticText(
+  'connector id is empty',
+  'note: Operaton refuses to deploy a connector without an id',
+);
+
+export const CONNECTOR_ID_TEMPLATE_MESSAGE = diagnosticText(
+  'connector id is never evaluated',
+  'note: Operaton looks the connector up by this exact text',
+);
+
+export const topicBindingMessage = (subject: string, item: string) =>
+  diagnosticText(
+    `${subject} has ${item} but no 'topic' binding`,
+    `note: Operaton reads ${item} only for a step handed to an external worker`,
   );
 
 /** `ExternalTaskEntity.evaluateThrowBpmnError` raises a BPMN error and nothing else. */
@@ -556,78 +681,166 @@ export const MAPPING_WHEN_MESSAGE = diagnosticText(
   `help: write '${ERROR_MAPPING_HEAD} <Code> ${ERROR_MAPPING_WHEN} <condition>'`,
 );
 
+/** `ExternalTaskEntity.errorEventDefinitionMatches` accepts only a result equal to `Boolean.TRUE`. */
+const MAPPING_STRING_MESSAGE = diagnosticText(
+  'string in error mapping never matches',
+  `help: write an expression such as '${ERROR_MAPPING_WHEN} code == "DECLINED"'`,
+);
+
+export const START_FORM_VERSION_EXPRESSION_MESSAGE = diagnosticText(
+  "the start form's 'version' is an expression",
+  'note: Operaton reads the version without evaluating it, so the form lookup fails',
+  'help: write the version number',
+);
+
 export const priorityShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not an integer or a "\${...}" expression`,
     key === USER_TASK_PRIORITY_KEY
-      ? 'note: the engine parses a constant with Integer.parseInt when the task is created and fails the instance on anything else'
-      : 'note: the engine refuses to deploy a constant that is not an integer',
+      ? 'note: Operaton parses a constant as an integer when it creates the task, and fails on anything else'
+      : 'note: Operaton refuses to deploy a constant that is not an integer',
   );
 
 export const VERSION_SHAPE_MESSAGE = diagnosticText(
   `setting 'version' is not a positive whole number or a "\${...}" expression`,
-  'note: the number may be quoted or not',
-  'note: the engine parses the value as an integer when the step runs and fails the instance on anything else',
+  'note: Operaton parses the value as an integer when the step runs, and fails on anything else',
 );
 
 export const dueDateShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not a period, a date-time, or a "\${...}" expression`,
-    'note: the engine parses a constant when the task is created and fails the instance on anything else',
+    'note: Operaton parses a constant when it creates the task, and fails on anything else',
     `help: write a period starting with 'P' such as "P3D", or an ISO date-time such as "2026-01-01T09:00:00"`,
   );
 
 export const RETRY_CYCLE_SHAPE_MESSAGE = diagnosticText(
   "setting 'retryCycle' is not a duration, a repeat, or a list of durations",
-  'note: the engine logs and drops a single interval it cannot read, so the job keeps its default retries',
-  'note: a bad member of a list is stored unchecked, and when its turn comes that retry falls back to the default strategy with no wait',
-  `help: write an ISO 8601 duration such as "PT5M", an 'R<n>/<duration>' repeat such as "R3/PT5M", or a comma list such as "PT1M,PT5M"`,
+  'note: Operaton ignores a single bad interval, and retries a bad list member without a wait',
+  'help: write a duration such as "PT5M", or a repeat such as "R3/PT5M"',
 );
 
 export const resultVariableUnreadMessage = (binding: string) =>
   diagnosticText(
     `setting 'resultVariable' has no effect beside '${binding}'`,
-    "note: the engine hands it to an 'expression' binding only, so nothing writes the variable",
+    "note: Operaton hands it to an 'expression' binding only, so nothing writes the variable",
   );
 
 export const MAP_DECISION_RESULT_UNREAD_MESSAGE = diagnosticText(
   "setting 'mapDecisionResult' has no effect without 'resultVariable'",
-  'note: the engine applies the mapping only when it stores the result into that variable',
+  'note: Operaton applies the mapping only when it stores the result into that variable',
 );
 
 export const decisionModifierMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no 'decision' beside it`,
-    "note: the engine reads 'binding', 'version', and 'mapDecisionResult' only on a step that evaluates a decision table",
+    `note: Operaton reads '${key}' only on a step that evaluates a decision table`,
+  );
+
+export const CALL_TARGET_MISSING_MESSAGE = diagnosticText(
+  "this call has no 'process' or 'case' setting naming what it starts",
+  `help: add 'process: "<id>"' or 'case: "<key>"'`,
+);
+
+export const CALL_TARGET_BOTH_MESSAGE = diagnosticText(
+  "this call names both a 'process' and a 'case'",
+  'help: a call starts one thing, so keep one of them',
+);
+
+export const caseCallMapperMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' has no effect on a call to a case`,
+    CASE_CALL_MAPPER_NOTE,
+  );
+
+export const CASE_VERSION_TAG_MESSAGE = diagnosticText(
+  'a call to a case cannot pin a version tag',
+  'note: Operaton looks a case up by key, deployment or version, never by tag',
+);
+
+export const TENANT_BESIDE_DEPLOYMENT_MESSAGE = diagnosticText(
+  "setting 'tenant' has no effect beside 'binding: deployment'",
+  "note: a deployment binding finds the definition in the caller's deployment, whatever its tenant",
+);
+
+export const versionTagClashMessage = (
+  subject: string,
+  written: readonly string[],
+) =>
+  diagnosticText(
+    `${subject} combines ${formatWordList(written)}`,
+    `help: write one of 'version: <number>', 'versionTag: "<tag>"', or a 'binding' mode`,
   );
 
 export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
   "setting 'historyTimeToLive' is not a quoted number of days",
-  'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else',
-  `help: write "P<n>D" or "<n>"`,
+  'note: Operaton reads it as text and refuses to deploy anything else',
+  `help: write "P<n>D", "<n>", or ${HISTORY_TIME_TO_LIVE_NONE}`,
+);
+
+export const NO_HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
+  "process has no 'historyTimeToLive'",
+  "note: Operaton refuses to deploy it unless its configuration sets a default or turns off 'enforceHistoryTimeToLive'",
+  `help: write 'historyTimeToLive: "${HISTORY_TIME_TO_LIVE}"'`,
 );
 
 export const VERSION_TAG_LITERAL_MESSAGE = diagnosticText(
   "setting 'versionTag' is not a quoted string",
-  'note: the engine stores the tag as written and never evaluates it',
+  'note: Operaton stores the tag as written and never evaluates it',
 );
 
 export const VERSION_TAG_LENGTH_MESSAGE = diagnosticText(
   `setting 'versionTag' is longer than ${VERSION_TAG_MAX_LENGTH} characters`,
-  `note: the column the engine stores it in holds ${VERSION_TAG_MAX_LENGTH} characters, so the deployment fails`,
+  `note: Operaton stores it in a column of ${VERSION_TAG_MAX_LENGTH} characters and refuses to deploy a longer one`,
 );
 
 export const candidateStarterMessage = (key: string) =>
   diagnosticText(
-    `setting '${key}' holds a "\${...}" template, which the engine never evaluates`,
-    'note: the engine stores each entry as a candidate id as written, so the template text itself becomes the id',
+    `setting '${key}' holds a "\${...}" template, which Operaton never evaluates`,
+    'note: Operaton stores each entry as written, so the template text becomes the candidate id',
   );
 
 export const headerLiteralMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' on a process header is not a quoted string`,
-    'note: the engine stores it as written and never evaluates it',
+    'note: Operaton stores it as written and never evaluates it',
   );
+
+const NARROWING_KEY_NOTE = 'note: only a condition trigger takes it';
+
+const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
+  `setting '${VARIABLE_NAME_KEY}' is empty`,
+  "help: leave it out to evaluate on every variable's change",
+);
+
+/** `opener` is the prefix as written, `$` or `#`. */
+const variableNameTemplateMessage = (opener: string) =>
+  diagnosticText(
+    `setting '${VARIABLE_NAME_KEY}' holds a "${opener}{...}" template, which Operaton never evaluates`,
+    'note: Operaton compares the name as written, so the template text is the name',
+    `help: write "\\${opener}{...}" for that text`,
+  );
+
+export const conditionSettingShapeMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is not a quoted string or a bare word`,
+    'help: put the value in quotes',
+  );
+
+const EMPTY_VARIABLE_EVENTS_MESSAGE = diagnosticText(
+  `setting '${VARIABLE_EVENTS_KEY}' is empty`,
+  'help: leave it out to evaluate on every kind of change',
+);
+
+const variableEventMessage = (entry: string) =>
+  `variable event '${visibleEntry(entry)}' is not one of ${CONDITIONAL_VARIABLE_EVENTS_LIST}`;
+
+const EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE =
+  'the variable event list has an empty entry from a stray comma';
+
+const VARIABLE_EVENTS_ON_START_MESSAGE = diagnosticText(
+  `setting '${VARIABLE_EVENTS_KEY}' has no effect on a process start`,
+  `note: the start condition is evaluated without a variable change, so only '${VARIABLE_NAME_KEY}' applies`,
+);
 
 export const runWithoutClauseMessage = (key: string, description: string) =>
   diagnosticText(
@@ -637,6 +850,11 @@ export const runWithoutClauseMessage = (key: string, description: string) =>
   );
 
 const CONDITION_ITEM_MESSAGE = `only '${VALUE_DOCUMENTATION_KEYS.condition}' can follow a condition inside its parentheses`;
+
+const CONDITION_LABEL_MESSAGE = diagnosticText(
+  CONDITION_ITEM_MESSAGE,
+  "help: a gateway's label goes in the parens after the condition",
+);
 
 const CONDITION_DOCUMENTATION_KEY_MESSAGE = diagnosticText(
   `'${DOCUMENTATION_KEY}' cannot document a condition`,
@@ -654,42 +872,27 @@ export const RUN_JOB_PRIORITY_MESSAGE = diagnosticText(
 
 export const REPEAT_COUNT_MESSAGE = diagnosticText(
   'the repeat count is not a non-negative whole number, a variable, or a "${...}" expression',
-  'note: the engine reads a constant as text with Integer.parseInt',
-  'note: the engine truncates any other number with intValue()',
+  'note: Operaton parses a constant as an integer and truncates any other number to a whole one',
 );
 
 export const TYPE_VALUE_MESSAGE = `setting '${TYPE_BINDING_KEY}' must be ${formatWordList(TYPE_BINDING_VALUES)}`;
 
-const BUILTIN_BEHAVIOUR_CLASS: Readonly<Record<BuiltinTaskType, string>> = {
-  mail: 'MailActivityBehavior',
-  shell: 'ShellActivityBehavior',
-};
-
 /**
- * `parseServiceTaskLike` refuses a result variable beside these, keyed to the
- * attribute its refusal quotes; `decision` reads it on its own path.
+ * `parseServiceTaskLike` refuses a result variable beside these; `decision`
+ * reads it on its own path.
  */
-const RESULT_VARIABLE_REFUSING_BINDINGS: Readonly<Record<string, string>> = {
-  class: 'class',
-  delegate: 'delegateExpression',
-};
-
-const SERVICE_TASK_LIKE_ELEMENT: Readonly<
-  Record<(ServiceTask | SendTask | BusinessRuleTask)['$type'], string>
-> = {
-  ServiceTask: 'serviceTask',
-  SendTask: 'sendTask',
-  BusinessRuleTask: 'businessRuleTask',
-};
+const RESULT_VARIABLE_REFUSING_BINDINGS: ReadonlySet<string> = new Set([
+  'class',
+  'delegate',
+]);
 
 export const resultVariableBindingMessage = (
   description: string,
   binding: string,
-  element: string,
 ) =>
   diagnosticText(
     `${description} cannot carry 'resultVariable' beside '${binding}'`,
-    `note: the engine refuses to deploy it with "'resultVariableName' not supported for ${element} elements using '${RESULT_VARIABLE_REFUSING_BINDINGS[binding]}'"`,
+    'note: Operaton refuses to deploy it',
     "help: bind with 'expression' to store the return value, or remove 'resultVariable'",
   );
 
@@ -709,20 +912,26 @@ export const unknownBuiltinFieldMessage = (
 ) =>
   diagnosticText(
     `field '${name}' is not one a ${type} task takes`,
-    `note: the engine sets it on ${BUILTIN_BEHAVIOUR_CLASS[type]}, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
+    `note: Operaton sets it on the built-in ${type} behaviour, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
   );
 
 export const shellFieldExpressionMessage = (name: string) =>
   diagnosticText(
     `field '${name}' on a shell task is an expression`,
-    'note: Operaton reads every shell field as a fixed value and fails the deployment on an expression',
+    'note: Operaton reads shell fields as fixed values and refuses to deploy an expression',
     'help: write a quoted literal',
   );
 
 export const shellFlagValueMessage = (name: string) =>
   diagnosticText(
     `field '${name}' on a shell task is not "true" or "false"`,
-    'note: the engine reads any other spelling as false',
+    'note: Operaton reads only a lowercase "true" as true',
+  );
+
+export const shellFlagRefusedMessage = (name: string) =>
+  diagnosticText(
+    `field '${name}' on a shell task is not "true" or "false"`,
+    'note: Operaton refuses to deploy it',
   );
 
 const SHELL_FLAG_LITERAL_SET: ReadonlySet<string> = new Set(
@@ -731,7 +940,7 @@ const SHELL_FLAG_LITERAL_SET: ReadonlySet<string> = new Set(
 
 export const scriptListenerFieldMessage = (subject: string) =>
   diagnosticText(
-    `${subject} runs a fenced script, which the engine hands no field list`,
+    `${subject} runs a fenced script, which Operaton hands no field list`,
     `help: remove the script and bind the listener with ${formatWordList(LISTENER_FIELD_BINDING_KEYS)} to inject one`,
   );
 
@@ -741,27 +950,16 @@ export const fieldValueMessage = (name: string) =>
     'help: put the value in quotes',
   );
 
-/**
- * The opening decides the slot, so a literal opening with one can only reach
- * the expression slot.
- */
-export const escapedFieldLiteralMessage = (name: string) =>
-  diagnosticText(
-    `field '${name}' holds quoted text opening with '\${' or '#{'`,
-    'note: that opening picks the expression slot, so the engine evaluates the text instead of injecting it as written',
-    'help: drop the backslash to write an expression',
-  );
-
 export const emptyFieldMessage = (name: string) =>
   diagnosticText(
     `field '${name}' is empty`,
-    'note: the engine reads an empty value as absent, so the field declares neither a fixed value nor an expression and the deployment fails',
+    'note: Operaton reads an empty value as absent and refuses to deploy a field without one',
     `help: write '\${""}' for an actual empty string`,
   );
 
 export const EMPTY_STRING_VALUE_MESSAGE = diagnosticText(
   'an empty or blank string writes no value',
-  'note: the engine trims it and reads it as absent, not as an empty string',
+  'note: Operaton trims it and reads it as absent, not as an empty string',
   `help: write '\${""}' for an actual empty string`,
 );
 
@@ -774,9 +972,12 @@ const JUEL_RAW_TEMPLATE_WORD_SET: ReadonlySet<string> = new Set([
   ...JUEL_LITERAL_WORDS,
 ]);
 
+/** A name JUEL reads as one variable; any other is reached through a string key. */
+const JUEL_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
 export const juelKeywordMessage = (word: string, key: string) =>
   diagnosticText(
-    `'${word}' is a JUEL keyword, so the engine refuses any expression naming it`,
+    `'${word}' is a JUEL keyword, so Operaton refuses any expression naming it`,
     `help: reach the variable through a string key: "\${${key}}"`,
   );
 
@@ -784,7 +985,7 @@ export const juelKeywordMessage = (word: string, key: string) =>
 export const hyphenNameMessage = (name: string, key: string) =>
   diagnosticText(
     `'${name}' contains a hyphen, which JUEL reads as a minus`,
-    'note: the engine evaluates a subtraction instead of reading the variable',
+    'note: Operaton evaluates a subtraction instead of reading the variable',
     `help: reach the variable through a string key: "\${${key}}"`,
   );
 
@@ -797,30 +998,33 @@ export const nonBooleanConditionMessage = (
   slot === 'until'
     ? diagnosticText(
         `the 'until' condition must be boolean, but it is ${shape}`,
-        'note: the engine throws when a completion condition evaluates to anything else',
+        'note: Operaton throws when a completion condition evaluates to anything else',
       )
     : diagnosticText(
         `the condition must be boolean, but it is ${shape}`,
-        `note: the engine throws 'condition expression returns ${shape === 'null' ? 'null' : 'non-Boolean'}' when it evaluates it`,
+        `note: Operaton throws 'condition expression returns ${shape === 'null' ? 'null' : 'non-Boolean'}' when it evaluates it`,
       );
 
 export const COMPOSITE_OPERAND_MESSAGE = diagnosticText(
   'a composite template cannot be an operand of the surrounding expression',
-  "note: JUEL has no '${' token inside an expression",
-  "note: only a raw that is exactly one '${...}' with no '}' outside a string literal in its body can be an operand",
+  "note: only a raw that is exactly one '${...}' template can be an operand",
   'help: write the whole expression as one raw template',
 );
 
 export const NESTED_TEMPLATE_MESSAGE = diagnosticText(
   "a '${...}' template holds another '${' inside it",
-  "note: JUEL has no '${' token inside an expression, so the engine cannot parse it",
+  "note: JUEL has no '${' token inside an expression, so Operaton cannot parse it",
   'help: close the template before any text around it, as in "1${x}"',
 );
 
-const EL_BINDING_KEYS: ReadonlySet<string> = new Set([
-  'expression',
+const DELEGATE_BINDING_KEYS: ReadonlySet<string> = new Set([
   'delegate',
   CALL_MAPPER_KEY_BY_KIND.delegateExpression,
+]);
+
+const EL_BINDING_KEYS: ReadonlySet<string> = new Set([
+  'expression',
+  ...DELEGATE_BINDING_KEYS,
 ]);
 
 const CLASS_BINDING_ALTERNATIVE: Readonly<Record<string, string>> = {
@@ -837,6 +1041,13 @@ const EMPTY_BINDING_NOUN: Readonly<Record<string, string>> = {
   topic: 'topic a worker subscribes to',
   decision: 'decision table to evaluate',
   process: 'process to start',
+  case: 'case to start',
+};
+
+/** What each pin setting names, for the refusal of an empty one. */
+const EMPTY_PIN_NOUN: Readonly<Record<string, string>> = {
+  [TENANT_KEY]: 'tenant that owns the definition',
+  [VERSION_TAG_KEY]: 'version tag to pin',
 };
 
 export const literalElBindingMessage = (key: string) =>
@@ -850,28 +1061,57 @@ export const literalElBindingMessage = (key: string) =>
 
 export const templateAsClassMessage = (key: string, alternative: string) =>
   diagnosticText(
-    `setting '${key}' holds a "\${...}" template, but the engine loads a class name as written`,
+    `setting '${key}' holds a "\${...}" template, but Operaton loads a class name as written`,
     'note: the template is never evaluated',
     `help: write '${key}: com.example.X', or '${alternative}: "\${bean}"' to resolve one at runtime`,
   );
 
+export const compositeDelegateMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is a template with text around it, which evaluates to a string`,
+    'note: a delegate that evaluates to a string fails every time the step runs',
+    `help: write '${key}: "\${...}"' as one template, or '${key}: <name>'`,
+  );
+
 /**
  * The engine refuses a blank `class`, `expression` or `delegateExpression` at
- * deployment; the other keys deploy blank and fail at the step. Quoted text is
- * a valid JUEL expression evaluating to itself, so on `expression` it deploys
- * and runs as a no-op, while a delegate resolving to a string fails the step.
+ * deployment; the other keys deploy blank and fail at the step. A listener
+ * takes a blank `expression` and the engine evaluates it to nothing. Quoted
+ * text is a valid JUEL expression evaluating to itself, so on `expression` it
+ * deploys and runs as a no-op, while a delegate resolving to a string fails
+ * the step.
  */
 function bindingValueMessage(
   key: string,
   value: Expr,
+  onListener: boolean,
 ): ['error' | 'warning', string] | undefined {
+  if (key === CONNECTOR_BINDING_KEY) return connectorIdMessage(value);
   const noun = EMPTY_BINDING_NOUN[key];
   if (noun === undefined) return undefined;
   if (isLiteralString(value)) {
     if (value.value.trim().length === 0) {
+      if (onListener && key === 'expression') {
+        return [
+          'warning',
+          diagnosticText(
+            `setting '${key}' is empty`,
+            'note: Operaton evaluates the empty text and does nothing',
+          ),
+        ];
+      }
       return [
         'error',
         diagnosticText(`setting '${key}' is empty`, `help: name the ${noun}`),
+      ];
+    }
+    if (
+      CLASS_BINDING_ALTERNATIVE[key] !== undefined &&
+      EXPRESSION_ANYWHERE.test(value.value)
+    ) {
+      return [
+        'error',
+        templateAsClassMessage(key, CLASS_BINDING_ALTERNATIVE[key]),
       ];
     }
     if (!EL_BINDING_KEYS.has(key)) return undefined;
@@ -880,9 +1120,27 @@ function bindingValueMessage(
       literalElBindingMessage(key),
     ];
   }
+  if (!isRawExpr(value)) return undefined;
   const alternative = CLASS_BINDING_ALTERNATIVE[key];
-  return isRawExpr(value) && alternative !== undefined
-    ? ['error', templateAsClassMessage(key, alternative)]
+  if (alternative !== undefined) {
+    return ['error', templateAsClassMessage(key, alternative)];
+  }
+  return DELEGATE_BINDING_KEYS.has(key) &&
+    singleTemplateBody(value.raw) === undefined
+    ? ['error', compositeDelegateMessage(key)]
+    : undefined;
+}
+
+/** The Connect plug-in trims the id, refuses an empty one, and never evaluates it. */
+function connectorIdMessage(
+  value: Expr,
+): ['error' | 'warning', string] | undefined {
+  if (isLiteralString(value) && value.value.trim().length === 0) {
+    return ['error', EMPTY_CONNECTOR_ID_MESSAGE];
+  }
+  return isRawExpr(value) ||
+    (isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value))
+    ? ['warning', CONNECTOR_ID_TEMPLATE_MESSAGE]
     : undefined;
 }
 
@@ -895,10 +1153,14 @@ export const unknownDirectionMessage = (
     `help: write ${formatWordList(legal)}`,
   );
 
-export const FORM_KEY_AND_REF_MESSAGE = diagnosticText(
-  "a user task names its form with both 'formKey' and 'formRef'",
-  'note: the engine refuses to deploy a task carrying the two',
-);
+const TYPE_CLASH_NOTE =
+  'note: Operaton converts each value on its own and keeps no per-process variable type';
+
+export const formKeyAndRefMessage = (owner: string) =>
+  diagnosticText(
+    `${owner} names its form with both 'formKey' and 'formRef'`,
+    'note: Operaton refuses to deploy a form key beside a form reference',
+  );
 
 const BINDING_MODE_PHRASES: readonly string[] = CALL_BINDING_VALUES.map(
   (value) => `'binding: ${value}'`,
@@ -906,13 +1168,18 @@ const BINDING_MODE_PHRASES: readonly string[] = CALL_BINDING_VALUES.map(
 
 export const FORM_REF_BINDING_MESSAGE = diagnosticText(
   "'formRef' has no binding resolving it",
-  'note: the engine refuses to deploy a form reference with none',
-  `help: add ${formatPlainWordList([...BINDING_MODE_PHRASES, "'version: <number>'"])}`,
+  'note: Operaton refuses to deploy a form reference without a binding',
+  `help: add ${BINDING_MODE_PHRASES[0]} or 'version: <number>'`,
 );
 
 export const FORM_REF_MISSING_MESSAGE = diagnosticText(
   "'binding' and 'version' have no 'formRef' to pin",
-  'note: they pin which deployed version of a form the engine resolves',
+  'note: they pin which deployed version of a form Operaton resolves',
+);
+
+export const SECOND_BUSINESS_KEY_FIELD_MESSAGE = diagnosticText(
+  'second business key field in one form',
+  'note: Operaton marks a single field of a form as its business key',
 );
 
 export const formFieldSettingsOnlyMessage = (id: string, text: string) =>
@@ -924,6 +1191,73 @@ export const unknownFormFieldSettingMessage = (id: string, key: string) =>
     `help: write ${formatWordList(FORM_FIELD_SETTING_KEYS)}`,
   );
 
+/** The label a form block is written with: `form` or `form properties`. */
+const formBlockLabel = (form: FormBlock): string =>
+  form.kind === FORM_PROPERTIES_WORD ? `form ${FORM_PROPERTIES_WORD}` : 'form';
+
+const unknownFormBlockMessage = (word: string) =>
+  diagnosticText(
+    `unknown form block '${word}'`,
+    `help: write 'form { }' or 'form ${FORM_PROPERTIES_WORD} { }'`,
+  );
+
+const secondFormBlockMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} has a second '${label}' block`,
+    `note: it may declare one '${label}' block at most`,
+  );
+
+const formBlockHostMessage = (description: string, label: string) =>
+  diagnosticText(
+    `${description} cannot declare a '${label}' block`,
+    'note: forms belong on start events and user tasks',
+  );
+
+const formPropertyTypeMessage = (id: string, type: string) =>
+  diagnosticText(
+    `form property '${id}' has type '${type}', which a form cannot use`,
+    `help: use ${formatPlainWordList(FORM_PROPERTY_TYPES)}`,
+  );
+
+const formPropertySettingsOnlyMessage = (id: string, text: string) =>
+  `'${text}' in form property '${id}' is not a 'key: value' setting`;
+
+const unknownFormPropertySettingMessage = (id: string, key: string) =>
+  diagnosticText(
+    `unknown form property setting '${key}' on '${id}'`,
+    `help: write ${formatWordList(FORM_PROPERTY_SETTING_KEYS)}`,
+  );
+
+const formPropertyPatternMisfitMessage = (id: string, type: string) =>
+  diagnosticText(
+    `setting 'pattern' does not fit the ${type} form property '${id}'`,
+    "note: Operaton reads 'pattern' only on a 'date' form property",
+  );
+
+const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
+  "setting 'variable' is not a quoted name or a bare word",
+  'note: Operaton reads it as text and never evaluates it',
+  `help: write 'variable: "name"'`,
+);
+
+/** The `key: value` text slot every quoted-string setting shares. */
+const textValueShapeMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' is not a quoted string or a "\${...}" expression`,
+    'help: put the value in quotes',
+  );
+
+const formPropertyMemberMessage = (id: string, direction: string) =>
+  diagnosticText(
+    `form property '${id}' cannot take '${direction}' lines`,
+    direction === PROPERTY_DIRECTION
+      ? 'note: a form property has no properties'
+      : "note: its block takes value lines on an 'enum' form property alone",
+  );
+
+const duplicateFormPropertyMessage = (id: string) =>
+  `duplicate form property '${id}'`;
+
 export const constraintMisfitMessage = (
   name: string,
   field: FormField,
@@ -931,15 +1265,13 @@ export const constraintMisfitMessage = (
 ) =>
   diagnosticText(
     `constraint '${name}' does not fit the ${field.type} field '${field.id}'`,
-    `note: it fits a ${formatPlainWordList(fits)} field`,
-    `note: the engine checks a submitted ${formatPlainWordList(fits)} only and fails every other submission`,
+    `note: Operaton checks it only on a ${formatPlainWordList(fits)} value and fails any other submitted value`,
   );
 
 export const patternMisfitMessage = (field: FormField) =>
   diagnosticText(
     `setting 'pattern' does not fit the ${field.type} field '${field.id}'`,
-    "note: 'pattern' is the date pattern a 'date' field is parsed with",
-    `note: the engine reads no pattern off a ${field.type} field`,
+    "note: Operaton reads 'pattern' only on a 'date' field",
   );
 
 export const flagFalseMessage = (key: string) =>
@@ -973,9 +1305,8 @@ export const PATTERN_VALUE_MESSAGE = diagnosticText(
 );
 
 export const PATTERN_LETTERS_MESSAGE = diagnosticText(
-  "setting 'pattern' holds a letter SimpleDateFormat does not read",
-  'note: a pattern holds only the letters G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X, quoted literal runs, and non-letters',
-  'note: the engine builds a java.text.SimpleDateFormat from it and throws on any other letter',
+  "setting 'pattern' holds a letter Operaton's date format does not read",
+  'note: outside quotes Operaton accepts only G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X',
 );
 
 export const VALIDATOR_EMPTY_MESSAGE = diagnosticText(
@@ -983,16 +1314,20 @@ export const VALIDATOR_EMPTY_MESSAGE = diagnosticText(
   'help: name the class or the expression it resolves',
 );
 
-export const valuesOnNonEnumMessage = (field: FormField) =>
+export const valuesOnNonEnumMessage = (
+  type: string,
+  id: string,
+  noun: 'field' | 'form property' = 'field',
+) =>
   diagnosticText(
-    `the ${field.type} field '${field.id}' cannot take value lines`,
-    "note: value lines belong on an 'enum' field",
+    `the ${type} ${noun} '${id}' cannot take value lines`,
+    `note: value lines belong on an 'enum' ${noun}`,
   );
 
 export const emptyEnumMessage = (id: string) =>
   diagnosticText(
     `enum field '${id}' offers no values`,
-    'note: the engine rejects every submitted value',
+    'note: Operaton rejects every submitted value',
     `help: add a value line such as 'basic "Basic"'`,
   );
 
@@ -1005,26 +1340,26 @@ export const enumDefaultMessage = (
 ) =>
   diagnosticText(
     `the default "${value}" of enum field '${id}' names none of its values`,
-    'note: the engine converts the default every time the form renders, so the form never opens',
+    'note: Operaton converts the default whenever the form renders, so the form never opens',
     `help: write ${formatWordList(ids)}`,
   );
 
 export const numberDefaultMessage = (id: string, text: string) =>
   diagnosticText(
     `the default ${text} of number field '${id}' is not an integer`,
-    'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+    'note: Operaton converts it to an integer whenever the form renders, and fails on anything else',
   );
 
 export const booleanDefaultMessage = (id: string, text: string) =>
   diagnosticText(
     `the default ${text} of boolean field '${id}' is not "true" or "false"`,
-    'note: the engine reads any other spelling as false',
+    'note: Operaton reads any other spelling as false',
   );
 
 /** An ISO date reads as legal to a human and fails the engine's own pattern. */
 export const isoDateDefaultMessage = (id: string, value: string) =>
   diagnosticText(
-    `the default "${value}" of date field '${id}' is an ISO date, which the engine's default pattern does not read`,
+    `the default "${value}" of date field '${id}' does not fit the default pattern`,
     'note: the default pattern is "dd/MM/yyyy"',
     "help: add a 'pattern' setting, or write the date to fit the default pattern",
   );
@@ -1097,42 +1432,90 @@ const FORM_FIELD_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   maxlength: integer,
   validator: nonEmptyText,
   [DATE_PATTERN_KEY]: datePatternShape,
+  [BUSINESS_KEY_FIELD_KEY]: literalTrue,
 } satisfies Record<
-  (typeof FORM_CONSTRAINT_NAMES)[number] | typeof DATE_PATTERN_KEY,
+  | (typeof FORM_CONSTRAINT_NAMES)[number]
+  | typeof DATE_PATTERN_KEY
+  | typeof BUSINESS_KEY_FIELD_KEY,
   ValueShapeRule
 >;
 
-const headerLiteral: ValueShapeRule = (key, value) =>
-  isLiteralString(value) ? undefined : headerLiteralMessage(key);
+/** A bare word is the variable's name, read as text. */
+const variableName: ValueShapeRule = (_key, value) =>
+  writtenText(value) === undefined ? FORM_PROPERTY_VARIABLE_MESSAGE : undefined;
 
-const historyTimeToLive: ValueShapeRule = (_key, value) =>
+const quotedText: ValueShapeRule = (key, value) =>
+  isFieldValue(value) ? undefined : textValueShapeMessage(key);
+
+const FORM_PROPERTY_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
+  required: unquotedBoolean,
+  readable: unquotedBoolean,
+  writable: unquotedBoolean,
+  [FORM_PROPERTY_VARIABLE_KEY]: variableName,
+  expression: quotedText,
+  [DATE_PATTERN_KEY]: datePatternShape,
+};
+
+/**
+ * The text of a slot the engine reads as written. A quoted string opening with
+ * `${` or `#{` parses as a template, but the engine stores it as plain text.
+ */
+function plainTextOf(value: Expr | undefined): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  return isRawExpr(value) ? value.raw : undefined;
+}
+
+const headerLiteral: ValueShapeRule = (key, value) =>
+  plainTextOf(value) === undefined ? headerLiteralMessage(key) : undefined;
+
+/** A rule whose findings differ in severity says which each one is. */
+type SeverityRule = (
+  key: string,
+  value: Expr | undefined,
+) => ['error' | 'warning', string] | undefined;
+
+const asError =
+  (rule: ValueShapeRule): SeverityRule =>
+  (key, value) => {
+    const message = rule(key, value);
+    return message === undefined ? undefined : ['error', message];
+  };
+
+/** The bare word is a keyword value here, whatever variable shares its name. */
+const historyTimeToLive: SeverityRule = (_key, value) =>
   isQuotedMatching(value, HISTORY_TIME_TO_LIVE_TEXT)
     ? undefined
-    : HISTORY_TIME_TO_LIVE_MESSAGE;
+    : isVarRef(value) &&
+        value.accessors.length === 0 &&
+        value.ref.$refText === HISTORY_TIME_TO_LIVE_NONE
+      ? ['warning', NO_HISTORY_TIME_TO_LIVE_MESSAGE]
+      : ['error', HISTORY_TIME_TO_LIVE_MESSAGE];
 
-const versionTag: ValueShapeRule = (_key, value) =>
-  !isLiteralString(value)
+const versionTag: ValueShapeRule = (_key, value) => {
+  const text = plainTextOf(value);
+  return text === undefined
     ? VERSION_TAG_LITERAL_MESSAGE
-    : value.value.length > VERSION_TAG_MAX_LENGTH
+    : text.length > VERSION_TAG_MAX_LENGTH
       ? VERSION_TAG_LENGTH_MESSAGE
       : undefined;
+};
 
-/** A bare name is an id; only a template is refused. */
-const candidateStarters: ValueShapeRule = (key, value) =>
+/** A bare name is an id; a template is stored as text, so it only warns. */
+const candidateStarters: SeverityRule = (key, value) =>
   isRawExpr(value) ||
   (isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value))
-    ? candidateStarterMessage(key)
+    ? ['warning', candidateStarterMessage(key)]
     : undefined;
 
 /** `BpmnParse.parseProcess` reads each as text, unlike a task's `label`, which is evaluated. */
-const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
-  label: headerLiteral,
-  documentation: headerLiteral,
-  versionTag,
+const PROCESS_HEADER_VALUE_RULES: Readonly<Record<string, SeverityRule>> = {
+  label: asError(headerLiteral),
+  documentation: asError(headerLiteral),
+  versionTag: asError(versionTag),
   historyTimeToLive,
   candidateStarterUsers: candidateStarters,
   candidateStarterGroups: candidateStarters,
-  [STARTABLE_KEY]: unquotedBoolean,
+  [STARTABLE_KEY]: asError(unquotedBoolean),
 };
 
 function particleOnlyMessage(subject: string): string {
@@ -1142,7 +1525,7 @@ function particleOnlyMessage(subject: string): string {
 function nameRequiredMessage(subject: string, kind: string): string {
   return diagnosticText(
     `${subject} has no ${kind} name`,
-    `note: the engine matches ${kind}s by name`,
+    `note: Operaton matches ${kind}s by name`,
   );
 }
 
@@ -1150,25 +1533,25 @@ const TIMER_PAYLOAD_HEADLINE = 'the timer does not say when it fires';
 
 export const TIMER_PAYLOAD_MESSAGE = diagnosticText(
   TIMER_PAYLOAD_HEADLINE,
-  `help: write 'timer("PT1H")', 'timer(at: "2026-08-01T09:00:00")', or 'timer(every: "R/PT10M")'`,
+  `help: write 'timer("PT1H")' or 'timer(at: "2026-08-01T09:00:00")'`,
 );
 
 export const LISTENER_TIMER_PAYLOAD_MESSAGE = diagnosticText(
   TIMER_PAYLOAD_HEADLINE,
-  `help: write 'after "PT1H"', 'at "2026-08-01T09:00:00"', or 'every "R/PT10M"'`,
+  `help: write 'after "PT1H"' or 'at "2026-08-01T09:00:00"'`,
 );
 
 const timerShapeMessage = (particle: string, noun: string, help: string) =>
   diagnosticText(
     `this '${particle}' time is not ${noun}`,
-    'note: the engine reads it as text and fails when it does not fit',
+    'note: Operaton reads it as text and fails when it does not fit',
     `help: write ${help}`,
   );
 
 export const AFTER_SHAPE_MESSAGE = timerShapeMessage(
   'after',
   'an ISO 8601 duration',
-  'a duration such as "PT1H", on its own or beside a start or end date-time such as "2026-01-01T00:00:00/PT1H" or "PT1H/2026-12-31T00:00:00"',
+  'a duration such as "PT1H", or a date-time and a duration such as "2026-01-01T00:00:00/PT1H"',
 );
 
 export const AT_SHAPE_MESSAGE = timerShapeMessage(
@@ -1180,7 +1563,7 @@ export const AT_SHAPE_MESSAGE = timerShapeMessage(
 export const EVERY_SHAPE_MESSAGE = timerShapeMessage(
   'every',
   'an ISO 8601 repeat or a cron expression',
-  'a repeat such as "R/PT10M", or a six-field cron expression or one of its nicknames such as "@daily"',
+  'a repeat such as "R/PT10M", or a six-field cron expression such as "0 0 9 * * ?"',
 );
 
 const TIMER_SHAPE_BY_PARTICLE: Readonly<
@@ -1217,7 +1600,7 @@ type PayloadPosition = keyof typeof PAYLOAD_PHRASING;
 
 export const SECOND_PAREN_VALUE_MESSAGE = diagnosticText(
   'a second unkeyed value in the parens names nothing',
-  'note: the parens carry one unkeyed value, the payload, and a second one never reaches the engine',
+  'note: the parens carry one unkeyed value, the payload',
   "help: write it as a 'key: value' setting, or remove it",
 );
 
@@ -1235,6 +1618,12 @@ export const PARALLEL_SECOND_ELSE_MESSAGE = diagnosticText(
   "a 'parallel' statement has a second 'else' branch",
   "note: the first 'else' already runs when no condition held",
   'help: fold this branch into it, or give it a condition',
+);
+
+export const PARALLEL_ROUTE_TAIL_MESSAGE = diagnosticText(
+  "routes at the end of a 'parallel' branch leave its join waiting",
+  'note: the join waits for an arrival on each incoming flow, and a route not taken never arrives',
+  "help: end each route with 'stop' or 'end', or put a step after the routes",
 );
 
 export const PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE = diagnosticText(
@@ -1263,7 +1652,7 @@ export const ELSE_FAIL_WITHOUT_CONDITION_MESSAGE = diagnosticText(
 
 export const ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
   `'else ${ELSE_FAIL_WORD}' can never happen`,
-  'note: a branch with no condition is always taken, so the run never finds no branch to take',
+  'note: a branch with no condition is always taken',
   `help: give every branch a condition, or remove 'else ${ELSE_FAIL_WORD}'`,
 );
 
@@ -1279,20 +1668,20 @@ export const START_TRIGGER_IN_HANDLER_MESSAGE = diagnosticText(
 );
 
 export const NESTED_START_FORM_MESSAGE = diagnosticText(
-  'a start inside a subprocess, attempt block, or handler body cannot take a form',
-  "note: the engine reads a start form off the process's own start only, so this form is never shown",
+  "a start inside a subprocess, 'attempt' block, or handler body cannot take a form",
+  "note: Operaton shows a start form only on the process's own start",
 );
 
 export const NESTED_START_INITIATOR_MESSAGE = diagnosticText(
-  "a start inside a subprocess, attempt block, or handler body cannot take 'initiator'",
-  "note: the engine reads it off the process's own start only, so nothing is written",
+  "a start inside a subprocess, 'attempt' block, or handler body cannot take 'initiator'",
+  "note: Operaton reads it only on the process's own start",
 );
 
 const SECOND_DEFAULT_START_HEADLINE =
   "this is the process's second plain or timer start";
 
 const SECOND_DEFAULT_START_REFUSAL =
-  'note: Operaton refuses a second one, so the deployment fails';
+  'note: Operaton refuses to deploy a second one';
 
 export const SECOND_DEFAULT_START_MESSAGE = diagnosticText(
   SECOND_DEFAULT_START_HEADLINE,
@@ -1302,10 +1691,104 @@ export const SECOND_DEFAULT_START_MESSAGE = diagnosticText(
 
 export const START_AFTER_IMPLICIT_START_MESSAGE = diagnosticText(
   SECOND_DEFAULT_START_HEADLINE,
-  'note: a body that does not open with a start gets a plain start of its own',
-  SECOND_DEFAULT_START_REFUSAL,
+  'note: a body that does not open with a start gets a plain one, and Operaton refuses to deploy a second',
   'help: open the body with this start, or give it a message, signal, or condition trigger',
 );
+
+function anotherProcessNamedMessage(name: string | undefined): string {
+  return diagnosticText(
+    `another process in this file is named '${name}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+function stepNameUsedInProcessMessage(name: string, process: string): string {
+  return diagnosticText(
+    `step name '${name}' is already used in process '${process}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+function stepNameEqualsProcessMessage(name: string): string {
+  return diagnosticText(
+    `step name '${name}' equals the id of process '${name}'`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+type NameSubject = 'statement' | 'process' | 'property';
+
+/** A property declaration writes its id apart from its name. */
+const subjectNoun = (subject: NameSubject): string =>
+  subject === 'property' ? 'property id' : `${subject} name`;
+
+function mintedTerminalMessage(
+  name: string,
+  role: 'start' | 'end',
+  container: string,
+  subject: NameSubject = 'statement',
+): string {
+  return diagnosticText(
+    `${subjectNoun(subject)} '${name}' clashes with the implicit ${role} event of '${container}'`,
+    'help: choose another name',
+  );
+}
+
+function reservedNameMessage(name: string, subject: NameSubject): string {
+  return diagnosticText(
+    `${subjectNoun(subject)} '${name}' matches a reserved id pattern`,
+    `note: the shapes ${RESERVED_ID_SHAPE_LIST} are reserved for ids the compiler generates`,
+  );
+}
+
+function propertyIdUsedMessage(id: string): string {
+  return diagnosticText(
+    `property id '${id}' is already used in this file`,
+    'note: the compiled file can hold only one element with that id',
+  );
+}
+
+function duplicateLinkCatchMessage(name: string): string {
+  return diagnosticText(
+    `another 'await link("${name}")' already catches this link`,
+    'note: Operaton keeps one catch per link name in the whole file, even across subprocesses',
+  );
+}
+
+function anotherProcessStartsOnMessageMessage(name: string): string {
+  return diagnosticText(
+    `another process in this file starts on message "${name}"`,
+    'note: Operaton refuses to deploy two message starts of one name',
+  );
+}
+
+/** `other` is what the earlier process declares, against a message this declaration writes or leaves out. */
+function errorCodeMessageClashMessage(
+  code: string,
+  process: string,
+  other: 'another message' | 'a message' | 'no message',
+): string {
+  return diagnosticText(
+    `error code '${code}' has ${other} in process '${process}'`,
+    'note: BPMNscript writes one error per code, with one message',
+  );
+}
+
+function processNameShapedLikeIdMessage(name: string, process: string): string {
+  return diagnosticText(
+    `process name '${name}' has the shape of an id generated inside process '${process}'`,
+    'help: choose another name',
+  );
+}
+
+/**
+ * The coordinates the lowering appends to a process name: a statement index
+ * `_<n>` first, then any of `_<n>`, `_t`, `_e<n>` and `_b<n>`.
+ */
+function generatedIdShape(process: string): RegExp {
+  const escaped = process.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}_\\d+(?:_(?:\\d+|t|e\\d*|b\\d+))*$`);
+}
 
 export function duplicateNamedStartMessage(
   trigger: string,
@@ -1313,21 +1796,23 @@ export function duplicateNamedStartMessage(
 ): string {
   return diagnosticText(
     `another start already subscribes to ${trigger} '${name}'`,
-    `note: Operaton keeps one ${trigger} start subscription per name and process, so the deployment fails`,
+    `note: Operaton keeps one ${trigger} start per name in a process and refuses to deploy a second`,
   );
 }
 
 export function duplicateConditionStartMessage(text: string): string {
   return diagnosticText(
-    `another start already carries the condition '${text}'`,
-    'note: Operaton keeps one conditional start per condition text and process, so the deployment fails',
+    text === ''
+      ? 'another start already loads a condition script with no body'
+      : `another start already carries the condition '${text}'`,
+    'note: Operaton keeps one condition start per condition in a process and refuses to deploy a second',
   );
 }
 
 export function timerJobKeyTwiceMessage(key: string): string {
   return diagnosticText(
     `setting '${key}' is already written on the 'on timer' head`,
-    "note: both land on this start event, the element the engine reads the timer job's settings from",
+    "note: both land on this start event, where Operaton reads the timer job's settings",
     'help: keep one',
   );
 }
@@ -1335,21 +1820,68 @@ export function timerJobKeyTwiceMessage(key: string): string {
 export function raceDuplicateMessage(trigger: string, name: string): string {
   return diagnosticText(
     `another branch of this 'await' already catches ${trigger} '${name}'`,
-    `note: every branch subscribes on the gateway's own scope, which keeps one ${trigger} subscription per name, so the deployment fails`,
+    `note: Operaton keeps one ${trigger} subscription per name on the gateway and refuses to deploy a second`,
   );
 }
 
 export const DEAD_LOOP_MESSAGE = diagnosticText(
   'this loop can never repeat',
-  "note: every path through the 'do' body ends or redirects the flow, so the condition is never evaluated",
-  'note: the loop gateway would have no incoming flow, which is invalid BPMN',
+  "note: every path through the 'do' body ends or jumps away, so the condition is never reached",
   'help: end after the loop, or keep one path through the body',
 );
 
 const UNREACHABLE_MESSAGE = diagnosticText(
   'this step can never run',
-  "note: an earlier 'end', 'throw', 'goto', 'emit link', or an 'if', 'parallel', or 'await' whose every branch ends always ends or redirects the flow before it",
-  'note: the step would have no incoming flow, which is invalid BPMN',
+  'note: the statement before it always ends or jumps away',
+);
+
+export const STOP_FIRST_MESSAGE = diagnosticText(
+  "'stop' has no step before it to end",
+  'note: it ends the path of the step before it, and a branch head has none',
+  'help: leave the branch empty, or put the step whose path ends here before it',
+);
+
+export const stopAfterCompoundMessage = (keyword: string): string =>
+  diagnosticText(
+    `'stop' follows ${withArticle(`'${keyword}'`)} statement`,
+    "note: 'stop' ends the path of one step, and the branches of this statement meet at a join",
+    "help: write 'stop' at the end of each branch",
+  );
+
+export const STOP_AFTER_ROUTES_MESSAGE = diagnosticText(
+  "'stop' follows a step with routes",
+  'note: the routes leave the step itself, and an empty route has no step of its own to end',
+  "help: write 'stop' after the last step of each branch that should end",
+);
+
+export const ROUTES_NO_CONDITION_MESSAGE = diagnosticText(
+  'no route of this step has a condition',
+  'note: with no condition, every route is taken',
+  "help: write the routes as a 'parallel' block, or give one a condition",
+);
+
+export const ROUTES_SECOND_ELSE_MESSAGE = diagnosticText(
+  "the routes of this step have a second 'else'",
+  "note: the first 'else' already runs when no condition held",
+  'help: fold this route into it, or give it a condition',
+);
+
+export const ROUTES_ELSE_LAST_MESSAGE = diagnosticText(
+  "the 'else' route is not the last one",
+  "note: 'else' is the route taken when no condition held, and it closes the list",
+  "help: move the 'else' route after the conditioned ones",
+);
+
+export const ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
+  "this 'else' route can never run",
+  "note: an 'else' runs only when no sibling route was taken, and a route with no condition is always taken",
+  "help: give every sibling a condition, or remove the 'else'",
+);
+
+export const ROUTES_ELSE_ON_REPEATED_MESSAGE = diagnosticText(
+  "a repeated step cannot have an 'else' route",
+  'note: Operaton looks for the default route when the repetition ends and fails every run',
+  "help: give the last route a condition that always holds, or remove the 'else'",
 );
 
 export function emptyLoopBodyMessage(keyword: string): string {
@@ -1367,18 +1899,121 @@ export function blockMemberMessage(what: string, verb: string): string {
   );
 }
 
-const END_TRIGGERS_NOTE =
-  "note: an end event carries 'terminate', which stops every running path in this " +
-  "scope, or 'cancel', which gives up the 'attempt' block it sits in";
+const VAR_DECL_DESCRIPTION = 'a property declaration';
+
+export function noVarHostMessage(description: string): string {
+  return diagnosticText(
+    `${description} cannot declare a 'var' line`,
+    'note: Operaton declares properties on a user task only',
+  );
+}
+
+export const PROCESS_VAR_SETTINGS_MESSAGE = diagnosticText(
+  "a 'var' line in the process takes no parens",
+  'note: a process variable takes no settings',
+  "help: to declare a property on a user task, write the line in the task's member block",
+);
+
+const VARIABLE_DECLARATION_KEY_SET: ReadonlySet<string> = new Set(
+  VARIABLE_DECLARATION_KEYS,
+);
+
+const VARIABLE_DECLARATION_EXPRESSION_KEY_SET: ReadonlySet<string> = new Set(
+  VARIABLE_DECLARATION_EXPRESSION_KEYS,
+);
+
+/** Each evaluated setting is its text setting's name with `Expr` appended. */
+export function declarationTemplateMessage(key: string): string {
+  const evaluated = `${key}Expr`;
+  return diagnosticText(
+    `setting '${key}' holds a "\${...}" template, which Operaton never evaluates`,
+    VARIABLE_DECLARATION_EXPRESSION_KEY_SET.has(evaluated) &&
+      `help: write '${evaluated}' to have Operaton evaluate it`,
+  );
+}
+
+export function declarationWithoutDstMessage(key: string): string {
+  return diagnosticText(
+    `setting '${key}' gives a starting value, but the line has no 'dst' to write it to`,
+    DECLARATION_WITHOUT_DST_NOTE,
+    "help: add 'dst' with the name of the variable to write",
+  );
+}
+
+export function declarationLinkWithoutSrcMessage(): string {
+  return diagnosticText(
+    "setting 'link' copies the variable 'src' names, but the line has no 'src'",
+    DECLARATION_LINK_WITHOUT_SRC_NOTE,
+    "help: add 'src' with the name of the variable to copy",
+  );
+}
+
+/** The engine reads every setting as text, and evaluates the expression ones. */
+function declarationValueMessage(key: string, value: Expr): string | undefined {
+  if (isRawExpr(value)) {
+    return VARIABLE_DECLARATION_EXPRESSION_KEY_SET.has(key)
+      ? undefined
+      : declarationTemplateMessage(key);
+  }
+  return writtenText(value) === undefined
+    ? conditionSettingShapeMessage(key)
+    : undefined;
+}
+
+/** A quoted string or a bare word without accessors, the text written. */
+function writtenText(value: Expr | undefined): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  return isVarRef(value) && value.accessors.length === 0
+    ? value.ref.$refText
+    : undefined;
+}
+
+export const BLOCK_TAKE_MESSAGE = diagnosticText(
+  'a listener written inside a body belongs to nothing and is dropped',
+  `help: write 'on ${FLOW_LISTENER_EVENT}' where the flow leaves, or first in the branch it enters`,
+);
+
+export function noFlowToObserveMessage(subject: string): string {
+  return diagnosticText(
+    `${subject} has no flow leaving it to observe`,
+    `note: 'on ${FLOW_LISTENER_EVENT}' observes the flow leaving the element it is written in`,
+  );
+}
+
+/** An await block's flows into its catches have no slot, so only a branching gateway gets the help. */
+export function gatewayTakeMessage(
+  description: string,
+  branchBlocks: boolean,
+): string {
+  return diagnosticText(
+    `'on ${FLOW_LISTENER_EVENT}' cannot stand among the listeners of ${description}`,
+    branchBlocks
+      ? 'note: each branch is entered by a flow of its own'
+      : 'note: the flow from an await block into a catch has no place for a take listener',
+    branchBlocks &&
+      'help: write it first in the branch block whose flow it observes',
+  );
+}
+
+/**
+ * A host-less handler with an empty body before the first statement parses as
+ * a listener line, since the block's head reads listeners first.
+ */
+export function handlerAsListenerMessage(word: string): string {
+  return diagnosticText(
+    `'on ${word}' here reads as a listener, and '${word}' is no listener event`,
+    'note: an event handler with an empty body before the first step parses as a listener line',
+    'help: give it a step in its body, or move it after the last step of this body',
+  );
+}
+
+const END_TRIGGERS_NOTE = "note: an end carries only 'terminate' or 'cancel'";
 
 const endWaitMessage = (kind: string, payload: string) =>
   diagnosticText(
     `a ${kind} cannot end a process`,
     `note: a ${kind} is something a process waits on`,
-    END_TRIGGERS_NOTE,
-    `help: write 'await ${kind}${payload}' to pause the flow here`,
-    `help: write 'on ${kind}${payload}' to react while the surrounding steps run`,
-    `help: write 'on <step>: ${kind}${payload}' to watch only while that step runs`,
+    `help: write 'await ${kind}${payload}' to wait, or 'on ${kind}${payload}' to react`,
   );
 
 export const END_TIMER_MESSAGE = endWaitMessage('timer', '("PT1H")');
@@ -1403,20 +2038,19 @@ export const END_TRIGGER_NO_CODE_MESSAGES: Readonly<Record<string, string>> = {
 
 export const CANCEL_END_PLACEMENT_MESSAGE = diagnosticText(
   "this cancel end is not inside an 'attempt' block",
-  'note: a cancel end gives up the block it sits in, and the engine refuses one anywhere else',
+  'note: a cancel end gives up its block, and Operaton refuses to deploy one anywhere else',
   "help: wrap the steps to give up in 'attempt <name> { ... }', or end this path with a plain 'end'",
 );
 
 export const CANCEL_HOSTLESS_MESSAGE = diagnosticText(
   'this cancel handler names no block',
-  'note: a cancel is caught on the block it gives up',
-  'note: a handler with no host opens on its own trigger, and nothing opens on a cancel',
-  "help: write 'on <block>: cancel'",
+  "note: a cancel handler attaches to the 'attempt' block it watches",
+  "help: write 'on <block>: cancel { ... }'",
 );
 
 export const CANCEL_ALONGSIDE_MESSAGE = diagnosticText(
   "a cancel handler cannot run 'alongside'",
-  'note: giving a block up ends every step still running inside it, so nothing is left to run alongside',
+  'note: giving a block up ends every step still running in it',
   "help: remove 'alongside'",
 );
 
@@ -1446,13 +2080,12 @@ export const CANCEL_NOT_RAISED_MESSAGE = diagnosticText(
 export const CANCEL_NOT_AWAITED_MESSAGE = diagnosticText(
   'a cancel cannot be awaited',
   CANCEL_IS_GIVING_UP_NOTE,
-  CANCEL_END_HELP,
-  "help: write 'on <block>: cancel' beside the block to say what happens then",
+  "help: write 'on <block>: cancel { ... }' beside the 'attempt' block",
 );
 
 export const COMPENSATION_NO_CODE_MESSAGE = diagnosticText(
   'compensation takes no code or name',
-  "note: 'on compensation { }' is the undo block of the subprocess or attempt block it sits in",
+  "note: the throw picks what to undo, as in 'throw compensation(<step>)'",
   'help: leave the payload out',
 );
 
@@ -1463,36 +2096,66 @@ export const COMPENSATION_BINDINGS_MESSAGE = diagnosticText(
 
 export const COMPENSATION_ALONGSIDE_MESSAGE = diagnosticText(
   "an undo block cannot run 'alongside'",
-  'note: the work it reverses has already finished, so no flow is running alongside',
+  'note: the work it reverses has already finished',
   "help: remove 'alongside'",
 );
 
+// Operaton accepts a compensation event sub-process only in an embedded
+// sub-process, never at process level.
 export const COMPENSATION_PLACEMENT_MESSAGE = diagnosticText(
   "this undo block is not directly inside a 'subprocess' or 'attempt'",
-  "note: an undo block belongs directly inside the 'subprocess' or 'attempt' whose work it undoes",
-  'note: a process cannot undo itself',
+  "note: an undo block without a step undoes the 'subprocess' or 'attempt' it sits directly in",
+  "help: attach it to a step with 'on <step>: compensation { ... }'",
 );
 
-export const COMPENSATION_DUPLICATE_MESSAGE = diagnosticText(
-  'this subprocess or attempt block already has an undo block',
-  'help: merge the steps into one undo block',
+/** A boundary, an event sub-process or a second of either all take the step's one handler slot. */
+export function twoUndoBlocksMessage(step: string): string {
+  return diagnosticText(
+    `'${step}' has two undo blocks`,
+    ONE_UNDO_BLOCK_NOTE,
+    'help: merge them into one undo block',
+  );
+}
+
+// The body becomes the compensation handler, which is one activity.
+export const UNDO_BLOCK_ONE_STEP_MESSAGE = diagnosticText(
+  'an undo block on a step holds one step',
+  'help: wrap several steps in a subprocess inside the block',
 );
 
-export const COMPENSATION_HOST_MESSAGE = diagnosticText(
-  'compensation cannot attach to a host',
-  "note: it undoes a subprocess's completed work through its own undo block, not through a boundary event",
-  "help: remove the host and write 'on compensation { ... }' directly inside the subprocess or attempt block it reverses",
+export const GOTO_UNDO_STEP_MESSAGE = diagnosticText(
+  'a goto cannot enter an undo step',
+  'note: Operaton refuses to deploy a flow into a compensation handler',
+);
+
+export const UNDO_STEP_HOST_MESSAGE = diagnosticText(
+  'an undo step cannot host a handler',
+  COMPENSATION_HANDLER_BOUNDARY_NOTE,
+);
+
+// The target compiles to `activityRef`, which holds an activity id.
+export const COMPENSATION_TARGET_MESSAGE = diagnosticText(
+  'compensation target must be a step name',
+  "help: write 'compensation(BookCar)'",
+);
+
+// The engine parses a repeated step's handler inside the multi-instance body,
+// one level below the throw's lookup.
+export const REPEATED_UNDO_TARGET_MESSAGE = diagnosticText(
+  'the undo step of a repeated step cannot be a target',
+  'note: Operaton parses it inside the repetition',
+  'help: target the repeated step, which runs its undo step for every repetition',
 );
 
 export const LINK_CATCH_FLOW_MESSAGE = diagnosticText(
   "the flow runs into an 'await link'",
   "note: a link catch is entered only by 'emit link' of the same name",
-  "help: end the path before it with 'end', 'throw', 'goto', or 'emit link'",
+  "help: end the path before it with 'end' or 'emit link'",
 );
 
 export const LINK_IN_RACE_MESSAGE = diagnosticText(
   "'link' cannot head a branch of an 'await' block",
-  'note: the engine refuses a link catch after an event-based gateway',
+  'note: Operaton refuses to deploy a link catch after an event-based gateway',
   `help: write 'await link("<name>")' as its own statement`,
 );
 
@@ -1514,8 +2177,18 @@ export const loopJoinKeyMessage = (key: string, description: string) =>
   diagnosticText(
     `setting '${key}' is not valid on ${description}`,
     'note: a loop has one gateway',
-    `help: write '${ENGINE_KEY_BY_JOIN_KEY[key]}'`,
+    `help: write '${HEAD_KEY_BY_JOIN_KEY[key]}'`,
   );
+
+const loopJoinListenerMessage = (event: string, description: string) =>
+  diagnosticText(
+    `listener event '${event}' is not valid on ${description}`,
+    'note: a loop has one gateway',
+    `help: write 'on ${GATEWAY_LISTENER_EVENT_BY_JOIN_EVENT[event]}'`,
+  );
+
+/** Operaton reads `start` and `end` listeners on a gateway, and nothing else in the block lowers. */
+const GATEWAY_MEMBER_MESSAGE = "a gateway's member block holds listeners only";
 
 export const refusedHeadKeyMessage = (
   key: string,
@@ -1523,14 +2196,23 @@ export const refusedHeadKeyMessage = (
 ): string =>
   diagnosticText(
     `setting '${key}' is not valid on ${description}`,
-    'note: Operaton refuses it on an event-based gateway',
+    'note: Operaton refuses to deploy it on an event-based gateway',
     'help: write it on the branch triggers',
   );
+
+const prunedJoinNote = (description: string, verb: string) =>
+  `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to ${verb}`;
 
 export const prunedJoinMessage = (description: string, key: string) =>
   diagnosticText(
     `setting '${key}' has no effect`,
-    `note: every branch of this ${description.replace(/^an? /, '')} ends its path, so there is no join for it to set`,
+    prunedJoinNote(description, 'set'),
+  );
+
+const prunedJoinListenerMessage = (description: string, event: string) =>
+  diagnosticText(
+    `listener 'on ${event}' has no effect`,
+    prunedJoinNote(description, 'run on'),
   );
 
 export const noJobMessage = (
@@ -1588,6 +2270,8 @@ function isSignalSubscriptionJobCarrier(owner: AttributeOwner): boolean {
  * `StartEvent_<id>`/`EndEvent_<id>` are matched exactly by
  * {@link mintedTerminalRole} so the Modeler's `StartEvent_1` stays legal.
  */
+const DIAGRAM_ID_PATTERN = /_di$/;
+
 const RESERVED_ID_PATTERNS: ReadonlyArray<RegExp> = [
   /^Gateway_.+_(split|join|fork|loop|race)$/,
   /^Flow_.+_.+$/,
@@ -1598,7 +2282,7 @@ const RESERVED_ID_PATTERNS: ReadonlyArray<RegExp> = [
   /^EndEvent_Boundary_/,
   /^StartEvent_EventSubProcess_/,
   /^EndEvent_EventSubProcess_/,
-  /_di$/,
+  DIAGRAM_ID_PATTERN,
   /^BPMNDiagram_/,
   /^BPMNPlane_/,
 ];
@@ -1620,6 +2304,17 @@ const RESERVED_ID_SHAPE_LIST = RESERVED_ID_PATTERNS.map(
     index === all.length - 1 ? `and ${shape}` : shape,
   )
   .join(', ');
+
+/** The type of a literal or declared variable operand; `undefined` for anything else. */
+function operandType(
+  operand: Expr,
+  symbols: VariableTable,
+): ExprType | undefined {
+  if (isLiteralString(operand)) return 'string';
+  if (isLiteralInt(operand) || isLiteralDecimal(operand)) return 'number';
+  if (isVarRef(operand)) return symbols.get(operand.ref.$refText)?.type;
+  return undefined;
+}
 
 /** `any`/`json`/`unknown` fit every operator: Operaton coerces them. */
 type ExprType = VarType | 'unknown';
@@ -1692,8 +2387,9 @@ function startSubscriptionKey(start: StartEvent): string | undefined {
 }
 
 function conditionTextOf(start: StartEvent): string | undefined {
-  const value = payloadItemOf(start.items)?.value;
-  if (value === undefined || !isExpr(value)) return undefined;
+  const value = conditionOf(start.items);
+  if (value === undefined) return undefined;
+  if (isScriptLiteral(value)) return conditionScriptText(value);
   // A partial parse leaves a slot empty and the render throws.
   try {
     return renderExpression(value);
@@ -1707,7 +2403,19 @@ function blockStatements(block: Block | undefined): Statement[] {
   return block?.statements ?? [];
 }
 
+/** The routes written on an activity, if any. */
+function routesOf(stmt: Statement): StepRoutes | undefined {
+  return 'routes' in stmt ? stmt.routes : undefined;
+}
+
 function childBlocks(stmt: Statement): Array<Block | undefined> {
+  return [
+    ...ownBlocks(stmt),
+    ...(routesOf(stmt)?.branches.map((branch) => branch.body) ?? []),
+  ];
+}
+
+function ownBlocks(stmt: Statement): Array<Block | undefined> {
   if (isIfStatement(stmt)) {
     return [
       stmt.then,
@@ -1727,9 +2435,53 @@ function childBlocks(stmt: Statement): Array<Block | undefined> {
   return [];
 }
 
+/** The keyword of a statement whose paths meet again behind it, else `undefined`. */
+function compoundKeywordOf(stmt: Statement): string | undefined {
+  if (isIfStatement(stmt)) return 'if';
+  if (isParallelStatement(stmt)) return 'parallel';
+  if (isWhileStatement(stmt)) return 'while';
+  if (isDoWhileStatement(stmt)) return 'do';
+  if (isRaceStatement(stmt)) return 'await';
+  return undefined;
+}
+
 /** A handler never joins the main sequence. */
 function hasNoFlowStep(statements: Statement[]): boolean {
   return statements.every(isOnHandler);
+}
+
+/** `businessKey: false` marks nothing, so only a literal `true` counts. */
+function businessKeyFlagsOf(form: FormBlock): Setting[] {
+  return form.fields.flatMap((field) =>
+    settingsOf(field.items).filter(
+      (setting) =>
+        setting.key === BUSINESS_KEY_FIELD_KEY &&
+        isLiteralBool(setting.value) &&
+        setting.value.value === 'true',
+    ),
+  );
+}
+
+/**
+ * The start whose form Operaton parses (`BpmnParse.selectInitial`): the plain or
+ * timer start, else a process's only start. A body not opening with `start`
+ * gets a minted one, which has no form.
+ */
+function formStartOf(process: Process): StartEvent | undefined {
+  if (!isStartEvent(process.body[0])) return undefined;
+  const starts = process.body.filter(isStartEvent);
+  return starts.length === 1
+    ? starts[0]
+    : starts.find(
+        (start) => start.trigger === undefined || start.trigger === 'timer',
+      );
+}
+
+/** The settings that pick a start's form; `binding` and `version` only qualify `formRef`. */
+function formReferenceSettingsOf(start: StartEvent): Setting[] {
+  return settingsOf(start.items).filter(
+    (setting) => setting.key === 'formKey' || setting.key === 'formRef',
+  );
 }
 
 function isLinkThrow(node: AstNode): node is EmitStatement {
@@ -1742,7 +2494,9 @@ function isLinkCatch(node: AstNode): node is IntermediateCatchEvent {
 
 /**
  * Whether `stmt` always ends or diverts the flow, which is exactly when the
- * transform prunes its join. An `if` without `else` and a `while` never do; an
+ * transform prunes its join together with the label, settings and listeners
+ * written for it. A join a `stop` leaves with one flow is kept when it carries
+ * any of those. An `if` without `else` and a `while` never terminate; an
  * `emit link` does, since Operaton refuses a flow out of a link throw.
  */
 function statementTerminates(stmt: Statement): boolean {
@@ -1750,9 +2504,21 @@ function statementTerminates(stmt: Statement): boolean {
     isEndEvent(stmt) ||
     isGotoStatement(stmt) ||
     isThrowStatement(stmt) ||
-    isLinkThrow(stmt)
+    isLinkThrow(stmt) ||
+    isStopStatement(stmt)
   ) {
     return true;
+  }
+  // Routes leave the step itself, so only an `else` that stops too closes
+  // them; with none written the step may leave through a route that goes on.
+  const routes = routesOf(stmt);
+  if (routes !== undefined) {
+    return (
+      routes.branches.some((branch) => branch.otherwise) &&
+      routes.branches.every((branch) =>
+        blockTerminates(blockStatements(branch.body)),
+      )
+    );
   }
   // With every parallel branch conditioned, the transform's fallback runs straight to the join.
   const counts = isIfStatement(stmt)
@@ -1789,6 +2555,23 @@ function blockTerminates(statements: Statement[]): boolean {
   return last !== undefined && statementTerminates(last);
 }
 
+/**
+ * How many flows leave the end of a block into whatever follows it. Only a
+ * step's routes make more than one: each route that carries on is a flow of
+ * its own, and an empty route is the step's flow itself.
+ */
+function tailFlowCount(statements: Statement[]): number {
+  const last = statements.findLast((stmt) => !isOnHandler(stmt));
+  if (last === undefined) return 1;
+  if (statementTerminates(last)) return 0;
+  const routes = routesOf(last);
+  if (routes === undefined) return 1;
+  return routes.branches.reduce((sum, branch) => {
+    const body = blockStatements(branch.body);
+    return sum + (body.length === 0 ? 1 : tailFlowCount(body));
+  }, 0);
+}
+
 function previousFlowStatement(
   statements: Statement[],
   index: number,
@@ -1805,7 +2588,16 @@ function settingsOnlyOwnerDescription(
   owner: ParenValue['$container'],
 ): string | undefined {
   if (isProcess(owner)) return 'a process header';
-  if (isListener(owner)) return 'a listener';
+  // A handler read as a listener is refused whole.
+  if (isListener(owner)) {
+    return owner.event !== undefined && ON_TRIGGERS_SET.has(owner.event)
+      ? undefined
+      : 'a listener';
+  }
+  // A process variable refuses its parens whole.
+  if (isVarDecl(owner)) {
+    return isProcess(owner.$container) ? undefined : VAR_DECL_DESCRIPTION;
+  }
   if (
     isFormField(owner) ||
     isCodeDecl(owner) ||
@@ -1835,18 +2627,19 @@ function duplicateKey(
 function forEachDuplicate<T>(
   items: Iterable<T>,
   key: (item: T) => string | undefined,
-  onDuplicate: (item: T) => void,
+  onDuplicate: (item: T, first: T) => void,
 ): void {
-  const seen = new Set<string>();
+  const seen = new Map<string, T>();
   for (const item of items) {
     const k = key(item);
     if (k === undefined) {
       continue;
     }
-    if (seen.has(k)) {
-      onDuplicate(item);
+    const first = seen.get(k);
+    if (first !== undefined) {
+      onDuplicate(item, first);
     } else {
-      seen.add(k);
+      seen.set(k, item);
     }
   }
 }
@@ -1858,22 +2651,290 @@ export class BpmnScriptValidator {
     this.variables = services.references.VariableSymbolProvider;
   }
 
-  /** The transform converts only the first process. */
+  /**
+   * What the processes of one file share: ids (one `xs:ID` per document), link
+   * catch names and message start subscriptions (one per parse and deployment)
+   * and error codes (BPMNscript writes one error root per code). A clash inside
+   * one process is reported by the per-process checks, so each rule here looks
+   * only at earlier processes.
+   */
   checkModel = (model: Model, accept: ValidationAcceptor): void => {
     forEachDuplicate(
       model.processes,
-      () => 'process',
+      (process) => process.name,
       (extra) =>
-        accept(
-          'error',
-          diagnosticText(
-            'only one process is supported per file',
-            'help: move additional processes into separate files',
-          ),
-          { node: extra, property: 'name' },
-        ),
+        accept('error', anotherProcessNamedMessage(extra.name), {
+          node: extra,
+          property: 'name',
+        }),
     );
+
+    const processes = model.processes.filter(
+      (process) => process.name !== undefined,
+    );
+    this.checkProcessNameShapes(processes, accept);
+
+    const nodesOf = new Map(
+      processes.map((p) => [p, AstUtils.streamAst(p).toArray()] as const),
+    );
+    this.checkStepNamesAcrossProcesses(processes, nodesOf, accept);
+    this.checkLinkCatchesAcrossProcesses(processes, nodesOf, accept);
+    this.checkMessageStartsAcrossProcesses(processes, accept);
+    this.checkErrorMessagesAcrossProcesses(processes, nodesOf, accept);
+    this.checkPropertyIds(processes, nodesOf, accept);
   };
+
+  /**
+   * A declaration's id is an element id like a statement name, and shares the
+   * file's one id space with every step and process.
+   */
+  private checkPropertyIds(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const nodes = processes.flatMap((process) => nodesOf.get(process)!);
+    const taken = new Set([
+      ...processes.map((process) => process.name!),
+      ...nodes.filter(isNamedStatement).map((node) => node.name),
+    ]);
+    const containers = [
+      ...processes.map((process) => process.name!),
+      ...nodes.filter(isSubProcess).flatMap((node) => node.name ?? []),
+    ];
+    for (const decl of nodes.filter(isVarDecl)) {
+      if (!attributeBlockRuleOf(decl.$container)?.variableDeclarations) {
+        continue;
+      }
+      const setting = settingsOf(decl.items).find(
+        (item) => item.key === VARIABLE_DECLARATION_ID_KEY,
+      );
+      const id = setting && writtenText(setting.value);
+      if (id === undefined) continue;
+      const container = containers.find(
+        (name) => mintedTerminalRole(id, name) !== undefined,
+      );
+      const message = !ENGINE_ID_TEXT.test(id)
+        ? notAnEngineIdMessage(id)
+        : isReservedName(id)
+          ? reservedNameMessage(id, 'property')
+          : container !== undefined
+            ? mintedTerminalMessage(
+                id,
+                mintedTerminalRole(id, container)!,
+                container,
+                'property',
+              )
+            : taken.has(id)
+              ? propertyIdUsedMessage(id)
+              : undefined;
+      taken.add(id);
+      if (message !== undefined) {
+        accept('error', message, { node: setting!, property: 'value' });
+      }
+    }
+  }
+
+  /** A process name becomes the process id, so it must miss every id the compiler generates. */
+  private checkProcessNameShapes(
+    processes: readonly Process[],
+    accept: ValidationAcceptor,
+  ): void {
+    for (const process of processes) {
+      const name = process.name!;
+      const others = processes.filter(
+        (other) => other !== process && other.name !== name,
+      );
+      const minted = others
+        .map((other) => ({
+          container: other.name!,
+          role: mintedTerminalRole(name, other.name!),
+        }))
+        .find((candidate) => candidate.role !== undefined);
+      const root = others.find((other) =>
+        generatedIdShape(other.name!).test(name),
+      );
+      // Alone in its file, the lowering claims every id around the process
+      // name, and only a diagram shape id can still meet it.
+      const reserved =
+        processes.length > 1
+          ? isReservedName(name)
+          : DIAGRAM_ID_PATTERN.test(name);
+      const message = reserved
+        ? reservedNameMessage(name, 'process')
+        : minted !== undefined
+          ? mintedTerminalMessage(
+              name,
+              minted.role!,
+              minted.container,
+              'process',
+            )
+          : root !== undefined
+            ? processNameShapedLikeIdMessage(name, root.name!)
+            : undefined;
+      if (message === undefined) continue;
+      accept('error', message, { node: process, property: 'name' });
+    }
+  }
+
+  private checkStepNamesAcrossProcesses(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const owners = new Map<string, string>();
+    for (const process of processes) {
+      const named = nodesOf.get(process)!.filter(isNamedStatement);
+      for (const node of named) {
+        const report = (message: string): void =>
+          accept('error', message, { node, property: 'name' });
+        const owner = owners.get(node.name);
+        if (owner !== undefined) {
+          report(stepNameUsedInProcessMessage(node.name, owner));
+        }
+        for (const other of processes) {
+          if (other === process) continue;
+          if (other.name === node.name) {
+            report(stepNameEqualsProcessMessage(node.name));
+          }
+          const role = mintedTerminalRole(node.name, other.name!);
+          if (role !== undefined) {
+            report(mintedTerminalMessage(node.name, role, other.name!));
+          }
+        }
+      }
+      for (const node of named) {
+        if (!owners.has(node.name)) owners.set(node.name, process.name!);
+      }
+    }
+  }
+
+  private checkLinkCatchesAcrossProcesses(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    const earlier = new Set<string>();
+    for (const process of processes) {
+      const catches = nodesOf
+        .get(process)!
+        .filter(isLinkCatch)
+        .flatMap((c) => {
+          const name = payloadTextOf(c.items);
+          return name === undefined ? [] : [{ node: c, name }];
+        });
+      for (const { node, name } of catches) {
+        if (earlier.has(name)) {
+          accept('error', duplicateLinkCatchMessage(name), {
+            node,
+            property: 'trigger',
+          });
+        }
+      }
+      for (const { name } of catches) earlier.add(name);
+    }
+  }
+
+  private checkMessageStartsAcrossProcesses(
+    processes: readonly Process[],
+    accept: ValidationAcceptor,
+  ): void {
+    const earlier = new Set<string>();
+    for (const process of processes) {
+      const starts = process.body
+        .filter(isStartEvent)
+        .filter((start) => start.trigger === 'message')
+        .flatMap((start) => {
+          const name = payloadTextOf(start.items);
+          return name === undefined ? [] : [{ node: start, name }];
+        });
+      for (const { node, name } of starts) {
+        if (earlier.has(name)) {
+          accept('error', anotherProcessStartsOnMessageMessage(name), {
+            node,
+            property: 'trigger',
+          });
+        }
+      }
+      for (const { name } of starts) earlier.add(name);
+    }
+  }
+
+  /**
+   * Only an error end event carries the root's message, so a declaration
+   * without one clashes when its process throws the code; a catch reads the
+   * code alone.
+   */
+  private checkErrorMessagesAcrossProcesses(
+    processes: readonly Process[],
+    nodesOf: ReadonlyMap<Process, AstNode[]>,
+    accept: ValidationAcceptor,
+  ): void {
+    type Declared = {
+      code: string;
+      message: string | undefined;
+      throws: boolean;
+      process: string;
+    };
+    const earlier: Declared[] = [];
+    for (const process of processes) {
+      const thrown = new Set(
+        nodesOf
+          .get(process)!
+          .filter(isThrowStatement)
+          .filter((t) => t.trigger === 'error')
+          .flatMap((t) => t.items.filter(isParenValue))
+          .map((item) => item.value)
+          .filter(isVarRef)
+          .map((ref) => ref.ref.ref),
+      );
+      const declared: Declared[] = [];
+      for (const decl of process.decls.filter(isCodeDecl)) {
+        if (decl.kind !== 'error') continue;
+        const code = declaredCodeOf(decl);
+        const setting = settingsOf(decl.items).find(
+          (item) => item.key === EVENT_MESSAGE_FIELD,
+        );
+        if (code === undefined) continue;
+        let message: string | undefined;
+        if (setting !== undefined) {
+          if (!isLiteralString(setting.value)) continue;
+          message = setting.value.value;
+        }
+        const current: Declared = {
+          code,
+          message,
+          throws: thrown.has(decl),
+          process: process.name!,
+        };
+        const clash = earlier.find(
+          (prior) =>
+            prior.code === code &&
+            prior.message !== message &&
+            (prior.message === undefined
+              ? prior.throws
+              : message === undefined
+                ? current.throws
+                : true),
+        );
+        declared.push(current);
+        if (clash === undefined) continue;
+        const other =
+          clash.message === undefined
+            ? 'no message'
+            : message === undefined
+              ? 'a message'
+              : 'another message';
+        const text = errorCodeMessageClashMessage(code, clash.process, other);
+        if (setting === undefined) {
+          accept('error', text, { node: decl, property: 'name' });
+        } else {
+          accept('error', text, { node: setting, property: 'value' });
+        }
+      }
+      earlier.push(...declared);
+    }
+  }
 
   /**
    * Operaton runs a flow into a start as a pass-through, so a start after a live
@@ -1927,7 +2988,7 @@ export class BpmnScriptValidator {
         diagnosticText(
           `'start ${node.name}' is neither a top-level statement nor the first statement of its block`,
           'note: a start event cannot have incoming flows',
-          'note: a start belongs at the top level of its process, or first in its subprocess, attempt block, or event-handler body',
+          'help: make the start the first statement of its process or body',
         ),
         { node, property: 'name' },
       );
@@ -1982,11 +3043,17 @@ export class BpmnScriptValidator {
       ),
     );
 
-    const defaultStart = hasImplicitStart ? undefined : defaultCandidates[0];
+    const defaultStart = formStartOf(process);
     for (const start of starts) {
       if (start === defaultStart) continue;
       for (const form of start.forms) {
         accept('warning', FORM_NEVER_OFFERED_MESSAGE, { node: form });
+      }
+      for (const setting of formReferenceSettingsOf(start)) {
+        accept('warning', FORM_NEVER_OFFERED_MESSAGE, {
+          node: setting,
+          property: 'key',
+        });
       }
     }
 
@@ -2033,6 +3100,7 @@ export class BpmnScriptValidator {
 
     this.checkDuplicateVarDecls(process, accept);
     this.checkProcessAttributes(process, accept);
+    this.checkListeners(process, PROCESS_BLOCK_RULE, accept);
     this.checkDuplicateStatementNames(process, named, accept);
     this.checkFormVariableAgreement(process, nodes, accept);
     this.checkUnreachableStatements(process, nodes, accept);
@@ -2088,7 +3156,9 @@ export class BpmnScriptValidator {
             scan(blockStatements(block));
           }
         }
-        if (statementTerminates(stmt)) {
+        // An end the parser could not finish is a recovery guess, so the
+        // steps after it keep their flow.
+        if (statementTerminates(stmt) && !isNamelessEnd(stmt)) {
           reachable = false;
         }
       }
@@ -2121,14 +3191,7 @@ export class BpmnScriptValidator {
     });
 
     forEachDuplicate(catches, nameOf, (extra) =>
-      accept(
-        'error',
-        diagnosticText(
-          `another 'await link("${nameOf(extra)}")' already catches this link`,
-          'note: the engine keeps one catch per link name in the whole file, even across subprocesses',
-        ),
-        at(extra),
-      ),
+      accept('error', duplicateLinkCatchMessage(nameOf(extra)), at(extra)),
     );
 
     for (const throwEvent of throws) {
@@ -2142,7 +3205,7 @@ export class BpmnScriptValidator {
           'error',
           diagnosticText(
             `no 'await link("${name}")' catches this link`,
-            'note: the engine refuses to deploy an emitted link with no catch of its name',
+            'note: Operaton refuses to deploy an emitted link with no catch of its name',
             'help: write one where the flow should continue',
           ),
           at(throwEvent),
@@ -2192,7 +3255,10 @@ export class BpmnScriptValidator {
     }
   }
 
-  /** Each binds the same process variable; a catch binding always fills a `string`. */
+  /**
+   * Each binds the same process variable; a catch binding always fills a
+   * `string`. The first declaration wins in the symbol table.
+   */
   private checkFormVariableAgreement(
     process: Process,
     nodes: readonly AstNode[],
@@ -2222,8 +3288,11 @@ export class BpmnScriptValidator {
           const prior = clash(binding.variable, 'string');
           if (prior === undefined) continue;
           accept(
-            'error',
-            `catch-binding variable '${binding.variable}' is typed 'string', but '${binding.variable}' is already declared as '${prior}'`,
+            'warning',
+            diagnosticText(
+              `catch-binding variable '${binding.variable}' is typed 'string' here and '${prior}' elsewhere`,
+              TYPE_CLASH_NOTE,
+            ),
             { node: binding.node, property: 'value' },
           );
         }
@@ -2231,6 +3300,7 @@ export class BpmnScriptValidator {
       }
       if (!isStartEvent(node) && !isUserTask(node)) continue;
       for (const form of node.forms) {
+        if (form.kind !== undefined) continue;
         for (const field of form.fields) {
           if (field.id === undefined || field.type === undefined) continue;
           const type = formFieldVariableType(field.type);
@@ -2238,8 +3308,11 @@ export class BpmnScriptValidator {
           const prior = clash(field.id, type);
           if (prior === undefined) continue;
           accept(
-            'error',
-            `form field '${field.id}' is typed '${field.type}', but '${field.id}' is already declared as '${prior}'`,
+            'warning',
+            diagnosticText(
+              `form field '${field.id}' is typed '${field.type}' here and '${prior}' elsewhere`,
+              TYPE_CLASH_NOTE,
+            ),
             { node: field, property: 'type' },
           );
         }
@@ -2252,29 +3325,25 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const node of named) {
-      const container = enclosingContainerName(node);
+      const container = enclosingContainer(node);
       const role =
-        container === undefined
+        container?.name === undefined
           ? undefined
-          : mintedTerminalRole(node.name, container);
-      if (role !== undefined) {
+          : mintedTerminalRole(node.name, container.name);
+      if (role !== undefined && mintsTerminal(container!, role)) {
         accept(
           'error',
-          diagnosticText(
-            `statement name '${node.name}' is the id generated for the implicit ${role} event of '${container}'`,
-            'help: choose another name',
-          ),
-          { node, property: 'name' },
+          mintedTerminalMessage(node.name, role, container!.name!),
+          {
+            node,
+            property: 'name',
+          },
         );
       } else if (isReservedName(node.name)) {
-        accept(
-          'error',
-          diagnosticText(
-            `statement name '${node.name}' matches a reserved id pattern`,
-            `note: the shapes ${RESERVED_ID_SHAPE_LIST} are reserved for ids the compiler generates`,
-          ),
-          { node, property: 'name' },
-        );
+        accept('error', reservedNameMessage(node.name, 'statement'), {
+          node,
+          property: 'name',
+        });
       }
     }
   }
@@ -2311,12 +3380,12 @@ export class BpmnScriptValidator {
       accept,
     );
     for (const attr of settings) {
-      const message = PROCESS_HEADER_VALUE_RULES[attr.key]?.(
+      const finding = PROCESS_HEADER_VALUE_RULES[attr.key]?.(
         attr.key,
         attr.value,
       );
-      if (message !== undefined) {
-        accept('error', message, { node: attr, property: 'value' });
+      if (finding !== undefined) {
+        accept(finding[0], finding[1], { node: attr, property: 'value' });
       }
     }
     this.checkFlags(process.items, [], 'a process header', accept);
@@ -2329,16 +3398,22 @@ export class BpmnScriptValidator {
   ): void {
     if (process.name === undefined) return;
 
+    // A handler is never a `goto` target, so a clash with one is only an id clash.
     forEachDuplicate(
       named,
       (node) => node.name,
-      (node) =>
+      (node, first) =>
         accept(
           'error',
-          diagnosticText(
-            `step name '${node.name}' is already used by another step in process '${process.name}'`,
-            `note: 'goto ${printName(node.name)}' would be ambiguous`,
-          ),
+          isOnHandler(node) || isOnHandler(first)
+            ? diagnosticText(
+                `name '${node.name}' is already used in process '${process.name}'`,
+                'note: the compiled file can hold only one element with that id',
+              )
+            : diagnosticText(
+                `step name '${node.name}' is already used by another step in process '${process.name}'`,
+                `note: 'goto ${printName(node.name)}' cannot tell the two apart`,
+              ),
           { node, property: 'name' },
         ),
     );
@@ -2350,7 +3425,7 @@ export class BpmnScriptValidator {
         'error',
         diagnosticText(
           `step name '${node.name}' equals the process id`,
-          'note: the compiled document can hold only one element with that id',
+          'note: the compiled file can hold only one element with that id',
         ),
         { node, property: 'name' },
       );
@@ -2362,13 +3437,72 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const decl of process.decls) {
-      if (isVarDecl(decl) && JUEL_RESERVED_WORD_SET.has(decl.name)) {
+      if (!isVarDecl(decl)) continue;
+      if (JUEL_RESERVED_WORD_SET.has(decl.name)) {
         accept(
           'error',
           juelKeywordMessage(decl.name, variableKeySpelling(decl.name)),
           { node: decl, property: 'name' },
         );
       }
+      if (decl.items.length > 0) {
+        accept('error', PROCESS_VAR_SETTINGS_MESSAGE, {
+          node: decl,
+          property: 'items',
+        });
+      }
+    }
+  }
+
+  /** On a user task a `var` line is the engine's property declaration, never a process variable. */
+  private checkVarDecls(
+    decls: readonly VarDecl[],
+    rule: AttributeBlockRule,
+    accept: ValidationAcceptor,
+  ): void {
+    for (const decl of decls) {
+      if (!rule.variableDeclarations) {
+        accept('error', noVarHostMessage(rule.description), { node: decl });
+        continue;
+      }
+      const settings = settingsOf(decl.items);
+      this.checkDuplicateKeys(settings, accept);
+      this.checkAttributeKeys(
+        settings,
+        VARIABLE_DECLARATION_KEY_SET,
+        VAR_DECL_DESCRIPTION,
+        accept,
+      );
+      for (const setting of settings) {
+        if (!VARIABLE_DECLARATION_KEY_SET.has(setting.key)) continue;
+        const message = declarationValueMessage(setting.key, setting.value);
+        if (message !== undefined) {
+          accept('error', message, { node: setting, property: 'value' });
+        }
+      }
+      const source = declarationSourceWithoutDst((key) =>
+        settings.some((setting) => setting.key === key),
+      );
+      const sourceSetting = settings.find((setting) => setting.key === source);
+      if (sourceSetting !== undefined) {
+        accept('error', declarationWithoutDstMessage(sourceSetting.key), {
+          node: sourceSetting,
+          property: 'key',
+        });
+      }
+      const link = settings.find((setting) => setting.key === 'link');
+      if (
+        link !== undefined &&
+        declarationLinkWithoutSrc((key) =>
+          settings.some((setting) => setting.key === key),
+        )
+      ) {
+        accept('error', declarationLinkWithoutSrcMessage(), {
+          node: link,
+          property: 'key',
+        });
+      }
+      this.checkFlags(decl.items, [], VAR_DECL_DESCRIPTION, accept);
     }
   }
 
@@ -2388,12 +3522,17 @@ export class BpmnScriptValidator {
 
     const container = expr.$container;
     if (isVarRef(expr) && isQuotedOutsideCode(expr)) {
+      const name = expr.ref.$refText;
+      const key =
+        JUEL_IDENTIFIER.test(name) && !JUEL_RAW_TEMPLATE_WORD_SET.has(name)
+          ? name
+          : variableKeySpelling(name);
       accept(
         'error',
         diagnosticText(
-          `'${expr.ref.$refText}' in backticks is not a variable`,
-          'note: backticks spell the name of a step, a process or a code',
-          `help: to refer to a variable named '${expr.ref.$refText}', write the quoted raw expression "\${${expr.ref.$refText}}"`,
+          `'${name}' in backticks is not a variable`,
+          'note: in an expression, a variable is read by its plain name',
+          `help: to refer to a variable named '${name}', write the quoted raw expression "\${${key}}"`,
         ),
         { node: expr, property: 'ref' },
       );
@@ -2414,15 +3553,19 @@ export class BpmnScriptValidator {
           (expr.$containerProperty === 'collection' ||
             (expr.$containerProperty === 'source' &&
               isVariableMapping(container)));
-        if (!isBareLookupName) {
+        if (!isBareLookupName && !isCatchBindingTarget(expr)) {
           checkRenderedNames(expr, accept);
         }
-        if (variableUse && !symbols.has(expr.ref.$refText)) {
+        if (
+          variableUse &&
+          !symbols.has(expr.ref.$refText) &&
+          !readsConnectorResponse(expr)
+        ) {
           accept(
             'warning',
             diagnosticText(
               `variable '${expr.ref.$refText}' is not declared`,
-              `help: add 'var ${expr.ref.$refText}: <type>' to the process`,
+              `help: add 'var ${printName(expr.ref.$refText)}: <type>' to the process`,
             ),
             { node: expr, property: 'ref' },
           );
@@ -2514,10 +3657,28 @@ export class BpmnScriptValidator {
       if (type === undefined) {
         continue;
       }
+      if (allowed === ORDERED_OK && type === 'string') {
+        const other = operandType(
+          node[side === 'left' ? 'right' : 'left'],
+          symbols,
+        );
+        if (other === 'number') {
+          accept(
+            'warning',
+            diagnosticText(
+              `variable '${operand.ref.$refText}' of type 'string' is compared with a number using '${node.op}'`,
+              'note: Operaton converts the text to a number and fails when it holds none',
+            ),
+            { node, property: side },
+          );
+          continue;
+        }
+        if (other !== 'date' && other !== 'boolean') continue;
+      }
       if (!allowed.has(type)) {
         accept(
           'error',
-          `variable '${operand.ref.$refText}' of type '${type}' cannot be used in ${context} with '${node.op}'`,
+          `${context} with '${node.op}' cannot use ${type} variable '${operand.ref.$refText}'`,
           { node, property: side },
         );
       }
@@ -2526,11 +3687,18 @@ export class BpmnScriptValidator {
 
   checkStartEvent = (start: StartEvent, accept: ValidationAcceptor): void => {
     this.checkAttributeBlock(start, accept);
+    this.checkFormReference(start, accept);
 
     const container = start.$container;
     if (isBlock(container)) {
       for (const form of start.forms) {
         accept('error', NESTED_START_FORM_MESSAGE, { node: form });
+      }
+      for (const setting of formReferenceSettingsOf(start)) {
+        accept('error', NESTED_START_FORM_MESSAGE, {
+          node: setting,
+          property: 'key',
+        });
       }
       for (const setting of settingsOf(start.items)) {
         if (setting.key === 'initiator') {
@@ -2661,11 +3829,19 @@ export class BpmnScriptValidator {
     this.checkFormReference(task, accept);
   };
 
-  /** Operaton refuses a task naming a form both ways or with no binding. */
-  private checkFormReference(task: UserTask, accept: ValidationAcceptor): void {
-    const attrs = settingsOf(task.items);
+  /**
+   * Operaton refuses an element naming a form both ways or with no binding, but
+   * on a start only where it parses the form; elsewhere the never-shown
+   * diagnostic covers it and the compiler writes the reference as authored.
+   */
+  private checkFormReference(
+    owner: UserTask | StartEvent,
+    accept: ValidationAcceptor,
+  ): void {
+    const attrs = settingsOf(owner.items);
     const writes = (key: string) => attrs.some((attr) => attr.key === key);
-    const target = { node: task, property: 'name' } as const;
+    const target = { node: owner, property: 'name' } as const;
+    const description = attributeBlockRuleOf(owner)!.description;
 
     if (!writes('formRef')) {
       if (writes('binding') || writes('version')) {
@@ -2673,14 +3849,34 @@ export class BpmnScriptValidator {
       }
       return;
     }
+    if (
+      isStartEvent(owner) &&
+      !(isProcess(owner.$container) && formStartOf(owner.$container) === owner)
+    ) {
+      this.checkBindingWord(owner, accept);
+      return;
+    }
     if (writes('formKey')) {
-      accept('error', FORM_KEY_AND_REF_MESSAGE, target);
+      accept('error', formKeyAndRefMessage(description), target);
+    }
+    const version = attrs.find((attr) => attr.key === 'version');
+    if (
+      isStartEvent(owner) &&
+      version !== undefined &&
+      (isRawExpr(version.value) ||
+        (isLiteralString(version.value) &&
+          EXPRESSION_ANYWHERE.test(version.value.value)))
+    ) {
+      accept('error', START_FORM_VERSION_EXPRESSION_MESSAGE, {
+        node: version,
+        property: 'value',
+      });
     }
     if (!writes('binding') && !writes('version')) {
       accept('error', FORM_REF_BINDING_MESSAGE, target);
       return;
     }
-    this.checkVersionPin(task, 'a user task', accept);
+    this.checkVersionPin(owner, description, accept);
   }
 
   /** The engine runs a send task as a service task. */
@@ -2714,6 +3910,7 @@ export class BpmnScriptValidator {
     }
     this.checkDecisionModifiers(task, accept);
     this.checkVersionPin(task, 'a decision step', accept);
+    this.checkCallablePin(task, 'a decision step', accept);
     this.checkDecisionResultMapping(task, accept);
   };
 
@@ -2778,17 +3975,24 @@ export class BpmnScriptValidator {
         isLiteralString(field.value) &&
         !SHELL_FLAG_LITERAL_SET.has(field.value.value)
       ) {
-        accept('error', shellFlagValueMessage(field.name), {
-          node: field,
-          property: 'value',
-        });
+        // Operaton deploys "true" and "false" in any case but reads only a lowercase "true" as true.
+        const anyCase = SHELL_FLAG_LITERAL_SET.has(
+          field.value.value.toLowerCase(),
+        );
+        accept(
+          anyCase ? 'warning' : 'error',
+          anyCase
+            ? shellFlagValueMessage(field.name)
+            : shellFlagRefusedMessage(field.name),
+          { node: field, property: 'value' },
+        );
       }
     }
   }
 
   /**
-   * A `topic` or `type` binding deploys with the variable and never writes it,
-   * so only a warning.
+   * A `topic`, `type` or `connector` binding deploys with the variable and
+   * never writes it, so only a warning.
    */
   private checkResultVariableBinding(
     task: ServiceTask | SendTask | BusinessRuleTask,
@@ -2798,8 +4002,8 @@ export class BpmnScriptValidator {
     const result = settings.find((a) => a.key === 'resultVariable');
     if (result === undefined) return;
     const target = { node: result, property: 'key' } as const;
-    const refusing = settings.find(
-      (a) => RESULT_VARIABLE_REFUSING_BINDINGS[a.key] !== undefined,
+    const refusing = settings.find((a) =>
+      RESULT_VARIABLE_REFUSING_BINDINGS.has(a.key),
     );
     if (refusing !== undefined) {
       accept(
@@ -2807,14 +4011,16 @@ export class BpmnScriptValidator {
         resultVariableBindingMessage(
           attributeBlockRuleOf(task)!.description,
           refusing.key,
-          SERVICE_TASK_LIKE_ELEMENT[task.$type],
         ),
         target,
       );
       return;
     }
     const unread = settings.find(
-      (a) => a.key === EXTERNAL_BINDING_KEY || a.key === TYPE_BINDING_KEY,
+      (a) =>
+        a.key === EXTERNAL_BINDING_KEY ||
+        a.key === TYPE_BINDING_KEY ||
+        a.key === CONNECTOR_BINDING_KEY,
     );
     if (unread !== undefined) {
       accept('warning', resultVariableUnreadMessage(unread.key), target);
@@ -2883,12 +4089,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    checkFencedScript(
-      task.body,
-      `script task '${task.name}'`,
-      { node: task, property: 'body' },
-      accept,
-    );
+    checkFencedScript(task, `script task '${task.name}'`, accept);
   };
 
   private checkFormBlocks(
@@ -2896,18 +4097,24 @@ export class BpmnScriptValidator {
     ownerDescription: string,
     accept: ValidationAcceptor,
   ): void {
-    forms.slice(1).forEach((form) => {
-      accept(
-        'error',
-        diagnosticText(
-          `${ownerDescription} has a second 'form' block`,
-          "note: it may declare one 'form' block at most",
-        ),
-        { node: form },
-      );
-    });
+    for (const kind of [undefined, FORM_PROPERTIES_WORD]) {
+      forms
+        .filter((form) => form.kind === kind)
+        .slice(1)
+        .forEach((form) => {
+          accept(
+            'error',
+            secondFormBlockMessage(ownerDescription, formBlockLabel(form)),
+            { node: form },
+          );
+        });
+    }
 
     for (const form of forms) {
+      if (form.kind === FORM_PROPERTIES_WORD) {
+        this.checkFormProperties(form, accept);
+        continue;
+      }
       forEachDuplicate(
         form.fields,
         (field) => field.id,
@@ -2929,6 +4136,122 @@ export class BpmnScriptValidator {
           );
         }
         this.checkFormField(field, accept);
+      }
+      for (const flag of businessKeyFlagsOf(form).slice(1)) {
+        accept('error', SECOND_BUSINESS_KEY_FIELD_MESSAGE, {
+          node: flag,
+          property: 'key',
+        });
+      }
+    }
+  }
+
+  /** The grammar admits any word after `form`; only `properties` stands for a block the engine reads. */
+  private refuseUnknownFormWords(
+    forms: FormBlock[],
+    accept: ValidationAcceptor,
+  ): FormBlock[] {
+    return forms.filter((form) => {
+      if (form.kind === undefined || form.kind === FORM_PROPERTIES_WORD) {
+        return true;
+      }
+      accept('error', unknownFormBlockMessage(form.kind), {
+        node: form,
+        property: 'kind',
+      });
+      return false;
+    });
+  }
+
+  /**
+   * A form property is `operaton:formProperty`: its keys are read as
+   * attributes, a misspelt boolean fails the deployment, and no property line
+   * has a slot.
+   */
+  private checkFormProperties(
+    form: FormBlock,
+    accept: ValidationAcceptor,
+  ): void {
+    forEachDuplicate(
+      form.fields,
+      (field) => field.id,
+      (field) =>
+        accept('error', duplicateFormPropertyMessage(field.id), {
+          node: field,
+          property: 'id',
+        }),
+    );
+    for (const field of form.fields) {
+      if (field.id === undefined || field.type === undefined) continue;
+      if (!FORM_PROPERTY_TYPES.includes(field.type)) {
+        accept('error', formPropertyTypeMessage(field.id, field.type), {
+          node: field,
+          property: 'type',
+        });
+      }
+
+      for (const item of field.items) {
+        if (!isSetting(item)) {
+          accept(
+            'error',
+            formPropertySettingsOnlyMessage(
+              field.id,
+              item.$cstNode?.text ?? '',
+            ),
+            { node: item },
+          );
+        }
+      }
+      const settings = settingsOf(field.items);
+      this.checkDuplicateKeys(settings, accept);
+      for (const setting of settings) {
+        if (!FORM_PROPERTY_SETTING_KEY_SET.has(setting.key)) {
+          accept(
+            'error',
+            unknownFormPropertySettingMessage(field.id, setting.key),
+            { node: setting, property: 'key' },
+          );
+        } else if (setting.key === DATE_PATTERN_KEY && field.type !== 'date') {
+          accept(
+            'error',
+            formPropertyPatternMisfitMessage(field.id, field.type),
+            { node: setting, property: 'key' },
+          );
+        } else {
+          const shape = FORM_PROPERTY_VALUE_RULES[setting.key]?.(
+            setting.key,
+            setting.value,
+          );
+          if (shape !== undefined) {
+            accept('error', shape, { node: setting, property: 'value' });
+          }
+        }
+      }
+
+      if (field.type === 'enum') {
+        forEachDuplicate(
+          field.values,
+          (value) => value.id,
+          (value) =>
+            accept('error', duplicateValueMessage(value.id), {
+              node: value,
+              property: 'id',
+            }),
+        );
+      } else {
+        for (const value of field.values) {
+          accept(
+            'error',
+            valuesOnNonEnumMessage(field.type, field.id, 'form property'),
+            { node: value },
+          );
+        }
+      }
+      for (const param of field.params) {
+        accept('error', formPropertyMemberMessage(field.id, param.direction), {
+          node: param,
+          property: 'direction',
+        });
       }
     }
   }
@@ -2984,13 +4307,18 @@ export class BpmnScriptValidator {
       settings.some((setting) => setting.key === DATE_PATTERN_KEY),
     );
     if (defaultShape !== undefined) {
-      accept('error', defaultShape, { node: field, property: 'defaultValue' });
+      accept(field.type === 'boolean' ? 'warning' : 'error', defaultShape, {
+        node: field,
+        property: 'defaultValue',
+      });
     }
 
     const isEnum = field.type === 'enum';
     if (!isEnum) {
       for (const value of field.values) {
-        accept('error', valuesOnNonEnumMessage(field), { node: value });
+        accept('error', valuesOnNonEnumMessage(field.type, field.id), {
+          node: value,
+        });
       }
     } else if (field.values.length === 0) {
       accept('warning', emptyEnumMessage(field.id), {
@@ -3013,6 +4341,7 @@ export class BpmnScriptValidator {
         .filter((id) => id !== undefined);
       if (
         isLiteralString(field.defaultValue) &&
+        !isQuotedExpression(field.defaultValue) &&
         !ids.includes(field.defaultValue.value)
       ) {
         accept(
@@ -3039,12 +4368,15 @@ export class BpmnScriptValidator {
     this.checkDuplicateParameters(properties, accept);
   }
 
-  /** A property is a `value` attribute, so it takes the shapes a field's `stringValue` takes. */
+  /**
+   * A property is a `value` attribute, so it takes the shapes a field's
+   * `stringValue` takes; `null` writes no attribute, a `null` map entry.
+   */
   private checkPropertyValue(
     param: IoParameter,
     accept: ValidationAcceptor,
   ): void {
-    if (!isFieldValue(param.value)) {
+    if (!isLiteralNull(param.value) && !isFieldValue(param.value)) {
       accept('error', propertyValueMessage(param.name), {
         node: param,
         property: 'value',
@@ -3058,14 +4390,9 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     for (const form of forms) {
-      accept(
-        'error',
-        diagnosticText(
-          `${description} cannot declare a 'form' block`,
-          'note: forms belong on start events and user tasks',
-        ),
-        { node: form },
-      );
+      accept('error', formBlockHostMessage(description, formBlockLabel(form)), {
+        node: form,
+      });
     }
   }
 
@@ -3075,17 +4402,21 @@ export class BpmnScriptValidator {
     allowed: ReadonlySet<string>,
     description: string,
     accept: ValidationAcceptor,
+    onListener = false,
   ): void {
     for (const attr of attrs) {
       if (!allowed.has(attr.key)) {
         accept(
           'error',
-          `setting '${attr.key}' is not valid on ${description}`,
+          diagnosticText(
+            `setting '${attr.key}' is not valid on ${description}`,
+            isConditionTriggerKey(attr.key) && NARROWING_KEY_NOTE,
+          ),
           { node: attr, property: 'key' },
         );
       }
     }
-    this.checkAttributeValues(attrs, allowed, accept);
+    this.checkAttributeValues(attrs, allowed, accept, onListener);
   }
 
   /** Counts distinct keys; returns whether exactly one binding is written. */
@@ -3152,6 +4483,7 @@ export class BpmnScriptValidator {
     attrs: readonly Setting[],
     allowed: ReadonlySet<string>,
     accept: ValidationAcceptor,
+    onListener: boolean,
   ): void {
     for (const attr of attrs) {
       if (!allowed.has(attr.key)) {
@@ -3167,14 +4499,10 @@ export class BpmnScriptValidator {
         !isLiteralString(attr.value) &&
         !isRawExpr(attr.value)
       ) {
-        accept(
-          'error',
-          diagnosticText(
-            `setting '${attr.key}' is not a quoted string or a "\${...}" expression`,
-            'help: put the value in quotes',
-          ),
-          { node: attr, property: 'value' },
-        );
+        accept('error', textValueShapeMessage(attr.key), {
+          node: attr,
+          property: 'value',
+        });
       } else if (
         DUE_DATE_KEY_SET.has(attr.key) &&
         isLiteralString(attr.value) &&
@@ -3207,7 +4535,7 @@ export class BpmnScriptValidator {
           property: 'value',
         });
       } else {
-        const binding = bindingValueMessage(attr.key, attr.value);
+        const binding = bindingValueMessage(attr.key, attr.value, onListener);
         if (binding !== undefined) {
           accept(binding[0], binding[1], { node: attr, property: 'value' });
         }
@@ -3230,21 +4558,77 @@ export class BpmnScriptValidator {
       rule.description,
       accept,
     );
+    if (triggerWordOf(owner) === 'condition') {
+      this.checkConditionTriggerSettings(owner, accept);
+    }
     this.checkRunSettings(owner, rule, settings, accept);
     this.checkRepeatDocumentation(owner, settings, accept);
     this.checkJobSettingPairing(owner, rule, settings, accept);
     this.checkFlags(owner.items, rule.flags, rule.description, accept);
     if ('forms' in owner) {
+      const forms = this.refuseUnknownFormWords(owner.forms, accept);
       if (rule.forms) {
-        this.checkFormBlocks(owner.forms, rule.description, accept);
+        this.checkFormBlocks(forms, rule.description, accept);
       } else {
-        this.rejectFormBlock(owner.forms, rule.description, accept);
+        this.rejectFormBlock(forms, rule.description, accept);
       }
     }
     this.checkIoParameters(owner, rule, accept);
+    if ('vars' in owner) this.checkVarDecls(owner.vars, rule, accept);
+    if ('mappings' in owner) this.checkMappings(owner, accept);
     this.checkExternalExtras(owner, rule, accept);
     this.checkListeners(owner, rule, accept);
   };
+
+  /** The engine compares both as text, so neither is read as a variable or an expression. */
+  private checkConditionTriggerSettings(
+    owner: AttributeOwner,
+    accept: ValidationAcceptor,
+  ): void {
+    for (const setting of settingsOf(owner.items)) {
+      if (!isConditionTriggerKey(setting.key)) continue;
+      const target = { node: setting, property: 'value' } as const;
+      const text = conditionSettingText(setting.value);
+      if (text === undefined) {
+        accept('error', conditionSettingShapeMessage(setting.key), target);
+      } else if (setting.key === VARIABLE_NAME_KEY) {
+        if (isRawExpr(setting.value)) {
+          accept(
+            'error',
+            variableNameTemplateMessage(text.startsWith('#') ? '#' : '$'),
+            target,
+          );
+        } else if (text === '') {
+          accept('error', EMPTY_VARIABLE_NAME_MESSAGE, target);
+        }
+      } else {
+        this.checkVariableEvents(owner, setting, text, accept);
+      }
+    }
+  }
+
+  private checkVariableEvents(
+    owner: AttributeOwner,
+    setting: Setting,
+    text: string,
+    accept: ValidationAcceptor,
+  ): void {
+    const target = { node: setting, property: 'value' } as const;
+    if (isStartEvent(owner)) {
+      accept('warning', VARIABLE_EVENTS_ON_START_MESSAGE, target);
+    }
+    const entries = variableEventEntries(text);
+    if (entries.length === 0) {
+      accept('error', EMPTY_VARIABLE_EVENTS_MESSAGE, target);
+    }
+    for (const entry of entries) {
+      if (entry === '') {
+        accept('error', EMPTY_VARIABLE_EVENT_ENTRY_MESSAGE, target);
+      } else if (!CONDITIONAL_VARIABLE_EVENT_SET.has(entry)) {
+        accept('error', variableEventMessage(entry), target);
+      }
+    }
+  }
 
   private checkRepeatDocumentation(
     owner: AttributeOwner,
@@ -3267,6 +4651,25 @@ export class BpmnScriptValidator {
     }
   }
 
+  /**
+   * The grammar admits a fence in any parentheses so that one rule refuses it
+   * everywhere Operaton runs no script. A fence among a flow condition's items
+   * is the condition-item error's.
+   */
+  checkScriptLiteral = (
+    node: ScriptLiteral,
+    accept: ValidationAcceptor,
+  ): void => {
+    if (isConditionScript(node)) {
+      checkFencedScript(node, 'this condition', accept, [
+        'error',
+        EMPTY_CONDITION_SCRIPT_MESSAGE,
+      ]);
+    } else if (isParenItemScript(node)) {
+      accept('error', SCRIPT_OUTSIDE_CONDITION_MESSAGE, { node });
+    }
+  };
+
   /** The parentheses around a condition hold the condition's documentation alone. */
   checkConditionItem = (item: ParenItem, accept: ValidationAcceptor): void => {
     const property = item.$containerProperty;
@@ -3278,7 +4681,11 @@ export class BpmnScriptValidator {
       const message =
         isSetting(item) && item.key === DOCUMENTATION_KEY
           ? CONDITION_DOCUMENTATION_KEY_MESSAGE
-          : CONDITION_ITEM_MESSAGE;
+          : isSetting(item) &&
+              item.key === LABEL_KEY &&
+              gatewayStatementRuleOf(item.$container) !== undefined
+            ? CONDITION_LABEL_MESSAGE
+            : CONDITION_ITEM_MESSAGE;
       accept('error', message, { node: item });
       return;
     }
@@ -3405,8 +4812,9 @@ export class BpmnScriptValidator {
       ? undefined
       : fieldBindingMessage(
           rule.description,
-          fieldlessBindingsOf(settings),
-          ELEMENT_FIELD_BINDINGS,
+          isThrowStatement(owner) || isEmitStatement(owner)
+            ? THROW_FIELD_BINDINGS
+            : ELEMENT_FIELD_BINDINGS,
         );
     const recognized: IoParameter[] = [];
     for (const param of owner.params) {
@@ -3442,29 +4850,65 @@ export class BpmnScriptValidator {
             property: 'direction',
           });
         }
+      } else if (CONNECTOR_DIRECTION_SET.has(param.direction)) {
+        const connectorRefusal = rule.connector
+          ? connectorRefusalOf(rule, settings, param.direction)
+          : connectorHostMessage(rule.description, param.direction);
+        if (connectorRefusal !== undefined) {
+          accept('error', connectorRefusal, {
+            node: param,
+            property: 'direction',
+          });
+        } else {
+          recognized.push(param);
+        }
       } else if (!rule.parameters) {
         accept('error', noParameterHostMessage(rule.description), {
           node: param,
           property: 'direction',
         });
-      } else if (IO_DIRECTION_SET.has(param.direction)) {
-        recognized.push(param);
-      } else {
+      } else if (!IO_DIRECTION_SET.has(param.direction)) {
         accept(
           'error',
           unknownDirectionMessage(
             param.direction,
-            parameterDirectionsFor(rule),
+            parameterDirectionsFor(rule).filter(
+              (direction) =>
+                !CONNECTOR_DIRECTION_SET.has(direction) ||
+                bindsAConnector(settings),
+            ),
           ),
           { node: param, property: 'direction' },
         );
+      } else if (isLinkThrow(owner)) {
+        accept('warning', LINK_EMIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
+      } else if (isLinkCatch(owner)) {
+        accept('error', LINK_AWAIT_PARAMETERS_MESSAGE, {
+          node: param,
+          property: 'direction',
+        });
+      } else if (
+        rule.parameters === INPUT_DIRECTION &&
+        param.direction === OUTPUT_DIRECTION
+      ) {
+        accept('error', outputParameterRefusedMessage(rule.description), {
+          node: param,
+          property: 'direction',
+        });
+      } else {
+        recognized.push(param);
       }
     }
 
     this.checkDuplicateParameters(recognized, accept);
 
-    const directed = recognized.filter((param) =>
-      IO_DIRECTION_SET.has(param.direction),
+    const directed = recognized.filter(
+      (param) =>
+        IO_DIRECTION_SET.has(param.direction) ||
+        CONNECTOR_DIRECTION_SET.has(param.direction),
     );
     this.checkRepeatedOutput(owner, directed, accept);
     for (const param of directed) {
@@ -3508,6 +4952,11 @@ export class BpmnScriptValidator {
           node: mapping,
           property: 'when',
         });
+      } else if (isLiteralString(mapping.condition)) {
+        accept('warning', MAPPING_STRING_MESSAGE, {
+          node: mapping,
+          property: 'condition',
+        });
       }
     }
   }
@@ -3543,14 +4992,6 @@ export class BpmnScriptValidator {
       });
     } else if (isLiteralString(field.value) && field.value.value.length === 0) {
       accept('error', emptyFieldMessage(field.name), {
-        node: field,
-        property: 'value',
-      });
-    } else if (
-      isLiteralString(field.value) &&
-      EXPRESSION_OPEN.test(field.value.value)
-    ) {
-      accept('error', escapedFieldLiteralMessage(field.name), {
         node: field,
         property: 'value',
       });
@@ -3603,62 +5044,78 @@ export class BpmnScriptValidator {
           property: 'value',
         });
       } else if (isScriptLiteral(node)) {
-        checkFencedScript(
-          node.body,
-          subject,
-          { node, property: 'body' },
-          accept,
-        );
+        checkFencedScript(node, subject, accept);
       }
     }
   }
 
   private checkListeners(
-    owner: AttributeOwner,
+    owner: AttributeOwner | Process,
     rule: AttributeBlockRule,
     accept: ValidationAcceptor,
   ): void {
+    const events = listenerEventsFor(rule);
     // Operaton appends listeners per event and runs them in order, so a repeat is legal.
     for (const listener of owner.listeners) {
-      if (!this.checkListenerEvent(listener, rule, accept)) {
-        continue;
+      if (listener.event === FLOW_LISTENER_EVENT && !isProcess(owner)) {
+        this.checkMemberTakeListener(listener, owner, accept);
+      } else if (
+        this.checkListenerEvent(listener, rule.description, events, accept)
+      ) {
+        this.checkListenerBody(listener, accept);
       }
-      this.checkListenerTimer(listener, accept);
-      this.checkListenerBinding(listener, accept);
-      this.checkListenerFields(listener, accept);
     }
   }
 
+  /** A member block's take listener lands on the one flow leaving its element. */
+  private checkMemberTakeListener(
+    listener: Listener,
+    owner: AttributeOwner,
+    accept: ValidationAcceptor,
+  ): void {
+    const flowless = flowlessSubject(owner);
+    if (flowless === undefined) {
+      this.checkListenerBody(listener, accept);
+      return;
+    }
+    accept('error', noFlowToObserveMessage(flowless), {
+      node: listener,
+      property: 'event',
+    });
+  }
+
+  private checkListenerBody(
+    listener: Listener,
+    accept: ValidationAcceptor,
+  ): void {
+    this.checkListenerTimer(listener, accept);
+    this.checkListenerBinding(listener, accept);
+    this.checkListenerFields(listener, accept);
+  }
+
+  /** `events` holds the task events exactly where the owner takes them. */
   private checkListenerEvent(
     listener: Listener,
-    rule: AttributeBlockRule,
+    description: string,
+    events: readonly string[],
     accept: ValidationAcceptor,
   ): boolean {
     if (listener.event === undefined) return false;
 
-    if (EXECUTION_LISTENER_EVENT_SET.has(listener.event)) {
+    if (events.includes(listener.event)) {
       return true;
-    }
-    if (TASK_LISTENER_EVENT_SET.has(listener.event)) {
-      if (rule.taskListeners) {
-        return true;
-      }
-      accept(
-        'error',
-        diagnosticText(
-          `'on ${listener.event}' is a task listener, which only a user task has`,
-          `note: ${rule.description} takes ${formatWordList(EXECUTION_LISTENER_EVENTS)}`,
-        ),
-        { node: listener, property: 'event' },
-      );
-      return false;
     }
     accept(
       'error',
-      diagnosticText(
-        `unknown listener event '${listener.event}'`,
-        `help: write ${formatWordList(listenerEventsFor(rule))}`,
-      ),
+      TASK_LISTENER_EVENT_SET.has(listener.event)
+        ? diagnosticText(
+            `'on ${listener.event}' is a task listener, which only a user task has`,
+            `note: ${description} takes ${formatWordList(events)}`,
+          )
+        : diagnosticText(
+            `unknown listener event '${listener.event}'`,
+            `help: write ${formatWordList(events)}`,
+          ),
       { node: listener, property: 'event' },
     );
     return false;
@@ -3676,15 +5133,11 @@ export class BpmnScriptValidator {
     const settings = settingsOf(listener.items);
     // A fenced body binds the listener in place of its settings.
     const refusal =
-      listener.script !== undefined
+      listener.body !== undefined
         ? scriptListenerFieldMessage(subject)
         : namesFieldBinding(settings)
           ? undefined
-          : fieldBindingMessage(
-              subject,
-              fieldlessBindingsOf(settings),
-              LISTENER_FIELD_BINDINGS,
-            );
+          : fieldBindingMessage(subject, LISTENER_FIELD_BINDINGS);
 
     const fields: IoParameter[] = [];
     for (const param of listener.params) {
@@ -3719,9 +5172,10 @@ export class BpmnScriptValidator {
       LISTENER_BINDING_KEY_SET,
       'a listener',
       accept,
+      true,
     );
     this.checkFlags(listener.items, [], 'a listener', accept);
-    if (listener.script === undefined) {
+    if (listener.body === undefined) {
       this.checkExactlyOneBinding(
         settings,
         LISTENER_BINDING_KEYS,
@@ -3733,12 +5187,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    checkFencedScript(
-      listener.script,
-      subject,
-      { node: listener, property: 'script' },
-      accept,
-    );
+    checkFencedScript(listener, subject, accept);
     // The script is the binding, so a setting beside it would be dropped.
     const written = bindingKeysOf(settings, LISTENER_BINDING_KEYS);
     if (written.length > 0) {
@@ -3753,6 +5202,72 @@ export class BpmnScriptValidator {
         ),
         target,
       );
+    }
+  }
+
+  private checkGateway(
+    stmt: GatewayStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    this.checkGatewaySettings(stmt, accept);
+    this.checkGatewayMembers(stmt, accept);
+  }
+
+  /**
+   * The split's listeners take the plain events and the join's the
+   * `join`-prefixed ones, as the settings do; a pruned join's listeners warn.
+   */
+  private checkGatewayMembers(
+    stmt: GatewayStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    const rule = gatewayStatementRuleOf(stmt)!;
+    if (!isParallelStatement(stmt) && !isRaceStatement(stmt)) {
+      for (const member of [
+        ...stmt.forms,
+        ...stmt.params,
+        ...stmt.errorMappings,
+        ...stmt.mappings,
+        ...stmt.vars,
+      ]) {
+        accept('error', GATEWAY_MEMBER_MESSAGE, { node: member });
+      }
+    }
+    const events = gatewayListenerEventsFor(rule);
+    const pruned = rule.join && statementTerminates(stmt);
+    for (const listener of stmt.listeners) {
+      const event = listener.event;
+      if (event === undefined) continue;
+      const target = { node: listener, property: 'event' } as const;
+      if (event === FLOW_LISTENER_EVENT) {
+        accept(
+          'error',
+          gatewayTakeMessage(rule.description, !isRaceStatement(stmt)),
+          target,
+        );
+        continue;
+      }
+      if (!rule.join && GATEWAY_JOIN_LISTENER_EVENT_SET.has(event)) {
+        accept(
+          'error',
+          loopJoinListenerMessage(event, rule.description),
+          target,
+        );
+        continue;
+      }
+      if (
+        !this.checkListenerEvent(listener, rule.description, events, accept)
+      ) {
+        continue;
+      }
+      if (pruned && GATEWAY_JOIN_LISTENER_EVENT_SET.has(event)) {
+        accept(
+          'warning',
+          prunedJoinListenerMessage(rule.description, event),
+          target,
+        );
+      }
+      this.checkListenerBody(listener, accept);
     }
   }
 
@@ -3777,7 +5292,7 @@ export class BpmnScriptValidator {
     this.checkFlags(stmt.items, [], rule.description, accept);
 
     const joinSettings = settings.filter((setting) =>
-      JOIN_ENGINE_KEY_SET.has(setting.key),
+      GATEWAY_JOIN_KEY_SET.has(setting.key),
     );
     if (!rule.join) {
       for (const setting of joinSettings) {
@@ -3790,8 +5305,8 @@ export class BpmnScriptValidator {
     this.checkAttributeKeys(
       rule.join
         ? settings
-        : settings.filter((setting) => !JOIN_ENGINE_KEY_SET.has(setting.key)),
-      rule.join ? SPLIT_AND_JOIN_KEY_SET : ENGINE_KEY_SET,
+        : settings.filter((setting) => !GATEWAY_JOIN_KEY_SET.has(setting.key)),
+      rule.join ? GATEWAY_SPLIT_AND_JOIN_KEY_SET : GATEWAY_HEAD_KEY_SET,
       rule.description,
       accept,
     );
@@ -3832,40 +5347,31 @@ export class BpmnScriptValidator {
   }
 
   checkIfStatement = (stmt: IfStatement, accept: ValidationAcceptor): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     checkElseFailWord(stmt, accept);
     // Beside `else fail` an empty branch is how a case carries on rather than
     // failing, so it is no slip.
     if (stmt.fail !== undefined) return;
-    this.checkEmptyBlock(
-      stmt.then,
-      'warning',
-      "the 'if' branch has no steps",
-      accept,
-    );
+    this.checkEmptyBranch(stmt.then, "the 'if' branch has no steps", accept);
     for (const elseIf of stmt.elseIfs) {
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         elseIf.body,
-        'warning',
         "the 'else if' branch has no steps",
         accept,
       );
     }
-    if (stmt.elseBlock) {
-      this.checkEmptyBlock(
-        stmt.elseBlock,
-        'warning',
-        "the 'else' branch has no steps",
-        accept,
-      );
-    }
+    this.checkEmptyBranch(
+      stmt.elseBlock,
+      "the 'else' branch has no steps",
+      accept,
+    );
   };
 
   checkWhileStatement = (
     stmt: WhileStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     this.checkEmptyBlock(
       stmt.body,
       'error',
@@ -3878,7 +5384,7 @@ export class BpmnScriptValidator {
     stmt: DoWhileStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     this.checkEmptyBlock(
       stmt.body,
       'error',
@@ -3888,6 +5394,85 @@ export class BpmnScriptValidator {
     // The body runs first, so a terminating body leaves the gateway unreached.
     if (blockTerminates(blockStatements(stmt.body))) {
       accept('error', DEAD_LOOP_MESSAGE, { node: stmt, property: 'condition' });
+    }
+  };
+
+  /**
+   * A `stop` writes no element: it ends the path of the step before it, so it
+   * needs one. A compound statement before it is refused because its paths
+   * meet on a join that would have no outgoing flow. So is a step with routes,
+   * whose empty routes have no step of their own to end. A terminator before it
+   * already draws the unreachable error.
+   */
+  checkStopStatement = (
+    stmt: StopStatement,
+    accept: ValidationAcceptor,
+  ): void => {
+    const container = stmt.$container;
+    const siblings = isProcess(container)
+      ? container.body
+      : blockStatements(container);
+    const index = siblings.indexOf(stmt);
+    const previous = previousFlowStatement(siblings, index);
+    if (previous === undefined) {
+      accept('error', STOP_FIRST_MESSAGE, { node: stmt });
+    } else if (!statementTerminates(previous)) {
+      const keyword = compoundKeywordOf(previous);
+      if (keyword !== undefined) {
+        accept('error', stopAfterCompoundMessage(keyword), { node: stmt });
+      } else if (routesOf(previous) !== undefined) {
+        accept('error', STOP_AFTER_ROUTES_MESSAGE, { node: stmt });
+      }
+    }
+  };
+
+  /**
+   * The branch rules of `parallel` on the flows of one step, which has no join
+   * and no gateway, so `else` is the step's default flow.
+   */
+  checkStepRoutes = (routes: StepRoutes, accept: ValidationAcceptor): void => {
+    const branches = routes.branches;
+    const conditioned = branches.some(
+      (branch) => branch.condition !== undefined,
+    );
+    if (!conditioned) {
+      accept('error', ROUTES_NO_CONDITION_MESSAGE, {
+        node: routes,
+        property: 'word',
+      });
+    } else {
+      const fallbacks = branches.filter((branch) => branch.otherwise);
+      for (const branch of fallbacks.slice(1)) {
+        accept('error', ROUTES_SECOND_ELSE_MESSAGE, {
+          node: branch,
+          property: 'otherwise',
+        });
+      }
+      const first = fallbacks[0];
+      if (first !== undefined && fallbacks.length === 1) {
+        if (first !== branches[branches.length - 1]) {
+          accept('error', ROUTES_ELSE_LAST_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        } else if (
+          branches.some(
+            (branch) => branch.condition === undefined && !branch.otherwise,
+          )
+        ) {
+          accept('error', ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        }
+      }
+    }
+    const fallback = branches.find((branch) => branch.otherwise);
+    if (fallback !== undefined && isRepeated(routes.$container)) {
+      accept('error', ROUTES_ELSE_ON_REPEATED_MESSAGE, {
+        node: fallback,
+        property: 'otherwise',
+      });
     }
   };
 
@@ -3903,11 +5488,26 @@ export class BpmnScriptValidator {
         { node: param, property: 'direction' },
       );
     }
+    const head = new Set(headListenersOf(block));
+    const takesFlowListeners = isGatewayBranchBlock(block);
     for (const listener of block.listeners) {
-      accept('error', blockMemberMessage('a listener', 'observes'), {
-        node: listener,
-        property: 'event',
-      });
+      const event = listener.event;
+      const target = { node: listener, property: 'event' } as const;
+      if (event === FLOW_LISTENER_EVENT) {
+        if (takesFlowListeners && head.has(listener)) {
+          this.checkListenerBody(listener, accept);
+        } else {
+          accept('error', BLOCK_TAKE_MESSAGE, target);
+        }
+      } else if (
+        event !== undefined &&
+        head.has(listener) &&
+        ON_TRIGGERS_SET.has(event)
+      ) {
+        accept('error', handlerAsListenerMessage(event), target);
+      } else {
+        accept('error', blockMemberMessage('a listener', 'observes'), target);
+      }
     }
   };
 
@@ -3952,18 +5552,41 @@ export class BpmnScriptValidator {
     stmt: ParallelStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       if (stmt.fail !== undefined && branch.condition !== undefined) return;
-      this.checkEmptyBlock(
+      this.checkEmptyBranch(
         branch.body,
-        'warning',
         `branch ${index + 1} of the 'parallel' statement has no steps`,
         accept,
       );
     });
     this.checkFallbackBranch(stmt, accept);
+    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
+    this.checkRouteTails(stmt, accept);
   };
+
+  /** A parallel join counts one arrival per branch; only the inclusive join of a conditioned fork copes with several. */
+  private checkRouteTails(
+    stmt: ParallelStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    for (const branch of stmt.branches) {
+      const last = blockStatements(branch.body).findLast(
+        (s) => !isOnHandler(s),
+      );
+      const routes = last === undefined ? undefined : routesOf(last);
+      if (
+        routes !== undefined &&
+        tailFlowCount(blockStatements(branch.body)) > 1
+      ) {
+        accept('error', PARALLEL_ROUTE_TAIL_MESSAGE, {
+          node: routes,
+          property: 'word',
+        });
+      }
+    }
+  }
 
   private checkFallbackBranch(
     stmt: ParallelStatement,
@@ -4013,7 +5636,7 @@ export class BpmnScriptValidator {
     stmt: RaceStatement,
     accept: ValidationAcceptor,
   ): void => {
-    this.checkGatewaySettings(stmt, accept);
+    this.checkGateway(stmt, accept);
     stmt.branches.forEach((branch, index) => {
       this.checkAttributeBlock(branch, accept);
       this.checkEmptyBlock(
@@ -4038,6 +5661,22 @@ export class BpmnScriptValidator {
     );
   };
 
+  /** A take listener runs when the branch's route is taken, so a branch holding only one still does something. */
+  private checkEmptyBranch(
+    block: Block | undefined,
+    message: string,
+    accept: ValidationAcceptor,
+  ): void {
+    if (
+      block?.listeners.some(
+        (listener) => listener.event === FLOW_LISTENER_EVENT,
+      )
+    ) {
+      return;
+    }
+    this.checkEmptyBlock(block, 'warning', message, accept);
+  }
+
   private checkEmptyBlock(
     block: Block | undefined,
     severity: 'error' | 'warning',
@@ -4057,7 +5696,21 @@ export class BpmnScriptValidator {
     if (!target) {
       return;
     }
+    if (isUndoStep(target)) {
+      accept('error', GOTO_UNDO_STEP_MESSAGE, {
+        node: goto,
+        property: 'target',
+      });
+      return;
+    }
     const targetName = targetStatementName(target);
+    if (isOnHandler(target)) {
+      accept('error', gotoHandlerMessage(targetName), {
+        node: goto,
+        property: 'target',
+      });
+      return;
+    }
     if (isLinkCatch(target)) {
       accept(
         'error',
@@ -4087,25 +5740,102 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void => {
     this.checkAttributeBlock(call, accept);
-    this.checkCallProcessAttribute(call, accept);
+    this.checkCallTarget(call, accept);
     this.checkVersionPin(call, 'a call', accept);
+    this.checkCallablePin(call, 'a call', accept);
     this.checkCallMapperExclusion(call, accept);
-    this.checkCallMappingDuplicates(call, accept);
   };
 
-  private checkCallProcessAttribute(
+  /** A case call has no mapper to run and no version tag to look up. */
+  private checkCallTarget(
     call: CallActivity,
     accept: ValidationAcceptor,
   ): void {
-    if (settingsOf(call.items).some((a) => a.key === 'process')) return;
-    accept(
-      'error',
-      diagnosticText(
-        "this call has no 'process' setting naming the process it starts",
-        `help: add 'process: "<id>"'`,
-      ),
-      { node: call, property: 'name' },
+    const settings = settingsOf(call.items);
+    const writes = (key: string) => settings.some((a) => a.key === key);
+    const [process, caseKey] = CALL_TARGET_KEYS.map(writes);
+    if (process && caseKey) {
+      accept('error', CALL_TARGET_BOTH_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    } else if (!process && !caseKey) {
+      accept('error', CALL_TARGET_MISSING_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    }
+    if (!caseKey) return;
+    for (const attr of settings) {
+      if (attr.key === VERSION_TAG_KEY) {
+        accept('error', CASE_VERSION_TAG_MESSAGE, {
+          node: attr,
+          property: 'key',
+        });
+      } else if (CALL_MAPPER_KEYS.includes(attr.key)) {
+        accept('error', caseCallMapperMessage(attr.key), {
+          node: attr,
+          property: 'key',
+        });
+      }
+    }
+  }
+
+  /**
+   * `versionTag` selects the version-tag binding by itself, so it excludes
+   * `binding` and `version`. `tenant` and `versionTag` are text or a template,
+   * never empty.
+   */
+  private checkCallablePin(
+    owner: CallActivity | BusinessRuleTask,
+    subject: string,
+    accept: ValidationAcceptor,
+  ): void {
+    const settings = settingsOf(owner.items);
+    const find = (key: string) => settings.find((a) => a.key === key);
+    const clashing = CALLABLE_VERSION_KEYS.filter(
+      (key) => find(key) !== undefined,
     );
+    if (clashing.includes(VERSION_TAG_KEY) && clashing.length > 1) {
+      accept('error', versionTagClashMessage(subject, clashing), {
+        node: owner,
+        property: 'name',
+      });
+    }
+
+    const tenant = find(TENANT_KEY);
+    const binding = find('binding');
+    if (
+      tenant !== undefined &&
+      binding !== undefined &&
+      bindingValueText(binding.value) === 'deployment'
+    ) {
+      accept('warning', TENANT_BESIDE_DEPLOYMENT_MESSAGE, {
+        node: tenant,
+        property: 'key',
+      });
+    }
+
+    for (const key of [TENANT_KEY, VERSION_TAG_KEY]) {
+      const attr = find(key);
+      if (attr === undefined) continue;
+      const target = { node: attr, property: 'value' } as const;
+      if (!isLiteralString(attr.value) && !isRawExpr(attr.value)) {
+        accept('error', textValueShapeMessage(key), target);
+      } else if (
+        isLiteralString(attr.value) &&
+        attr.value.value.trim() === ''
+      ) {
+        accept(
+          'error',
+          diagnosticText(
+            `setting '${key}' is empty`,
+            `help: name the ${EMPTY_PIN_NOUN[key]}`,
+          ),
+          target,
+        );
+      }
+    }
   }
 
   /** Bare `version` parses as a variable reference, quoted as a string; both read the same text. */
@@ -4115,8 +5845,26 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     const settings = settingsOf(owner.items);
-    const binding = settings.find((a) => a.key === 'binding');
-    if (binding === undefined) return;
+    if (!this.checkBindingWord(owner, accept)) return;
+    if (settings.some((a) => a.key === 'version')) {
+      accept(
+        'error',
+        diagnosticText(
+          `${subject} combines 'binding' and 'version'`,
+          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
+        ),
+        { node: owner, property: 'name' },
+      );
+    }
+  }
+
+  /** Whether the element writes a `binding`; a word outside the modes is an error. */
+  private checkBindingWord(
+    owner: VersionPinnedElement,
+    accept: ValidationAcceptor,
+  ): boolean {
+    const binding = settingsOf(owner.items).find((a) => a.key === 'binding');
+    if (binding === undefined) return false;
     const value = bindingValueText(binding.value);
     if (value === undefined || !CALL_BINDING_VALUE_SET.has(value)) {
       accept(
@@ -4130,16 +5878,7 @@ export class BpmnScriptValidator {
         { node: binding, property: 'value' },
       );
     }
-    if (settings.some((a) => a.key === 'version')) {
-      accept(
-        'error',
-        diagnosticText(
-          `${subject} combines 'binding' and 'version'`,
-          `help: write 'version: <number>' to pin a specific version, or ${formatPlainWordList(BINDING_MODE_PHRASES)} for the other modes`,
-        ),
-        { node: owner, property: 'name' },
-      );
-    }
+    return true;
   }
 
   /** The engine's if/else-if would drop one of the two silently. */
@@ -4149,31 +5888,50 @@ export class BpmnScriptValidator {
   ): void {
     checkAtMostOneBinding(
       settingsOf(call.items),
-      Object.values(CALL_MAPPER_KEY_BY_KIND),
+      CALL_MAPPER_KEYS,
       'a call',
       { node: call, property: 'name' },
       accept,
     );
   }
 
-  /** `in` and `out` are separate; a second `*` collides, `*` beside a named target does not. */
-  private checkCallMappingDuplicates(
-    call: CallActivity,
+  private checkMappings(
+    owner: AttributeOwner & { mappings: VariableMapping[] },
+    accept: ValidationAcceptor,
+  ): void {
+    const directions = mappingDirectionsOf(owner);
+    const placed = owner.mappings.filter((mapping) => {
+      if (directions.includes(mapping.direction)) return true;
+      accept(
+        'error',
+        directions.length === 0
+          ? MAPPING_PLACEMENT_MESSAGE
+          : SIGNAL_IN_ONLY_MESSAGE,
+        { node: mapping, property: 'direction' },
+      );
+      return false;
+    });
+    this.checkMappingDuplicates(placed, accept);
+  }
+
+  /** `in` and `out` are separate; a second `*` repeats, `*` beside a named target does not. */
+  private checkMappingDuplicates(
+    mappings: readonly VariableMapping[],
     accept: ValidationAcceptor,
   ): void {
     forEachDuplicate(
-      call.mappings,
+      mappings,
       (mapping) =>
         duplicateKey(mapping.direction, mapping.all ? '*' : mapping.target),
       (mapping) =>
         accept(
-          'error',
-          mapping.all
-            ? diagnosticText(
-                `duplicate '${mapping.direction} *' mapping`,
-                'note: a direction can copy every variable only once',
-              )
-            : `duplicate '${mapping.direction}' mapping target '${mapping.target}'`,
+          'warning',
+          diagnosticText(
+            mapping.all
+              ? `duplicate '${mapping.direction} *' mapping`
+              : `duplicate '${mapping.direction}' mapping target '${mapping.target}'`,
+            'note: Operaton applies each mapping in order, so the later one wins',
+          ),
           mapping.all
             ? { node: mapping }
             : { node: mapping, property: 'target' },
@@ -4187,11 +5945,26 @@ export class BpmnScriptValidator {
     if (handler.trigger === undefined) return;
 
     if (!ON_TRIGGERS_SET.has(handler.trigger)) {
-      accept('error', onTriggerMessage(handler.trigger), {
-        node: handler,
-        property: 'trigger',
-      });
+      // The grammar admits only `on start` and `on end` as a process listener,
+      // so any other listener event there parses as a handler.
+      const misplacedListener =
+        isProcess(handler.$container) &&
+        MISPLACED_LISTENER_EVENTS.has(handler.trigger);
+      accept(
+        'error',
+        misplacedListener
+          ? processListenerEventMessage(handler.trigger)
+          : onTriggerMessage(handler.trigger, handler.name),
+        { node: handler, property: 'trigger' },
+      );
       return;
+    }
+
+    if (handler.host !== undefined && handler.name !== undefined) {
+      accept('error', NAMED_BOUNDARY_MESSAGE, {
+        node: handler,
+        property: 'name',
+      });
     }
 
     this.checkHandlerPlacement(handler, accept);
@@ -4213,6 +5986,11 @@ export class BpmnScriptValidator {
 
     if (rule.parens === 'bindings') {
       this.checkHandlerBindings(handler, accept);
+    }
+
+    if (handler.host !== undefined && handler.trigger === 'compensation') {
+      checkUndoBlockBody(handler, accept);
+      return;
     }
 
     this.checkEmptyBlock(
@@ -4284,8 +6062,9 @@ export class BpmnScriptValidator {
     const { subject, clause, only } = PAYLOAD_PHRASING[position];
     const form = `${clause}(amount > 100)`;
     const payload = payloadItemOf(node.items);
+    const condition = conditionOf(node.items);
 
-    if (rule.parens === 'condition' && payload === undefined) {
+    if (rule.parens === 'condition' && condition === undefined) {
       accept(
         'error',
         diagnosticText(`${subject} has no condition`, `help: write '${form}'`),
@@ -4296,14 +6075,14 @@ export class BpmnScriptValidator {
       );
     }
 
-    if (node.trigger === 'condition' && hasQuotedPayload(node.items)) {
+    if (node.trigger === 'condition' && isLiteralString(condition)) {
       accept(
         'error',
         diagnosticText(
           `${subject} holds a quoted string instead of a condition`,
           `help: write the condition itself: '${form}'`,
         ),
-        { node: payload!, property: 'value' },
+        { node: condition },
       );
     }
 
@@ -4438,15 +6217,17 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void {
     const container = handler.$container;
+    const hostlessUndo =
+      handler.trigger === 'compensation' && handler.host === undefined;
     if (isProcess(container)) {
-      if (handler.trigger === 'compensation') {
+      if (hostlessUndo) {
         accept('error', COMPENSATION_PLACEMENT_MESSAGE, { node: handler });
       }
       return;
     }
     const owner = container.$container;
     if (isSubProcess(owner) || isOnHandler(owner)) {
-      if (handler.trigger === 'compensation' && !isSubProcess(owner)) {
+      if (hostlessUndo && !isSubProcess(owner)) {
         accept('error', COMPENSATION_PLACEMENT_MESSAGE, { node: handler });
       }
       return;
@@ -4455,8 +6236,8 @@ export class BpmnScriptValidator {
       'error',
       diagnosticText(
         'this event handler sits inside a branch or loop body',
-        'note: a handler handles events for a whole scope, not for a single branch',
-        'note: it belongs directly in the body of a process, a subprocess, an attempt block, or another event handler',
+        'note: a handler handles events for a whole scope',
+        "help: move it directly into a process, subprocess, 'attempt' block, or handler body",
       ),
       { node: handler },
     );
@@ -4482,31 +6263,6 @@ export class BpmnScriptValidator {
         { node: handler },
       );
     }
-  }
-
-  /**
-   * A field or property key is any string to the engine, but an 'input' or
-   * 'output' name is the variable it sets, which an expression reads plain.
-   */
-  checkIoParameterName(param: IoParameter, accept: ValidationAcceptor): void {
-    if (
-      (param.direction !== INPUT_DIRECTION &&
-        param.direction !== OUTPUT_DIRECTION) ||
-      GrammarUtils.findNodeForProperty(param.$cstNode, 'name')?.text.startsWith(
-        '`',
-      ) !== true
-    ) {
-      return;
-    }
-    accept(
-      'error',
-      diagnosticText(
-        `'${param.name}' in backticks is not a variable`,
-        `note: an '${param.direction}' parameter names the variable it sets`,
-        'note: backticks spell a key, or the name of a step, a process or a code',
-      ),
-      { node: param, property: 'name' },
-    );
   }
 
   private checkHandlerBindings(
@@ -4555,14 +6311,6 @@ export class BpmnScriptValidator {
       }
       return;
     }
-    if (!rule.boundary) {
-      accept('error', COMPENSATION_HOST_MESSAGE, {
-        node: handler,
-        property: 'host',
-      });
-      return;
-    }
-
     const host = handler.host.ref;
     if (host === undefined) {
       return;
@@ -4576,8 +6324,24 @@ export class BpmnScriptValidator {
       return;
     }
 
-    if (!isActivityStatement(host)) {
+    if (!isBoundaryHost(host)) {
       accept('error', illegalHostMessage(host), {
+        node: handler,
+        property: 'host',
+      });
+      return;
+    }
+
+    if (isUndoStep(host)) {
+      accept('error', UNDO_STEP_HOST_MESSAGE, {
+        node: handler,
+        property: 'host',
+      });
+      return;
+    }
+
+    if (handler.trigger === 'compensation' && isOnHandler(host)) {
+      accept('error', compensationOnHandlerMessage(targetStatementName(host)), {
         node: handler,
         property: 'host',
       });
@@ -4625,8 +6389,9 @@ export class BpmnScriptValidator {
       subscriptionScopeOf,
     )) {
       if (scope === undefined) continue;
+      checkUndoBlockDuplicates(scope, siblings, accept);
       forEachDuplicate(
-        siblings,
+        siblings.filter((handler) => handler.trigger !== 'compensation'),
         (handler) =>
           duplicateKey(
             catchKindOf(handler),
@@ -4635,10 +6400,8 @@ export class BpmnScriptValidator {
           ),
         (handler) =>
           accept(
-            'error',
-            handler.trigger === 'compensation'
-              ? COMPENSATION_DUPLICATE_MESSAGE
-              : handlerDuplicateMessage(handler, scope),
+            handler.trigger === 'error' ? 'warning' : 'error',
+            handlerDuplicateMessage(handler, scope),
             { node: handler, property: 'trigger' },
           ),
       );
@@ -4693,6 +6456,7 @@ export class BpmnScriptValidator {
     }
     checkThrowEmitCode(stmt, raise, accept);
     checkThrowEmitBinding(stmt, raise, accept);
+    checkSignalThrowKeys(stmt, raise, accept);
     return true;
   }
 
@@ -4737,7 +6501,11 @@ export class BpmnScriptValidator {
       ParenValue['$container'],
       ElseIf | ParallelBranch
     >;
-    if (payloadItemOf(owner.items) !== value) {
+    // A fence is unkeyed too, so a value after a script payload is a second one.
+    const firstUnkeyed = owner.items.find(
+      (item) => isParenValue(item) || isScriptLiteral(item),
+    );
+    if (firstUnkeyed !== value) {
       accept('error', SECOND_PAREN_VALUE_MESSAGE, { node: value });
       return;
     }
@@ -4822,7 +6590,7 @@ export class BpmnScriptValidator {
           'error',
           diagnosticText(
             `'${decl.name}' is already declared in this process`,
-            `note: '${decl.kind}(${printName(decl.name)})' would be ambiguous`,
+            `note: '${decl.kind}(${printName(decl.name)})' cannot tell the two apart`,
           ),
           { node: decl, property: 'name' },
         );
@@ -4878,13 +6646,13 @@ export class BpmnScriptValidator {
           node: setting,
           property: 'key',
         });
-      } else if (!isLiteralString(setting.value)) {
+      } else if (plainTextOf(setting.value) === undefined) {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is not a quoted string`,
           { node: setting, property: 'value' },
         );
-      } else if (setting.value.value.length === 0) {
+      } else if (plainTextOf(setting.value) === '') {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is empty`,
@@ -4895,9 +6663,22 @@ export class BpmnScriptValidator {
   }
 }
 
+/** A name the engine takes as a variable key and never evaluates: a mapping's bare source and a catch binding. */
+function isVariableKeyPosition(ref: VarRef): boolean {
+  return (
+    isCatchBindingTarget(ref) ||
+    (ref.accessors.length === 0 &&
+      ref.$containerProperty === 'source' &&
+      isVariableMapping(ref.$container))
+  );
+}
+
 function isQuotedOutsideCode(ref: VarRef): boolean {
   return (
-    ref.ref.$refNode?.text.startsWith('`') === true && !isCodePosition(ref)
+    ref.ref.$refNode?.text.startsWith('`') === true &&
+    !isCodePosition(ref) &&
+    !isStepTarget(ref) &&
+    !isVariableKeyPosition(ref)
   );
 }
 
@@ -4908,16 +6689,15 @@ function checkEngineIds(
 ): void {
   for (const node of named) {
     if (node.name === undefined || ENGINE_ID_TEXT.test(node.name)) continue;
-    accept(
-      'error',
-      diagnosticText(
-        `'${node.name}' is not an id Operaton deploys`,
-        "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID'",
-        "note: an id is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
-      ),
-      { node, property: 'name' },
-    );
+    accept('error', notAnEngineIdMessage(node.name), {
+      node,
+      property: 'name',
+    });
   }
+}
+
+function notAnEngineIdMessage(id: string): string {
+  return diagnosticText(`'${id}' cannot be an element id`, ENGINE_ID_NOTE);
 }
 
 /** Exported so the printer can warn about an imported id. */
@@ -4930,44 +6710,176 @@ export function isReservedName(name: string, containerId?: string): boolean {
 }
 
 /** Its name seeds the minted start and end; a handler body's are seeded otherwise. */
-function enclosingContainerName(node: NamedStatement): string | undefined {
-  const container = AstUtils.getContainerOfType(
-    node.$container,
-    (n): n is Process | SubProcess => isProcess(n) || isSubProcess(n),
-  );
-  return container?.name;
+function enclosingContainer(
+  node: NamedStatement,
+): Process | SubProcess | undefined {
+  let container = enclosingFlowContainer(node);
+  while (container && isOnHandler(container)) {
+    container = enclosingFlowContainer(container);
+  }
+  return container;
 }
 
+/**
+ * Mirrors where the lowering mints a container's own terminals: a start unless
+ * the body opens with an authored one, an end unless the body's last flow
+ * statement ends the flow. An empty body, or one of only handlers, mints both.
+ */
+function mintsTerminal(
+  container: Process | SubProcess,
+  role: 'start' | 'end',
+): boolean {
+  const statements = isProcess(container)
+    ? container.body
+    : blockStatements(container.body);
+  return role === 'start'
+    ? !(statements.length > 0 && isStartEvent(statements[0]!))
+    : !blockTerminates(statements);
+}
+
+const FENCE = '`'.repeat(3);
+
+const SCRIPT_RESOURCE_WORD_MESSAGE = diagnosticText(
+  `expected '${SCRIPT_RESOURCE_WORD}' between the script and its path`,
+  `help: write ${FENCE}groovy${FENCE} ${SCRIPT_RESOURCE_WORD} "classpath://script.groovy"`,
+);
+const SCRIPT_PATH_EMPTY_MESSAGE = diagnosticText(
+  'script path is empty',
+  'help: write a classpath:// or deployment:// path, or put the script in the fence',
+);
+const unknownScriptSchemeMessage = (scheme: string): string =>
+  diagnosticText(
+    `unknown script path scheme '${scheme}://'`,
+    `note: Operaton loads only ${SCRIPT_RESOURCE_SCHEMES.map((s) => `${s}://`).join(' and ')} paths`,
+  );
+const SCRIPT_BODY_BESIDE_PATH_MESSAGE = diagnosticText(
+  'script body never runs beside a path',
+  'note: Operaton runs the file in its place',
+);
+const JUEL_SCRIPT_PATH_MESSAGE = diagnosticText(
+  'a juel script never evaluates its path',
+  'note: Operaton loads the file named exactly this text',
+);
+
+// `ScriptCondition.evaluate` fails on the null an empty script returns.
+const EMPTY_CONDITION_SCRIPT_MESSAGE = diagnosticText(
+  "this condition's script is empty",
+  FAILS_EVERY_RUN_NOTE,
+);
+const SCRIPT_OUTSIDE_CONDITION_MESSAGE = "only 'condition(...)' takes a script";
+
+/**
+ * A script counts only as the first item, the one place the validator admits
+ * it; an expression counts wherever it stands, as the compiler reads it.
+ */
+function conditionOf(items: ParenItem[]): Expr | ScriptLiteral | undefined {
+  return conditionPayloadOf(items) ?? payloadItemOf(items)?.value;
+}
+
+/** A list literal's items are values, where a script is the value itself. */
+function isParenItemScript(node: ScriptLiteral): boolean {
+  return node.$containerProperty === 'items' && !isListLiteral(node.$container);
+}
+
+/** A flow condition, or the payload of a `condition` trigger. */
+function isConditionScript(node: ScriptLiteral): boolean {
+  if (node.$containerProperty === 'condition') return true;
+  const owner = node.$container;
+  return (
+    isParenItemScript(node) &&
+    triggerWordOf(owner) === 'condition' &&
+    conditionPayloadOf((owner as { items: ParenItem[] }).items) === node
+  );
+}
+
+/**
+ * Operaton keys a script condition by its trimmed text, as it does an
+ * expression, so every loaded script with no body shares the empty key
+ * whatever file it loads. An empty inline script is refused on its own.
+ */
+function conditionScriptText(node: ScriptLiteral): string | undefined {
+  const code = splitFencedScript(node.body ?? '').code.trim();
+  return code.length > 0 || node.resource !== undefined ? code : undefined;
+}
+
+type ScriptDiagnostic = readonly [
+  severity: 'error' | 'warning',
+  message: string,
+];
+
 function checkFencedScript(
-  raw: string,
+  node: ScriptSourceNode,
   subject: string,
-  target: { node: AstNode; property: string },
   accept: ValidationAcceptor,
+  emptyBody: ScriptDiagnostic = [
+    'warning',
+    diagnosticText(
+      `${subject} has an empty script body`,
+      'note: Operaton runs it and it does nothing',
+    ),
+  ],
 ): void {
-  const { tag, code } = splitFencedScript(raw);
+  const { tag, code } = splitFencedScript(node.body ?? '');
+  const format = scriptFormatOf(tag);
+  const body = { node, property: 'body' } as const;
 
-  if (scriptFormatOf(tag) === undefined) {
-    accept(
-      'error',
-      diagnosticText(
-        `${subject} has an unsupported language tag '${tag}'`,
-        `help: use ${formatWordList(Object.keys(SCRIPT_FORMAT_ALIASES))}`,
-      ),
-      target,
-    );
-  }
-
-  // `ScriptUtil.getScript` checks the source for null only, so the engine
-  // deploys an empty body and evaluates it to nothing.
-  if (code.trim().length === 0) {
+  if (format === undefined) {
     accept(
       'warning',
       diagnosticText(
-        `${subject} has an empty script body`,
-        'note: the engine runs it and it does nothing',
+        `${subject} has an unsupported language tag '${tag}'`,
+        'note: Operaton fails the script on its first run unless a JSR-223 script engine has that name',
+        `help: use ${formatWordList(Object.keys(SCRIPT_FORMAT_ALIASES))}`,
       ),
-      target,
+      body,
     );
+  }
+
+  const path = node.resource;
+  if (node.from !== undefined && node.from !== SCRIPT_RESOURCE_WORD) {
+    accept('error', SCRIPT_RESOURCE_WORD_MESSAGE, {
+      node,
+      property: 'from',
+    });
+  }
+  if (path !== undefined) {
+    checkScriptPath(node, path, format ?? tag, code, accept);
+  } else if (code.trim().length === 0) {
+    // `ScriptUtil.getScript` checks the source for null only, so the engine
+    // deploys an empty body and evaluates it to nothing.
+    accept(emptyBody[0], emptyBody[1], body);
+  }
+}
+
+function checkScriptPath(
+  node: ScriptSourceNode,
+  path: string,
+  format: string,
+  code: string,
+  accept: ValidationAcceptor,
+): void {
+  const target = { node, property: 'resource' } as const;
+  if (path.trim().length === 0) {
+    accept('error', SCRIPT_PATH_EMPTY_MESSAGE, target);
+    return;
+  }
+  const dynamic = isDynamicScriptPath(format, path);
+  const scheme = scriptResourceScheme(path);
+  if (
+    !dynamic &&
+    scheme !== undefined &&
+    !(SCRIPT_RESOURCE_SCHEMES as readonly string[]).includes(scheme)
+  ) {
+    accept('error', unknownScriptSchemeMessage(scheme), target);
+  }
+  if (code.trim().length > 0) {
+    accept('warning', SCRIPT_BODY_BESIDE_PATH_MESSAGE, {
+      node,
+      property: 'body',
+    } as const);
+  }
+  if (!dynamic && EXPRESSION_OPEN.test(path)) {
+    accept('warning', JUEL_SCRIPT_PATH_MESSAGE, target);
   }
 }
 
@@ -4981,7 +6893,7 @@ export function quotedCodeMessage(trigger: string, text: string): string {
 
 function barewordNameMessage(trigger: string, text: string): string {
   return diagnosticText(
-    `a ${trigger} name is the text the engine matches by name, not a declared name`,
+    `a ${trigger} name is the text Operaton matches by name, not a declared name`,
     `help: write '${trigger}("${text}")'`,
   );
 }
@@ -5004,7 +6916,29 @@ export function unknownDeclarationKindMessage(word: string): string {
   );
 }
 
-export function onTriggerMessage(word: string): string {
+export const processListenerEventMessage = (word: string) =>
+  diagnosticText(
+    `'on ${word}' is not a process listener event`,
+    `note: '${word}' is an event of a ${word === FLOW_LISTENER_EVENT ? 'sequence flow' : 'user task'}`,
+    `help: write 'on start(...)' or 'on end(...)' at the top of the process`,
+  );
+
+const MISPLACED_LISTENER_EVENTS: ReadonlySet<string> = new Set([
+  FLOW_LISTENER_EVENT,
+  ...TASK_LISTENER_EVENTS,
+]);
+
+/**
+ * `on Pack error { }` parses with `Pack` as the trigger and `error` as the
+ * name, so a known trigger in the name slot means a host was meant.
+ */
+export function onTriggerMessage(word: string, name?: string): string {
+  if (name !== undefined && ON_TRIGGERS_SET.has(name)) {
+    return diagnosticText(
+      `unknown event kind '${word}'`,
+      `help: write 'on ${printName(word)}: ${name}' to attach to a step`,
+    );
+  }
   if (word === 'conditional') {
     return CONDITIONAL_TYPO_MESSAGE;
   }
@@ -5018,15 +6952,15 @@ export function startTriggerMessage(word: string): string {
   if (word === 'error' || word === 'escalation') {
     return diagnosticText(
       `a process cannot start on an ${word}`,
-      'note: the engine ignores the trigger and starts the process as if none were written',
+      'note: Operaton ignores the trigger, so the start runs as a plain start',
       `help: catch it with 'on ${word}' inside the scope that raises it`,
     );
   }
   if (word === 'compensation') {
     return diagnosticText(
       'a process cannot start on compensation',
-      "note: compensation undoes a subprocess's completed work",
-      "help: write it as an 'on compensation' block inside that subprocess",
+      "note: compensation undoes a step's completed work",
+      "help: write 'on <step>: compensation { ... }' beside the step it undoes",
     );
   }
   if (word === 'conditional') {
@@ -5044,15 +6978,14 @@ export function alongsideMessage(trigger: string): string {
   return diagnosticText(
     "an error handler cannot run 'alongside'",
     'note: an error always interrupts, and the handler takes over from the failed scope',
-    "note: 'alongside' is only available for escalations",
+    "help: remove 'alongside', which only an escalation handler takes",
   );
 }
 
 export function endTriggerMessage(word: string): string {
   if (THROW_TRIGGERS_SET.has(word)) {
-    const article = /^[aeiou]/.test(word) ? 'an' : 'a';
     return diagnosticText(
-      `${article} ${word} is raised with 'throw', not on an end`,
+      `${withArticle(word)} is raised with 'throw', not on an end`,
       END_TRIGGERS_NOTE,
       `help: write 'throw ${word}' in place of this end`,
     );
@@ -5066,15 +6999,14 @@ export function endTriggerMessage(word: string): string {
   return diagnosticText(
     `unknown event kind '${word}' on an end event`,
     END_TRIGGERS_NOTE,
-    "note: every other kind is raised with 'throw'",
+    "help: raise any other kind with 'throw'",
   );
 }
 
 export function startMessageExpressionMessage(name: string): string {
   return diagnosticText(
     `the message start name "${name}" contains an expression`,
-    'note: a process that has not started yet has no variables to evaluate it against, so the engine rejects it',
-    "note: an expression belongs on an 'on message' handler or an 'await message', which run once the process has variables",
+    'note: Operaton refuses to deploy it, since no variables exist before the process starts',
     'help: give the start a fixed name',
   );
 }
@@ -5113,6 +7045,12 @@ export function emitTriggerMessage(word: string): string {
   return unknownTriggerMessage(word, EMIT_TRIGGERS);
 }
 
+const CATCH_ELSEWHERE_HELP: Readonly<Record<string, string>> = {
+  error: "help: catch it with an 'on error' handler",
+  escalation: "help: catch it with an 'on escalation' handler",
+  compensation: "help: undo steps with 'on <step>: compensation { ... }'",
+};
+
 export function catchTriggerMessage(word: string): string {
   if (word === 'compensate') {
     return COMPENSATE_TYPO_MESSAGE;
@@ -5123,9 +7061,7 @@ export function catchTriggerMessage(word: string): string {
   return diagnosticText(
     `unknown event kind '${word}' on an intermediate catch`,
     `note: an intermediate catch supports ${formatWordList(CATCH_TRIGGERS)}`,
-    "note: an error or an escalation is raised with 'throw' or 'emit'",
-    "note: compensation is a subprocess's undo block",
-    "note: a cancel is written on the end that gives up an 'attempt' block",
+    CATCH_ELSEWHERE_HELP[word],
   );
 }
 
@@ -5133,9 +7069,10 @@ export function catchTriggerMessage(word: string): string {
  * What a boundary event may attach to: the named statements minus the events,
  * an intermediate catch included.
  */
-export function isActivityStatement(stmt: Statement): boolean {
+function isActivityStatement(stmt: Statement): boolean {
   return (
     isNamedStatement(stmt) &&
+    !isOnHandler(stmt) &&
     !isStartEvent(stmt) &&
     !isEndEvent(stmt) &&
     !isThrowStatement(stmt) &&
@@ -5145,11 +7082,74 @@ export function isActivityStatement(stmt: Statement): boolean {
 }
 
 /**
- * Operaton allows an `escalation` boundary on a subprocess scope, a call
- * activity or a user task.
+ * The step of `on <host>: compensation { <step> }`, which compiles to a
+ * compensation handler: Operaton parses those after every flow and boundary
+ * event of their scope, so neither may refer to one.
+ */
+export function isUndoStep(stmt: Statement): boolean {
+  const handler = stmt.$container?.$container;
+  return (
+    handler !== undefined &&
+    isOnHandler(handler) &&
+    handler.host !== undefined &&
+    handler.trigger === 'compensation'
+  );
+}
+
+/**
+ * How a diagnostic refers to an element no sequence flow leaves: an end event
+ * and a compensation handler or its boundary event. A link throw has none
+ * either, but its own check refuses every listener on it.
+ */
+function flowlessSubject(owner: AttributeOwner): string | undefined {
+  if (isEndEvent(owner)) return `'end'`;
+  if (isThrowStatement(owner)) return `'throw'`;
+  if (
+    isOnHandler(owner) &&
+    owner.host !== undefined &&
+    owner.trigger === 'compensation'
+  ) {
+    return 'an undo block';
+  }
+  return !isRaceBranch(owner) && isUndoStep(owner) ? 'an undo step' : undefined;
+}
+
+/** Whether a take listener in the owner's member block has a flow to land on. */
+export function hasLeavingFlow(owner: AttributeOwner): boolean {
+  return flowlessSubject(owner) === undefined;
+}
+
+/** Operaton parses a repeated undo step last, so only its multi-instance body is left to resolve. */
+function isRepeatedUndoStep(stmt: Statement): boolean {
+  if (!isUndoStep(stmt)) return false;
+  const handler = stmt.$container?.$container;
+  return (
+    isRepeated(stmt) ||
+    (isOnHandler(handler) &&
+      handler.host?.ref !== undefined &&
+      isRepeated(handler.host.ref))
+  );
+}
+
+/**
+ * A boundary event attaches to an activity or to a named event handler, which
+ * the engine builds as an event sub-process.
+ */
+export function isBoundaryHost(stmt: Statement): boolean {
+  return isActivityStatement(stmt) || isOnHandler(stmt);
+}
+
+/**
+ * Operaton allows an `escalation` boundary on a subprocess scope, an event
+ * sub-process, a call activity or a user task.
  */
 export function isEscalationLegalHost(stmt: Statement): boolean {
-  return isSubProcess(stmt) || isCallActivity(stmt) || isUserTask(stmt);
+  return (
+    isSubProcess(stmt) ||
+    isOnHandler(stmt) ||
+    isCallActivity(stmt) ||
+    isUserTask(stmt)
+  );
 }
 
 export function isAttemptBlock(node: AstNode | undefined): node is SubProcess {
@@ -5187,22 +7187,22 @@ function cancelHandlerFor(block: SubProcess): OnHandler | undefined {
 function cancelHostMessage(host: Statement): string {
   return diagnosticText(
     `this cancel handler attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    "note: a cancel handler can only attach to an 'attempt' block, since it catches that block being given up",
+    "note: a cancel handler attaches only to an 'attempt' block",
   );
 }
 
 export function cancelEndWithoutHandlerMessage(name: string): string {
   return diagnosticText(
     `'${name}' gives itself up but nothing catches it`,
-    'note: the engine stops with an error the first time that end is reached',
-    `help: write 'on ${name}: cancel { ... }' beside the block to say what happens then`,
+    'note: Operaton stops with an error the first time that end is reached',
+    `help: write 'on ${name}: cancel { ... }' beside the block`,
   );
 }
 
 export function cancelHandlerWithoutEndMessage(name: string): string {
   return diagnosticText(
     `nothing inside '${name}' gives it up, so this handler never runs`,
-    "help: write 'end <name> cancel' on the path that should give the block up, or remove the handler",
+    "help: write 'end <name> cancel' on the path that gives the block up, or remove the handler",
   );
 }
 
@@ -5215,38 +7215,55 @@ function startTriggerInBlockMessage(block: SubProcess): string {
   const kind = describeStatementKind(block);
   return diagnosticText(
     `the start of ${kind} cannot carry a trigger`,
-    "note: only the process's own start carries a trigger",
-    `note: ${kind} is entered from the step before it`,
-    "help: put the trigger on an 'on' handler inside the block if it should react to an event",
+    `note: ${kind} is entered from the step before it, so its start has no trigger`,
+    "help: put the trigger on an 'on' handler inside the block",
   );
 }
 
 function illegalHostMessage(host: Statement): string {
   return diagnosticText(
     `this boundary event attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    'note: a boundary event can only attach to an activity: a user, service, script, send, or receive task, a step, a decision step, a subprocess, an attempt block, or a call',
+    "note: a boundary event attaches only to a task, a step, a call, a subprocess, or an 'attempt' block",
   );
 }
 
 function escalationHostMessage(host: Statement): string {
   return diagnosticText(
     `this escalation boundary attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task',
+    "note: an escalation boundary attaches only to a subprocess, an 'attempt' block, a call, or a user task",
+  );
+}
+
+export const NAMED_BOUNDARY_MESSAGE = diagnosticText(
+  'a handler that attaches to a step takes no name',
+  "note: a boundary event's id comes from its host and trigger",
+);
+
+export function gotoHandlerMessage(name: string): string {
+  return diagnosticText(
+    `'goto ${printName(name)}' targets an event handler`,
+    'note: a handler runs only when its trigger fires, and Operaton refuses to deploy a flow into it',
+  );
+}
+
+export function compensationOnHandlerMessage(name: string): string {
+  return diagnosticText(
+    `this compensation handler attaches to the event handler '${name}'`,
+    'note: a compensation handler attaches to a step or a subprocess',
   );
 }
 
 export function selfAttachedHostMessage(hostName: string): string {
   return diagnosticText(
     `this boundary event attaches to '${hostName}' inside its own escape path`,
-    `note: '${hostName}' only runs after this handler has already fired, so it can never host the event that starts that path`,
+    `note: '${hostName}' runs only after this handler fired`,
   );
 }
 
 export function hostedHandlerStartMessage(name: string): string {
   return diagnosticText(
     `'start ${name}' opens a handler that names a host`,
-    "note: the body runs inside the host's own container and is entered from the boundary event, so it has no start of its own",
-    'note: the first step of the body is where the escape path begins',
+    'note: a hosted handler is entered from its boundary event, so its body has no start',
     'help: remove the start',
   );
 }
@@ -5254,19 +7271,18 @@ export function hostedHandlerStartMessage(name: string): string {
 export function noDefaultStartMessage(name: string): string {
   return diagnosticText(
     `process '${name}' has no default start`,
-    'note: with only message, signal, or condition starts, the engine can create an instance only by triggering one of them',
-    'note: starting the process by key fails at runtime',
+    'note: Operaton starts it only through a message, signal or condition, so starting it by key fails',
   );
 }
 
 export const FORM_NEVER_OFFERED_MESSAGE = diagnosticText(
   'this start form is never shown',
-  "note: the engine offers a start form only on the process's default start, its plain or timer start",
+  "note: Operaton offers a start form only on the process's plain or timer start",
 );
 
 export const INITIATOR_SHADOWED_MESSAGE = diagnosticText(
   "this 'initiator' setting is never written",
-  'note: the engine keeps one initiator per process, and the start parsed last wins',
+  'note: Operaton keeps one initiator per process, and the start parsed last wins',
   'help: move it to the last start, or remove it',
 );
 
@@ -5277,15 +7293,15 @@ const NAME_SCOPED_TRIGGERS: ReadonlySet<string> = new Set([
 
 export const HANDLER_DUPLICATE_RULE: Readonly<Record<string, string>> = {
   message:
-    'Operaton keeps one message subscription per name and scope, so the deployment fails',
+    'Operaton keeps one message subscription per name and scope and refuses to deploy a second',
   signal:
-    'Operaton keeps one signal subscription per name and scope, so the deployment fails',
+    'Operaton keeps one signal subscription per name and scope and refuses to deploy a second',
   escalation:
-    'Operaton keeps one escalation catch per code and scope, so the deployment fails',
+    'Operaton keeps one escalation catch per code and scope and refuses to deploy a second',
   cancel:
-    'Operaton keeps one cancel handler per attempt block, so the deployment fails',
+    "Operaton keeps one cancel handler per 'attempt' block and refuses to deploy a second",
   error:
-    'the engine refuses nothing here and takes the first match after sorting its handlers, so BPMNscript keeps one handler per code',
+    'Operaton sorts its error handlers and runs the first match, so this handler never runs',
 };
 
 /**
@@ -5304,6 +7320,9 @@ function subscriptionScopeOf(handler: OnHandler): AstNode | undefined {
  */
 function catchKindOf(handler: OnHandler): string {
   if (handler.host?.ref === undefined) return 'body';
+  // Both forms register as the host's one compensation handler, and a
+  // compensation boundary's event scope is the host even when it repeats.
+  if (handler.trigger === 'compensation') return 'body';
   if (
     NAME_SCOPED_TRIGGERS.has(handler.trigger) &&
     !isRepeated(handler.host.ref)
@@ -5313,9 +7332,52 @@ function catchKindOf(handler: OnHandler): string {
   return 'boundary';
 }
 
+/**
+ * A step has one compensation handler, a boundary's or an event
+ * sub-process's. An empty hosted block exports as a boundary without an
+ * association, which Operaton deploys beside the sub-process's own undo block
+ * and which runs nothing.
+ */
+function checkUndoBlockDuplicates(
+  scope: AstNode,
+  siblings: readonly OnHandler[],
+  accept: ValidationAcceptor,
+): void {
+  // A scope without a name is a handler body or a process, where the
+  // placement check already refuses a host-less undo block.
+  const step = scopeNameOf(scope);
+  if (step === undefined) return;
+  let hosted = false;
+  let filledHosted = false;
+  let hostless = false;
+  for (const handler of siblings) {
+    if (handler.trigger !== 'compensation') continue;
+    const filled = handler.body.statements.length > 0;
+    const collides =
+      handler.host === undefined
+        ? hostless || filledHosted
+        : hosted || (hostless && filled);
+    if (collides) {
+      accept('error', twoUndoBlocksMessage(step), {
+        node: handler,
+        property: 'trigger',
+      });
+    }
+    if (handler.host === undefined) {
+      hostless = true;
+    } else {
+      hosted = true;
+      filledHosted ||= filled;
+    }
+  }
+}
+
+function scopeNameOf(scope: AstNode): string | undefined {
+  return isProcess(scope) || isNamedStatement(scope) ? scope.name : undefined;
+}
+
 function scopePhrase(scope: AstNode): string {
-  const name =
-    isProcess(scope) || isNamedStatement(scope) ? scope.name : undefined;
+  const name = scopeNameOf(scope);
   return name === undefined ? 'in this scope' : `on scope '${name}'`;
 }
 
@@ -5336,7 +7398,7 @@ function handlerDuplicateMessage(handler: OnHandler, scope: AstNode): string {
 function escalationCatchAllMessage(scope: AstNode): string {
   return diagnosticText(
     `an 'on escalation' handler with no code sits beside one with a code ${scopePhrase(scope)}`,
-    'note: the code-less one would catch every escalation, and Operaton refuses the pair',
+    'note: Operaton refuses to deploy a catch-all escalation handler beside one with a code',
     'help: give both a code, or keep one',
   );
 }
@@ -5356,6 +7418,16 @@ function checkEmptyCode(
 
 const isFieldParameter = (param: IoParameter): boolean =>
   param.direction === FIELD_DIRECTION;
+
+/** A catch binding's variable is passed to `setVariable` by name, never rendered into JUEL. */
+function isCatchBindingTarget(ref: VarRef): boolean {
+  const setting = ref.$container;
+  return (
+    isSetting(setting) &&
+    isOnHandler(setting.$container) &&
+    EVENT_BINDING_FIELD_SET.has(setting.key)
+  );
+}
 
 function readsExternalTask(ref: VarRef): boolean {
   return (
@@ -5380,13 +7452,22 @@ export function isVariableUse(ref: VarRef): boolean {
       gatewayStatementRuleOf(container.$container) !== undefined
     ) &&
     !isCodePosition(ref) &&
+    !isStepTarget(ref) &&
+    !isRefusedCode(ref) &&
     nameTriggerOf(ref) === undefined &&
     !readsExternalTask(ref)
   );
 }
 
 function isPriorityValue(value: Expr): boolean {
-  return isIntegerValue(value) || isVarRef(value) || isRawExpr(value);
+  const text =
+    integerLiteralText(value) ??
+    (isLiteralString(value) ? value.value : undefined);
+  return (
+    (text !== undefined && isJavaInt(text)) ||
+    isVarRef(value) ||
+    isRawExpr(value)
+  );
 }
 
 /** JUEL arithmetic yields a number, which the engine truncates with intValue(). */
@@ -5412,16 +7493,20 @@ const isQuotedTemplate = (value: Expr): boolean =>
   EXPRESSION_ANYWHERE.test(value.value) &&
   !nestsTemplate(value.value);
 
+/** `version` refers to no variable, so a bare name is refused; a raw template computes one. */
 function isVersionValue(value: Expr): boolean {
   const text = integerLiteralText(value);
   return (
     isRawExpr(value) ||
-    isQuotedTemplate(value) ||
     (text === undefined
-      ? isQuotedMatching(value, VERSION_TEXT)
-      : VERSION_TEXT.test(text))
+      ? isLiteralString(value) && isVersionText(value.value)
+      : isVersionText(text))
   );
 }
+
+/** Text holding a template is evaluated first, so "1${days}" reads as 1 at render. */
+const isQuotedExpression = (value: Expr): boolean =>
+  isLiteralString(value) && EXPRESSION_ANYWHERE.test(value.value);
 
 /** Only a literal default is checked; anything else is evaluated at render. */
 function formDefaultShape(
@@ -5429,7 +7514,12 @@ function formDefaultShape(
   hasPattern: boolean,
 ): string | undefined {
   const value = field.defaultValue;
-  if (value === undefined || isRawExpr(value) || isVarRef(value)) {
+  if (
+    value === undefined ||
+    isRawExpr(value) ||
+    isVarRef(value) ||
+    isQuotedExpression(value)
+  ) {
     return undefined;
   }
   const text = value.$cstNode?.text ?? '';
@@ -5462,12 +7552,31 @@ function topicRefusalOf(
 ): string | undefined {
   return settings.some((attr) => attr.key === EXTERNAL_BINDING_KEY)
     ? undefined
-    : topicBindingMessage(
+    : topicBindingMessage(rule.description, item);
+}
+
+function connectorRefusalOf(
+  rule: AttributeBlockRule,
+  settings: readonly Setting[],
+  direction: string,
+): string | undefined {
+  return bindsAConnector(settings)
+    ? undefined
+    : connectorBindingMessage(
         rule.description,
-        item,
+        direction,
         bindingKeysOf(settings, BUSINESS_RULE_BINDING_KEYS),
       );
 }
+
+function bindsAConnector(settings: readonly Setting[]): boolean {
+  return settings.some((attr) => attr.key === CONNECTOR_BINDING_KEY);
+}
+
+/** Evaluated beside the connector's own response values, whose names vary by connector. */
+const readsConnectorResponse = (expr: Expr): boolean =>
+  AstUtils.getContainerOfType(expr, isIoParameter)?.direction ===
+  RESPONSE_DIRECTION;
 
 function namesFieldBinding(attrs: readonly Setting[]): boolean {
   return attrs.some((attr) => FIELD_BINDING_KEY_SET.has(attr.key));
@@ -5535,7 +7644,7 @@ function checkThrowEmitBinding(
         'error',
         diagnosticText(
           `setting '${attr.key}' is not valid on ${subject} ${stmt.trigger}`,
-          'note: an implementation is what makes the engine send a message, so only a message carries one',
+          'note: an implementation sends the message, so only a message throw carries one',
         ),
         { node: attr, property: 'key' },
       );
@@ -5550,6 +7659,39 @@ function checkThrowEmitBinding(
     { node: stmt, property: 'trigger' },
     accept,
   );
+}
+
+function checkSignalThrowKeys(
+  stmt: ThrowStatement | EmitStatement,
+  { subject }: RaisePhrasing,
+  accept: ValidationAcceptor,
+): void {
+  if (stmt.trigger === SIGNAL_THROW_TRIGGER) return;
+  for (const attr of settingsOf(stmt.items)) {
+    if (!SIGNAL_THROW_KEY_SET.has(attr.key)) continue;
+    accept(
+      'error',
+      diagnosticText(
+        `setting '${attr.key}' is not valid on ${subject} ${stmt.trigger}`,
+        'note: Operaton reads it only off a thrown signal',
+      ),
+      { node: attr, property: 'key' },
+    );
+  }
+}
+
+/**
+ * The rule table says which elements take a mapping at all; on a throw or an
+ * emit only the signal trigger does, which the table cannot see.
+ */
+export function mappingDirectionsOf(owner: AstNode): readonly string[] {
+  if (!attributeBlockRuleOf(owner)?.mappings) return [];
+  if (isThrowStatement(owner) || isEmitStatement(owner)) {
+    return owner.trigger === SIGNAL_THROW_TRIGGER
+      ? SIGNAL_MAPPING_DIRECTIONS
+      : [];
+  }
+  return MAPPING_DIRECTIONS;
 }
 
 /**
@@ -5581,24 +7723,44 @@ const RAISE_PHRASING = {
 
 type RaisePhrasing = (typeof RAISE_PHRASING)[keyof typeof RAISE_PHRASING];
 
+const EMPTY_THROWN_NAME_MESSAGE = diagnosticText(
+  "the thrown message's name is empty",
+  'help: remove the empty name, or write one',
+);
+
 /** No throw-side catch-all, so an omitted and an empty code are the same mistake. */
 function checkThrowEmitCode(
   stmt: ThrowStatement | EmitStatement,
   { subject, keyword }: RaisePhrasing,
   accept: ValidationAcceptor,
 ): void {
+  if (TRIGGER_PAYLOAD[stmt.trigger]?.stepTarget === true) {
+    const target = payloadItemOf(stmt.items);
+    if (
+      target !== undefined &&
+      !(isVarRef(target.value) && target.value.accessors.length === 0)
+    ) {
+      accept('error', COMPENSATION_TARGET_MESSAGE, {
+        node: target,
+        property: 'value',
+      });
+    }
+    const step = isVarRef(target?.value) ? target.value.ref.ref : undefined;
+    if (step !== undefined && isStatement(step) && isRepeatedUndoStep(step)) {
+      accept('error', REPEATED_UNDO_TARGET_MESSAGE, {
+        node: target!,
+        property: 'value',
+      });
+    }
+    return;
+  }
   const code = payloadTextOf(stmt.items);
-  if (stmt.trigger === 'compensation') {
-    if (code !== undefined) {
-      accept(
-        'error',
-        diagnosticText(
-          'compensation takes no name',
-          'note: it undoes completed work, so there is nothing to name',
-          `help: write '${keyword} compensation'`,
-        ),
-        { node: payloadItemOf(stmt.items)!, property: 'value' },
-      );
+  if (NAMELESS_RAISE_TRIGGERS.has(stmt.trigger)) {
+    if (code?.length === 0) {
+      accept('error', EMPTY_THROWN_NAME_MESSAGE, {
+        node: payloadItemOf(stmt.items)!,
+        property: 'value',
+      });
     }
     return;
   }
@@ -5614,6 +7776,24 @@ function checkThrowEmitCode(
       property: 'value',
     });
   }
+}
+
+/** Empty is fine: Operaton deploys a compensation boundary without a handler. */
+function checkUndoBlockBody(
+  handler: OnHandler,
+  accept: ValidationAcceptor,
+): void {
+  const [step, second] = handler.body.statements;
+  const offender =
+    second ??
+    (step !== undefined && !isActivityStatement(step) ? step : undefined);
+  if (offender !== undefined) {
+    accept('error', UNDO_BLOCK_ONE_STEP_MESSAGE, { node: offender });
+  }
+}
+
+function isNamelessEnd(stmt: Statement): boolean {
+  return isEndEvent(stmt) && !stmt.name;
 }
 
 function statementListOf(handler: OnHandler): Statement[] {
@@ -5676,18 +7856,6 @@ function checkRenderedName(
   }
 }
 
-/** A `}` inside a JUEL string literal is string text. */
-const TEMPLATE_BODIES =
-  /[$#]\{((?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^'"}])*)\}/g;
-
-/** A JUEL string literal inside a body may spell '${' as text. */
-const nestsTemplate = (text: string): boolean =>
-  [...text.matchAll(TEMPLATE_BODIES)].some(([, body]) =>
-    EXPRESSION_ANYWHERE.test(
-      body!.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, ''),
-    ),
-  );
-
 const STRING_OR_PROPERTY_READ =
   /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\.\s*([A-Za-z_$][\w$]*)/g;
 
@@ -5741,41 +7909,95 @@ function conditionSlotOf(expr: Expr): ConditionSlot | undefined {
   return undefined;
 }
 
+/**
+ * A condition's expression as far as the boolean check reads it, so a caller
+ * with its own expression tree asks the same question the validator does.
+ * `other` is anything that may be Boolean: accessors, calls, comparisons.
+ */
+export type ConditionProbe =
+  | {
+      kind: 'string' | 'null' | 'number' | 'arithmetic' | 'composite' | 'other';
+    }
+  | { kind: 'variable'; name: string }
+  | { kind: 'ternary'; whenTrue: ConditionProbe; whenFalse: ConditionProbe };
+
+/**
+ * Whether a variable of this type, read alone, is refused as a condition.
+ * `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as
+ * non-Boolean.
+ */
+export function isNonBooleanType(type: VarType | undefined): boolean {
+  return type !== undefined && type !== 'boolean' && type !== 'any';
+}
+
 /** `undefined` where Boolean or unknown: accessors, undeclared names and templates. */
-function nonBooleanShapeOf(
-  expr: Expr,
-  symbols: VariableTable,
+export function nonBooleanShape(
+  probe: ConditionProbe,
+  typeOf: (name: string) => VarType | undefined,
 ): string | undefined {
-  if (isParen(expr)) return nonBooleanShapeOf(expr.inner, symbols);
-  if (isLiteralString(expr)) return 'a string';
-  if (isLiteralNull(expr)) return 'null';
-  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return 'a number';
+  switch (probe.kind) {
+    case 'string':
+      return 'a string';
+    case 'null':
+      return 'null';
+    case 'number':
+      return 'a number';
+    case 'arithmetic':
+      return 'an arithmetic expression';
+    case 'composite':
+      return 'text around a template, which evaluates to a string';
+    case 'variable': {
+      const type = typeOf(probe.name);
+      return isNonBooleanType(type)
+        ? `a variable of type '${type}'`
+        : undefined;
+    }
+    case 'ternary':
+      return nonBooleanShape(probe.whenTrue, typeOf) !== undefined &&
+        nonBooleanShape(probe.whenFalse, typeOf) !== undefined
+        ? 'a ternary with no boolean arm'
+        : undefined;
+    case 'other':
+      return undefined;
+  }
+}
+
+function probeOf(expr: Expr): ConditionProbe {
+  if (isParen(expr)) return probeOf(expr.inner);
+  if (isLiteralString(expr)) return { kind: 'string' };
+  if (isLiteralNull(expr)) return { kind: 'null' };
+  if (isLiteralInt(expr) || isLiteralDecimal(expr)) return { kind: 'number' };
   if (
     isAdditive(expr) ||
     isMultiplicative(expr) ||
     (isUnary(expr) && expr.op === '-')
   ) {
-    return 'an arithmetic expression';
+    return { kind: 'arithmetic' };
   }
   if (isVarRef(expr) && expr.accessors.length === 0) {
-    // `json` is a Spin node, which `UelExpressionCondition.evaluate` refuses as non-Boolean.
-    const type = symbols.get(expr.ref.$refText)?.type;
-    return type !== undefined && type !== 'boolean' && type !== 'any'
-      ? `a variable of type '${type}'`
-      : undefined;
+    return { kind: 'variable', name: expr.ref.$refText };
   }
   if (isTernary(expr)) {
-    return nonBooleanShapeOf(expr.whenTrue, symbols) !== undefined &&
-      nonBooleanShapeOf(expr.whenFalse, symbols) !== undefined
-      ? 'a ternary with no boolean arm'
-      : undefined;
+    return {
+      kind: 'ternary',
+      whenTrue: probeOf(expr.whenTrue),
+      whenFalse: probeOf(expr.whenFalse),
+    };
   }
   if (isRawExpr(expr) && singleTemplateBody(expr.raw) === undefined) {
-    return 'text around a template, which evaluates to a string';
+    return { kind: 'composite' };
   }
-  return undefined;
+  return { kind: 'other' };
 }
 
+function nonBooleanShapeOf(
+  expr: Expr,
+  symbols: VariableTable,
+): string | undefined {
+  return nonBooleanShape(probeOf(expr), (name) => symbols.get(name)?.type);
+}
+
+/** A route of a step is no branch here: no join waits behind it, so a jump may enter it. */
 function findEnclosingBranch(
   node: AstNode,
 ): { body: Block; keyword: 'parallel' | 'await' } | undefined {
@@ -5783,7 +8005,7 @@ function findEnclosingBranch(
   let parent: AstNode | undefined = node.$container;
   while (parent) {
     if (isBlock(child)) {
-      if (isParallelBranch(parent)) {
+      if (isParallelBranch(parent) && isParallelStatement(parent.$container)) {
         return { body: child, keyword: 'parallel' };
       }
       if (isRaceBranch(parent)) {
@@ -5801,17 +8023,16 @@ export function intoBranchMessage(
   jump: string,
   keyword: 'parallel' | 'await',
 ): string {
-  const article = keyword === 'await' ? 'an' : 'a';
   return diagnosticText(
-    `'${subject}' jumps into a branch of ${article} '${keyword}' statement from outside that branch`,
-    `note: a branch's steps run only when the whole '${keyword}' statement is reached, not through an outside '${jump}'`,
+    `'${subject}' jumps into a branch of ${withArticle(`'${keyword}'`)} statement from outside that branch`,
+    `note: a branch's steps run only when the whole '${keyword}' statement is reached, never through '${jump}'`,
   );
 }
 
 export function linkThrowNeverRunsMessage(item: string): string {
   return diagnosticText(
     `${item} has no effect on an emitted link`,
-    'note: the engine creates no activity for a link throw, so nothing written on it runs',
+    'note: Operaton creates no activity for a link throw, so nothing written on it runs',
     "help: put it on the 'await link' of the same name",
   );
 }

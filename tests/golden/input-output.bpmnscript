@@ -46,6 +46,11 @@ execution.setVariable("allowanceBase", base)
     output payoutReceipt = { "start": "${payoutStart}", "lines": ["principal", "vat"] }
   }
 
+  call ReviewClaim(label: "Review the claim in the case", case: "claim-review", version: 2, tenant: "acme") {
+    in claimTotal
+    out reviewVerdict
+  }
+
   end ClaimSettled
 
   on message("ClaimRecalled") {

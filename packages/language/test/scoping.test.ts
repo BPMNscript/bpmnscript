@@ -13,11 +13,13 @@ import { DiagnosticSeverity } from 'vscode-languageserver-types';
 import type { Model, OnHandler } from '@bpmn-script/language';
 import {
   createBpmnScriptServices,
+  gotoHandlerMessage,
   isErrorMapping,
   isGotoStatement,
   isOnHandler,
   isProcess,
   isSubProcess,
+  isStepTarget,
   isVarRef,
   payloadTextOf,
 } from '@bpmn-script/language';
@@ -76,6 +78,8 @@ async function resolutionsOf(source: string): Promise<string[]> {
       lines.push(`goto ${node.target.$refText} -> ${targetOf(node.target)}`);
     } else if (isOnHandler(node) && node.host) {
       lines.push(`host ${node.host.$refText} -> ${targetOf(node.host)}`);
+    } else if (isVarRef(node) && isStepTarget(node)) {
+      lines.push(`compensate ${node.ref.$refText} -> ${targetOf(node.ref)}`);
     }
   }
   for (const diagnostic of withTextMessages(document.diagnostics ?? [])) {
@@ -128,8 +132,7 @@ async function checkCodeRow(
 const BOUNDARY_RULE = {
   subprocess: 'note: a goto cannot cross a subprocess boundary',
   handler:
-    'note: a goto cannot cross an event handler boundary\n' +
-    "note: an event handler's steps run only when its event fires",
+    "note: a goto cannot cross an event handler boundary, since an event handler's steps run only when its event fires",
   host: 'note: a boundary event attaches to an activity in its own scope',
 } as const;
 
@@ -149,9 +152,9 @@ function missingHost(name: string): string {
   return `error: no step named '${name}' in this process to attach to`;
 }
 
-const MULTI_PROCESS =
-  'error: only one process is supported per file\n' +
-  'help: move additional processes into separate files';
+const STEP_IN_OTHER_PROCESS = (name: string, process: string) =>
+  `error: step name '${name}' is already used in process '${process}'\n` +
+  'note: the compiled file can hold only one element with that id';
 
 describe('Scoping - process-scoped goto', () => {
   test.each<Row>([
@@ -166,18 +169,18 @@ describe('Scoping - process-scoped goto', () => {
       [
         'goto A -> p/A:UserTask',
         "error: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
-          "note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
+          "note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
       ],
     ],
     [
       'a goto stays in its own process where the name exists in another too',
       `process a { user Dup goto Dup } process b { user Dup }`,
-      ['goto Dup -> a/Dup:UserTask', MULTI_PROCESS],
+      ['goto Dup -> a/Dup:UserTask', STEP_IN_OTHER_PROCESS('Dup', 'a')],
     ],
     [
       'a goto does not reach a step only another process has',
       `process a { user Foo goto Only } process b { user Only }`,
-      ['goto Only -> unresolved', missingStep('Only'), MULTI_PROCESS],
+      ['goto Only -> unresolved', missingStep('Only')],
     ],
     [
       'a goto to a name no process has does not resolve',
@@ -372,7 +375,7 @@ describe('Scoping - hosted handler host reference', () => {
     [
       'a host does not reach an activity of another process',
       `process a { user Review on Only: signal("Cancelled") { } } process b { user Only }`,
-      ['host Only -> unresolved', missingHost('Only'), MULTI_PROCESS],
+      ['host Only -> unresolved', missingHost('Only')],
     ],
     [
       "a host reads the handler's container, not the handler's own body",
@@ -390,6 +393,24 @@ describe('Scoping - hosted handler host reference', () => {
       [
         'host Outer -> unresolved',
         boundary('Outer', `outside subprocess 'Sub'`, 'host'),
+      ],
+    ],
+    [
+      'a host reaches a named handler of its own container, and a goto to it resolves for the validator to refuse',
+      `process p { user A goto H on error H { user B } on H: timer("PT1H") { user C } }`,
+      [
+        'goto H -> p/H:OnHandler',
+        'host H -> p/H:OnHandler',
+        `error: ${gotoHandlerMessage('H')}`,
+      ],
+    ],
+    [
+      'a named handler in a subprocess is reached by that subprocess body alone',
+      `process p { user A subprocess S { user B on error H { user C } on H: timer("PT1H") { user D } } on H: timer("PT2H") { user E } }`,
+      [
+        'host H -> p/S/H:OnHandler',
+        'host H -> unresolved',
+        boundary('H', `inside subprocess 'S'`, 'host'),
       ],
     ],
     [
@@ -459,6 +480,49 @@ describe('Scoping - container-scoped goto (compensation handler boundary)', () =
   ])('%s', checkRow);
 });
 
+const NO_STEP_TO_COMPENSATE = (name: string) =>
+  `error: no step named '${name}' to compensate here\n` +
+  'note: a compensation throw reaches the steps of its own block, and from an event handler also the block around it';
+
+describe('Scoping - compensation target', () => {
+  test.each<Row>([
+    [
+      'a target resolves to a step of the throw own block',
+      `process p { service Book(topic: "t") throw compensation(Book) }`,
+      ['compensate Book -> p/Book:ServiceTask'],
+    ],
+    [
+      'a throw inside a host-less handler reaches the block around the handler',
+      `process p { subprocess S { service Book(topic: "t") on compensation { throw compensation(Book) } } }`,
+      ['compensate Book -> p/S/Book:ServiceTask'],
+    ],
+    [
+      'a throw inside a hosted body resolves in the host container, undo step included',
+      `process p { service Book(topic: "t") on Book: compensation { service Undo(topic: "u") } on Book: error { throw compensation(Undo) } }`,
+      [
+        'host Book -> p/Book:ServiceTask',
+        'host Book -> p/Book:ServiceTask',
+        'compensate Undo -> p/on Book: compensation/Undo:ServiceTask',
+      ],
+    ],
+    [
+      'a step of a nested subprocess is out of reach',
+      `process p { subprocess S { user Inner } throw compensation(Inner) }`,
+      ['compensate Inner -> unresolved', NO_STEP_TO_COMPENSATE('Inner')],
+    ],
+    [
+      'a step of the block around a subprocess is out of reach of a throw inside it',
+      `process p { service Book(topic: "t") subprocess S { user Inner throw compensation(Book) } }`,
+      ['compensate Book -> unresolved', NO_STEP_TO_COMPENSATE('Book')],
+    ],
+    [
+      'a declared code is not a step',
+      `process p { error E(message: "m") user A throw compensation(E) }`,
+      ['compensate E -> unresolved', NO_STEP_TO_COMPENSATE('E')],
+    ],
+  ])('%s', checkRow);
+});
+
 describe('Scoping - code declarations reached from a code position', () => {
   test.each<Row>([
     [
@@ -506,7 +570,6 @@ describe('Scoping - code declarations reached from a code position', () => {
       [
         'X -> unresolved',
         `error: 'X' is not declared\nhelp: add 'error X' to the process`,
-        MULTI_PROCESS,
       ],
     ],
     [

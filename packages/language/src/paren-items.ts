@@ -1,16 +1,19 @@
 /** The payload, settings and flags share one list, told apart by node type. */
 
 import {
+  CONDITION_TRIGGER_KEYS,
   DECLARED_CODE_TRIGGERS,
   EVENT_BINDING_FIELD_SET,
   EVENT_CODE_FIELD,
   namesACode,
   TIMER_PARTICLE_BY_KIND,
+  TRIGGER_PAYLOAD,
   type TimerParticle,
   VALUE_DOCUMENTATION_KEYS,
 } from './vocabulary.js';
 import type { AstNode } from 'langium';
 import {
+  isEmitStatement,
   isErrorMapping,
   isLiteralString,
   isOnHandler,
@@ -18,13 +21,16 @@ import {
   isVarRef,
   isFlag,
   isParenValue,
+  isScriptLiteral,
   isSetting,
+  isThrowStatement,
   type CodeDecl,
   type ErrorMapping,
   type Expr,
   type Flag,
   type ParenItem,
   type ParenValue,
+  type ScriptLiteral,
   type Setting,
 } from './generated/ast.js';
 
@@ -39,6 +45,15 @@ export function flagsOf(items: ParenItem[]): Flag[] {
 /** A second one is a duplicate the validator reports. */
 export function payloadItemOf(items: ParenItem[]): ParenValue | undefined {
   return items.find(isParenValue);
+}
+
+/** The script or expression of `condition(...)`, which sits first. */
+export function conditionPayloadOf(
+  items: ParenItem[],
+): Expr | ScriptLiteral | undefined {
+  const head = items[0];
+  if (isScriptLiteral(head)) return head;
+  return isParenValue(head) ? head.value : undefined;
 }
 
 /** Only a bare name declares a variable; `code: "LITERAL"` reads rather than binds. */
@@ -61,8 +76,9 @@ export function caughtBindingsOf(items: ParenItem[]): CaughtBinding[] {
 }
 
 /**
- * Catch bindings on a handler, timer keys on a timer, and the payload's own
- * documentation key on a timer or condition; unknown keys anywhere else.
+ * Catch bindings on a handler, timer keys on a timer, the payload's own
+ * documentation key on a timer or condition, and the narrowing keys on a
+ * condition; unknown keys anywhere else.
  */
 export function isStructuralParenKey(owner: AstNode, key: string): boolean {
   if (isOnHandler(owner) && EVENT_BINDING_FIELD_SET.has(key)) return true;
@@ -70,10 +86,15 @@ export function isStructuralParenKey(owner: AstNode, key: string): boolean {
   if (trigger !== undefined && key === payloadDocumentationKeyOf(trigger)) {
     return true;
   }
+  if (trigger === 'condition' && isConditionTriggerKey(key)) return true;
   return (
     'trigger' in owner &&
     TIMER_PARTICLE_KEYS.some((particle) => particle === key)
   );
+}
+
+export function isConditionTriggerKey(key: string): boolean {
+  return CONDITION_TRIGGER_KEYS.some((own) => own === key);
 }
 
 export function payloadDocumentationKeyOf(trigger: string): string | undefined {
@@ -101,15 +122,48 @@ export function configuredSettingsOf(
  * by its operator, so it answers `undefined`.
  */
 function payloadTriggerOf(node: AstNode): string | undefined {
+  const owner = payloadOwnerOf(node);
+  return owner === undefined ? undefined : triggerWordOf(owner);
+}
+
+function payloadOwnerOf(node: AstNode): AstNode | undefined {
   // Langium's completion stand-in sits in a `ref` slot under the caret's node.
   if (node.$containerProperty === 'ref' && node.$container !== undefined) {
     const caret = node.$container;
-    return payloadTriggerOf(caret) ?? triggerWordOf(caret);
+    return payloadOwnerOf(caret) ?? caret;
   }
   const item = node.$container;
-  return item !== undefined && isParenValue(item)
-    ? triggerWordOf(item.$container)
-    : undefined;
+  return item !== undefined && isParenValue(item) ? item.$container : undefined;
+}
+
+/**
+ * The unkeyed value of `throw compensation(BookCar)` or `emit compensation
+ * Undo(BookCar)`: a step of the throw's block, never a code or a variable.
+ */
+export function isStepTarget(node: AstNode): boolean {
+  const owner = payloadOwnerOf(node);
+  return (
+    owner !== undefined &&
+    (isThrowStatement(owner) || isEmitStatement(owner)) &&
+    owner.trigger !== undefined &&
+    TRIGGER_PAYLOAD[owner.trigger]?.stepTarget === true
+  );
+}
+
+/**
+ * The unkeyed value of `on A: compensation(X)` or `on cancel(X)`: a code the
+ * trigger refuses, so no variable read. A timer's and a condition's own value
+ * stays an expression.
+ */
+export function isRefusedCode(node: AstNode): boolean {
+  const trigger = payloadTriggerOf(node);
+  const rule = trigger === undefined ? undefined : TRIGGER_PAYLOAD[trigger];
+  return (
+    rule !== undefined &&
+    rule.code === 'forbidden' &&
+    !rule.timer &&
+    rule.parens !== 'condition'
+  );
 }
 
 export function triggerWordOf(owner: AstNode): string | undefined {
@@ -167,10 +221,13 @@ export function declaredCodeOf(decl: CodeDecl): string | undefined {
     (item) => item.key === EVENT_CODE_FIELD,
   );
   if (setting === undefined) return decl.name;
-  if (!isLiteralString(setting.value) || setting.value.value.length === 0) {
-    return undefined;
-  }
-  return setting.value.value;
+  // A leading `${` parses as a raw template; a code is plain text either way.
+  const text = isLiteralString(setting.value)
+    ? setting.value.value
+    : isRawExpr(setting.value)
+      ? setting.value.raw
+      : undefined;
+  return text === undefined || text.length === 0 ? undefined : text;
 }
 
 /** A code reads back as the same text a quoted one would; a condition is no text. */
@@ -181,12 +238,6 @@ export function payloadTextOf(items: ParenItem[]): string | undefined {
   if (isVarRef(value)) return value.ref.$refText;
   if (isRawExpr(value)) return value.raw;
   return undefined;
-}
-
-/** A word names a declaration and a `${...}` is an expression, so only quoted text counts. */
-export function hasQuotedPayload(items: ParenItem[]): boolean {
-  const value = payloadItemOf(items)?.value;
-  return value !== undefined && isLiteralString(value);
 }
 
 export interface TimerPayload {

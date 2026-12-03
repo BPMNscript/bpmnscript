@@ -1,26 +1,30 @@
-// Round-trip fixture for the job settings a gateway statement writes on the
+// Round-trip fixture for the settings a gateway statement writes on the
 // gateways it lowers to: one loan-application narrative in which every one of
-// the five statements carries a parens of its own.
+// the five statements carries a parens of its own, and four of them labels and
+// execution listeners as well.
 //
 // An application is screened, scored, completed, checked and offered:
 //
 //   - the `if` chain scores the applicant three ways and carries three keys
 //     for its split and two `join*` keys for its join, so one head governs
-//     both gateways of an `else if` chain;
-//   - the `while` chases missing documents with `asyncAfter` and a retry
-//     cycle, and its body holds a plain `if` that carries nothing at all;
+//     both gateways of an `else if` chain; it labels both gateways and hangs
+//     a start listener on the split in a member block;
+//   - the `while` chases missing documents with `asyncAfter`, a retry cycle,
+//     a label and an end listener, and its body holds a plain `if` that
+//     carries nothing at all;
 //   - the `do ... while` inside `CollectReferences` chases references with
 //     `exclusive: false` and a priority, the two keys a single loop gateway
 //     takes beside the async flags;
 //   - the first `parallel` weighs nothing, so the pair stays an AND fork and
 //     join; the fork carries `asyncBefore` and the join the other three
-//     `join*` keys;
+//     `join*` keys, both carry a label, and a listener line before the first
+//     branch hangs on each;
 //   - the second `parallel` weighs one branch, which makes the pair inclusive;
 //     the fork carries an expression priority and the join one key;
 //   - the `await` races the accepted offer against a fortnight's timer with
 //     `asyncBefore` and a priority on the head, never `asyncAfter`, which
-//     Operaton refuses on an event-based gateway, and one `join*` key on the
-//     exclusive merge behind it.
+//     Operaton refuses on an event-based gateway, a label and a start listener
+//     on the race, and one `join*` key on the exclusive merge behind it.
 //
 // Every condition reads a field of the start form rather than a `var`, so the
 // declaration comes back out of the XML on the way in, and every label differs
@@ -39,7 +43,9 @@ process loan-application(label: "Consumer loan application") {
 
   user ScreenApplication(label: "Screen the application for completeness", assignee: "demo")
 
-  if (creditScore >= 700) (asyncBefore: true, exclusive: false, jobPriority: 30, joinAsyncBefore: true, joinJobPriority: 20) {
+  if (creditScore >= 700) (label: "Which score band?", asyncBefore: true, exclusive: false, jobPriority: 30, joinLabel: "Score banded", joinAsyncBefore: true, joinJobPriority: 20) {
+    on start(class: "com.example.loans.ScoreAuditListener")
+  } {
     service PreApprove(label: "Pre-approve on the bureau score alone", class: "com.example.loans.PreApproveDelegate")
   } else if (creditScore >= 600) {
     user ReviewScore(label: "Review the borderline score by hand", assignee: "demo")
@@ -47,7 +53,9 @@ process loan-application(label: "Consumer loan application") {
     service FlagRisk(label: "Flag the application as high risk", class: "com.example.loans.RiskFlagDelegate")
   }
 
-  while (documentsMissing) (asyncAfter: true, retryCycle: "R3/PT10M") {
+  while (documentsMissing) (label: "Document still missing?", asyncAfter: true, retryCycle: "R3/PT10M") {
+    on end(expression: "${documentLog.record(execution)}")
+  } {
     user RequestDocument(label: "Ask the applicant for the missing document", assignee: "demo")
     if (selfEmployed) {
       user RequestAccounts(label: "Ask for the latest business accounts too", assignee: "demo")
@@ -60,7 +68,9 @@ process loan-application(label: "Consumer loan application") {
     } while (referencesPending) (asyncBefore: true, exclusive: false, jobPriority: 10)
   }
 
-  parallel (asyncBefore: true, joinAsyncAfter: true, joinExclusive: false, joinRetryCycle: "R2/PT1M") {
+  parallel (label: "Run the checks", asyncBefore: true, joinLabel: "Checks done", joinAsyncAfter: true, joinExclusive: false, joinRetryCycle: "R2/PT1M") {
+    on start(class: "com.example.loans.CheckTimerListener")
+    on joinEnd(delegate: "${checkReport}")
     {
       service VerifyIdentity(label: "Verify the applicant against the register", class: "com.example.loans.IdentityDelegate")
     }
@@ -80,7 +90,8 @@ process loan-application(label: "Consumer loan application") {
 
   user MakeOffer(label: "Send the offer to the applicant", assignee: "demo")
 
-  await (asyncBefore: true, jobPriority: 5, joinAsyncBefore: true) {
+  await (label: "Offer answered?", asyncBefore: true, jobPriority: 5, joinAsyncBefore: true) {
+    on start(class: "com.example.loans.OfferClockListener")
     message("OfferAccepted") {
       service DisburseFunds(label: "Pay the loan out", class: "com.example.loans.DisburseDelegate")
     }

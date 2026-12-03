@@ -1,0 +1,57 @@
+// Connector round-trip fixture: one order-notification narrative whose steps
+// call external systems through the Connect plug-in. A connector binds a step
+// like a class or a topic does, and its parameters sit in member lines:
+//
+//   - `request` lines are written into the connector's request and are no
+//     process variables, so `url` and `method` need no declaration;
+//   - `response` lines read the connector's response and set a process variable;
+//   - `input` and `output` keep their meaning beside them, on the step itself.
+//
+// The service step covers every value form a request takes, the send step a
+// mail connector with text requests, the decision step a connector with no
+// parameters and the last step both kinds of mapping side by side. Every label
+// differs from the name humanized from its id.
+
+process order-notification {
+  start OrderPlaced {
+    form {
+      orderId: string "Order number"
+      customerMail: string "Customer address"
+    }
+  }
+
+  service PostOrder(label: "Post the order to the shop", connector: "http-connector") {
+    request url = "https://shop.example.com/orders"
+    request method = "POST"
+    request headers = { "Content-Type": "application/json", "Accept": "application/json" }
+    request payload = "${orderId}"
+    response status = "${statusCode}"
+    response shopOrderId = ```javascript
+JSON.parse(response).id
+```
+  }
+
+  send MailCustomer(label: "Mail the customer", connector: "mail-send") {
+    request to = "${customerMail}"
+    request subject = "Your order was received"
+    request text = "Thank you for your order."
+  }
+
+  decide RateAddress(label: "Rate the delivery address", connector: "soap-http-connector")
+
+  service ReportDelivery(label: "Report the delivery", connector: "http-connector") {
+    request url = "${reportBase}/deliveries"
+    request `Content Type` = "text/plain"
+    response reportStatus = "${statusCode}"
+    input reportBase = "https://reports.example.com"
+    output reported = "${reportStatus == 200}"
+  }
+
+  emit message AnnounceShipment("OrderShipped", connector: "http-connector") {
+    request url = "https://shop.example.com/hooks/shipped"
+    request method = "POST"
+    response hookStatus = "${statusCode}"
+  }
+
+  end NotificationSent(label: "The customer is notified")
+}

@@ -26,8 +26,12 @@ import {
   type FlowContainer,
   type NamedStatement,
 } from './bpmn-script-scope-provider.js';
-import { codeTriggerOf, payloadTextOf } from './paren-items.js';
-import { diagnosticText, printName } from './vocabulary.js';
+import { codeTriggerOf, isStepTarget, payloadTextOf } from './paren-items.js';
+import {
+  COMPENSATION_REACH_NOTE,
+  diagnosticText,
+  printName,
+} from './vocabulary.js';
 
 /** First match wins: duplicate names are a validator error. */
 function findNamedStatement(
@@ -121,6 +125,15 @@ export class BpmnScriptLinker extends DefaultLinker {
           : `'${name}' is declared as an ${declaredKind}, not an ${codeTrigger}`;
       return { info: refInfo, message };
     }
+    if (isStepTarget(source)) {
+      return {
+        info: refInfo,
+        message: diagnosticText(
+          `no step named '${name}' to compensate here`,
+          COMPENSATION_REACH_NOTE,
+        ),
+      };
+    }
     const isHost = isOnHandler(source) && refInfo.property === 'host';
     const isGotoTarget =
       isGotoStatement(source) && refInfo.property === 'target';
@@ -144,8 +157,7 @@ export class BpmnScriptLinker extends DefaultLinker {
           ? ['note: a boundary event attaches to an activity in its own scope']
           : crossesHandler
             ? [
-                'note: a goto cannot cross an event handler boundary',
-                "note: an event handler's steps run only when its event fires",
+                "note: a goto cannot cross an event handler boundary, since an event handler's steps run only when its event fires",
               ]
             : ['note: a goto cannot cross a subprocess boundary'];
         return {

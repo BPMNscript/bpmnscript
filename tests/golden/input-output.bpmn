@@ -104,12 +104,20 @@ execution.setVariable("allowanceBase", base)
         <operaton:out source="paymentReference" target="paymentReference" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_AuditClaim_PayOut</bpmn:incoming>
-      <bpmn:outgoing>Flow_PayOut_ClaimSettled</bpmn:outgoing>
+      <bpmn:outgoing>Flow_PayOut_ReviewClaim</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:callActivity id="ReviewClaim" name="Review the claim in the case" operaton:caseRef="claim-review" operaton:caseBinding="version" operaton:caseVersion="2" operaton:caseTenantId="acme">
+      <bpmn:extensionElements>
+        <operaton:in source="claimTotal" target="claimTotal" />
+        <operaton:out source="reviewVerdict" target="reviewVerdict" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_PayOut_ReviewClaim</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReviewClaim_ClaimSettled</bpmn:outgoing>
     </bpmn:callActivity>
     <bpmn:endEvent id="ClaimSettled">
-      <bpmn:incoming>Flow_PayOut_ClaimSettled</bpmn:incoming>
+      <bpmn:incoming>Flow_ReviewClaim_ClaimSettled</bpmn:incoming>
     </bpmn:endEvent>
-    <bpmn:subProcess id="EventSubProcess_expense-reimbursement_7" triggeredByEvent="true">
+    <bpmn:subProcess id="EventSubProcess_expense-reimbursement_8" triggeredByEvent="true">
       <bpmn:startEvent id="RecallNoted">
         <bpmn:outgoing>Flow_RecallNoted_RecordRecall</bpmn:outgoing>
         <bpmn:messageEventDefinition messageRef="Message_ClaimRecalled" />
@@ -129,7 +137,8 @@ execution.setVariable("allowanceBase", base)
     <bpmn:sequenceFlow id="Flow_RateAllowance_ConvertAllowance" sourceRef="RateAllowance" targetRef="ConvertAllowance" />
     <bpmn:sequenceFlow id="Flow_ConvertAllowance_AuditClaim" sourceRef="ConvertAllowance" targetRef="AuditClaim" />
     <bpmn:sequenceFlow id="Flow_AuditClaim_PayOut" sourceRef="AuditClaim" targetRef="PayOut" />
-    <bpmn:sequenceFlow id="Flow_PayOut_ClaimSettled" sourceRef="PayOut" targetRef="ClaimSettled" />
+    <bpmn:sequenceFlow id="Flow_PayOut_ReviewClaim" sourceRef="PayOut" targetRef="ReviewClaim" />
+    <bpmn:sequenceFlow id="Flow_ReviewClaim_ClaimSettled" sourceRef="ReviewClaim" targetRef="ClaimSettled" />
   </bpmn:process>
   <bpmn:message id="Message_ClaimRecalled" name="ClaimRecalled" />
   <bpmndi:BPMNDiagram id="BPMNDiagram_expense-reimbursement">
@@ -152,10 +161,13 @@ execution.setVariable("allowanceBase", base)
       <bpmndi:BPMNShape id="PayOut_di" bpmnElement="PayOut">
         <dc:Bounds x="1675" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="ClaimSettled_di" bpmnElement="ClaimSettled">
-        <dc:Bounds x="1857" y="52" width="36" height="36" />
+      <bpmndi:BPMNShape id="ReviewClaim_di" bpmnElement="ReviewClaim">
+        <dc:Bounds x="1825" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="EventSubProcess_expense-reimbursement_7_di" bpmnElement="EventSubProcess_expense-reimbursement_7" isExpanded="true">
+      <bpmndi:BPMNShape id="ClaimSettled_di" bpmnElement="ClaimSettled">
+        <dc:Bounds x="2007" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EventSubProcess_expense-reimbursement_8_di" bpmnElement="EventSubProcess_expense-reimbursement_8" isExpanded="true">
         <dc:Bounds x="25" y="310" width="550" height="220" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_ClaimSubmitted_ReviewReceipts_di" bpmnElement="Flow_ClaimSubmitted_ReviewReceipts">
@@ -178,9 +190,13 @@ execution.setVariable("allowanceBase", base)
         <di:waypoint x="1625" y="70" />
         <di:waypoint x="1675" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_PayOut_ClaimSettled_di" bpmnElement="Flow_PayOut_ClaimSettled">
+      <bpmndi:BPMNEdge id="Flow_PayOut_ReviewClaim_di" bpmnElement="Flow_PayOut_ReviewClaim">
         <di:waypoint x="1775" y="70" />
-        <di:waypoint x="1857" y="70" />
+        <di:waypoint x="1825" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReviewClaim_ClaimSettled_di" bpmnElement="Flow_ReviewClaim_ClaimSettled">
+        <di:waypoint x="1925" y="70" />
+        <di:waypoint x="2007" y="70" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="RecallNoted_di" bpmnElement="RecallNoted">
         <dc:Bounds x="132" y="402" width="36" height="36" />

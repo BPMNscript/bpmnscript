@@ -96,7 +96,7 @@ export const BLOCK_HOSTS: ReadonlyArray<
   ],
   [
     'attempt',
-    'an attempt block',
+    "an 'attempt' block",
     (c) => `process p { attempt S { ${c} } { user U } }`,
     (i) => `process p { attempt S(${i}) { user U } }`,
   ],
@@ -142,6 +142,7 @@ export const BLOCK_HOSTS: ReadonlyArray<
 
 /** No handler: a boundary event carries no parameters, and `BpmnParse.checkActivityInputOutputSupported` refuses them on an event sub-process. */
 export const PARAMETER_HOSTS = new Set([
+  'end',
   'user',
   'service',
   'script',
@@ -152,6 +153,9 @@ export const PARAMETER_HOSTS = new Set([
   'subprocess',
   'attempt',
   'call',
+  'throw',
+  'emit',
+  'await',
 ]);
 
 export const FORM_HOSTS = new Set(['start', 'user']);

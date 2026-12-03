@@ -3,11 +3,13 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { xmlToIr, astToIr, isGateway } from '@bpmn-script/transform';
+import { xmlToIr, astToIr, irToXml, isGateway } from '@bpmn-script/transform';
 import type { BpmnProcess } from '@bpmn-script/transform';
 
+import { compareModels } from './helpers/model-equivalence.js';
 import { realNodeReachability } from './helpers/real-node-reachability.js';
 import {
+  onlyProcess,
   parseToAst,
   printDsl,
   roundTrip,
@@ -80,15 +82,114 @@ describe('structured control flow survives the round trip as written', () => {
       ].join('\n'),
     );
   });
+
+  // A parallel gateway fires only once an execution has arrived on every
+  // incoming flow, so each fork must take exactly one.
+  it.each([
+    {
+      title: 'a `do` body opening with a parallel',
+      source: [
+        'process P {',
+        '  var x: any',
+        '  start S',
+        '  do {',
+        '    parallel {',
+        '      {',
+        '        user D',
+        '      }',
+        '      {',
+        '        user F',
+        '      }',
+        '    }',
+        '  } while (x)',
+        '  end E',
+        '}',
+        '',
+      ],
+      incoming: { Gateway_P_1_0_fork: 1, Gateway_P_1_0_join: 2 },
+    },
+    {
+      title: 'two starts before a parallel',
+      source: [
+        'process P {',
+        '  start A message("a")',
+        '  start B message("b")',
+        '  parallel {',
+        '    {',
+        '      user X',
+        '    }',
+        '    {',
+        '      user Y',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ],
+      incoming: { Gateway_P_2_fork: 1, Gateway_P_2_join: 2 },
+    },
+    {
+      title: 'routes before a parallel',
+      source: [
+        'process P {',
+        '  var c: any',
+        '  user X then {',
+        '    if (c) {',
+        '      user A',
+        '    }',
+        '    else {',
+        '      user B',
+        '    }',
+        '  }',
+        '  parallel {',
+        '    {',
+        '      user C',
+        '    }',
+        '    {',
+        '      user D',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ],
+      incoming: { Gateway_P_1_fork: 1, Gateway_P_1_join: 2 },
+    },
+  ])(
+    '$title enters its fork through a merge, so the fork waits for one arrival, and prints back',
+    async ({ source, incoming }) => {
+      const run = await roundTrip(source.join('\n'));
+      const parallelIncoming = (ir: BpmnProcess) =>
+        Object.fromEntries(
+          ir.flowElements
+            .filter((el) => el.kind === 'parallelGateway')
+            .map((el) => [
+              el.id,
+              ir.sequenceFlows.filter((f) => f.targetRef === el.id).length,
+            ]),
+        );
+      expect({
+        incoming: parallelIncoming(run.ir1),
+        dsl: run.dsl,
+        comparison: compareModels(run.ir1, run.ir3).level,
+      }).toEqual({
+        incoming,
+        dsl: source.join('\n'),
+        comparison: 'same',
+      });
+    },
+  );
 });
 
 // Every edge in this fixture has a `goto` form; edges with none belong to the
 // goto-fallback suite.
 it('goto degradation keeps every authored node, edge and condition over two round trips', async () => {
-  const { ir: irImport } = await xmlToIr(read('golden/unstructured-goto.bpmn'));
+  const {
+    processes: [irImport],
+  } = await xmlToIr(read('golden/unstructured-goto.bpmn'));
   const degradedDsl = printDsl(irImport);
-  const irReDesugared = astToIr(await parseToAst(degradedDsl));
-  const irSecondRound = astToIr(await parseToAst(printDsl(irReDesugared)));
+  const irReDesugared = onlyProcess(astToIr(await parseToAst(degradedDsl)));
+  const irSecondRound = onlyProcess(
+    astToIr(await parseToAst(printDsl(irReDesugared))),
+  );
 
   // A chain only one branch enters prints inline in that branch.
   expect(degradedDsl).toBe(
@@ -98,9 +199,9 @@ it('goto degradation keeps every authored node, edge and condition over two roun
       '  var route: any',
       '  start Start',
       '  user Intake(assignee: "demo")',
-      '  if (route == "A") {',
+      '  if (route == "A") (label: "Route A") {',
       '    user Alpha(assignee: "demo")',
-      '    if (retry == true) {',
+      '    if (retry == true) (label: "Route B") {',
       '    } else {',
       '      end Done',
       '    }',
@@ -741,7 +842,9 @@ describe('two-pass round trip: printed expression text stays engine-runnable and
     expect(dsl2).toBe(dsl1);
 
     const [ir1, ir2] = await Promise.all(
-      [xml1, xml2].map(async (xml) => (await xmlToIr(xml)).ir),
+      [xml1, xml2].map(async (xml) =>
+        onlyProcess((await xmlToIr(xml)).processes),
+      ),
     );
     const owned = (id: string): string =>
       id === 'EndEvent_Boundary_Host_condition' ? 'EndEvent_p' : id;
@@ -753,5 +856,72 @@ describe('two-pass round trip: printed expression text stays engine-runnable and
         pair.split('->').map(owned).join('->'),
       ),
     );
+  });
+});
+
+describe('a #{...} body prints as DSL and rebuilds as ${...}', () => {
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ' +
+    'xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test">\n' +
+    '  <bpmn:process id="P" isExecutable="true" operaton:historyTimeToLive="P30D">\n' +
+    '    <bpmn:startEvent id="S" />\n' +
+    '    <bpmn:exclusiveGateway id="G" default="f3" />\n' +
+    '    <bpmn:userTask id="Review" operaton:assignee="demo">\n' +
+    '      <bpmn:multiInstanceLoopCharacteristics>\n' +
+    '        <bpmn:loopCardinality>#{lineCount}</bpmn:loopCardinality>\n' +
+    '        <bpmn:completionCondition>#{done}</bpmn:completionCondition>\n' +
+    '      </bpmn:multiInstanceLoopCharacteristics>\n' +
+    '    </bpmn:userTask>\n' +
+    '    <bpmn:endEvent id="E1" />\n' +
+    '    <bpmn:endEvent id="E2" />\n' +
+    '    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="G" />\n' +
+    '    <bpmn:sequenceFlow id="f2" sourceRef="G" targetRef="Review">\n' +
+    '      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">#{amount &gt; 1}</bpmn:conditionExpression>\n' +
+    '    </bpmn:sequenceFlow>\n' +
+    '    <bpmn:sequenceFlow id="f3" sourceRef="G" targetRef="E2" />\n' +
+    '    <bpmn:sequenceFlow id="f4" sourceRef="Review" targetRef="E1" />\n' +
+    '  </bpmn:process>\n' +
+    '</bpmn:definitions>\n';
+
+  it('a flow condition, a loop count and a completion condition print with their variables declared, rebuild as ${...} and warn once each', async () => {
+    const imported = await xmlToIr(xml);
+    const importedIr = onlyProcess(imported.processes);
+    expect(imported.warnings.map((w) => [w.elementId, w.category])).toEqual([
+      ['Review', 'rewritten'],
+      ['Review', 'rewritten'],
+      ['f2', 'rewritten'],
+    ]);
+
+    const dsl = printDsl(importedIr);
+    expect(
+      dsl.split('\n').filter((line) => /var |amount|Review/.test(line)),
+    ).toEqual([
+      '  var amount: any',
+      '  var done: any',
+      '  var lineCount: any',
+      '  if (amount > 1) {',
+      '    user Review for lineCount until (done)(assignee: "demo")',
+    ]);
+    expect((await validate(dsl)).diagnostics.map((d) => d.message)).toEqual([]);
+
+    const rebuilt = onlyProcess(astToIr(await parseToAst(dsl)));
+    const rebuiltXml = await irToXml([rebuilt]);
+    for (const text of [
+      '>${amount &gt; 1}</bpmn:conditionExpression>',
+      '>${lineCount}</bpmn:loopCardinality>',
+      '>${done}</bpmn:completionCondition>',
+    ]) {
+      expect(rebuiltXml).toContain(text);
+    }
+
+    const report = compareModels(importedIr, rebuilt);
+    expect(report.differences).toEqual([]);
+    expect(report.normalizations.flatMap((applied) => applied.names)).toEqual([
+      'synthesized-ids',
+      'pass-through-gateways',
+      'element-order',
+      'expression-parse-trees',
+    ]);
   });
 });

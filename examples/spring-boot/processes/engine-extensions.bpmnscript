@@ -2,7 +2,7 @@ process engine-extensions(label: "Engine extension surface") {
   start ExtensionsRequested
 
   service RecordMarkers(label: "Record the lifecycle markers", class: "com.example.demo.LogDelegate") {
-    field marker = "recorded-${1+1}"
+    field marker = "\${1+1}"
     on start(class: "com.example.demo.RecordingExecutionListener") {
       field marker = "${execution.processInstanceId}"
     }

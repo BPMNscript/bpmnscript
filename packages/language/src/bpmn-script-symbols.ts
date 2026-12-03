@@ -31,7 +31,10 @@ export class BpmnScriptNodeKindProvider extends DefaultNodeKindProvider {
   }
 }
 
-/** A handler is named by its header; `alongside` tells two on one host apart. */
+/**
+ * A handler with a name is listed under it; any other is named by its header,
+ * where `alongside` tells two on one host apart.
+ */
 export class BpmnScriptDocumentSymbolProvider extends DefaultDocumentSymbolProvider {
   protected override getSymbol(
     document: LangiumDocument,
@@ -42,10 +45,14 @@ export class BpmnScriptDocumentSymbolProvider extends DefaultDocumentSymbolProvi
     }
     const text = astNode.$cstNode.text;
     const headerEnd = text.indexOf('{');
-    const name = (headerEnd === -1 ? text : text.slice(0, headerEnd)).trim();
+    const name =
+      astNode.name ??
+      (headerEnd === -1 ? text : text.slice(0, headerEnd)).trim();
     const selection =
-      GrammarUtils.findNodeForProperty(astNode.$cstNode, 'trigger') ??
-      astNode.$cstNode;
+      GrammarUtils.findNodeForProperty(
+        astNode.$cstNode,
+        astNode.name === undefined ? 'trigger' : 'name',
+      ) ?? astNode.$cstNode;
     return [
       {
         kind: this.nodeKindProvider.getSymbolKind(astNode),

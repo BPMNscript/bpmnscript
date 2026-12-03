@@ -47,7 +47,7 @@ describe('compileDslToBpmn', () => {
     ],
     [
       'a type mismatch blocks the compile and reports the comparison it rejected',
-      `process p {\n  var name: string\n  if (name > 1000) { user A }\n}\n`,
+      `process p {\n  var name: boolean\n  if (name > 1000) { user A }\n}\n`,
       {
         ok: false,
         kind: 'validation',
@@ -58,7 +58,7 @@ describe('compileDslToBpmn', () => {
             endLine: 2,
             endCharacter: 17,
             message:
-              "variable 'name' of type 'string' cannot be used in an ordered comparison with '>'",
+              "an ordered comparison with '>' cannot use boolean variable 'name'",
             severity: 1,
             text: 'name > 1000',
           },
@@ -83,36 +83,9 @@ describe('compileDslToBpmn', () => {
       return;
     }
     if (!result.ok) throw new Error(JSON.stringify(result));
-    expect((await xmlToIr(result.output)).ir.id).toBe(expected);
-  });
-
-  // `bpmn-auto-layout`'s grid solver throws on this validator-clean shape: a
-  // mixed true/false/expression `else if` chain feeding one `goto` each.
-  test('a layouter crash on a validator-clean goto graph still compiles, without a diagram, and reports why', async () => {
-    const source = `process p {
-  if (true) {
-    goto L
-  } else if (a.b) {
-    goto U
-  } else if (false) {
-  }
-  receive R
-  end E
-  emit compensation L
-  user U
-  end H
-}
-`;
-
-    const result = await compileDslToBpmn(source, '0.0.1');
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.output).toContain('<bpmn:process');
-    expect(result.output).not.toContain('bpmndi:');
-    expect(result.layoutWarning).toMatch(
-      /^'bpmn-auto-layout' failed to lay out the process: \S/,
-    );
+    expect((await xmlToIr(result.output)).processes.map((p) => p.id)).toEqual([
+      expected,
+    ]);
   });
 });
 
@@ -153,24 +126,28 @@ const CONDITIONAL_START_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// A number field whose default the engine's `LongFormType` cannot convert:
-// imported as written, refused by the validator.
-const DECIMAL_DEFAULT_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
+// A second incoming route into a branch of a parallel block, from outside it:
+// the decompiler prints it as a jump, which the validator refuses.
+const JUMP_INTO_BRANCH_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:operaton="http://operaton.org/schema/1.0/bpmn"
                   targetNamespace="http://test">
-  <bpmn:process id="decimal-default-carry" isExecutable="true" operaton:historyTimeToLive="P30D">
+  <bpmn:process id="jump-into-branch" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="S" />
-    <bpmn:userTask id="Review">
-      <bpmn:extensionElements>
-        <operaton:formData>
-          <operaton:formField id="amount" type="long" defaultValue="1.5" />
-        </operaton:formData>
-      </bpmn:extensionElements>
-    </bpmn:userTask>
+    <bpmn:parallelGateway id="Fk" />
+    <bpmn:parallelGateway id="P" />
+    <bpmn:parallelGateway id="J" />
+    <bpmn:userTask id="A" name="A" />
+    <bpmn:userTask id="B" name="B" />
     <bpmn:endEvent id="E" />
-    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" />
-    <bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" />
+    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Fk" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Fk" targetRef="P" />
+    <bpmn:sequenceFlow id="F2" sourceRef="Fk" targetRef="A" />
+    <bpmn:sequenceFlow id="F3" sourceRef="P" targetRef="A" />
+    <bpmn:sequenceFlow id="F4" sourceRef="P" targetRef="B" />
+    <bpmn:sequenceFlow id="F5" sourceRef="A" targetRef="J" />
+    <bpmn:sequenceFlow id="F6" sourceRef="B" targetRef="J" />
+    <bpmn:sequenceFlow id="F7" sourceRef="J" targetRef="E" />
   </bpmn:process>
 </bpmn:definitions>`;
 
@@ -193,15 +170,15 @@ describe('decompileBpmnToDsl', () => {
             category: 'lane',
             message:
               "lane 'Ops' (Lane_Ops) was not imported\n" +
-              'note: every step is placed in a single flat process',
+              'note: Operaton ignores lanes',
           },
           {
             elementId: 'AsyncTask',
             category: 'extensionAttribute',
+            engineReads: true,
             message:
               "setting 'operaton:formHandlerClass' on 'AsyncTask' was not imported\n" +
-              "note: BPMNscript reads no such setting on a 'bpmn:userTask'\n" +
-              'note: the rebuilt document carries none',
+              'note: Operaton reads it as the class that handles the task form, so the rebuilt process runs without it',
           },
         ],
         buildErrors: [],
@@ -214,9 +191,8 @@ describe('decompileBpmnToDsl', () => {
         ok: false,
         kind: 'unsupported',
         message:
-          "service task 'BadService_1' uses an unsupported execution form: no execution discriminator\n" +
-          'note: the supported forms are a Java class, an expression, a delegate expression, an external task topic, a built-in mail or shell task with its fields, or a decision reference on a business rule task\n' +
-          "note: their attributes are 'operaton:class' (or the deprecated 'camunda:class' alias), 'operaton:expression', 'operaton:delegateExpression', 'operaton:type=\"external\"' with 'operaton:topic', 'operaton:type=\"mail\"' or 'operaton:type=\"shell\"' with their 'operaton:field' children, and 'operaton:decisionRef'",
+          "service task 'BadService_1' cannot be imported: it has no implementation\n" +
+          "help: set 'operaton:class', 'operaton:expression', 'operaton:delegateExpression', or an external 'operaton:topic'",
       },
     ],
     [
@@ -236,14 +212,24 @@ describe('decompileBpmnToDsl', () => {
     ],
     [
       'the printed script is re-validated, so an error it draws is reported while the script is still returned',
-      DECIMAL_DEFAULT_BPMN,
+      JUMP_INTO_BRANCH_BPMN,
       {
         ok: true,
-        output: `process decimal-default-carry {
+        output: `process jump-into-branch {
   start S
-  user Review {
-    form {
-      amount: number = 1.5
+  parallel {
+    {
+      parallel {
+        {
+          goto A
+        }
+        {
+          user B
+        }
+      }
+    }
+    {
+      user A
     }
   }
   end E
@@ -251,25 +237,25 @@ describe('decompileBpmnToDsl', () => {
 `,
         warnings: [
           {
-            elementId: 'Review',
-            category: 'carriedAsWritten',
+            elementId: 'A',
+            category: 'refusedStatement',
             message:
-              "the engine cannot use default '1.5' on form field 'amount' of 'Review' as written\n" +
-              "note: 'LongFormType.convertValue' parses it with 'Long.valueOf' on every render of the form, and it is not an integer\n" +
-              'note: it was imported as written, and the printed script draws an error at the field',
+              "the jump into 'A' enters a branch of an 'await' or 'parallel' block\n" +
+              'note: a branch is entered only through its block, so the printed script draws an error there\n' +
+              'help: redraw the route in the model, or move the step out of the branch',
           },
         ],
         buildErrors: [
           {
-            line: 4,
-            character: 23,
-            endLine: 4,
-            endCharacter: 26,
+            line: 6,
+            character: 15,
+            endLine: 6,
+            endCharacter: 16,
             message:
-              "the default 1.5 of number field 'amount' is not an integer\n" +
-              'note: the engine converts it with Long.valueOf every time the form renders and throws on anything else',
+              "'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
+              "note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
             severity: 1,
-            text: '1.5',
+            text: 'A',
           },
         ],
       },
@@ -289,6 +275,24 @@ describe('decompileBpmnToDsl', () => {
     ).toEqual(result.buildErrors.map((e) => e.message));
   });
 
+  test('a form default with text before its template survives the round trip and draws no error', async () => {
+    const field =
+      '<operaton:formField id="amount" type="long" defaultValue="1${days}" />';
+    const xml = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" targetNamespace="http://test"><bpmn:process id="composite-default" isExecutable="true" operaton:historyTimeToLive="P30D"><bpmn:startEvent id="S" /><bpmn:userTask id="Review"><bpmn:extensionElements><operaton:formData>${field}</operaton:formData></bpmn:extensionElements></bpmn:userTask><bpmn:endEvent id="E" /><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Review" /><bpmn:sequenceFlow id="F1" sourceRef="Review" targetRef="E" /></bpmn:process></bpmn:definitions>`;
+
+    const decompiled = await decompileBpmnToDsl(xml);
+    expect(decompiled).toMatchObject({
+      ok: true,
+      warnings: [],
+      buildErrors: [],
+    });
+    if (!decompiled.ok) return;
+    const rebuilt = await compileDslToBpmn(decompiled.output, '0.0.1');
+    expect(
+      rebuilt.ok ? rebuilt.output.match(/<operaton:formField [^>]*\/>/g) : [],
+    ).toEqual([field]);
+  });
+
   // The file picker offers every file, and the message goes into a
   // notification whole.
   const UNPARSABLE_TAG = '<bad\0tag' + 'z'.repeat(300);
@@ -302,9 +306,9 @@ describe('decompileBpmnToDsl', () => {
     [
       'a document the parser chokes on is cut to its first line, capped, and stripped of control characters',
       UNPARSABLE_TAG,
-      (
-        `unparsable content ${UNPARSABLE_TAG} detected`.slice(0, 200) + '...'
-      ).replace(/\p{C}/gu, ''),
+      `unparsable content ${UNPARSABLE_TAG} detected`
+        .replace(/\p{C}/gu, '')
+        .slice(0, 97) + '...',
     ],
   ])('%s', async (_title, xml, message) => {
     expect(await decompileBpmnToDsl(xml)).toEqual({

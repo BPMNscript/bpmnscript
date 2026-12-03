@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_order-settlement" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_order-settlement" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.0.0">
   <bpmn:process id="order-settlement" name="Order Settlement" isExecutable="true" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="OrderReceived">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="express" label="Express delivery" type="boolean" />
+        </operaton:formData>
+      </bpmn:extensionElements>
       <bpmn:outgoing>Flow_OrderReceived_RecordOrder</bpmn:outgoing>
     </bpmn:startEvent>
     <bpmn:task id="RecordOrder" name="Record the order">
@@ -29,16 +34,30 @@
       <bpmn:incoming>Flow_ConfirmPicking_RateRisk</bpmn:incoming>
       <bpmn:outgoing>Flow_RateRisk_ChooseCarrier</bpmn:outgoing>
     </bpmn:businessRuleTask>
-    <bpmn:businessRuleTask id="ChooseCarrier" name="Choose a carrier" operaton:class="com.example.orders.ChooseCarrierDelegate">
+    <bpmn:businessRuleTask id="ChooseCarrier" name="Choose a carrier" default="Flow_ChooseCarrier_default" operaton:class="com.example.orders.ChooseCarrierDelegate">
       <bpmn:incoming>Flow_RateRisk_ChooseCarrier</bpmn:incoming>
-      <bpmn:outgoing>Flow_ChooseCarrier_PriceShipping</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ChooseCarrier_ArrangeCourier</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ChooseCarrier_default</bpmn:outgoing>
     </bpmn:businessRuleTask>
+    <bpmn:userTask id="ArrangeCourier" name="Arrange a courier" operaton:assignee="demo">
+      <bpmn:incoming>Flow_ChooseCarrier_ArrangeCourier</bpmn:incoming>
+      <bpmn:outgoing>Flow_ArrangeCourier_PriceShipping</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="BookFreight" name="Book the freight" operaton:assignee="demo">
+      <bpmn:incoming>Flow_ChooseCarrier_default</bpmn:incoming>
+      <bpmn:outgoing>Flow_BookFreight_PriceShipping</bpmn:outgoing>
+    </bpmn:userTask>
     <bpmn:businessRuleTask id="PriceShipping" name="Price the shipping" operaton:decisionRef="shippingTariff" operaton:decisionRefBinding="version" operaton:decisionRefVersion="3">
-      <bpmn:incoming>Flow_ChooseCarrier_PriceShipping</bpmn:incoming>
-      <bpmn:outgoing>Flow_PriceShipping_ForwardSettlement</bpmn:outgoing>
+      <bpmn:incoming>Flow_ArrangeCourier_PriceShipping</bpmn:incoming>
+      <bpmn:incoming>Flow_BookFreight_PriceShipping</bpmn:incoming>
+      <bpmn:outgoing>Flow_PriceShipping_CheckCustoms</bpmn:outgoing>
+    </bpmn:businessRuleTask>
+    <bpmn:businessRuleTask id="CheckCustoms" name="Check the customs rules" operaton:decisionRef="customsRules" operaton:decisionRefBinding="versionTag" operaton:decisionRefVersionTag="2024.1" operaton:decisionRefTenantId="acme">
+      <bpmn:incoming>Flow_PriceShipping_CheckCustoms</bpmn:incoming>
+      <bpmn:outgoing>Flow_CheckCustoms_ForwardSettlement</bpmn:outgoing>
     </bpmn:businessRuleTask>
     <bpmn:endEvent id="ForwardSettlement">
-      <bpmn:incoming>Flow_PriceShipping_ForwardSettlement</bpmn:incoming>
+      <bpmn:incoming>Flow_CheckCustoms_ForwardSettlement</bpmn:incoming>
       <bpmn:messageEventDefinition messageRef="Message_PaymentSettled" operaton:class="com.example.orders.PublishSettlementDelegate" />
     </bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_OrderReceived_RecordOrder" sourceRef="OrderReceived" targetRef="RecordOrder" />
@@ -47,9 +66,15 @@
     <bpmn:sequenceFlow id="Flow_AwaitSettlement_AwaitPickingSlot" sourceRef="AwaitSettlement" targetRef="AwaitPickingSlot" />
     <bpmn:sequenceFlow id="Flow_AwaitPickingSlot_ConfirmPicking" sourceRef="AwaitPickingSlot" targetRef="ConfirmPicking" />
     <bpmn:sequenceFlow id="Flow_ConfirmPicking_RateRisk" sourceRef="ConfirmPicking" targetRef="RateRisk" />
+    <bpmn:sequenceFlow id="Flow_ChooseCarrier_ArrangeCourier" name="express" sourceRef="ChooseCarrier" targetRef="ArrangeCourier">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${express}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ChooseCarrier_default" sourceRef="ChooseCarrier" targetRef="BookFreight" />
     <bpmn:sequenceFlow id="Flow_RateRisk_ChooseCarrier" sourceRef="RateRisk" targetRef="ChooseCarrier" />
-    <bpmn:sequenceFlow id="Flow_ChooseCarrier_PriceShipping" sourceRef="ChooseCarrier" targetRef="PriceShipping" />
-    <bpmn:sequenceFlow id="Flow_PriceShipping_ForwardSettlement" sourceRef="PriceShipping" targetRef="ForwardSettlement" />
+    <bpmn:sequenceFlow id="Flow_ArrangeCourier_PriceShipping" sourceRef="ArrangeCourier" targetRef="PriceShipping" />
+    <bpmn:sequenceFlow id="Flow_BookFreight_PriceShipping" sourceRef="BookFreight" targetRef="PriceShipping" />
+    <bpmn:sequenceFlow id="Flow_PriceShipping_CheckCustoms" sourceRef="PriceShipping" targetRef="CheckCustoms" />
+    <bpmn:sequenceFlow id="Flow_CheckCustoms_ForwardSettlement" sourceRef="CheckCustoms" targetRef="ForwardSettlement" />
   </bpmn:process>
   <bpmn:message id="Message_PaymentSettled" name="PaymentSettled" />
   <bpmn:message id="Message_PickingSlotReady" name="PickingSlotReady" />
@@ -79,11 +104,20 @@
       <bpmndi:BPMNShape id="ChooseCarrier_di" bpmnElement="ChooseCarrier">
         <dc:Bounds x="1075" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="PriceShipping_di" bpmnElement="PriceShipping">
+      <bpmndi:BPMNShape id="ArrangeCourier_di" bpmnElement="ArrangeCourier">
         <dc:Bounds x="1225" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="PriceShipping_di" bpmnElement="PriceShipping">
+        <dc:Bounds x="1375" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="CheckCustoms_di" bpmnElement="CheckCustoms">
+        <dc:Bounds x="1525" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="ForwardSettlement_di" bpmnElement="ForwardSettlement">
-        <dc:Bounds x="1407" y="52" width="36" height="36" />
+        <dc:Bounds x="1707" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BookFreight_di" bpmnElement="BookFreight">
+        <dc:Bounds x="1225" y="170" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_OrderReceived_RecordOrder_di" bpmnElement="Flow_OrderReceived_RecordOrder">
         <di:waypoint x="93" y="70" />
@@ -113,13 +147,31 @@
         <di:waypoint x="1025" y="70" />
         <di:waypoint x="1075" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_ChooseCarrier_PriceShipping_di" bpmnElement="Flow_ChooseCarrier_PriceShipping">
+      <bpmndi:BPMNEdge id="Flow_ChooseCarrier_ArrangeCourier_di" bpmnElement="Flow_ChooseCarrier_ArrangeCourier">
         <di:waypoint x="1175" y="70" />
         <di:waypoint x="1225" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_PriceShipping_ForwardSettlement_di" bpmnElement="Flow_PriceShipping_ForwardSettlement">
+      <bpmndi:BPMNEdge id="Flow_ChooseCarrier_default_di" bpmnElement="Flow_ChooseCarrier_default">
+        <di:waypoint x="1125" y="110" />
+        <di:waypoint x="1125" y="210" />
+        <di:waypoint x="1225" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ArrangeCourier_PriceShipping_di" bpmnElement="Flow_ArrangeCourier_PriceShipping">
         <di:waypoint x="1325" y="70" />
-        <di:waypoint x="1407" y="70" />
+        <di:waypoint x="1375" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_PriceShipping_CheckCustoms_di" bpmnElement="Flow_PriceShipping_CheckCustoms">
+        <di:waypoint x="1475" y="70" />
+        <di:waypoint x="1525" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_CheckCustoms_ForwardSettlement_di" bpmnElement="Flow_CheckCustoms_ForwardSettlement">
+        <di:waypoint x="1625" y="70" />
+        <di:waypoint x="1707" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_BookFreight_PriceShipping_di" bpmnElement="Flow_BookFreight_PriceShipping">
+        <di:waypoint x="1325" y="210" />
+        <di:waypoint x="1425" y="210" />
+        <di:waypoint x="1425" y="110" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

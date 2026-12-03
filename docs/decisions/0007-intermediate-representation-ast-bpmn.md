@@ -10,8 +10,9 @@ decision-makers: Marlon Kranz
 
 BPMNscript compiles DSL source to BPMN 2.0 XML and decompiles BPMN 2.0 XML back to DSL source.
 The two directions are not mirror images.
-The DSL AST is block-structured (`if`, `while`, `parallel`, nested statements); BPMN is a flat graph of flow nodes and sequence flows.
-Compiling turns blocks into a gateway graph; decompiling recovers block structure from an arbitrary graph.
+The DSL AST is block-structured (`if`, `while`, `parallel`, nested statements).
+BPMN is a flat graph of flow nodes and sequence flows.
+Compiling turns blocks into a gateway graph, and decompiling recovers block structure from an arbitrary graph.
 
 Should both directions route through a shared intermediate representation (IR), or should each convert directly between the AST and BPMN XML?
 
@@ -33,11 +34,12 @@ Should both directions route through a shared intermediate representation (IR), 
 Chosen option: an IR between the AST and BPMN XML.
 
 The IR is a small, statically typed graph: flow elements and sequence flows over a closed set of node kinds.
-Gateway synthesis (`astToIr`) and structural recovery (`irToDsl`) both operate on it, isolated from Langium's AST and from moddle's dynamically typed, diagram-carrying objects.
+Its unit is a document, the non-empty ordered list of the executable processes of one file (`BpmnDocument`), and each process is one such graph ([ADR-0036](0036-several-processes-in-one-file.md)).
+Gateway synthesis (`astToIr`) and structural recovery (`irToDsl`) both operate on it, process by process, isolated from Langium's AST and from moddle's dynamically typed, diagram-carrying objects.
 Because both directions share it, the round-trip is verified against one representation rather than two.
 
 Portability across execution engines is a non-goal.
-The project targets Operaton (ADR-0008), so the IR is not abstracted for other engines.
+The project targets Operaton ([ADR-0008](0008-fork-camunda-moddle-extension.md)), so the IR is not abstracted for other engines.
 It models the semantics Operaton executes under field names that carry no vendor prefix, with attributes that vary only at serialization, such as `targetNamespace`, attached at the IR-to-XML boundary rather than stored in the IR.
 
 ### Consequences

@@ -28,6 +28,16 @@ const ROWS: Row[] = [
     "a user task 'Review': Review the invoice",
   ],
   [
+    "a named handler's own name shows an event handler",
+    'process p {\n  user A\n  on error <|>H { end Rolled }\n  on H: timer("PT1H") { end Late }\n}',
+    "an event handler 'H'",
+  ],
+  [
+    'a host reference to a named handler resolves to the same content',
+    'process p {\n  user A\n  on error H { end Rolled }\n  on <|>H: timer("PT1H") { end Late }\n}',
+    "an event handler 'H'",
+  ],
+  [
     'a name in backticks shows the bare id its goto resolves to',
     'process p {\n  user `Task.1`\n  goto <|>`Task.1`\n}',
     "a user task 'Task.1'",
@@ -40,7 +50,7 @@ const ROWS: Row[] = [
   [
     'an attempt block names itself an attempt block, not a subprocess',
     'process p {\n  attempt <|>Pay(label: "Pay the invoice") { }\n}',
-    "an attempt block 'Pay': Pay the invoice",
+    "an 'attempt' block 'Pay': Pay the invoice",
   ],
   [
     'a declared error shows its code kind, name and message',
@@ -63,6 +73,16 @@ const ROWS: Row[] = [
     "a user task 'Review'\n\ndoc",
   ],
   ['a keyword shows nothing', 'process p {\n  <|>user Review\n}', undefined],
+  [
+    'stop states that the path ends with no end event',
+    'process p {\n  user Review\n  <|>stop\n}',
+    'ends this path with no end event: the step before it has no outgoing flow, which Operaton ends as it ends a path at an end event',
+  ],
+  [
+    "then states that the conditions sit on the step's own flows",
+    'process p {\n  var c: boolean\n  service S(class: "a.B") <|>then { if (c) { user A } }\n}',
+    "conditions on the step's own outgoing flows: Operaton takes every flow whose condition holds, and the else flow only when none does",
+  ],
   [
     'a trigger word shows nothing: it is soft, not a name or reference',
     'process p {\n  error E(message: "m")\n  on <|>error(E) { end Failed }\n}',

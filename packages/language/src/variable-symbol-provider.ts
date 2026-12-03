@@ -3,20 +3,36 @@
 import { AstUtils, type AstNode } from 'langium';
 import {
   isIoParameter,
+  isLiteralString,
   isOnHandler,
   isStartEvent,
   isUserTask,
   isVarDecl,
+  isVarRef,
+  type FormField,
   type Process,
   type VarType,
 } from './generated/ast.js';
-import { caughtBindingsOf } from './paren-items.js';
+import { caughtBindingsOf, settingsOf } from './paren-items.js';
 import {
   FIELD_DIRECTION,
+  FORM_PROPERTIES_WORD,
+  FORM_PROPERTY_EXPRESSION_KEY,
+  FORM_PROPERTY_UNTYPED,
+  FORM_PROPERTY_VARIABLE_KEY,
+  formPropertyVariableSource,
   formFieldVariableType,
   LOOP_VARIABLES,
   PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
 } from './vocabulary.js';
+
+/** Their names are keys the engine writes elsewhere, never process variables. */
+const KEY_DIRECTIONS: ReadonlySet<string> = new Set([
+  FIELD_DIRECTION,
+  PROPERTY_DIRECTION,
+  REQUEST_DIRECTION,
+]);
 
 export interface VariableSymbol {
   name: string;
@@ -52,6 +68,33 @@ export function isRepeated(node: AstNode): node is AstNode & RepeatSlots {
   );
 }
 
+/**
+ * A submitted form property is written to the variable `variable` names, else
+ * through `expression`, which writes no variable of its own, else to the
+ * variable named by its id.
+ */
+function formPropertySite(
+  field: FormField,
+): Omit<DeclaringSite, 'type'> | undefined {
+  const settings = settingsOf(field.items);
+  const variable = settings.find(
+    (setting) => setting.key === FORM_PROPERTY_VARIABLE_KEY,
+  )?.value;
+  if (isVarRef(variable) && variable.accessors.length === 0) {
+    return { node: variable, property: 'ref', name: variable.ref.$refText };
+  }
+  if (isLiteralString(variable)) {
+    return { node: variable, property: 'value', name: variable.value };
+  }
+  const source = formPropertyVariableSource(
+    variable !== undefined,
+    settings.some((setting) => setting.key === FORM_PROPERTY_EXPRESSION_KEY),
+  );
+  return source === 'id'
+    ? { node: field, property: 'id', name: field.id }
+    : undefined;
+}
+
 export class DefaultVariableSymbolProvider implements VariableSymbolProvider {
   /**
    * In precedence order: `var`, form field, catch binding, then parameters and
@@ -76,15 +119,16 @@ export class DefaultVariableSymbolProvider implements VariableSymbolProvider {
       if (isStartEvent(node) || isUserTask(node)) {
         for (const form of node.forms) {
           for (const field of form.fields) {
-            const type = formFieldVariableType(field.type);
-            if (type !== undefined) {
-              formFields.push({
-                node: field,
-                property: 'id',
-                name: field.id,
-                type,
-              });
-            }
+            const isProperty = form.kind === FORM_PROPERTIES_WORD;
+            const type =
+              isProperty && field.type === FORM_PROPERTY_UNTYPED
+                ? FORM_PROPERTY_UNTYPED
+                : formFieldVariableType(field.type);
+            if (type === undefined) continue;
+            const site = isProperty
+              ? formPropertySite(field)
+              : { node: field, property: 'id', name: field.id };
+            if (site !== undefined) formFields.push({ ...site, type });
           }
         }
       } else if (isOnHandler(node)) {
@@ -101,11 +145,7 @@ export class DefaultVariableSymbolProvider implements VariableSymbolProvider {
         }
       }
       if (isIoParameter(node)) {
-        // A field or property is not a process variable.
-        if (
-          node.direction !== FIELD_DIRECTION &&
-          node.direction !== PROPERTY_DIRECTION
-        ) {
+        if (!KEY_DIRECTIONS.has(node.direction)) {
           mapped.push({ node, property: 'name', name: node.name, type: 'any' });
         }
       } else if (isRepeated(node) && node.element !== undefined) {

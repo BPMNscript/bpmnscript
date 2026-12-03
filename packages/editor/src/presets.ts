@@ -23,7 +23,7 @@ export const PRESETS: readonly Preset[] = [
   src('order-handling'),
   bpmn('invoice-handwritten', 'tests/golden/invoice-approval-handwritten.bpmn'),
   bpmn('invoice-receipt', 'tests/fixtures/invoice-receipt.bpmn'),
-  bpmn('error-start', 'tests/fixtures/error-start.bpmn'),
+  bpmn('escalation-start', 'tests/fixtures/escalation-start.bpmn'),
   bpmn('service-no-binding', 'tests/golden/bad-service-task-no-binding.bpmn'),
 ];
 
