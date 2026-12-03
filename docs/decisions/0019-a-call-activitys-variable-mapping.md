@@ -50,6 +50,8 @@ The IR carries a `CallVariableMapper` tagged `class` or `delegateExpression` rat
 `CodeBinding`'s `expression` member has no counterpart on a call activity, because Operaton reads exactly two attributes there and declares no `operaton:variableMappingExpression`, so reusing the type would admit a third spelling that a hand-written validator rule then has to refuse.
 Its `fields` slot would be present and always empty, since that slot exists for the two behaviours Operaton injects into and a variable mapping is neither.
 
+A call to a case reads `operaton:in`, `operaton:out` and the business key the same way, so its `in` and `out` lines map as they do on a call to a process.
+`parseCallActivity` reads neither mapper attribute there, which leaves a case call no mapper ([ADR-0043](0043-what-a-call-or-decision-step-pins.md)).
 Two spellings on one call is an author-time error, delegated to `checkAtMostOneBinding` so the sentence is the one every other exclusive pair on the surface prints.
 Import cannot refuse the same shape: Operaton deploys and runs the document with the class, so under ADR-0012 there is no execution loss to refuse for, and the import takes the class and reports the dropped delegate as shadowed.
 There is no rule between a mapper and the call's `in` and `out` mappings, because the engine runs both.

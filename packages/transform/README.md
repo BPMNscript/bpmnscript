@@ -65,7 +65,7 @@ type FlowElement =
   | InclusiveGateway // kind: 'inclusiveGateway'  (+defaultFlowId?)
   | EventBasedGateway // kind: 'eventBasedGateway'
   | SubProcess // kind: 'subProcess'  (a nested FlowContainer; +element?: 'transaction'; +loop?)
-  | CallActivity // kind: 'callActivity'  (+calledElement, +binding?, +businessKey?, +mapper?, +inMappings?/outMappings?, +loop?)
+  | CallActivity // kind: 'callActivity'  (+calledElement, +calls?: 'case', +binding?, +tenantId?, +businessKey?, +mapper?, +inMappings?/outMappings?, +loop?)
   | IntermediateThrowEvent // kind: 'intermediateThrowEvent'  (an emit; +binding? on a message; +inputParameters?/outputParameters?)
   | IntermediateCatchEvent // kind: 'intermediateCatchEvent'  (an await; +inputParameters?/outputParameters?)
   | BoundaryEvent; // kind: 'boundaryEvent'  (attached to an activity in the same container; +cancelActivity?: false)
@@ -108,15 +108,20 @@ A `UserTask` also carries `taskListeners`, whose events are the six points of a 
 An `ExecutionListener` and a `TaskListener` carry exactly one binding, tagged `class`, `expression`, `delegateExpression`, or `script`, the first three being three of the forms a service task binds by and the fourth an inline script, which no service task takes.
 A flow's `takeListeners` are those bindings with no event, since the engine runs every listener on a flow when the flow is taken ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
-A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning and `mapDecisionResult`, legal only when `element` is `businessRule`), `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it), or `connector` (an `operaton:connector` extension element, written `service X(connector: "<id>")`).
+A `ServiceTask` binds to exactly one execution form, tagged by `binding.kind`: `class` (a Java delegate class, `operaton:class`), `expression`, `delegateExpression` (the DSL spells this one `delegate`), `external` (`operaton:type="external"` plus `operaton:topic`, written `service X(topic: "...")`), `decision` (`operaton:decisionRef` plus the shared version pinning, the optional `tenantId`, and `mapDecisionResult`, legal only when `element` is `businessRule`), `builtin` (`operaton:type="mail"`/`"shell"`, written `service X(type: "mail")`, a behaviour Operaton builds itself from the `fields` beside it), or `connector` (an `operaton:connector` extension element, written `service X(connector: "<id>")`).
 The connector variant carries a `connectorId` and, when present, `inputParameters` (the connector's request) and `outputParameters` (variables set from its response), both absent rather than empty ([ADR-0035](../../docs/decisions/0035-connector-bindings.md)).
+On a thrown message the exporter writes the connector into the message definition's extension elements, where the Connect plug-in reads it.
+
+A `CallActivity` and a decision binding pin their callee with a `CallableBinding`, a `VersionBinding` or `{ kind: 'versionTag'; versionTag }`, and an optional `tenantId` (text or an expression, absent for the caller's own tenant).
+A form reference keeps `VersionBinding`, since the engine refuses a version tag there.
+`calls: 'case'` on a `CallActivity` makes `calledElement` a case key, written as `operaton:caseRef`, with the binding attributes under their `case` names, while the version tag keeps the attribute `calledElementVersionTag` ([ADR-0043](../../docs/decisions/0043-what-a-call-or-decision-step-pins.md)).
 The external variant alone carries `taskPriority` (`operaton:taskPriority`, an integer or an expression), `properties` (an `operaton:properties` block keyed by `name`), and `errorMappings`, each an `ErrorMapping` of the `errorCode` a `bpmn:error` root is derived for and the `condition` an `operaton:errorEventDefinition` evaluates, since `BpmnParse.parseExternalServiceTask` reads the three and no other binding reaches it ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 `element` picks which of the three tags this node serializes to: absent for `bpmn:serviceTask`, `'send'` for `bpmn:sendTask`, `'businessRule'` for `bpmn:businessRuleTask`.
 The tagged union makes "more than one binding" unrepresentable at the type level and keeps every `switch (binding.kind)` exhaustive.
 A document naming more than one is resolved the way Operaton resolves it: `operaton:type` outranks the code attributes, then `class`, then `delegateExpression`, then `expression`, and on a business rule task an `operaton:decisionRef` outranks all of them.
 A `type` this surface cannot carry therefore refuses the document rather than falling back to a code attribute the engine would never reach, and whatever the winner shadows is dropped with a warning naming it.
 The `class`, `delegateExpression`, and `builtin` variants carry `fields`, a list of `FieldInjection` entries of a `name` and a `value`, and the first two carry them on a listener and a thrown message as well.
-A value opening with `${` or `#{` is exported as an `operaton:expression` child, unless `literal` is set, which marks text the engine injects as written and exports as a `stringValue` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
+A value holding `${` or `#{` anywhere is exported as an `operaton:expression` child, which the engine evaluates as a composite, unless `literal` is set, which marks text the engine injects as written and exports as a `stringValue` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 
 `SubProcess` is itself a `FlowContainer`, so the IR is recursive: a sub-process nests its own `flowElements` and `sequenceFlows` at any depth, and no sequence flow crosses a container boundary.
 `element` picks which of the two tags it serializes to, absent for `bpmn:subProcess` and `'transaction'` for `bpmn:transaction`, which the DSL writes with the `attempt` head.
@@ -139,6 +144,11 @@ A link pair is the one exception: no flow leaves a link throw and none enters a 
 The catch's id is the synthesized `Catch_<coord>` unless the `await` carries a name, which is what lets an imported catch keep the id it came with.
 
 A token appears at a `BoundaryEvent` while its host activity (named by `attachedToRef`, a flow element of the same container) is running, entering from the host when the trigger fires rather than by traversing a sequence flow into it.
+The host may be an event sub-process, whose id is the handler's name when the script gives it one ([ADR-0027](../../docs/decisions/0027-boundary-events-attached-to-an-activity.md)).
+The import takes an error, escalation, message, signal, timer or conditional boundary there and refuses a cancel or compensation one, and the printer names the handler only when a boundary attaches to it, picking a free name when its id is a minted form or clashes.
+
+An element with no outgoing flow is how the IR says a path stops: the engine ends the path there as it does at a none end event, and the compiler draws no end event for a `stop` ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
+Routes on a step are the step's own flows with a `conditionExpression` each and the activity's `defaultFlowId` for `else`, with no gateway and no join.
 [ADR-0014](../../docs/decisions/0014-restructure-the-ir-into-a-dsl-with-dominator-analysis.md) covers how the restructuring analysis treats that second control-flow entry, and [ADR-0027](../../docs/decisions/0027-boundary-events-attached-to-an-activity.md) the rest of the construct.
 `cancelActivity` mirrors `StartEvent.isInterrupting` in storing only the non-default `false`, an `alongside` boundary.
 
@@ -185,7 +195,7 @@ The namespace URI is swapped in the document's `xmlns` declarations before it is
 A file declaring both prefixes keeps what the engine runs: `Element.attributeNS`, `elementNS`, and `elementsNS` look under the camunda URI only when the operaton one finds nothing, per attribute name on one element and per child tag name under one parent.
 A `camunda:` attribute beside its `operaton:` twin, and every `camunda:` child sharing a tag name with an `operaton:` sibling, is left out with one `extensionAttribute` warning per element, so an `operaton:executionListener` beside a `camunda:executionListener` imports alone.
 Children the engine fetches by tag alone import under both spellings: list items, map entries, and an external task's `errorEventDefinition`.
-A connector is read under either prefix: a thrown message carrying one is refused, and two on one service, send, or business rule task are refused.
+A connector is read under either prefix, and two on one service, send, or business rule task are refused.
 
 `xmlToIr` turns CRLF and a lone CR into LF before it parses, as an XML parser does (XML 1.0 section 2.11) and Operaton's does, so script code, expression text and documentation reach the engine without a carriage return.
 A `&#13;` character reference is not a line end and stays.
@@ -234,7 +244,8 @@ A task also refuses on a class name that holds a `${` or `#{` expression, which 
 A delegate expression or a class name holding an expression on a task or a thrown message refuses as `ElementFailsEveryRunError` instead, since the engine instantiates the binding each time the element runs.
 A thrown message refuses on a binding shape this tool cannot read, a `mail`/`shell` type included, since BPMNscript carries a built-in type on a service, send, or business rule task alone ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
 A service, send, or business rule task without a decision reference refuses when it carries `operaton:resultVariable`, or the older `operaton:resultVariableName`, beside `operaton:class` or `operaton:delegateExpression`, which `BpmnParse.parseServiceTaskLike` refuses to deploy ([ADR-0017](../../docs/decisions/0017-service-task-bindings.md)).
-A business rule task refuses on an `operaton:decisionRefTenantId`, which pins the tenant `BpmnParse.parseTenantId` resolves the decision against, on an `operaton:mapDecisionResult` outside the four words the engine maps, empty included, and on a `decisionRefBinding` of `version` without a version or of `versionTag`.
+A business rule task refuses on an `operaton:mapDecisionResult` outside the four words the engine maps, empty included, on a `decisionRefBinding` of `version` without a version, and on one of `versionTag` without a `decisionRefVersionTag` or with an empty one.
+The tenant and the version tag import as `tenantId` and a `versionTag` binding.
 An empty `operaton:decisionRef` refuses as well: the engine still takes the decision path and fails to find a decision with the empty key whenever the step runs.
 An empty `operaton:type` is a type outside the three, and an empty `operaton:delegateExpression` is not one template.
 A blank `operaton:class` on a task or a thrown message counts as absent, since `parseServiceTaskLike` binds a class only when its trimmed text is non-empty: the next binding wins, the class is reported with an `extensionAttribute` warning, and a task or a thrown message with a blank class and no other binding refuses as one with no binding, since Operaton refuses to deploy either.
@@ -254,8 +265,8 @@ Any other name imports and prints in backticks where the plain form cannot spell
 It also covers a user task's `bpmn:property` whose name, or id when it has no name, holds a line break.
 
 `UnsupportedCallActivityError` covers a call activity naming neither a `calledElement` nor an `operaton:caseRef`, or both, which `BpmnParse.parseCallActivity` refuses to deploy.
-It covers one naming a `caseRef` alone, which the engine runs through `CaseCallActivityBehavior` and this surface has no form for.
-It covers a `calledElementTenantId`, which pins the tenant `parseTenantId` resolves the called process against, and `calledElementBinding="version"` without a version or `="versionTag"`, which this surface has no setting for.
+A call naming a `caseRef` alone imports as a case call, and one with `caseBinding="versionTag"` is refused, since the engine looks a case up by key, deployment or version and the call fails whenever it runs.
+It covers `calledElementBinding="version"` without a version, and a `versionTag` binding, on a process call, a case call or a decision, without its tag or with an empty one.
 It covers a `variableMappingClass` that is empty or holds an expression and a `variableMappingDelegateExpression` that is not exactly one template, which `CallableElementActivityBehavior.getDelegateVariableMapping` fails on whenever the call runs.
 And it covers an `operaton:in`/`out` carrying a `variables` other than `all`, a `source=""`, which `parseCallableElementProvider` refuses, a `source` or `sourceExpression` with no `target`, or none of the recognized shapes.
 
@@ -265,7 +276,7 @@ And it covers an `operaton:in`/`out` carrying a `variables` other than `all`, a 
 The conditions below are the ones a reader meets most, and `src/xml-to-ir.ts` holds the full list.
 Among them, on the surface's side, is a process start carrying an escalation or compensation trigger, which Operaton ignores, a message start whose name is an expression, a sub-process start carrying a trigger, and a second start event in a sub-process or transaction.
 A process start carrying an error trigger imports as a plain start with an `unmappedConstruct` warning, since `parseProcessDefinitionStartEvent` reads no error trigger and `selectInitial` counts the start as a plain one: a second plain or timer start beside it still refuses.
-A thrown message refuses when it carries a connector, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
+A thrown message refuses when its connector id is blank, and when its `resultVariable` sits beside `operaton:expression`, under which `parseServiceTaskLike` stores the expression's value and the script's throw has no slot for it.
 A thrown signal's `operaton:in` refuses in the shapes a call activity's does, since the engine reads both with one reader.
 A caught error or escalation variable (`operaton:errorCodeVariable` and its two siblings) holding a line break refuses, since backticks cannot carry it; any other name prints in backticks where the plain form cannot spell it.
 A link definition naming no link refuses, and so does a sequence flow leaving a link throw or entering a link catch.
@@ -418,11 +429,11 @@ An `operaton:initiator` or an `operaton:formData` on a start nested in a sub-pro
 It is asked again of every extension child the IR does read, so an unread attribute there is reported rather than leaving with the element that imports: an undeclared `operaton:` or foreign-namespace attribute on a listener or an input/output parameter, and the `id`/`name` decoration on an `operaton:value` list item.
 An `operaton:taskListener`'s `id` is consumed without a word: on a `timeout` listener it is the key `BpmnParse.parseTimeoutTaskListener` requires and the export mints one per timeout listener from the task id, and on every other event `parseTaskListener` never reads it.
 The same `operaton:value` tag on a form field is an enum value the IR reads, `id` and `name` included.
-An injected field drops in three shapes.
+An injected field drops in two shapes.
 The first rides a binding other than `class`, `delegate`, or a built-in `type`, since Operaton hands no field list to any other.
-The second has an `operaton:expression` child whose text opens with neither `${` nor `#{` and holds a template later, such as `Hello ${name}`, or holds a backslash, which written back as a `stringValue` would be injected as text instead of evaluated.
-The third has an `operaton:expression` child that opens with whitespace before the `${`, as a pretty-printer indents it, since a raw template opens directly after its quote, so the printed field would be a literal.
-A `stringValue` or `operaton:string` whose text opens with `${` or `#{` is carried with `literal` set, and the printer writes it escaped, `"\${...}"`.
+The second has an `operaton:expression` child that holds no `${` or `#{` and a backslash, which written back as a `stringValue` would be injected as text instead of evaluated.
+An `operaton:expression` child that holds an opener anywhere, `Hello ${name}` and an indented `  ${name}` included, imports as an expression field and prints as a plain quoted string with its whitespace kept.
+A `stringValue` or `operaton:string` whose text holds `${` or `#{` anywhere is carried with `literal` set, and the printer writes it with a backslash before every opener, `"Total \${x} due"`.
 A form field drops three things the engine never reads, each warning naming the method that ignores it: a `datePattern` off a `date` field, `operaton:value` children off an `enum` field, and a `config` on a `required` or `readonly` constraint.
 An external task's `operaton:taskPriority`, `operaton:properties`, or `operaton:errorEventDefinition` on a service, send, or business rule task bound by class, expression, delegate expression, decision, or a built-in mail or shell type is reported here too, one warning per item, since `parseExternalServiceTask` alone reads them and the step runs without them either way.
 On a thrown message the same three are reported by their reader, and so is an injected field unless the binding is a class or a delegate, which carries it: with `operaton:type="external"` the sentence says `parseExternalServiceTask` reads it off the message definition (or off the event, for `operaton:properties`) and this surface's throw has no position for it, so the document written back runs without it.
@@ -573,7 +584,6 @@ interface PrintWarning {
     | 'refusedStatement'
     | 'droppedSetting'
     | 'skippedJoin'
-    | 'addedJoin'
     | 'changedJoin'
     | 'nestedFork'
     | 'foldedGateway'
@@ -603,10 +613,12 @@ It also covers a gateway with no route out, which the script leaves out where th
 `droppedCondition` covers a condition on a route the script has no place for: a route out of a wait or out of a split that takes every route, which the engine weighs nowhere, and a route from one step straight to the next whose own take listeners would run whatever the condition says.
 On a route beside an unconditioned fallback the model diverts the run rather than failing it, and the warning says which.
 
-A conditioned route that is the only one out of a step or a loop, or the exit of a loop, is not dropped but written as a guard, `if (c) { } else fail` over an empty branch, since the engine stops the run when the condition is false.
+A conditioned route that is the only one out of a loop, or the exit of a loop, is not dropped but written as a guard, `if (c) { } else fail` over an empty branch, since the engine stops the run when the condition is false.
 The compiler turns the guard back into an inclusive split with one conditioned flow and no default, which Operaton deploys.
 A route that follows an `if` chain closes it as `else if (c) { } else fail`.
 A step that ends the token inside a block prints last in its container, a `goto` that would follow such a step is left out, and a condition the validator would refuse as non-Boolean is written as a raw template.
+The conditioned flows of an activity are written as `then` routes on the step, with no gateway.
+An element with no outgoing flow is followed by `stop`, with no end event the model lacks ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
 
 `foldedGateway` covers an event-based gateway with one branch, written as a plain `await`.
 The process runs the same, but an instance waiting there shows the event as its current step where the original shows the gateway.
@@ -620,9 +632,6 @@ A merge the print elides hands its out-flow's listeners to each route into it, u
 The process runs without them.
 
 `skippedJoin` covers a jump printed past a join: a route that takes it goes on at once instead of waiting for the others, so the steps after the join run once per such route.
-
-`addedJoin` covers the routes out of a split that stop without an end event.
-The script has no form for such a route, so the branches of the printed `parallel` block meet at a join after it, and the rebuilt process holds each route there until the others arrive where the engine ended each one where it stopped.
 
 `changedJoin` covers an inclusive join printed as the join of a `parallel` block none of whose branches carries a condition, which reads back as a parallel join.
 A parallel join waits for a route from every branch, so a route led away from its branch before the join, by an interrupting boundary event for one, leaves the rebuilt process waiting there forever.

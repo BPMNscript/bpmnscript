@@ -81,12 +81,14 @@ A step's name becomes its BPMN id, so even in backticks it holds only letters, d
 An event code's name is no id and takes any text on one line: ``error `Payment failed`(code: "PF")``, thrown as ``throw error(`Payment failed`)``.
 A `field` or `property` key takes any text in backticks as well: ``property `true` = "yes"``.
 So does the variable name in an `input`, `output` or `response` line, in either side of an `in` or `out` mapping, and in a catch binding: ``input `a b` = 1``, ``in `Content-Type` = `a.b` ``, ``on error(code: `a b`)``.
+A repetition's element takes backticks too: ``user Approve for each `user` in users``.
 An expression has no backtick form to read a variable with ([Variables](#variables)).
 A step name is unique within the process, a step can't share the process's id, and a name can't match a pattern the compiler synthesizes ids from, its own or the diagram's `_di`, `BPMNDiagram_`, and `BPMNPlane_` ids ([ADR-0010](../../docs/decisions/0010-deterministic-synthesized-ids.md)).
 
 A step, a call and a sub-process take their diagram name from their id, so `ReviewInvoice` shows as "Review Invoice".
 A `label` setting replaces it: `user ReviewInvoice(label: "Review invoice")`.
 A `start` and an `end` show a name only when they carry a `label`, and `on`, `throw`, `emit` and `await` take no `label` and show none, except a link event, which shows its link name.
+A handler takes a name when a boundary attaches to it: `on error ErrorHandler { }` has the id `ErrorHandler`, and `on ErrorHandler: error { }` attaches to it ([Attaching a handler to one step](#attaching-a-handler-to-one-step)).
 
 `documentation` attaches free-form text to the element, spelled like `label`: `user ReviewInvoice(documentation: "Escalate above 1000.")`.
 A value inside an element is documented by a key named for the word that introduces it:
@@ -126,6 +128,8 @@ Conditions are parsed into a real expression tree over a subset of JUEL, the eng
 
 Anything outside that subset is written as a quoted raw template, `"${...}"` or `"#{...}"`, passed to the engine as written.
 A raw template uses the escapes of a string literal, so `"${fn(\"a\")}"` is the expression `${fn("a")}` ([ADR-0032](../../docs/decisions/0032-expressions-raw-templates-and-escapes.md)).
+A slot the engine reads as text, such as the process header's `label`, keeps `${` as text wherever it stands and draws no diagnostic.
+A [field value](#field-injection) reads a string with text around a template, such as `"Hello ${name}"`, as an expression.
 A condition whose static type is not boolean is an error, and so is a template with two `${...}` parts, such as `"${a} ${b}"`, used as an operand.
 `on condition(...)` and `await condition(...)` use the same grammar and the same checks as `if`, and take the settings `variableName` and `variableEvents` ([Narrowing a condition](#narrowing-a-condition)).
 A condition can also be a fenced script ([Conditions that run a script](#conditions-that-run-a-script)).
@@ -153,10 +157,13 @@ A condition can also be a fenced script ([Conditions that run a script](#conditi
 | [`do { } while (c)`](#decisions-and-loops)                                                | runs the body once before the first check                          | exclusive gateway loop                                       |
 | [`parallel { { } { } }`](#conditioning-a-parallel-branch)                                 | runs branches at the same time, optionally conditioned             | parallel gateways, or inclusive when a branch is conditioned |
 | [`goto X`](#what-goto-can-reach)                                                          | jumps to a named step in the same container                        | sequence flow                                                |
+| [`stop`](#ending-every-path)                                                              | ends the path at the step before it                                | none: the step has no outgoing flow                          |
+| [`user X then { if (c) { } }`](#routes-on-a-step)                                         | conditions on the step's own outgoing flows                        | conditioned sequence flows, no gateway                       |
 | [`subprocess X(...) { }`](#sub-processes)                                                 | groups steps into one unit                                         | embedded sub-process                                         |
 | [`attempt X(...) { }`](#giving-a-block-of-work-up)                                        | a group of steps that can be given up as one                       | transaction sub-process                                      |
 | [`call X(...) { }`](#call-activities)                                                     | starts another process and waits for it                            | call activity                                                |
 | [`on <trigger> { }`](#the-event-layer)                                                    | catches an event anywhere in the surrounding body                  | event sub-process                                            |
+| [`on <trigger> Name { }`](#attaching-a-handler-to-one-step)                               | the same, with a name a boundary can attach to                     | event sub-process with that id                               |
 | [`on Host: <trigger> { }`](#attaching-a-handler-to-one-step)                              | catches an event while `Host` runs                                 | boundary event                                               |
 | [`await <trigger>(...)`](#awaiting-an-event-inline)                                       | waits here until the event arrives                                 | intermediate catch event                                     |
 | [`await { <trigger>(...) { } <trigger>(...) { } }`](#waiting-on-several-triggers-at-once) | waits on several triggers and continues down whichever fires first | event-based gateway                                          |
@@ -186,7 +193,7 @@ Inside an element's braces, `on` declares a listener, and at statement position 
 A few rules hold for every body:
 
 - A process, subprocess, attempt block, or loop body can't be empty, and an empty handler body or an empty `if`, `parallel`, or `await { }` branch draws a warning.
-- A step after an `end`, a `throw`, a `goto`, an `emit link`, or a block whose every branch ends that way can never run, which is an error, unless a `goto` targets it.
+- A step after an `end`, a `throw`, a `goto`, a `stop`, an `emit link`, or a block whose every branch ends that way can never run, which is an error, unless a `goto` targets it.
   A `start`, an `await link`, or a handler can follow such a statement.
 - A `do` body that always ends or redirects the flow is an error, since nothing would reach the loop's check.
 - A parameter or listener written in a body rather than in an element's braces is an error, except an `on take` line opening a branch block ([Flow listeners](#flow-listeners)).
@@ -460,10 +467,10 @@ A `receive` task with `message: "Name"` waits for a message of that name, correl
 Without `message` it still waits, but only the engine's signal API can move it on.
 
 A `decide` task with `decision: "<key>"` evaluates that decision table.
-`binding: latest`, `binding: deployment`, or `version: <n>` pins the deployed table version, as on a `call`.
+`binding: latest`, `binding: deployment`, `version: <n>`, or `versionTag: "<tag>"` pins the deployed table version, as on a `call`, and `tenant: "<id>"` looks the table up in that tenant ([ADR-0043](../../docs/decisions/0043-what-a-call-or-decision-step-pins.md)).
 `mapDecisionResult` picks what lands in `resultVariable`: `singleEntry`, `singleResult`, `collectEntries`, or `resultList`.
 Without a `resultVariable` it is never applied and draws a warning.
-Without `decision`, a `decide` task binds like a `service` task, and `binding`, `version` and `mapDecisionResult` are errors there.
+Without `decision`, a `decide` task binds like a `service` task, and `binding`, `version`, `versionTag`, `tenant` and `mapDecisionResult` are errors there.
 
 ### Mail and shell tasks
 
@@ -521,7 +528,22 @@ The id is looked up as written, so an id holding `${` draws a warning, and an em
 The editor does not know which connectors an engine has, so it checks no id.
 A response value may read the connector's own response values, such as `statusCode`, and the validator does not check them as variables.
 The connector replaces any implementation the step's other attributes would build, so a `class` or `expression` binding on an imported step beside a connector is dropped with a warning.
-A thrown message takes no connector.
+
+A `throw message` and an `emit message` take a connector as well, with the same `request` and `response` lines, since the plug-in reads the connector off the message definition:
+
+```bpmnscript
+process notify-shipped {
+  start Packed
+  emit message("Shipped", connector: "http-connector") {
+    request url = "https://example.com/hooks/shipped"
+    request method = "POST"
+    response status = "${statusCode}"
+  }
+  end Done
+}
+```
+
+The connector is the message's one binding, so it excludes `class`, `expression`, `delegate` and `topic`, and a `type` binding is an error there.
 
 ### Script tasks
 
@@ -596,19 +618,19 @@ A process's signal start, an `await signal`, and a signal branch of an `await { 
 
 Each element owns further keys on top, and any other key is an error naming the element:
 
-| Element                                | Keys it owns                                                                                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start`                                | `label`, `documentation`, `formKey`, `formRef`, `binding`, `version`, `initiator` (process start only)                                                                |
-| `end`, `step`, `subprocess`, `attempt` | `label`, `documentation`                                                                                                                                              |
-| `user`                                 | `label`, `documentation`, `assignee`, `formKey`, `formRef`, `binding`, `version`, `candidateGroups`, `candidateUsers`, `dueDate`, `followUpDate`, `priority`          |
-| `service`, `send`                      | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `resultVariable`, `taskPriority`                                                        |
-| `script`                               | `label`, `documentation`, `resultVariable`                                                                                                                            |
-| `receive`                              | `label`, `documentation`, `message`                                                                                                                                   |
-| `decide`                               | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `decision`, `binding`, `version`, `mapDecisionResult`, `resultVariable`, `taskPriority` |
-| `call`                                 | `label`, `documentation`, `process`, `binding`, `version`, `businessKey`, `mapper`, `mapperDelegate`                                                                  |
-| `throw`, `emit`                        | `class`, `expression`, `delegate`, `topic`, on a `message` trigger only, and `async`, `businessKey`, on a `signal` trigger only                                       |
-| `on`                                   | the flag `alongside`                                                                                                                                                  |
-| `await`, a branch of `await { }`       | none                                                                                                                                                                  |
+| Element                                | Keys it owns                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`                                | `label`, `documentation`, `formKey`, `formRef`, `binding`, `version`, `initiator` (process start only)                                                                                        |
+| `end`, `step`, `subprocess`, `attempt` | `label`, `documentation`                                                                                                                                                                      |
+| `user`                                 | `label`, `documentation`, `assignee`, `formKey`, `formRef`, `binding`, `version`, `candidateGroups`, `candidateUsers`, `dueDate`, `followUpDate`, `priority`                                  |
+| `service`, `send`                      | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `resultVariable`, `taskPriority`                                                                                |
+| `script`                               | `label`, `documentation`, `resultVariable`                                                                                                                                                    |
+| `receive`                              | `label`, `documentation`, `message`                                                                                                                                                           |
+| `decide`                               | `label`, `documentation`, `class`, `expression`, `delegate`, `topic`, `type`, `decision`, `binding`, `version`, `versionTag`, `tenant`, `mapDecisionResult`, `resultVariable`, `taskPriority` |
+| `call`                                 | `label`, `documentation`, `process`, `case`, `binding`, `version`, `versionTag`, `tenant`, `businessKey`, `mapper`, `mapperDelegate`                                                          |
+| `throw`, `emit`                        | `class`, `expression`, `delegate`, `topic`, on a `message` trigger only, and `async`, `businessKey`, on a `signal` trigger only                                                               |
+| `on`                                   | the flag `alongside`                                                                                                                                                                          |
+| `await`, a branch of `await { }`       | none                                                                                                                                                                                          |
 
 A repeated step also takes the `run*` settings described under [Repetition](#repetition), and the gateway statements take settings on their head, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings).
 The same key twice in one element is an error, and so is a value in a shape the element cannot read, such as a quoted `asyncBefore` or an unquoted `retryCycle`.
@@ -666,7 +688,9 @@ A repeated step can't map an `output`, since the engine refuses that combination
 
 `field <name> = <value>` sets a property on the Java object a step's binding names: the `class`, the object a `delegate` resolves to, or the mail or shell behaviour of a `type` ([ADR-0018](../../docs/decisions/0018-forms-and-field-injection.md)).
 The value is a quoted string, injected as is, or a `"${...}"` expression, evaluated on each invocation.
-A string opening with an escaped `\${` or `#{` is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
+A string with an opener anywhere is an expression, so `field subject = "Hello ${name}"` hands the class the text with the variable filled in, as Operaton evaluates text around a template.
+A string with an escaped `\${` or `\#{` anywhere is injected as is, so `field template = "\${orderId}"` hands the class the characters `${orderId}`.
+A shell task reads every field as fixed text, as the section on [mail and shell tasks](#mail-and-shell-tasks) says.
 A list, a map, a script, and an empty value are errors.
 
 A field is legal on a `service`, `send`, or `decide` task bound with `class`, `delegate`, or `type`, on a `throw message` or `emit message` bound with `class` or `delegate`, and in a listener bound with `class` or `delegate`.
@@ -786,6 +810,47 @@ A script printed from a file with a listener on such a flow leaves it out with a
 Without an `else`, the flow carries on after the chain when no condition holds.
 `while (condition) { }` checks before each pass, and `do { } while (condition)` runs the body once before the first check.
 Each compiles to exclusive gateways, a loop with a back edge.
+Conditions on a step's own outgoing flows, with no gateway, are written as [routes on a step](#routes-on-a-step).
+
+### Routes on a step
+
+A step can carry conditions on its own outgoing flows with a `then { }` block after it, with no gateway behind the step ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
+The block holds the branches of a `parallel` statement: a branch with `if (condition)`, a bare branch, and a last `else` branch.
+
+```bpmnscript
+process check-and-book {
+  var amount: number
+  var vip: boolean
+
+  start Received
+  service Check(class: "com.example.Check") then {
+    if (amount > 1000) {
+      user Approve
+    }
+    if (vip) {
+      service NotifyManager(class: "com.example.Notify")
+    }
+    else {
+      service Book(class: "com.example.Book")
+    }
+  }
+  service Archive(class: "com.example.Archive")
+  end Done
+}
+```
+
+The engine leaves an activity through every flow whose condition holds, so both `Approve` and `NotifyManager` run for a large amount and a vip.
+A branch with no condition always runs, and `else` runs only when no condition held.
+When no condition holds and there is no `else`, the engine stops the run with an error.
+A branch that does not end its path carries on at the statement after the step, with no join gateway, so `Archive` follows each branch above.
+`then` is a reserved word.
+
+Any activity takes the block: `user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `call`, `subprocess` and `attempt`, after its parens and braces, and after its body for the last two.
+These are errors:
+
+- a block where no branch has a condition, since every route would run,
+- a second `else`, an `else` that is not last, and an `else` beside a branch with no condition, which always runs and leaves the `else` nothing to take,
+- an `else` on a repeated step, since the engine looks for the default when the repetition ends and fails every run.
 
 ### Stopping when no condition holds
 
@@ -972,8 +1037,27 @@ A name the plain form cannot spell goes in backticks on either side, as in ``in 
 A mapping repeated within one direction draws a warning, since the engine applies each in order and the later one wins.
 A mapping stands only on a `call` and on a thrown signal, see [The event layer](#the-event-layer), and anywhere else it is an error.
 
-`version: <n>`, `binding: latest`, or `binding: deployment` picks the deployed version of the called process, never more than one.
+`version: <n>`, `versionTag: "<tag>"`, `binding: latest`, or `binding: deployment` picks the deployed version of the called process, never more than one: `versionTag` selects the version-tag binding by itself, and writing it beside `binding` or `version` is an error.
+`tenant: "<id>"` looks the called process up in that tenant, as text or a `"${...}"` template, and an empty value is an error.
+Without it the call uses the caller's own tenant, and beside `binding: deployment` it draws a warning, since the engine looks a deployment-bound process up in the caller's deployment and ignores the tenant.
 `businessKey: "<value>"` sets the started instance's business key.
+
+`case: "<key>"` in place of `process` starts a case and waits for it ([ADR-0043](../../docs/decisions/0043-what-a-call-or-decision-step-pins.md)).
+A call names exactly one of `process` and `case`.
+`binding`, `version`, `tenant`, `businessKey` and the `in` and `out` lines work as on a process call.
+A case call with a `mapper` or `mapperDelegate` is an error, since the engine runs no mapper there, and so is `versionTag`, since the engine finds no case by a version tag.
+
+```bpmnscript
+process claim-handling {
+  start Received
+  call ReviewClaim(case: "claim-review", binding: deployment) {
+    in claimId
+    out verdict
+  }
+  call Bill(process: "billing", versionTag: "2024.1", tenant: "acme")
+  end Done
+}
+```
 
 `mapper: "<class>"` or `mapperDelegate: "${bean}"` names an implementation of Operaton's `DelegateVariableMapping`, valued like `class` and `delegate` on a service task.
 It runs after the declared `in` and `out` mappings and adds to them.
@@ -991,7 +1075,7 @@ process order-handling {
 }
 ```
 
-A missing `process` and an unknown `binding` value are errors.
+A call with neither `process` nor `case`, and an unknown `binding` value, are errors.
 In the editor, Go to Definition on the `process` string jumps to the `process` block of that name in the same file ([Several processes in one file](#several-processes-in-one-file)), and a key with no such block has no link and no diagnostic.
 
 ### Repetition
@@ -1007,6 +1091,7 @@ A `for` clause between an activity's name and its parens runs it several times, 
 
 A literal count is a non-negative whole number, quoted or not, and a bare name or a `"${...}"` expression is left to the engine.
 A collection written as a plain name is the process variable of that name; anything else is a quoted expression, so `for each line in "${order.lines}"` reads a property.
+The element is a variable name, so one the plain form cannot spell goes in backticks: ``user Approve for each `user` in users`` or ``for each `${invoice}` in invoices``.
 
 The runs happen at once unless `sequentially` orders them one after another.
 `until (condition)` cancels the runs still outstanding once the condition holds.
@@ -1095,12 +1180,12 @@ What each trigger means:
 - `error` and `escalation` are plain catch blocks.
   An escalation only travels up within its own guarded scope.
 - `message` is received by correlation on its name, by a handler, a message start, an `await`, or a `receive` task.
-  `throw message` and `emit message` send one only when they carry a `class`, `expression`, `delegate`, or `topic` binding; without one the event only shows in the diagram, which draws a warning.
+  `throw message` and `emit message` send one only when they carry a `class`, `expression`, `delegate`, `topic`, or `connector` binding; without one the event only shows in the diagram, which draws a warning.
   Their name is optional, as in `throw message Done(class: "com.example.Send")`, because the engine reads only the implementation of a thrown message.
   An empty name `""` is an error, so a missing name has one spelling.
   Every position that catches a message needs its name: a handler, a message start, an `await`, and a boundary.
   More than one binding is an error, and so is a binding on any other trigger.
-  A `class` or `delegate` binding takes [`field`](#field-injection) lines in the braces, which the engine injects as it does into a service task's class.
+  A `class` or `delegate` binding takes [`field`](#field-injection) lines in the braces, which the engine injects as it does into a service task's class, and a `connector` binding takes `request` and `response` lines ([Connector tasks](#connector-tasks)).
 - `signal` is a broadcast: `emit signal("Name")` notifies every catch anywhere waiting on that name.
   A thrown signal can carry a payload, written as below.
 - `timer` reads its form from the parens: `"PT1H"` is a duration, `at: "2026-08-01T09:00:00"` a fixed moment, `every: "R/PT10M"` a cycle, see [Timers](#timers).
@@ -1194,7 +1279,7 @@ process invoice-review {
 }
 ```
 
-The host is an activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, or a `call`.
+The host is an activity: a `user`, `service`, `script`, `step`, `send`, `receive`, or `decide` task, a `subprocess`, an `attempt` block, a `call`, or a named handler.
 Anything else, an `await` included, is an error.
 An escalation attaches only to a `subprocess`, an `attempt`, a `call`, or a `user` task, and a cancel only to an `attempt`.
 Every trigger but `link` can attach, and `cancel` has to.
@@ -1203,6 +1288,31 @@ Every trigger but `link` can attach, and `cancel` has to.
 A hosted body ends where its last statement ends and never falls through to what follows the host, since a non-interrupting boundary would otherwise run the rest of the process twice.
 Rejoin the main flow with a `goto`, as above.
 A hosted body can't open with a `start`.
+
+A handler takes a name between its trigger and its payload, the spot `await` and `throw` give theirs, and a boundary attaches to the handler by that name:
+
+```bpmnscript
+process rollback {
+  start Received
+  service Pay(class: "org.example.Pay")
+  end Paid
+
+  on error ErrorHandler {
+    service Rollback(class: "org.example.Rollback")
+    end RolledBack
+  }
+  on ErrorHandler: error {
+    end RollbackFailed
+  }
+}
+```
+
+The handler's name becomes its id, replacing the one the compiler would mint, and follows the rules of a step's name.
+It is no `goto` target, since the engine refuses a flow into an event sub-process.
+A boundary attaches to a handler of the same body, and a name on a handler that has a host is an error.
+The triggers that attach are `error`, `escalation`, `message`, `signal`, `timer`, and `condition`, and `cancel` and `compensation` stay refused there.
+A boundary on a handler catches while the handler runs, so a message or signal of the same name inside the handler's body collides with it.
+The printer writes a name only on a handler something attaches to.
 
 ### Undoing finished work
 
@@ -1399,6 +1509,38 @@ process stock-alert {
 A branch ending in `terminate` never reaches the join, so the join waits only for the branches that do.
 `terminate` and `cancel` are the two triggers an `end` carries; any other is an error, since every other kind is raised with `throw`.
 
+`stop` ends one path where it stands and writes no element ([ADR-0044](../../docs/decisions/0044-printing-the-original-flows-of-a-step.md)).
+The step before it has no outgoing flow, which the engine ends exactly as it ends a path at an `end`, and the history records no end event.
+
+```bpmnscript
+process notify-and-review {
+  start Received
+  parallel {
+    {
+      service Notify(class: "com.example.Notify")
+      stop
+    }
+    {
+      user Review
+    }
+  }
+  user Archive
+  end Done
+}
+```
+
+A branch that stops draws no flow to the join.
+A join that fewer than two branches reach is not drawn, which leaves `Archive` here following `Review` alone.
+A wait state before `stop`, a user task, a receive task or an `await`, is fine: the path ends once the wait completes.
+`stop` needs a step, an `await`, an `emit` or a `start` directly before it in its block, which makes these errors:
+
+- `stop` as the first statement of a branch, since the gateway's flow would have no target,
+- `stop` after an `if`, a `parallel`, a loop or another compound statement, since a join with no outgoing flow fails when it is stuck,
+- `stop` at the end of a `while` or `do` body, since the loop could never repeat it.
+
+A statement after `stop` in its block can never run, which is an error as it is after `end`.
+A variable named `stop` is written as the raw expression `"${stop}"`.
+
 ### Giving a block of work up
 
 `attempt X { }` is a block of work that can be given up as a unit ([ADR-0029](../../docs/decisions/0029-work-that-can-be-given-up.md)).
@@ -1455,7 +1597,7 @@ An `attempt` with neither is an ordinary block of work.
 
 These words are keywords and can't be used as a plain name; write a step's name in backticks and a variable as `"${...}"`:
 
-`alongside` `any` `attempt` `await` `boolean` `call` `date` `decide` `do` `each` `else` `emit` `end` `false` `for` `form` `goto` `if` `in` `json` `local` `null` `number` `on` `out` `parallel` `process` `receive` `script` `send` `sequentially` `service` `start` `step` `string` `subprocess` `throw` `true` `until` `user` `var` `while`
+`alongside` `any` `attempt` `await` `boolean` `call` `date` `decide` `do` `each` `else` `emit` `end` `false` `for` `form` `goto` `if` `in` `json` `local` `null` `number` `on` `out` `parallel` `process` `receive` `script` `send` `sequentially` `service` `start` `step` `stop` `string` `subprocess` `then` `throw` `true` `until` `user` `var` `while`
 
 Everything else is an ordinary name that has a special meaning only in position: the trigger words, `terminate`, `fail`, the timer particles `after`, `at`, and `every`, the binding fields `code` and `message`, the form type `enum`, the member words `input`, `output`, `field`, and `property`, `when`, every setting key, and every listener event but `start` and `end`.
 So `var message: string`, `var timer: number`, and a step named `every` are all legal, and the editor highlights and completes these words only where they carry meaning.

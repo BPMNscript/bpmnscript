@@ -102,9 +102,15 @@ Every name slot takes the plain `ID` or the `QUOTED_NAME` terminal: any text on 
 Both carry the bare text, so `` `Review` `` and `Review` are one name to the linker, the duplicate check and every reference.
 The printer writes an id plainly where the `ID` terminal lexes it as no keyword, and in backticks otherwise (`printName` in `packages/language/src/vocabulary.ts`).
 Every site that writes an id goes through it: the process head, every statement head, a `goto`, a boundary's host, and a named throw or catch.
-A gateway of any kind, a boundary event, an event sub-process, the catch event of a race branch and a sequence flow have no id slot in the script.
+A gateway of any kind, a boundary event, the catch event of a race branch and a sequence flow have no id slot in the script.
 Their authored ids do not survive a rebuild: the compiler synthesizes each one from the templates above, and no warning reports it.
-An element with a name slot keeps its id: a task, a sub-process, a start, an end, a single `await`, and a named `throw` or `emit`.
+An event sub-process has a name slot only when a boundary attaches to it: `on error ErrorHandler { }` gives the handler that id in place of `EventSubProcess_<X>`, and `on ErrorHandler: error { }` attaches the boundary.
+The name obeys the rules of a step's name (an engine id, unique in the file, never a minted form) and is no `goto` target, since Operaton refuses a flow into an event sub-process.
+The printer writes the name only on a handler a boundary attaches to, and picks a free name when that handler's id is a minted form or clashes with another name; every other handler keeps its minted id and prints with no name.
+An element with a name slot keeps its id: a task, a sub-process, a start, an end, a single `await`, a named `throw` or `emit`, and a handler a boundary attaches to.
+
+A branch that ends its path with `stop` draws no flow to its join, and a join that fewer than two branches reach, as well as the merge of an `if` that fewer than two branches reach, is not minted.
+The ids of the gateways that remain keep their coordinates, since a coordinate comes from the statement's position.
 
 A name in backticks still becomes an id, so the validator holds a process or statement name to ASCII letters, digits, `_`, `-` and `.`, starting with a letter or `_` (`ENGINE_ID_TEXT`).
 Operaton validates every file against `BPMN20.xsd`, which types an id as `xs:ID` and refuses a space or a leading digit, and moddle-xml drops an element whose id holds any letter beyond ASCII.
