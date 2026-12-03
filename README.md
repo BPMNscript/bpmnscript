@@ -49,7 +49,7 @@ Every refusal, divergence and crash counts against the rate.
 | [Generated programs](https://github.com/BPMNscript/validation/blob/main/results/generated/report.md)               |  5,988 | 5,985 (99.9 %) |
 
 The corpus holds the distinct files of the [GitHub BPMN Artifacts Dataset](https://doi.org/10.5281/zenodo.5903352) by Türker, Völske and Heinze that are still on GitHub unchanged, hold an executable process with Camunda or Operaton attributes, and deploy on Operaton.
-The second set is every BPMN file in the Operaton and Camunda 7 repositories plus BPMNscript's own examples and golden files, summed over the six sets its report lists separately.
+The second set is the Operaton repository and the Camunda 7 examples repository plus BPMNscript's own examples and golden files, summed over the six sets its report lists separately.
 The generated programs come from the BPMNscript fuzz generator, 2,000 seeds in three statement orderings.
 Inputs that fail before the round trip, such as a model Operaton refuses to deploy, are outside every rate.
 
@@ -108,11 +108,11 @@ The [examples](examples/README.md) cover one construct or combination each.
 ## Importing BPMN
 
 BPMN can express more than BPMNscript has a form for, and a decompile is designed to warn or refuse whenever that would change what a process runs ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)).
-The [corpus report](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md) counts the divergences that slipped through without a warning.
-It refuses a construct the language can't express or Operaton can't run, drops content BPMNscript doesn't carry (such as a lane or a text annotation) with a warning per item, and warns about every construct it imports in a changed form.
+The import refuses a construct the language can't express or Operaton can't run, drops content BPMNscript doesn't carry (such as a lane or a text annotation) with a warning per item, and warns about every construct it imports in a changed form.
 Engine settings a modeler tunes on a step, such as async continuations, listeners, input/output parameters and forms, import without a warning.
 Diagram coordinates are discarded, since every compile generates the layout again.
 The [import contract](packages/transform/README.md#the-import-contract) lists every refusal and warning, and [BPMN coverage](docs/bpmn-coverage.md) shows what happens to each BPMN element.
+The [corpus report](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md) counts the divergences that slipped through without a warning.
 
 ## Running on a real engine
 
