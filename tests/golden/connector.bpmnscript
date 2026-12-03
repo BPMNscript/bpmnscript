@@ -47,5 +47,11 @@ JSON.parse(response).id
     output reported = "${reportStatus == 200}"
   }
 
+  emit message AnnounceShipment("OrderShipped", connector: "http-connector") {
+    request url = "https://shop.example.com/hooks/shipped"
+    request method = "POST"
+    response hookStatus = "${statusCode}"
+  }
+
   end NotificationSent(label: "The customer is notified")
 }

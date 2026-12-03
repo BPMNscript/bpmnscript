@@ -39,3 +39,16 @@ export function definitionRefOf(
     `<bpmn:${definition}EventDefinition\\b[^>]*\\b${definition}Ref="([^"]+)"`,
   ).exec(block[2]!)?.[1];
 }
+
+/** The attributes on the start tag of the element with this id, by name. */
+export function attributesOf(
+  xml: string,
+  elementId: string,
+): Record<string, string> {
+  const id = elementId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tag = new RegExp(`<bpmn:\\w+\\s[^>]*?\\bid="${id}"[^>]*>`).exec(xml);
+  if (tag === null) return {};
+  return Object.fromEntries(
+    [...tag[0].matchAll(/([\w:]+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]),
+  );
+}

@@ -23,7 +23,12 @@ const route = ([id, to, condition]: Route): string =>
 
 interface StepOptions {
   /** What each route runs into: the end event, a task, or a merge gateway of this kind. */
-  meet?: 'end' | 'task' | 'exclusiveGateway' | 'inclusiveGateway';
+  meet?:
+    | 'end'
+    | 'task'
+    | 'exclusiveGateway'
+    | 'inclusiveGateway'
+    | 'parallelGateway';
   defaultId?: string;
   /** The attributes of the step element. */
   host?: string;
@@ -43,7 +48,7 @@ const step = (
 ): string => {
   const targets = [...new Set(routes.map(([, to]) => to))];
   const into = meet === 'end' ? 'E' : meet === 'task' ? 'After' : 'M';
-  const merged = meet === 'exclusiveGateway' || meet === 'inclusiveGateway';
+  const merged = meet.endsWith('Gateway');
   return bpmnDoc(
     [
       '    <bpmn:startEvent id="S" />',
@@ -226,6 +231,37 @@ describe('a step with conditioned flows prints them as routes on the step', () =
       ['  end E'],
       // The rebuilt flow carries the condition `${true}` the original lacks.
       'canonical',
+    ],
+    [
+      'a class host with one condition and a default',
+      step(
+        [
+          ['R1', 'Small', '${big}'],
+          ['R2', 'Other'],
+        ],
+        { defaultId: 'R2', host: 'operaton:class="org.example.Check"' },
+      ),
+      ['big'],
+      'class: "org.example.Check"',
+      [...branch('if (big) ', 'user Small'), ...branch('else ', 'user Other')],
+      ['  end E'],
+    ],
+    [
+      'a delegate host with two overlapping conditions and no default',
+      step(
+        [
+          ['R1', 'Small', '${amount > 1}'],
+          ['R2', 'Large', '${amount > 2}'],
+        ],
+        { host: 'operaton:delegateExpression="${delegate}"' },
+      ),
+      ['amount'],
+      'delegate: "${delegate}"',
+      [
+        ...branch('if (amount > 1) ', 'user Small'),
+        ...branch('if (amount > 2) ', 'user Large'),
+      ],
+      ['  end E'],
     ],
     [
       'a delegate expression host with a condition and a default',
@@ -506,6 +542,98 @@ describe('a step with conditioned flows prints them as routes on the step', () =
     const run = await print(xml);
 
     expect({ source: run.source, errors: run.errors }).toEqual({
+      source: source.join('\n'),
+      errors: [],
+    });
+  });
+});
+
+// The parallel-join row pins the print as it stands: `then` has no join to
+// write behind routes that meet at a parallel gateway, so the split degrades to
+// jumps and the comparison reports `changed`.
+describe('what the comparison still normalizes once routes sit on the step', () => {
+  it.each<
+    [
+      title: string,
+      xml: string,
+      level: string,
+      normalizations: string[][],
+      source: string[],
+    ]
+  >([
+    [
+      'routes that meet at an exclusive merge',
+      step(
+        [
+          ['R1', 'Small', '${big}'],
+          ['R2', 'Other'],
+        ],
+        { defaultId: 'R2', meet: 'exclusiveGateway' },
+      ),
+      'same',
+      [['synthesized-ids'], ['element-order'], ['uncontrolled-flow']],
+      [
+        'process p {',
+        '  var big: any',
+        '  start S',
+        '  service Check(expression: "${run}") then {',
+        '    if (big) {',
+        '      user Small',
+        '    }',
+        '    else {',
+        '      user Other',
+        '    }',
+        '  }',
+        '  user After',
+        '  end E',
+        '}',
+        '',
+      ],
+    ],
+    [
+      'routes that meet at a parallel join',
+      step(
+        [
+          ['R1', 'Small', '${a == 1}'],
+          ['R2', 'Large', '${b == 2}'],
+        ],
+        { meet: 'parallelGateway' },
+      ),
+      'changed',
+      [],
+      [
+        'process p {',
+        '  var a: any',
+        '  var b: any',
+        '  start S',
+        '  service Check(expression: "${run}")',
+        '  // unstructured region: hand-repair required (split Check degraded to jumps; was inclusive)',
+        '  if (a == 1) {',
+        '    goto Small',
+        '  } else if (b == 2) {',
+        '    goto Large',
+        '  }',
+        '  user Small',
+        '  user After',
+        '  end E',
+        '  user Large',
+        '  goto After',
+        '}',
+        '',
+      ],
+    ],
+  ])('%s', async (_title, xml, level, normalizations, source) => {
+    const run = await print(xml);
+    const report = compareDocuments(run.processes, run.rebuilt);
+
+    expect({
+      level: report.level,
+      normalizations: report.normalizations.map((n) => n.names),
+      source: run.source,
+      errors: run.errors,
+    }).toEqual({
+      level,
+      normalizations,
       source: source.join('\n'),
       errors: [],
     });

@@ -14,13 +14,17 @@
 //   - a catch-all `on error` handler for any error the process does not name;
 //   - a terminal `throw escalation`;
 //   - explicit ids on a throw (`PaymentFailed`) and an emit (`FlagForReview`),
-//     with a `goto` that targets the named emit.
+//     with a `goto` that targets the named emit;
+//   - a named `on error` handler (`TimeoutRecovery`) that an escalation
+//     boundary (`on TimeoutRecovery: escalation(...)`) attaches to, which has
+//     no explicit `start` because a boundary handler takes its start from the
+//     boundary event.
 //
 // It also pins that the contextual event words (`error`, `escalation`, `code`,
 // `message`) coexist with same-named variables: `message` is an ordinary
 // process variable used in a condition here, as well as a binding field. The
 // condition variables are declared on the start form so they survive an
-// import-and-back round-trip. Every handler opens with an explicit trigger
+// import-and-back round-trip. Every event sub-process handler opens with an explicit trigger
 // `start` and closes with an explicit `end`, and every label differs from the
 // name humanized from its id, so authored ids and labels survive at their
 // correct container depth. See README.md.
@@ -76,10 +80,14 @@ process order-processing {
     user ReviewOrder(label: "Review the order manually", assignee: "demo")
     end ReviewHandled
   }
-  on error(GatewayTimeout) {
+  on error TimeoutRecovery(GatewayTimeout) {
     start CaughtTimeout
     service RetryCharge(label: "Retry the charge against the gateway", class: "com.example.orders.RetryChargeDelegate")
     end TimeoutHandled
+  }
+  on TimeoutRecovery: escalation(ORDER_ABANDONED) {
+    user CancelOrder(label: "Cancel the order by hand", assignee: "demo")
+    end OrderCancelled
   }
   on error {
     start CaughtAny

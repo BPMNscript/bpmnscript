@@ -74,17 +74,35 @@
         </operaton:inputOutput>
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_RateAddress_ReportDelivery</bpmn:incoming>
-      <bpmn:outgoing>Flow_ReportDelivery_NotificationSent</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ReportDelivery_AnnounceShipment</bpmn:outgoing>
     </bpmn:serviceTask>
+    <bpmn:intermediateThrowEvent id="AnnounceShipment">
+      <bpmn:incoming>Flow_ReportDelivery_AnnounceShipment</bpmn:incoming>
+      <bpmn:outgoing>Flow_AnnounceShipment_NotificationSent</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="Message_OrderShipped">
+        <bpmn:extensionElements>
+          <operaton:connector>
+            <operaton:connectorId>http-connector</operaton:connectorId>
+            <operaton:inputOutput>
+              <operaton:inputParameter name="url">https://shop.example.com/hooks/shipped</operaton:inputParameter>
+              <operaton:inputParameter name="method">POST</operaton:inputParameter>
+              <operaton:outputParameter name="hookStatus">${statusCode}</operaton:outputParameter>
+            </operaton:inputOutput>
+          </operaton:connector>
+        </bpmn:extensionElements>
+      </bpmn:messageEventDefinition>
+    </bpmn:intermediateThrowEvent>
     <bpmn:endEvent id="NotificationSent" name="The customer is notified">
-      <bpmn:incoming>Flow_ReportDelivery_NotificationSent</bpmn:incoming>
+      <bpmn:incoming>Flow_AnnounceShipment_NotificationSent</bpmn:incoming>
     </bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_OrderPlaced_PostOrder" sourceRef="OrderPlaced" targetRef="PostOrder" />
     <bpmn:sequenceFlow id="Flow_PostOrder_MailCustomer" sourceRef="PostOrder" targetRef="MailCustomer" />
     <bpmn:sequenceFlow id="Flow_MailCustomer_RateAddress" sourceRef="MailCustomer" targetRef="RateAddress" />
     <bpmn:sequenceFlow id="Flow_RateAddress_ReportDelivery" sourceRef="RateAddress" targetRef="ReportDelivery" />
-    <bpmn:sequenceFlow id="Flow_ReportDelivery_NotificationSent" sourceRef="ReportDelivery" targetRef="NotificationSent" />
+    <bpmn:sequenceFlow id="Flow_ReportDelivery_AnnounceShipment" sourceRef="ReportDelivery" targetRef="AnnounceShipment" />
+    <bpmn:sequenceFlow id="Flow_AnnounceShipment_NotificationSent" sourceRef="AnnounceShipment" targetRef="NotificationSent" />
   </bpmn:process>
+  <bpmn:message id="Message_OrderShipped" name="OrderShipped" />
   <bpmndi:BPMNDiagram id="BPMNDiagram_order-notification">
     <bpmndi:BPMNPlane id="BPMNPlane_order-notification" bpmnElement="order-notification">
       <bpmndi:BPMNShape id="OrderPlaced_di" bpmnElement="OrderPlaced">
@@ -102,8 +120,11 @@
       <bpmndi:BPMNShape id="ReportDelivery_di" bpmnElement="ReportDelivery">
         <dc:Bounds x="625" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="NotificationSent_di" bpmnElement="NotificationSent">
+      <bpmndi:BPMNShape id="AnnounceShipment_di" bpmnElement="AnnounceShipment">
         <dc:Bounds x="807" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NotificationSent_di" bpmnElement="NotificationSent">
+        <dc:Bounds x="957" y="52" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_OrderPlaced_PostOrder_di" bpmnElement="Flow_OrderPlaced_PostOrder">
         <di:waypoint x="93" y="70" />
@@ -121,9 +142,13 @@
         <di:waypoint x="575" y="70" />
         <di:waypoint x="625" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_ReportDelivery_NotificationSent_di" bpmnElement="Flow_ReportDelivery_NotificationSent">
+      <bpmndi:BPMNEdge id="Flow_ReportDelivery_AnnounceShipment_di" bpmnElement="Flow_ReportDelivery_AnnounceShipment">
         <di:waypoint x="725" y="70" />
         <di:waypoint x="807" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_AnnounceShipment_NotificationSent_di" bpmnElement="Flow_AnnounceShipment_NotificationSent">
+        <di:waypoint x="843" y="70" />
+        <di:waypoint x="957" y="70" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

@@ -151,12 +151,22 @@ const POSITIONS: Position[] = [
     attribute: /operaton:escalationCodeVariable="([^"]*)"/g,
     script: (printed) => onHandler(`escalation(code: ${printed})`),
   },
+  {
+    title: 'a repetition element variable',
+    xml: (name) =>
+      `<bpmn:userTask id="A"><bpmn:multiInstanceLoopCharacteristics operaton:collection="items" operaton:elementVariable="${name}" /></bpmn:userTask>`,
+    attribute: /operaton:elementVariable="([^"]*)"/g,
+    script: (printed) =>
+      `process P {\n  var items: any\n  start S\n  user A for each ${printed} in items\n  end E\n}\n`,
+  },
 ];
 
 const NAMES: [title: string, name: string, printed: string][] = [
   ['a plain name prints plain', 'etag', 'etag'],
   ['a keyword', 'var', '`var`'],
   ['a literal word', 'true', '`true`'],
+  ['a statement keyword', 'user', '`user`'],
+  ['a template opener', '${invoice}', '`${invoice}`'],
   ['a dot', 'inputs.b', '`inputs.b`'],
   ['a space', 'a b', '`a b`'],
   ['quotes around digits', '"1610"', '`"1610"`'],

@@ -335,8 +335,12 @@ it.each(shapes)(
     expect(statements(run.source)).toEqual(printed);
     expect(await validationOf(run.source)).toEqual([]);
     expect(run.printWarnings).toEqual([]);
-    expect(summaryOf(run)[0]).toBe('same');
-    expect(summaryOf(run)[2]).toEqual([]);
+    const [level, normalizations, differences] = summaryOf(run);
+    expect({
+      level,
+      implicitEnd: normalizations.flat().includes('implicit-end'),
+      differences,
+    }).toEqual({ level: 'same', implicitEnd: false, differences: [] });
   },
 );
 
