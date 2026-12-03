@@ -178,6 +178,16 @@
           "type": "String"
         },
         {
+          "name": "decisionRefVersionTag",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "decisionRefTenantId",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
           "name": "mapDecisionResult",
           "isAttr": true,
           "type": "String"
@@ -195,6 +205,36 @@
         },
         {
           "name": "calledElementVersion",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "calledElementVersionTag",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "calledElementTenantId",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseRef",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseBinding",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseVersion",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "caseTenantId",
           "isAttr": true,
           "type": "String"
         },

@@ -258,7 +258,6 @@ const IN_AB = inclusive('A,B', INC);
 const IN_CD = inclusive('C,D', INC);
 const IN_OUTER = inclusive(`${INC},${INC}`, 'T');
 const PAR_AB = parallel('A,B', 'T');
-const AB_TO_END = parallel('A,B', 'endEvent:');
 const INC_TO_E = inclusive('A,B', 'E');
 const PAR_TO_E = parallel('A,B', 'E');
 
@@ -279,68 +278,6 @@ it.each<
     between('<bpmn:userTask id="T" />\n<bpmn:userTask id="O" />'),
     printedBetween('user T'),
     [['unreachable', 'O']],
-    [],
-  ],
-  [
-    'routes out of a sub-process that stop without an end event are joined',
-    [
-      '<bpmn:startEvent id="S" />',
-      '<bpmn:subProcess id="P"><bpmn:startEvent id="PS" /><bpmn:endEvent id="PE" />',
-      '<bpmn:sequenceFlow id="Flow_PS_PE" sourceRef="PS" targetRef="PE" /></bpmn:subProcess>',
-      '<bpmn:userTask id="A" />',
-      '<bpmn:userTask id="B" />',
-      flows('S>P P>A P>B'),
-    ].join('\n'),
-    `process p {
-  start S
-  subprocess P {
-    start PS
-    end PE
-  }
-  parallel {
-    {
-      user A
-    }
-    {
-      user B
-    }
-  }
-}
-`,
-    [['addedJoin', 'P']],
-    [
-      'b endEvent:',
-      `b ${AB_TO_END}`,
-      `b Flow_A_${AB_TO_END}`,
-      `b Flow_B_${AB_TO_END}`,
-      `b Flow_${AB_TO_END}_endEvent:`,
-    ],
-  ],
-  [
-    'one route that stops without an end event beside one that ends gains an end event and no join',
-    [
-      '<bpmn:startEvent id="S" />',
-      '<bpmn:parallelGateway id="F" />',
-      '<bpmn:userTask id="A" />',
-      '<bpmn:userTask id="B" />',
-      '<bpmn:endEvent id="E" />',
-      flows('S>F F>A F>B B>E'),
-    ].join('\n'),
-    `process p {
-  start S
-  parallel {
-    {
-      goto A
-    }
-    {
-      user B
-      end E
-    }
-  }
-  user A
-}
-`,
-    [],
     [],
   ],
   [

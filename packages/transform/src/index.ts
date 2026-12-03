@@ -21,6 +21,7 @@ export type {
   SubProcess,
   CallActivity,
   VersionBinding,
+  CallableBinding,
   CallVariableMapping,
   CallVariableMapper,
   SequenceFlow,

@@ -395,6 +395,18 @@ describe('astToIr: normalizations that print back unchanged', () => {
           'for each line in "${order.lines}"',
           { collection: '${order.lines}', elementVariable: 'line' },
         ],
+        [
+          'for each `my var` in lines',
+          { collection: 'lines', elementVariable: 'my var' },
+        ],
+        [
+          'for each `user` in lines',
+          { collection: 'lines', elementVariable: 'user' },
+        ],
+        [
+          'for each `${invoice}` in lines',
+          { collection: 'lines', elementVariable: '${invoice}' },
+        ],
         ['for 3', { cardinality: '3' }],
         ['for 3.5', { cardinality: '${3.5}' }],
         ['for "order.lines"', { cardinality: '${"order.lines"}' }],
@@ -954,6 +966,15 @@ describe('astToIr: flow take listeners', () => {
       [{ ...flow('Gateway_P_0_loop', 'A'), takeListeners: take('t') }],
     ],
     [
+      "a step's take line runs on every flow of its routes before the head line of a route",
+      'service A(class: "a.B") { on take(class: "m") } then { if (x) { on take(class: "h") user B } if (y) { user C } if (z) { } } user D',
+      [
+        { ...flow('A', 'B'), takeListeners: [...take('m'), ...take('h')] },
+        { ...flow('A', 'C'), takeListeners: take('m') },
+        { ...flow('A', 'D'), takeListeners: take('m') },
+      ],
+    ],
+    [
       "a take line after a branch's first statement lands on no flow",
       'if (x) { user A  on take(class: "t") }',
       [],
@@ -1098,16 +1119,95 @@ describe('astToIr: connector bindings', () => {
           },
         ],
         [
-          'emit message Call("M", connector: "http-connector")',
+          'emit message Call("M", connector: "http-connector") { request url = "${base}" response status = "${statusCode}" input base = "b" }',
           {
             kind: 'intermediateThrowEvent',
             id: 'Call',
             eventDefinition: messageDef('M'),
+            binding: {
+              kind: 'connector',
+              connectorId: 'http-connector',
+              inputParameters: [{ name: 'url', value: textValue('${base}') }],
+              outputParameters: [
+                { name: 'status', value: textValue('${statusCode}') },
+              ],
+            },
+            inputParameters: [{ name: 'base', value: textValue('b') }],
+          },
+        ],
+        [
+          'throw message Call("M", connector: "http-connector")',
+          {
+            kind: 'endEvent',
+            id: 'Call',
+            eventDefinition: messageDef('M'),
+            binding: { kind: 'connector', connectorId: 'http-connector' },
           },
         ],
       ],
       (written) => `process P { start S ${written} }`,
       (process) => byId(process, 'Call'),
+    );
+  });
+
+  it('a call or a decision compiles the pins it writes: case key, version, version tag and tenant', async () => {
+    const call = (id: string, ...fields: object[]) => ({
+      kind: 'callActivity',
+      id,
+      ...Object.assign({}, ...fields),
+    });
+    const decision = (binding: object) => ({
+      kind: 'serviceTask',
+      id: 'C',
+      element: 'businessRule',
+      resultVariable: 'score',
+      binding: { kind: 'decision', decisionRef: 'risk', ...binding },
+    });
+    await expectLowering(
+      [
+        [
+          'call C(case: "claims")',
+          call('C', { calledElement: 'claims', calls: 'case' }),
+        ],
+        [
+          'call C(case: "claims", binding: deployment, tenant: "acme")',
+          call('C', {
+            calledElement: 'claims',
+            calls: 'case',
+            binding: { kind: 'deployment' },
+            tenantId: 'acme',
+          }),
+        ],
+        [
+          'call C(case: "claims", version: 2)',
+          call('C', {
+            calledElement: 'claims',
+            calls: 'case',
+            binding: { kind: 'version', version: '2' },
+          }),
+        ],
+        [
+          'call C(process: "billing", versionTag: "2024.1", tenant: "${tenantId}")',
+          call('C', {
+            calledElement: 'billing',
+            binding: { kind: 'versionTag', versionTag: '2024.1' },
+            tenantId: '${tenantId}',
+          }),
+        ],
+        [
+          'decide C(decision: "risk", versionTag: "v3", tenant: "acme", resultVariable: "score")',
+          decision({
+            binding: { kind: 'versionTag', versionTag: 'v3' },
+            tenantId: 'acme',
+          }),
+        ],
+        [
+          'decide C(decision: "risk", binding: latest, resultVariable: "score")',
+          decision({ binding: { kind: 'latest' } }),
+        ],
+      ],
+      (written) => `process P { start S ${written} }`,
+      (process) => byId(process, 'C'),
     );
   });
 });

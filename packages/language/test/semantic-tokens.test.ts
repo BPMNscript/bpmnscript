@@ -132,6 +132,13 @@ describe('Semantic tokens - soft event words', () => {
       ],
     ],
     [
+      "a handler's name and the host reference to it are plain beside the trigger keywords",
+      `user A
+  on <|error|> <|H|> { user B }
+  on <|H|>: <|timer|>("PT1H") { user C }`,
+      [KEYWORD, PLAIN, PLAIN, KEYWORD],
+    ],
+    [
       "'properties' after 'form' highlights as a keyword, and the field beside it as in any form",
       `user T { form <|properties|> { <|amount|>: <|number|> "Weight" } }`,
       [KEYWORD, PLAIN, KEYWORD],

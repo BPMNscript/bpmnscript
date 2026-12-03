@@ -4,8 +4,8 @@ import type {
   FieldInjection,
   FlowContainer,
   FlowElement,
+  CallableBinding,
   ListenerBinding,
-  VersionBinding,
 } from '@bpmn-script/transform';
 
 import { roundTripFixture } from './helpers/round-trip-fixture.js';
@@ -47,7 +47,7 @@ const EXPECTED_FIELDS = [
 
 type AnyBinding =
   | ListenerBinding
-  | VersionBinding
+  | CallableBinding
   | NonNullable<Extract<FlowElement, { kind: 'serviceTask' }>['binding']>;
 
 function fieldsOf(binding: AnyBinding): FieldInjection[] {

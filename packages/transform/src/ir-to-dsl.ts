@@ -8,15 +8,18 @@
 import {
   BUSINESS_KEY_FIELD_KEY,
   CALL_MAPPER_KEY_BY_KIND,
+  CALL_TARGET_KEYS,
   DATE_PATTERN_KEY,
   DOCUMENTATION_KEY,
   ELSE_FAIL_WORD,
   CONNECTOR_BINDING_KEY,
+  TENANT_KEY,
   END_TRIGGERS,
   ENGINE_KEYS,
   type EngineKey,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
+  ENGINE_ID_TEXT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
@@ -27,7 +30,6 @@ import {
   FORM_PROPERTY_VARIABLE_KEY,
   FIELD_DIRECTION,
   FLOW_LISTENER_EVENT,
-  formatPlainWordList,
   formFieldVariableType,
   formPropertyVariableSource,
   HISTORY_TIME_TO_LIVE_NONE,
@@ -50,6 +52,7 @@ import {
   runSettingKey,
   SCRIPT_RESOURCE_WORD,
   singleTemplateBody,
+  STEP_ROUTES_WORD,
   TASK_PRIORITY_KEY,
   TIMER_PARTICLE_BY_KIND,
   TYPE_BINDING_KEY,
@@ -69,6 +72,7 @@ import type {
   BpmnDocument,
   BpmnProcess,
   ConditionValue,
+  CallableBinding,
   CallVariableMapping,
   CodeBinding,
   EndEventDefinition,
@@ -95,7 +99,6 @@ import type {
   ServiceTaskBinding,
   SettingsCarrier,
   VariableDeclaration,
-  VersionBinding,
 } from './ir/types.js';
 import {
   carriesFields,
@@ -119,7 +122,7 @@ import {
 import { oneLine } from './errors.js';
 import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
-import { changesAJoin, isDisjointChoice } from './route-semantics.js';
+import { changesAJoin } from './route-semantics.js';
 import {
   bareExpression,
   escapeQuoted,
@@ -144,6 +147,8 @@ interface PrintNames {
   error: Map<string, string>;
   escalation: Map<string, string>;
   types: ReadonlyMap<string, VarType>;
+  /** The printed name of each event handler a boundary attaches to, by id. */
+  handlers: ReadonlyMap<string, string>;
 }
 
 export type PrintContainer = Pick<FlowContainer, 'id' | 'flowElements'>;
@@ -158,7 +163,6 @@ export type PrintWarningCategory =
   | 'refusedStatement'
   | 'droppedSetting'
   | 'skippedJoin'
-  | 'addedJoin'
   | 'changedJoin'
   | 'nestedFork'
   | 'foldedGateway'
@@ -179,14 +183,59 @@ export function irToDsl(document: BpmnDocument): {
   source: string;
   warnings: PrintWarning[];
 } {
-  const printed = document.map(printProcess);
+  const taken = new Set(document.flatMap((process) => allIds(process)));
+  const printed = document.map((model) => printProcess(model, taken));
   return {
     source: printed.map((block) => block.source).join('\n'),
     warnings: printed.flatMap((block) => block.warnings),
   };
 }
 
-function printProcess(model: BpmnProcess): {
+function allIds(container: FlowContainer): string[] {
+  return [
+    container.id,
+    ...container.flowElements.flatMap((el) =>
+      el.kind === 'subProcess' ? allIds(el) : [el.id],
+    ),
+  ];
+}
+
+/**
+ * A handler gets a name only when a boundary attaches to it, since a boundary's
+ * host is a statement name. The id stays when a statement may carry it, as the
+ * compiler then gives the rebuilt handler the same id; otherwise the name is
+ * derived from it and claimed in `taken`.
+ */
+function handlerNames(
+  container: FlowContainer,
+  taken: Set<string>,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  const hosts = new Set(
+    container.flowElements.flatMap((el) =>
+      isBoundary(el) ? [el.attachedToRef] : [],
+    ),
+  );
+  for (const el of container.flowElements) {
+    if (isHandler(el) && hosts.has(el.id)) {
+      names.set(
+        el.id,
+        ENGINE_ID_TEXT.test(el.id) && !isReservedName(el.id, container.id)
+          ? el.id
+          : claimId(`Handler_${el.id.replace(/[^\w.-]/g, '_')}`, taken),
+      );
+    }
+    if (el.kind === 'subProcess') {
+      for (const [id, name] of handlerNames(el, taken)) names.set(id, name);
+    }
+  }
+  return names;
+}
+
+function printProcess(
+  model: BpmnProcess,
+  taken: Set<string>,
+): {
   source: string;
   warnings: PrintWarning[];
 } {
@@ -196,7 +245,11 @@ function printProcess(model: BpmnProcess): {
     warnings,
   );
   const codes = codeDeclarations(process);
-  const names: PrintNames = { ...codes.names, types: variableTypes(process) };
+  const names: PrintNames = {
+    ...codes.names,
+    types: variableTypes(process),
+    handlers: handlerNames(process, taken),
+  };
   warnGatewayDocumentation(process, warnings);
   warnRefusedStatements(process, warnings);
 
@@ -669,13 +722,7 @@ function withoutNeverTakenRoutes(
   };
 }
 
-/**
- * Prints a container's body. A step that ends the token inside a block goes
- * last in the body; when what precedes it would run into it, the body is
- * printed again with each step where it stands. A step that ends the token
- * at the end of a chain with another chain printed after it also goes last,
- * since the script has no statement that stops the flow there.
- */
+/** Prints a container's body. */
 function printBody(
   container: FlowContainer,
   warnings: PrintWarning[],
@@ -683,64 +730,13 @@ function printBody(
   takes: TakeLedger,
   startTriggerSuppressed = false,
 ): string[] {
-  const attempt = (claimedTail?: string, inlineSplits = false) => {
-    const trial = {
-      warnings: [] as PrintWarning[],
-      takes: { placed: new Set(takes.placed), missed: new Set(takes.missed) },
-    };
-    const emitter = new Emitter(
-      container,
-      trial.warnings,
-      names,
-      trial.takes,
-      startTriggerSuppressed,
-      true,
-      claimedTail,
-      inlineSplits,
-    );
-    return { trial, emitter, lines: emitter.emit() };
-  };
-  // A chain that ends at a step with no flow on, with another chain printed
-  // after it, runs into that chain. Each way out is tried in turn and kept
-  // only when it leaves fewer such chains.
-  const running = (run: ReturnType<typeof attempt>): number =>
-    run.emitter.tailRefused
-      ? Infinity
-      : run.emitter.chainsRunningOn.length + run.emitter.inlinedBeforeMore;
-  let result = attempt();
-  const natural = result;
-  if (running(result) > 0) {
-    const better = (run: ReturnType<typeof attempt>): boolean =>
-      natural.emitter.tailRefused
-        ? running(run) === 0
-        : running(run) < running(result);
-    const inline = attempt(undefined, true);
-    if (better(inline)) result = inline;
-    // Printing one step last settles the chains that run into it; the
-    // choices that never meet still print inline.
-    const claims = new Set([
-      ...natural.emitter.chainsRunningOn,
-      ...natural.emitter.deadEnds(),
-    ]);
-    for (const deadEnd of [...claims].slice(0, 3)) {
-      if (running(result) === 0) break;
-      const claimed = attempt(deadEnd, true);
-      if (better(claimed)) result = claimed;
-    }
-  }
-  if (result.emitter.tailRefused) {
-    return new Emitter(
-      container,
-      warnings,
-      names,
-      takes,
-      startTriggerSuppressed,
-    ).emit();
-  }
-  warnings.push(...result.trial.warnings);
-  for (const flow of result.trial.takes.placed) takes.placed.add(flow);
-  for (const flow of result.trial.takes.missed) takes.missed.add(flow);
-  return result.lines;
+  return new Emitter(
+    container,
+    warnings,
+    names,
+    takes,
+    startTriggerSuppressed,
+  ).emit();
 }
 
 /**
@@ -785,44 +781,10 @@ class Emitter {
   /** The back edges that close a do-while on their gateway's test. */
   private readonly doWhileTests: ReadonlySet<SequenceFlow>;
   private site: TakeSite | undefined;
-  /**
-   * The step where the token ends that prints last in the container's body,
-   * once a block's walk meets one. Only the last statement of a body has no
-   * flow on, so a block that falls through after such a step would draw one.
-   */
-  private tail: string | undefined;
-  /** Set when the claimed step cannot go last, so the print is redone without it. */
-  tailRefused = false;
-  /** Set while the claimed step itself prints, which no walk may jump over. */
-  private placingTail = false;
   /** Boundary bodies are walked inside the container but end on their own. */
   private boundaryBodies = 0;
-  /** Greater than zero while a branch of an inlined choice is walked. */
-  private inlined = 0;
-  /** The last node a walk at the top of the body printed. */
-  private lastNode: string | undefined;
-  /** The lines of each top-level chain, and the step it ends on. */
-  private readonly chains: {
-    lines: string[];
-    from: number;
-    to: number;
-    endsOn: string | undefined;
-  }[] = [];
-  /**
-   * The steps ending a chain that another chain prints after, where the
-   * script has no statement to stop the flow. Settled by `emit`.
-   */
-  chainsRunningOn: string[] = [];
-  /**
-   * Each inlined choice with the chain it printed in, and whether a statement
-   * printed after it or after a block around it.
-   */
-  private readonly inlinedChoices: { chain: number; followed: boolean }[] = [];
-  /**
-   * How many inlined choices have a statement after them, which the steps
-   * inside would run into. Settled by `emit`.
-   */
-  inlinedBeforeMore = 0;
+  /** Steps printed with their routes on them, whose flows no member block carries. */
+  private readonly routed = new Set<string>();
 
   private readonly container: FlowContainer;
   /** The container's undo steps, kept out of every walk of `container`. */
@@ -835,13 +797,9 @@ class Emitter {
     private readonly takes: TakeLedger,
     /** An event sub-process prints its start trigger in the `on` header. */
     private readonly startTriggerSuppressed = false,
-    private readonly placeTailLast = false,
-    /** A step the caller found ending a chain that others follow. */
-    private readonly claimedTail?: string,
-    /** A choice whose routes never meet prints each route in its own branch. */
-    private readonly inlineSplits = false,
+    /** An undo step ends its block with no flow, and `stop` is no statement there. */
+    private readonly isUndoBlock = false,
   ) {
-    this.tail = claimedTail;
     const undoIds = compensationHandlerIds(whole);
     this.undoSteps = new Map(
       whole.flowElements
@@ -1032,7 +990,7 @@ class Emitter {
         isElidedOnPrint(el, this.container, this.startTriggerSuppressed) &&
         !this.emittedNodes.has(el.id)
       ) {
-        this.walkChain(lines, () => this.emitFrom(el.id, undefined, lines, 0));
+        this.emitFrom(el.id, undefined, lines, 0);
       }
     }
     // A chain printed after the one reaching the elided end pushes that end
@@ -1050,7 +1008,7 @@ class Emitter {
       .toSorted((a, b) => Number(reachesTail(a)) - Number(reachesTail(b)));
     for (const el of starts) {
       if (!this.emittedNodes.has(el.id)) {
-        this.walkChain(lines, () => this.emitStartGroup(el, lines));
+        this.emitStartGroup(el, lines);
       }
     }
 
@@ -1069,13 +1027,20 @@ class Emitter {
     );
     const boundaries: {
       index: number;
+      host: string;
       base: string;
       rank: number;
       block: string[];
     }[] = [];
+    // No walk prints a handler, so a boundary on one never waits for its host.
+    const handlerIds = new Set(
+      this.container.flowElements.filter(isHandler).map((el) => el.id),
+    );
     while (pending.length > 0) {
-      const ready = pending.findIndex(({ el }) =>
-        this.emittedNodes.has(el.attachedToRef),
+      const ready = pending.findIndex(
+        ({ el }) =>
+          handlerIds.has(el.attachedToRef) ||
+          this.emittedNodes.has(el.attachedToRef),
       );
       const { el, index } = pending.splice(Math.max(ready, 0), 1)[0]!;
       // A walk that met a malformed boundary has printed it already.
@@ -1088,6 +1053,7 @@ class Emitter {
       );
       boundaries.push({
         index,
+        host: el.attachedToRef,
         base,
         rank: boundaryIdRank(el.id, base),
         block,
@@ -1106,6 +1072,17 @@ class Emitter {
       );
       slots.forEach((slot, i) => boundaryBlocks.set(slot, byRank[i]!.block));
     }
+    // A boundary on a handler prints right after it, the host the compiler
+    // looks for before the boundary.
+    const behindHandler = new Map<string, string[]>();
+    for (const { index, host } of boundaries) {
+      if (!handlerIds.has(host)) continue;
+      behindHandler.set(host, [
+        ...(behindHandler.get(host) ?? []),
+        ...boundaryBlocks.get(index)!,
+      ]);
+      boundaryBlocks.delete(index);
+    }
 
     // 4. Orphans: a cycle no entry reaches, and what a handler left for a jump.
     this.sweepChains(
@@ -1117,42 +1094,13 @@ class Emitter {
       lines,
     );
 
-    this.chainsRunningOn = this.chains
-      .slice(0, -1)
-      .filter(
-        (chain) => !this.stopsTheFlow(chain) && chain.endsOn !== undefined,
-      )
-      .map((chain) => chain.endsOn!);
-
     // 5. Every route left becomes a jump; `consume` reports a dropped
     //    condition.
-    const bodyEnd = lines.length;
     for (const f of this.container.sequenceFlows) {
       if (!this.consumedFlows.has(f.id)) {
         this.consume(f);
         this.pushGoto(f.targetRef, lines, true);
       }
-    }
-    const somethingFollows =
-      lines.length !== bodyEnd ||
-      (this.tail !== undefined && !this.emittedNodes.has(this.tail));
-    this.inlinedBeforeMore = this.inlinedChoices.filter(
-      (choice) =>
-        choice.followed ||
-        choice.chain !== this.chains.length - 1 ||
-        somethingFollows,
-    ).length;
-
-    const last = this.tail;
-    if (last !== undefined && !this.emittedNodes.has(last)) {
-      // The step has no flow on, so what comes before it must not run into it.
-      if (!endsTheFlow(lines)) {
-        this.tailRefused = true;
-        return lines;
-      }
-      this.placingTail = true;
-      this.emitFrom(last, undefined, lines, 0);
-      this.placingTail = false;
     }
 
     // A synthesized end stays elided only at its block's tail, the one place
@@ -1174,6 +1122,7 @@ class Emitter {
       if (isHandler(el) && !this.emittedNodes.has(el.id)) {
         this.emitHandler(el, lines);
       }
+      lines.push(...(behindHandler.get(el.id) ?? []));
     });
 
     // Swept after the walk: an elided pass-through or a jump forwarded through
@@ -1225,10 +1174,7 @@ class Emitter {
   private sweepChains(pool: ReadonlySet<string>, lines: string[]): void {
     const leftover = () =>
       this.container.flowElements.filter(
-        (el) =>
-          pool.has(el.id) &&
-          !this.emittedNodes.has(el.id) &&
-          el.id !== this.tail,
+        (el) => pool.has(el.id) && !this.emittedNodes.has(el.id),
       );
     const preds = (el: FlowElement) => this.cfg.incoming(el.id);
     for (let rest = leftover(); rest.length > 0; rest = leftover()) {
@@ -1240,7 +1186,7 @@ class Emitter {
         rest[0]!;
       if (this.settlesAsJump(head.id)) continue;
       const before = this.emittedNodes.size;
-      this.walkChain(lines, () => this.emitFrom(head.id, undefined, lines, 0));
+      this.emitFrom(head.id, undefined, lines, 0);
       // No progress means malformed IR; without this the loop never ends.
       if (this.emittedNodes.size === before) {
         throw new Error(
@@ -1248,36 +1194,6 @@ class Emitter {
         );
       }
     }
-  }
-
-  /** Records what one top-level walk printed and the step it ended on. */
-  private walkChain(lines: string[], walk: () => void): void {
-    const from = lines.length;
-    this.lastNode = undefined;
-    walk();
-    if (lines.length > from) {
-      this.chains.push({
-        lines,
-        from,
-        to: lines.length,
-        endsOn:
-          this.lastNode !== undefined && this.endsTheToken(this.lastNode)
-            ? this.lastNode
-            : undefined,
-      });
-    }
-  }
-
-  /**
-   * Whether nothing can run on from the chain into what prints after it. A
-   * synthesized end printed only because something follows it counts.
-   */
-  private stopsTheFlow(chain: { lines: string[]; from: number; to: number }) {
-    return (
-      this.deferredEnds.some(
-        (d) => d.lines === chain.lines && d.index === chain.to,
-      ) || endsTheFlow(chain.lines.slice(chain.from, chain.to))
-    );
   }
 
   /**
@@ -1499,6 +1415,8 @@ class Emitter {
           this.warnings,
           this.names,
           this.takes,
+          false,
+          true,
         ).emit(),
       );
     } else {
@@ -1529,15 +1447,17 @@ class Emitter {
    * out of the element.
    */
   private ownTake(id: string): Lines[] {
-    return this.takeLines(this.soleRoute(id));
+    return this.routed.has(id) ? [] : this.takeLines(this.soleRoute(id));
   }
 
   /**
-   * A route a gateway takes into a branch opens the branch block. A step's
-   * own routes have no gateway in the script to take them from.
+   * A route a gateway takes into a branch opens the branch block, and so does
+   * a route of a step printed as routes. Any other step's routes have no
+   * block to take them from.
    */
   private branchTake(route: SequenceFlow): string[] {
-    if (!this.isGatewayId(route.sourceRef)) return [];
+    if (!this.isGatewayId(route.sourceRef) && !this.routed.has(route.sourceRef))
+      return [];
     return this.takeLines(route)
       .flat()
       .map((line) => INDENT + line);
@@ -1550,7 +1470,7 @@ class Emitter {
     id: string,
     render: (carried: Lines[]) => Lines,
   ): void {
-    const route = this.soleRoute(id);
+    const route = this.routed.has(id) ? undefined : this.soleRoute(id);
     this.site =
       route === undefined
         ? undefined
@@ -1628,18 +1548,13 @@ class Emitter {
       }
       if (
         this.emittedNodes.has(current) ||
-        (this.branch !== undefined && this.leavesInnermostBranch(current)) ||
-        this.claimsTail(current, depth)
+        (this.branch !== undefined && this.leavesInnermostBranch(current))
       ) {
         this.pushGoto(current, lines);
         return;
       }
-      const inlinedBefore = this.inlinedChoices.length;
       const next = this.emitNode(current, stop, lines, depth);
       if (next === STOP) return;
-      for (const choice of this.inlinedChoices.slice(inlinedBefore)) {
-        choice.followed = true;
-      }
       if (this.linkedCatch.get(current) === next)
         this.adjoinedHops.add(current);
       current = next;
@@ -1647,39 +1562,15 @@ class Emitter {
   }
 
   /**
-   * Whether `id` is the step that prints last in the body, reached from inside
-   * a block. The first such step claims the place; any other keeps its own.
+   * A step, event or sub-process with no flow on: the engine ends its path
+   * there, which `stop` writes. A link throw ends the flow where it stands, and
+   * an end event is the end itself.
    */
-  private claimsTail(id: string, depth: number): boolean {
-    if (!this.placeTailLast) return false;
-    // A handler never claims the place, but must not print the claimed step
-    // inline: when it is the handler's own host, the compiler refuses that.
-    if (this.boundaryBodies > 0) return this.tail === id;
-    if (this.inlined > 0)
-      return this.claimedTail !== undefined && this.tail === id;
-    if (depth === 0) {
-      return (
-        this.claimedTail !== undefined && !this.placingTail && this.tail === id
-      );
-    }
-    if (this.tail === undefined && this.endsTheToken(id)) this.tail = id;
-    return this.tail === id;
-  }
-
-  /** The steps that end the token, the most reached first. */
-  deadEnds(): string[] {
-    return this.container.flowElements
-      .map((el) => el.id)
-      .filter((id) => this.endsTheToken(id))
-      .toSorted(
-        (a, b) => this.cfg.incoming(b).length - this.cfg.incoming(a).length,
-      );
-  }
-
-  /** A step, event or sub-process with no flow on, which falls through in its block. */
-  private endsTheToken(id: string): boolean {
+  private endsThePath(id: string): boolean {
     const el = this.byId.get(id);
-    if (el === undefined || this.routesOut(id).length > 0) return false;
+    if (el === undefined || this.isUndoBlock || this.routesOut(id).length > 0) {
+      return false;
+    }
     switch (el.kind) {
       case 'startEvent':
       case 'endEvent':
@@ -1690,16 +1581,12 @@ class Emitter {
       case 'eventBasedGateway':
         return false;
       case 'intermediateThrowEvent':
-        // A link throw ends the flow where it stands.
-        if (el.eventDefinition.kind === 'link') return false;
-        break;
+        return el.eventDefinition.kind !== 'link';
       case 'subProcess':
-        if (isHandler(el)) return false;
-        break;
+        return !isHandler(el);
       default:
-        break;
+        return true;
     }
-    return !isElidedOnPrint(el, this.container);
   }
 
   /**
@@ -1894,7 +1781,6 @@ class Emitter {
     const el = this.byId.get(id);
     if (el === undefined) return STOP;
     this.branchOf.set(id, this.branchPath);
-    if (depth === 0) this.lastNode = id;
 
     // A do-while body entry is reached before its loop gateway, so recognize it
     // here or the body prints ahead of the loop and degrades.
@@ -1931,6 +1817,7 @@ class Emitter {
         );
       }
       this.emittedNodes.add(id);
+      const plan = this.planRoutes(el, stop);
       const keyword = el.element === 'transaction' ? 'attempt' : 'subprocess';
       const header = (carried: Lines[]): Lines =>
         bodyHeader(
@@ -1946,7 +1833,7 @@ class Emitter {
         printBody(el, this.warnings, this.names, this.takes),
       );
       this.openSite(lines, start, head.length, id, header);
-      return this.followLinear(id, stop, lines, depth);
+      return this.leave(el, plan, stop, lines, depth);
     }
 
     // A malformed boundary with inbound flow prints here rather than being
@@ -1957,6 +1844,7 @@ class Emitter {
     }
 
     this.emittedNodes.add(id);
+    const plan = this.planRoutes(el, stop);
     const stmt = this.renderStatement(el);
     this.site = undefined;
     if (
@@ -1985,15 +1873,36 @@ class Emitter {
     }
     const linked = this.linkedCatch.get(id);
     if (linked !== undefined) return linked;
-    return this.followLinear(id, stop, lines, depth);
+    return this.leave(el, plan, stop, lines, depth);
   }
 
   /**
-   * Several routes out of a step fork: Operaton's `performOutgoingBehavior`
-   * takes every route whose condition holds or that has none, and the default
-   * only when none was taken, i.e. inclusive semantics (parallel with no
-   * conditions or default). One condition beside the default acts as a choice.
-   * Reads model routes: one an enclosing loop already consumed still fires.
+   * Where the path goes on after a printed step: its routes, a `stop` when the
+   * engine ends the path there, else the flows the step leaves through.
+   */
+  private leave(
+    el: FlowElement,
+    plan: RoutePlan | undefined,
+    stop: string | undefined,
+    lines: string[],
+    depth: number,
+  ): string | typeof STOP {
+    if (plan !== undefined)
+      return this.emitStepRoutes(plan, stop, lines, depth);
+    if (this.endsThePath(el.id)) {
+      lines.push(STOP_WORD);
+      return STOP;
+    }
+    return this.followLinear(el.id, stop, lines, depth);
+  }
+
+  /**
+   * Several routes out of a step that has no routes of its own printed: they
+   * go behind a gateway. Operaton's `performOutgoingBehavior` takes every route
+   * whose condition holds or that has none, and the default only when none was
+   * taken, i.e. inclusive semantics (parallel with no conditions or default).
+   * One condition beside the default acts as a choice. Reads model routes: one
+   * an enclosing loop already consumed still fires.
    */
   private followLinear(
     id: string,
@@ -2010,16 +1919,112 @@ class Emitter {
     if (outs.length === 2 && fallbackId !== undefined && weighed.length === 1) {
       return this.emitChoice(id, stop, lines, depth);
     }
-    // At most one condition holds, so the first-match chain takes the route
-    // the step takes; only the error code differs when none holds.
-    if (isDisjointChoice(outs, fallbackId)) {
-      return this.emitChoice(id, stop, lines, depth);
-    }
     const kind =
       weighed.length > 0 || fallbackId !== undefined
         ? 'inclusiveGateway'
         : 'parallelGateway';
     return this.emitFork(id, kind, stop, lines, depth);
+  }
+
+  /**
+   * The routes to print on an activity: it has a flow with a condition (the
+   * default's is ignored by the engine). Three shapes keep the gateway print:
+   * routes meeting again at a parallel or inclusive gateway, which `then`
+   * cannot join; a repeated step's default, which the engine looks for behind
+   * the whole repetition; and a flow an enclosing loop already printed.
+   */
+  private planRoutes(
+    el: FlowElement,
+    stop: string | undefined,
+  ): RoutePlan | undefined {
+    if (!isActivity(el)) return undefined;
+    const splitId = el.id;
+    const outs = this.routesOut(splitId);
+    const fallbackId = this.splitFallbackFlowId(splitId);
+    if (
+      !outs.some(
+        (f) => f.id !== fallbackId && f.conditionExpression !== undefined,
+      ) ||
+      outs.some((f) => this.consumedFlows.has(f.id)) ||
+      (fallbackId !== undefined && repeats(el.loop))
+    ) {
+      return undefined;
+    }
+    const found = this.meetingPoint(splitId, outs, stop);
+    const inline =
+      found === undefined &&
+      this.boundaryBodies === 0 &&
+      this.routesNeverMeet(splitId, outs, stop);
+    const join = inline
+      ? undefined
+      : (found ?? this.noMatchContinuation(splitId, outs, stop)?.targetRef);
+    const meets = join === undefined ? undefined : this.byId.get(join)?.kind;
+    if (meets === 'parallelGateway' || meets === 'inclusiveGateway') {
+      return undefined;
+    }
+    this.routed.add(splitId);
+    return { id: splitId, outs, fallbackId, join, inline };
+  }
+
+  /** Where the routes out of a split run into one statement again, if they do. */
+  private meetingPoint(
+    splitId: string,
+    outs: SequenceFlow[],
+    stop: string | undefined,
+  ): string | undefined {
+    const { unconditioned } = this.weighRoutes(splitId, outs);
+    return (
+      this.ownJoin(splitId, outs, stop) ??
+      this.cleanJoin(splitId, outs, stop) ??
+      this.convergence(splitId, outs, stop) ??
+      this.guardClauseContinuation(unconditioned) ??
+      this.enclosingContinuation(splitId, outs, stop)
+    );
+  }
+
+  /**
+   * One branch per flow, the default last, each holding what its route reaches
+   * until the routes meet; the step itself draws every flow, with no gateway
+   * and no join.
+   */
+  private emitStepRoutes(
+    { id: splitId, outs, fallbackId, join, inline }: RoutePlan,
+    stop: string | undefined,
+    lines: string[],
+    depth: number,
+  ): string | typeof STOP {
+    this.warnFallbackCondition(splitId);
+    for (const f of outs) this.consumedFlows.add(f.id);
+    // The engine takes a default only when no other flow was, so an
+    // unconditioned flow beside it is written as a condition that always holds.
+    const trueHeads =
+      fallbackId !== undefined &&
+      outs.some(
+        (f) => f.id !== fallbackId && f.conditionExpression === undefined,
+      );
+    const head = (f: SequenceFlow): string => {
+      if (f.id === fallbackId) return 'else ';
+      if (f.conditionExpression !== undefined) {
+        return `if (${this.routeCondition(f)}) `;
+      }
+      return trueHeads ? 'if (true) ' : '';
+    };
+    lines[lines.length - 1] += ` ${STEP_ROUTES_WORD} {`;
+    for (const f of [
+      ...outs.filter((o) => o.id !== fallbackId),
+      ...outs.filter((o) => o.id === fallbackId),
+    ]) {
+      lines.push(INDENT + head(f) + '{');
+      for (const l of [
+        ...this.branchTake(f),
+        ...this.emitIfBranch(f, join, splitId, depth, inline),
+      ]) {
+        lines.push(INDENT + l);
+      }
+      lines.push(INDENT + '}');
+    }
+    lines.push('}');
+    return join === undefined ? STOP : this.continueAt(join, stop, lines);
   }
 
   /** Keyed on the id: a step whose own routes split has no gateway node. */
@@ -2078,10 +2083,13 @@ class Emitter {
     );
     const fails = this.failsWithoutMatch(splitId);
 
+    const found = this.meetingPoint(splitId, outs, stop);
+    // With no point the routes meet at, each prints its own chain in its
+    // branch when one of them ends in a `stop`, so none needs a `goto`.
     if (
-      this.inlineSplits &&
+      found === undefined &&
       this.boundaryBodies === 0 &&
-      this.routesNeverMeet(splitId, outs, stop)
+      this.routesNeverMeet(splitId, outs, stop, true)
     ) {
       for (const f of outs) this.consumedFlows.add(f.id);
       this.emitIfChain(
@@ -2096,16 +2104,8 @@ class Emitter {
         fails,
         true,
       );
-      this.inlinedChoices.push({ chain: this.chains.length, followed: false });
       return STOP;
     }
-
-    const found =
-      this.ownJoin(splitId, outs, stop) ??
-      this.cleanJoin(splitId, outs, stop) ??
-      this.convergence(splitId, outs, stop) ??
-      this.guardClauseContinuation(unconditioned) ??
-      this.enclosingContinuation(splitId, outs, stop);
     const noMatch =
       found === undefined
         ? this.noMatchContinuation(splitId, outs, stop)
@@ -2135,28 +2135,34 @@ class Emitter {
   /**
    * Whether every route runs on into steps of its own that nothing else
    * reaches, so each can print inside its branch and none needs a `goto` or a
-   * join. The print is faithful only while nothing follows the choice.
+   * join. The routes also stay clear of the enclosing block's join, which an
+   * inline branch would not stop at. With `endingAPath`, only when a route
+   * ends in a `stop`, the one place the print has no other way to keep a
+   * chain in its branch.
    */
   private routesNeverMeet(
     splitId: string,
     outs: readonly SequenceFlow[],
     stop: string | undefined,
+    endingAPath = false,
   ): boolean {
-    if (stop !== undefined || outs.length < 2) return false;
+    if (outs.length < 2) return false;
     const claimed = new Set<string>();
-    return outs.every((f) => {
-      // The step printed last takes a `goto` from any branch.
-      if (f.targetRef === this.tail) return true;
+    let stops = false;
+    const apart = outs.every((f) => {
       const region = this.reachable(f.targetRef, splitId, undefined);
+      if (stop !== undefined && region.has(stop)) return false;
       return [...region].every((n) => {
         const own =
           !claimed.has(n) &&
           !this.emittedNodes.has(n) &&
           this.cfg.incoming(n).every((p) => p === splitId || region.has(p));
         claimed.add(n);
+        stops ||= this.endsThePath(n);
         return own;
       });
     });
+    return apart && (stops || !endingAPath);
   }
 
   /**
@@ -2523,9 +2529,7 @@ class Emitter {
     const entry = route.targetRef;
     const body: string[] = [];
     if (inline) {
-      this.inlined++;
       this.emitFrom(entry, undefined, body, depth + 1);
-      this.inlined--;
     } else if (join === undefined) {
       this.pushGoto(entry, body);
     } else if (entry === join) {
@@ -2646,7 +2650,10 @@ class Emitter {
       return true;
     }
     if (isSynthesizedTerminalId(entry, el.kind, this.container)) return true;
-    if (el.kind === 'endEvent' && this.cfg.incoming(entry).length === 1) {
+    if (
+      (el.kind === 'endEvent' || this.endsThePath(entry)) &&
+      this.cfg.incoming(entry).length === 1
+    ) {
       return true;
     }
     const after = this.reachable(join, splitId, undefined);
@@ -2974,9 +2981,6 @@ class Emitter {
       return STOP;
     }
 
-    if (join === undefined && meet === undefined) {
-      this.warnAddedJoin(splitId, outs);
-    }
     this.warnUnweighedBranchCondition(fork, outs);
 
     // A fallback straight into the merge is implicit; omit it while two
@@ -3040,28 +3044,6 @@ class Emitter {
       return undefined;
     }
     return el.id;
-  }
-
-  /**
-   * The compiler joins every branch of a block that does not end, so two
-   * routes stopping at a step with no way on meet at a join the model lacks.
-   */
-  private warnAddedJoin(splitId: string, outs: readonly SequenceFlow[]): void {
-    const openEnds = outs.map((f) => {
-      const seen = new Set([f.targetRef]);
-      const stops: string[] = [];
-      for (const n of seen) {
-        if (this.emittedNodes.has(n)) continue;
-        const next = this.successors(n);
-        if (next.length === 0 && this.byId.get(n)?.kind !== 'endEvent') {
-          stops.push(n);
-        }
-        for (const m of next) seen.add(m);
-      }
-      return stops;
-    });
-    if (openEnds.filter((stops) => stops.length > 0).length < 2) return;
-    this.warnings.push(addedJoinWarning(splitId, openEnds.flat()));
   }
 
   /**
@@ -3680,6 +3662,50 @@ class Emitter {
 
 const STOP = Symbol('stop');
 
+/** Ends the path of the step before it and writes no element. */
+const STOP_WORD = 'stop';
+
+/**
+ * A step's flows printed as routes on it: `join` is where they meet again,
+ * and `inline` prints each route's own chain in its branch when they never do.
+ */
+interface RoutePlan {
+  id: string;
+  outs: SequenceFlow[];
+  fallbackId: string | undefined;
+  join: string | undefined;
+  inline: boolean;
+}
+
+/** The elements that carry routes: every activity, whose engine behaviour they are. */
+function isActivity(el: FlowElement): el is Extract<
+  FlowElement,
+  {
+    kind:
+      | 'userTask'
+      | 'serviceTask'
+      | 'scriptTask'
+      | 'task'
+      | 'receiveTask'
+      | 'callActivity'
+      | 'subProcess';
+  }
+> {
+  switch (el.kind) {
+    case 'userTask':
+    case 'serviceTask':
+    case 'scriptTask':
+    case 'task':
+    case 'receiveTask':
+    case 'callActivity':
+      return true;
+    case 'subProcess':
+      return !isHandler(el);
+    default:
+      return false;
+  }
+}
+
 type ForkKind = 'parallelGateway' | 'inclusiveGateway';
 
 interface Fork {
@@ -3723,6 +3749,7 @@ export function endsTheFlow(lines: readonly string[]): boolean {
     case 'goto':
     case 'end':
     case 'throw':
+    case STOP_WORD:
       return true;
     case 'emit':
       return /^emit link\b/.test(statement[0]!);
@@ -3816,19 +3843,6 @@ function degradedSplitWarning(
       `${noun} '${splitId}' was printed as jumps and its split was lost\n` +
       'note: each branch leaves as a jump that ends its path, so the rebuilt process runs at most one branch\n' +
       'help: start hand-repair at the marker line above the jumps',
-  };
-}
-
-function addedJoinWarning(splitId: string, stops: string[]): PrintWarning {
-  return {
-    elementId: splitId,
-    category: 'addedJoin',
-    message:
-      `the routes out of '${splitId}' stop at ${formatPlainWordList(
-        stops.map((id) => `'${id}'`),
-        'and',
-      )} without an end event, and the rebuilt process joins them\n` +
-      'note: the engine ends each route where it stops, while the rebuilt process waits for all of them and goes on as one route',
   };
 }
 
@@ -4555,7 +4569,7 @@ function quotedSetting(key: string, text: string | undefined): string[] {
 function fieldMembers(binding: ServiceTaskBinding | ListenerBinding): Lines[] {
   const fields = carriesFields(binding) ? (binding.fields ?? []) : [];
   return fields.map((field) => {
-    const value = field.literal === true ? quoteLiteral : quote;
+    const value = field.literal === true ? quoteAsText : quote;
     return [
       `${FIELD_DIRECTION} ${printName(field.name)} = ${value(field.value)}`,
     ];
@@ -4771,6 +4785,7 @@ function buildOnHeader(
     );
   }
   const trigger = renderTrigger(start.eventDefinition, names);
+  const name = names.handlers.get(handler.id);
   const elided = isElidedOnPrint(start, handler, true);
   const lifted = elided
     ? jobSettingItems(splitTimerJobSettings(start).timer)
@@ -4778,7 +4793,7 @@ function buildOnHeader(
   const routes = handler.sequenceFlows.filter((f) => f.sourceRef === start.id);
   const take = elided && routes.length === 1 ? takeLines(routes[0]) : [];
   return bodyHeader(
-    `on ${trigger.head}`,
+    `on ${trigger.head}${name === undefined ? '' : ` ${printName(name)}`}`,
     [
       ...trigger.items,
       ...engineSettings(handler),
@@ -4796,7 +4811,7 @@ function buildBoundaryHeader(
 ): Lines {
   const trigger = renderTrigger(boundary.eventDefinition, names);
   return bodyHeader(
-    `on ${printName(boundary.attachedToRef)}: ${trigger.head}`,
+    `on ${printName(names.handlers.get(boundary.attachedToRef) ?? boundary.attachedToRef)}: ${trigger.head}`,
     [
       ...trigger.items,
       ...jobSettingItems(boundary),
@@ -5285,9 +5300,7 @@ function bindingSettings(binding: ServiceTaskBinding): string[] {
     case 'decision':
       return [
         setting('decision', quote(binding.decisionRef)),
-        ...(binding.binding === undefined
-          ? []
-          : [versionBindingSetting(binding.binding)]),
+        ...callablePinSettings(binding),
         ...(binding.mapDecisionResult === undefined
           ? []
           : [setting('mapDecisionResult', binding.mapDecisionResult)]),
@@ -5333,18 +5346,23 @@ function throwMembers(
   const mappings = def.kind === 'signal' ? (def.inMappings ?? []) : [];
   return [
     ...(el.binding === undefined ? [] : fieldMembers(el.binding)),
+    ...(el.binding?.kind === 'connector'
+      ? parameterLines(el.binding, REQUEST_DIRECTION, RESPONSE_DIRECTION)
+      : []),
     ...members,
     ...mappings.map((mapping) => [renderCallMapping('in', mapping)]),
   ];
 }
 
-function versionBindingSetting(binding: VersionBinding): string {
+function versionBindingSetting(binding: CallableBinding): string {
   switch (binding.kind) {
     case 'latest':
     case 'deployment':
       return setting('binding', binding.kind);
     case 'version':
       return setting('version', renderNumericValue(binding.version));
+    case 'versionTag':
+      return setting('versionTag', quote(binding.versionTag));
     default: {
       const exhaustive: never = binding;
       throw new Error(
@@ -5354,19 +5372,33 @@ function versionBindingSetting(binding: VersionBinding): string {
   }
 }
 
+/** The version pin and the tenant of a called process, case or decision. */
+function callablePinSettings(pin: {
+  binding?: CallableBinding;
+  tenantId?: string;
+}): string[] {
+  return [
+    ...(pin.binding === undefined ? [] : [versionBindingSetting(pin.binding)]),
+    ...(pin.tenantId === undefined
+      ? []
+      : [setting(TENANT_KEY, quote(pin.tenantId))]),
+  ];
+}
+
 function renderCallActivity(
   el: Extract<FlowElement, { kind: 'callActivity' }>,
   names: PrintNames,
   take: Lines[] = [],
 ): Lines {
+  const [processKey, caseKey] = CALL_TARGET_KEYS;
   const settings: string[] = [
     ...namedSettings(el),
-    setting('process', quote(el.calledElement)),
+    setting(
+      el.calls === 'case' ? caseKey : processKey,
+      quote(el.calledElement),
+    ),
+    ...callablePinSettings(el),
   ];
-
-  if (el.binding !== undefined) {
-    settings.push(versionBindingSetting(el.binding));
-  }
 
   if (el.businessKey !== undefined) {
     settings.push(setting('businessKey', quote(el.businessKey)));
@@ -5524,7 +5556,7 @@ export const BARE_CARDINALITY = /^\d+$/;
  */
 function codeDeclarations(process: BpmnProcess): {
   lines: string[];
-  names: Omit<PrintNames, 'types'>;
+  names: Pick<PrintNames, 'error' | 'escalation'>;
 } {
   const names = {
     error: new Map<string, string>(),
@@ -5547,7 +5579,7 @@ function codeDeclarations(process: BpmnProcess): {
             : [setting('code', quoteLiteral(decl.code))]),
           ...(decl.message === undefined
             ? []
-            : [setting('message', quoteLiteral(decl.message))]),
+            : [setting('message', quote(decl.message))]),
         ]),
     );
   };
@@ -5773,7 +5805,9 @@ function repeatClause(el: Repeatable, names: PrintNames): string {
   }
   if (loop.collection !== undefined) {
     const element =
-      loop.elementVariable === undefined ? '' : `${loop.elementVariable} `;
+      loop.elementVariable === undefined
+        ? ''
+        : `${printName(loop.elementVariable)} `;
     const collection = isPlainName(loop.collection)
       ? loop.collection
       : quote(loop.collection);
@@ -5921,4 +5955,12 @@ function quote(value: string): string {
 function quoteLiteral(value: string): string {
   const escaped = escapeQuoted(value);
   return `"${/^[$#]\{/.test(escaped) ? '\\' + escaped : escaped}"`;
+}
+
+/**
+ * For text in a slot the engine evaluates, where an opener anywhere starts an
+ * expression: every opener gets a backslash, which the reader consumes.
+ */
+function quoteAsText(value: string): string {
+  return `"${escapeQuoted(value).replace(/([$#])\{/g, '\\$1{')}"`;
 }

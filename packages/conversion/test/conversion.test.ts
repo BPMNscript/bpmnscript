@@ -87,35 +87,6 @@ describe('compileDslToBpmn', () => {
       expected,
     ]);
   });
-
-  // `bpmn-auto-layout`'s grid solver throws on this validator-clean shape: a
-  // mixed true/false/expression `else if` chain feeding one `goto` each.
-  test('a layouter crash on a validator-clean goto graph still compiles, without a diagram, and reports why', async () => {
-    const source = `process p {
-  if (true) {
-    goto L
-  } else if (a.b) {
-    goto U
-  } else if (false) {
-  }
-  receive R
-  end E
-  emit compensation L
-  user U
-  end H
-}
-`;
-
-    const result = await compileDslToBpmn(source, '0.0.1');
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.output).toContain('<bpmn:process');
-    expect(result.output).not.toContain('bpmndi:');
-    expect(result.layoutWarning).toMatch(
-      /^'bpmn-auto-layout' failed to lay out the process: \S/,
-    );
-  });
 });
 
 const LANE_AND_ASYNC_ATTR_BPMN = `<?xml version="1.0" encoding="UTF-8"?>

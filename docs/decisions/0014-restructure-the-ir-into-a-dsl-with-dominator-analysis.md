@@ -47,7 +47,9 @@ The analysis is `analyzeCfg(container): CfgAnalysis`, a pure function over one p
 The pattern catalog:
 
 - XOR split with a post-dominating join -> `if`/`else if`/`else`
-- Statement with more than one route out -> the fork block the engine runs it as, inclusive or parallel
+- Activity with a conditioned route out -> `then` routes on the step, which draw the step's own flows and no gateway ([ADR-0044](0044-printing-the-original-flows-of-a-step.md))
+- Step with no route out -> `stop` after it, which writes no element ([ADR-0044](0044-printing-the-original-flows-of-a-step.md))
+- Statement with more than one route out and no routes of its own -> the fork block the engine runs it as, inclusive or parallel
 - Unconditioned back-edge from a body exit to the XOR head dominating it -> `while`, the loop condition read from the head's edge into the body, when that edge is the head's first route other than its default
   Operaton tests the routes in document order, so an exit listed before the body route is tested first, which `while` cannot say, and the head then prints as an `if` chain with the back edge as a dropped-edge marker.
   The body's end is where a split's other routes fall through, so a back edge that leaves an exclusive split ahead of another route other than the default would print with that route tested first, and it prints as a dropped-edge marker instead.
@@ -82,7 +84,8 @@ A loop gateway's exit that carries a condition prints as a guard after the `} wh
 The engine stops the run when that condition is false, which the guard says and a plain fall-through would not, so the print reports no dropped condition.
 Every route of a folded exclusive split gets a form: a condition heads its branch, and a route carrying none heads a branch as `true`, takes the chain's `else`, or runs straight into the join as the chain's fall-through, since heading that last route instead would put a `true` over an empty branch and leave the rest of the chain unreachable.
 
-`followLinear` reads a step's routes off the model, and two or more hand the step to the fork printer as its split, since `BpmnActivityBehavior.performOutgoingBehavior` leaves a step by every flow whose condition holds or that carries none, and by the flow the step names as `default` only when none was taken.
+An activity with a conditioned route prints its routes on the step itself, except where its routes meet again at a parallel or inclusive gateway, where it is a repeated step with a default, and where an enclosing loop prints one of its flows.
+A step the routes do not cover is read by `followLinear`, which reads its routes off the model, and two or more hand the step to the fork printer as its split, since `BpmnActivityBehavior.performOutgoingBehavior` leaves a step by every flow whose condition holds or that carries none, and by the flow the step names as `default` only when none was taken.
 The block is inclusive when any route carries a condition or the step names a `default`, the rule `InclusiveGatewayActivityBehavior.execute` applies to a gateway of that kind, and parallel otherwise, with the `default` as the block's `else`.
 The one shape a choice routes the same way, exactly one weighed route beside the `default`, keeps the `if`/`else` the choice prints, which reads better and lowers to the same routing.
 The fork printer is keyed on a split's id and kind rather than on a gateway, so a step's block takes the merge's `join` settings and no head settings of its own.
@@ -108,6 +111,7 @@ The branch walk records the `await` or `parallel` branch each statement is print
 Once the walk is done, a jump whose target sits in a branch the jump's path does not begin with is reported, since the validator refuses a `goto` into a branch from outside it: a branch's steps run only when the whole block is reached.
 The jump is written all the same, since the model is where the route comes from.
 
+An activity or an intermediate event with no route out, a link throw excepted, ends its path where it stands, and the print writes `stop` after it instead of an end event the model does not have.
 A step where the token ends inside a block prints last in its container, because the compiler refuses a statement after one that never falls through.
 When what precedes it would run into it, the body prints again with each step where it stands.
 A `goto` that would follow such a statement is left out, since it could never run.
@@ -116,6 +120,7 @@ A gateway with one branch toward a wait prints as a plain `await`, with a warnin
 
 A plain end event whose id carries a synthesized prefix and holds nothing printable is left out only where it is its block's tail, at its block's own depth with no flow statement of the same block printed after it.
 The compiler mints such an end in `lowerContainerBody` and `lowerBoundaryHandler`, both at the tail of a block, and never inside a branch or loop body, whose exit it wires to the join or the loop head instead, so only at a tail does reading the source back re-derive the same terminal.
+A block whose last statement is a `stop` gets no such end, since the path ended without one.
 `isElidedOnPrint` stays the model-level predicate and keeps answering "the printer may drop this end", which `warnRefusedStatements`, `forwardToRealTarget` and the importer's `warnElidedNamedDrop` read.
 Whether the printer does drop the end is a fact about print order, known only once every chain of the block is on the page, so that half of the decision sits in the emitter: `emitNode` records the end with the position it would have printed at, and `Emitter.emit` then leaves out an end nothing followed and splices any other back at its position, with one report per printed end, in page order.
 The printed source draws exactly one validator error, on the printed `end` line, and renaming the id in the model makes the source clean and round-trips the document structurally unchanged.
@@ -153,6 +158,7 @@ Either way the fix it names is a rename in the diagram.
 
 `irToDsl` is verified total by the unit test suite (`packages/transform/test/`): every test input produces source and its warnings, and never throws.
 The goto-degradation path is confirmed by `tests/golden/unstructured-goto.bpmn` in `tests/round-trip-constructs.test.ts`.
+`packages/transform/test/ir-to-dsl.test.ts` and `tests/step-routes.round-trip.test.ts` pin the `then` routes and the `stop` print, and which shapes keep the gateway print.
 The tables in `packages/transform/test/ir-to-dsl.test.ts` pin the printed source, the whole warning list, the re-parse and the real-node reachability for each shape above: a step whose own routes split, the degraded marker with its weighed jumps, the empty-split report per gateway kind, the self-looping gateway, the jump across a branch border, the guard clause, a split inside a loop body whose every route is conditioned, and a synthesized plain end that is not its block's tail.
 The same file pins the guard print, the routes left out and the step they keep, a dead end printed last, and the raw template for a non-Boolean condition, and `tests/dead-routes.round-trip.test.ts` takes the left-out routes through the round trip.
 `tests/goto-fallback.round-trip.test.ts` runs the composite shapes a fuzz run drew through compile, export, import and print, pinning each print's warning categories and whether it validates, and pins the modeler's shape of a conditioned split in a loop through the XML hop.

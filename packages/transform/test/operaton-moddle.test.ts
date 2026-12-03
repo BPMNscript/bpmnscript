@@ -844,3 +844,62 @@ describe('process, start and form data settings the engine reads', () => {
     },
   );
 });
+
+describe('a call or decision declares the case, tenant and version tag attributes BpmnParse reads', () => {
+  const PINS_FIXTURE = `${XML_HEADER}
+  <bpmn:process id="P">
+    <bpmn:callActivity id="Case" operaton:caseRef="claims" operaton:caseBinding="version" operaton:caseVersion="2" operaton:caseTenantId="acme" />
+    <bpmn:callActivity id="Proc" calledElement="sub" operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag="v3" operaton:calledElementTenantId="acme" />
+    <bpmn:businessRuleTask id="Rule" operaton:decisionRef="d" operaton:decisionRefBinding="versionTag" operaton:decisionRefVersionTag="v3" operaton:decisionRefTenantId="acme" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+  it.each<[title: string, index: number, type: string, values: string[]]>([
+    [
+      'a case call',
+      0,
+      'bpmn:CallActivity',
+      ['caseRef', 'caseBinding', 'caseVersion', 'caseTenantId'],
+    ],
+    [
+      'a process call',
+      1,
+      'bpmn:CallActivity',
+      [
+        'calledElementBinding',
+        'calledElementVersionTag',
+        'calledElementTenantId',
+      ],
+    ],
+    [
+      'a decision',
+      2,
+      'bpmn:BusinessRuleTask',
+      ['decisionRefBinding', 'decisionRefVersionTag', 'decisionRefTenantId'],
+    ],
+  ])(
+    'the descriptor reads and writes the pins of %s as typed attributes',
+    async (_title, index, type, names) => {
+      const moddle = operatonModdle();
+      const { process, warnings } = await parseProcess(moddle, PINS_FIXTURE);
+      expect(warnings).toHaveLength(0);
+      const el = elementsOf(process)[index];
+      expect(el.$type).toBe(type);
+      expect(el.$attrs).toEqual({});
+
+      const values = Object.fromEntries(
+        names.map((name) => [name, el.get(`operaton:${name}`)]),
+      );
+      expect(Object.values(values).every((v) => typeof v === 'string')).toBe(
+        true,
+      );
+      const { xml } = await moddle.toXML(moddle.create(type, values), {
+        format: false,
+        preamble: false,
+      });
+      expect(
+        xml.match(/operaton:[\w]+="[^"]*"/g)!.map((a) => a.split('=')[0]),
+      ).toEqual(names.map((name) => `operaton:${name}`));
+    },
+  );
+});

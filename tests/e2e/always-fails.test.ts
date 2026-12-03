@@ -172,6 +172,9 @@ ${flow('F2', 'T', 'End')}`;
 
 const OK_SERVICE = 'operaton:expression="${true}"';
 
+// A process that finishes at once, for the call activities to call.
+const CALLEE = 'af-callee';
+
 interface Row {
   title: string;
   shape: AlwaysFailingShape;
@@ -370,6 +373,27 @@ const rows: Row[] = [
     twin: userTask(''),
     twinStops: 'T',
   },
+  ...(['start', 'end'] as const).map((event): Row => ({
+    title: `an execution listener on '${event}' whose class name is an expression`,
+    shape: 'class-name-holding-expression',
+    original: step(
+      'serviceTask',
+      OK_SERVICE,
+      `<bpmn:extensionElements><operaton:executionListener event="${event}" class="\${myBean}" /></bpmn:extensionElements>`,
+    ),
+    twin: step('serviceTask', OK_SERVICE),
+    twinStops: 'finished',
+  })),
+  {
+    title: 'a call activity whose variable mapping class is an expression',
+    shape: 'class-name-holding-expression',
+    original: step(
+      'callActivity',
+      `calledElement="${CALLEE}" operaton:variableMappingClass="\${myBean}"`,
+    ),
+    twin: step('callActivity', `calledElement="${CALLEE}"`),
+    twinStops: 'finished',
+  },
 ];
 
 // The same text where the engine does not read it on every run: these start
@@ -458,8 +482,14 @@ describe.skipIf(SKIP)(
   () => {
     let fixture: FixtureAdapter;
 
-    beforeAll(() => {
+    beforeAll(async () => {
       fixture = startFixture();
+      await deployFiles(fixture, CALLEE, {
+        [`${CALLEE}.bpmn`]: model(
+          CALLEE,
+          `${START_END}\n${flow('F1', 'Start', 'End')}`,
+        ),
+      });
     }, DEPLOY_TIMEOUT_MS);
 
     it('every shape on the list has a journey', () => {

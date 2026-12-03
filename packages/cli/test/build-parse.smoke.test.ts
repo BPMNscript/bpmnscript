@@ -88,8 +88,8 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
                   targetNamespace="http://test">
   <bpmn:process id="two-conditions" isExecutable="true" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" operaton:historyTimeToLive="P30D">
     <bpmn:startEvent id="Start" />
-    <bpmn:userTask id="CheckStock" name="Check stock" />
-    <bpmn:userTask id="ReserveGoods" name="Reserve goods" />
+    <bpmn:intermediateCatchEvent id="CheckStock"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="ReserveGoods"><bpmn:timerEventDefinition><bpmn:timeDuration>PT2H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
     <bpmn:userTask id="ShipOrder" name="Ship order" />
     <bpmn:endEvent id="Done" />
     <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="CheckStock" />
@@ -202,10 +202,10 @@ describe('bpmns parse', () => {
   var inStock: any
   var paid: any
   start Start
-  user CheckStock(label: "Check stock") {
+  await timer CheckStock("PT1H") {
     on take(class: "com.acme.Take")
   }
-  user ReserveGoods(label: "Reserve goods") {
+  await timer ReserveGoods("PT2H") {
     on take(class: "com.acme.Take")
   }
   user ShipOrder(label: "Ship order")

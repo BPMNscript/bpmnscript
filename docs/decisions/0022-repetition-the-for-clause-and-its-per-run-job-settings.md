@@ -60,8 +60,11 @@ On the XML side the loop element carries the plain, unprefixed attribute names, 
 The moddle declaration makes the plain names legal and typed on that element in the first place: `AsyncCapable.extends` in `operaton-moddle.json` gains `bpmn:MultiInstanceLoopCharacteristics` beside `bpmn:FlowNode`, which upstream camunda-bpmn-moddle already declares there through `Collectable`'s own superclass, and without it the loop element's `asyncBefore` and friends parse into `$attrs` as untyped strings, invisible to every typed reader.
 The four therefore import back as the matching `run`-prefixed settings rather than refusing.
 
+The element variable is a name slot: a name the plain `ID` terminal cannot spell, such as a keyword or `${invoice}`, goes in backticks, as in ``user Approve for each `user` in users``, the form a mapping, a parameter and a catch binding use.
+The backticks are not part of the name, the engine reads the text as the variable name, and the printer writes backticks where the plain form cannot spell it.
+
 Two refusals on import are this tool's limit rather than the engine's, and both exist because the printer has no second spelling to write the content back in.
-A `bpmn:loopCardinality` body that is neither a run of digits nor an expression refuses, since Operaton's `resolveLoopCardinality` reads `+3` as three while this printer writes a count only as a plain number or as an expression, and an `operaton:elementVariable` or `bpmn:inputDataItem` name outside the grammar's `ID` terminal refuses, since the clause writes the name each run sees as a bare identifier and an element named `größe` would come back as a file this language cannot parse.
+A `bpmn:loopCardinality` body that is neither a run of digits nor an expression refuses, since Operaton's `resolveLoopCardinality` reads `+3` as three while this printer writes a count only as a plain number or as an expression, and an `operaton:elementVariable` or `bpmn:inputDataItem` name that holds a line break refuses with the error class a mapping's variable name gets, since backticks span one line and the name would come back as a file this language cannot parse.
 Everything Operaton's own parse rejects, a repetition with neither a count nor a collection among it, refuses rather than importing into a process that cannot deploy.
 A `bpmn:loopCardinality` template padded with whitespace refuses for the engine's sake: Operaton does not trim that body, so it evaluates to the padded text, which `resolveLoopCardinality` fails to parse as a number on every run.
 

@@ -1539,23 +1539,6 @@ ${content}
       ],
     ],
     [
-      'a connector on a message end, the element form of the send',
-      endTriggerXml(
-        messageDefWith(
-          '',
-          `          <operaton:connector>
-            <operaton:connectorId>http-connector</operaton:connectorId>
-          </operaton:connector>`,
-        ),
-      ),
-      'Typed',
-      'a thrown message carries a connector',
-      [
-        'note: the connector is what makes the engine really send it, and BPMNscript has no place to keep it',
-        ...THROWN_MESSAGE_FORMS,
-      ],
-    ],
-    [
       'a class with a resultVariable on an emit, quoting the engine',
       emitXml(
         sendDef(
@@ -1809,7 +1792,8 @@ ${content}
         messageDefWith(
           'operaton:taskPriority="7" operaton:resultVariable="r"',
           '          <operaton:field name="to" stringValue="ops" />\n' +
-            '          <operaton:errorEventDefinition id="Map_1" errorRef="Error_X" expression="${true}" />',
+            '          <operaton:errorEventDefinition id="Map_1" errorRef="Error_X" expression="${true}" />\n' +
+            '          <operaton:connector><operaton:connectorId>http-connector</operaton:connectorId></operaton:connector>',
         ),
         { roots: ERROR_ROOTS, defs: operatonDefs },
       ),
@@ -1820,6 +1804,7 @@ ${content}
         throwOnly("setting 'resultVariable'"),
         throwOnly("'operaton:field' named 'to'"),
         throwOnly("'operaton:errorEventDefinition' named 'Map_1'"),
+        throwOnly("'operaton:connector'"),
       ],
     },
   ])('$case', async ({ xml, id, binding, warnings: expected }) => {
@@ -1830,6 +1815,106 @@ ${content}
     const node = byId(ir, id);
     expect('binding' in node ? node.binding : undefined).toEqual(binding);
     expect(warnings.map((w) => w.message)).toEqual(expected);
+  });
+
+  const HTTP_CONNECTOR = (io = ''): string =>
+    `          <operaton:connector>
+            <operaton:connectorId>http-connector</operaton:connectorId>${io}
+          </operaton:connector>`;
+  const REQUEST_AND_RESPONSE =
+    '<operaton:inputOutput><operaton:inputParameter name="url">http://example.com/orders</operaton:inputParameter>' +
+    '<operaton:outputParameter name="status">${statusCode}</operaton:outputParameter></operaton:inputOutput>';
+  const HTTP: ServiceTaskBinding = {
+    kind: 'connector',
+    connectorId: 'http-connector',
+    inputParameters: [ioParam('url', textValue('http://example.com/orders'))],
+    outputParameters: [ioParam('status', textValue('${statusCode}'))],
+  };
+  const BARE_CONNECTOR: ServiceTaskBinding = {
+    kind: 'connector',
+    connectorId: 'http-connector',
+  };
+
+  it.each([
+    {
+      case: 'a message end imports a connector with its request and response',
+      xml: endTriggerXml(
+        messageDefWith('', HTTP_CONNECTOR(REQUEST_AND_RESPONSE)),
+      ),
+      id: 'Typed',
+      binding: HTTP,
+      warnings: [],
+    },
+    {
+      case: 'an emit imports a connector with neither',
+      xml: emitXml(messageDefWith('', HTTP_CONNECTOR())),
+      id: 'Emit1',
+      binding: BARE_CONNECTOR,
+      warnings: [],
+    },
+    {
+      case: 'a message definition without a reference imports its connector',
+      xml: endTriggerXml(
+        `<bpmn:messageEventDefinition>${extensionElements(HTTP_CONNECTOR())}</bpmn:messageEventDefinition>`,
+        { roots: '' },
+      ),
+      id: 'Typed',
+      binding: BARE_CONNECTOR,
+      warnings: [],
+    },
+    {
+      case: 'a class beside a connector is dropped, since the plug-in replaces what it built',
+      xml: endTriggerXml(
+        messageDefWith('operaton:class="com.example.Send"', HTTP_CONNECTOR()),
+      ),
+      id: 'Typed',
+      binding: BARE_CONNECTOR,
+      warnings: [
+        "setting 'class' on 'Typed' was not imported\n" +
+          "note: it has no effect alongside 'operaton:connector'",
+      ],
+    },
+    {
+      case: 'a field beside a connector is dropped: the engine injects into a class or a delegate alone',
+      xml: endTriggerXml(
+        messageDefWith(
+          '',
+          `${HTTP_CONNECTOR()}\n          <operaton:field name="to" stringValue="ops" />`,
+        ),
+      ),
+      id: 'Typed',
+      binding: BARE_CONNECTOR,
+      warnings: [
+        "injected field 'to' on the message definition of 'Typed' was not imported\n" +
+          `note: ${FIELD_HOME}, and Operaton injects a field into a class or a delegate binding and into no other`,
+      ],
+    },
+  ])('$case', async ({ xml, id, binding, warnings: expected }) => {
+    const {
+      processes: [ir],
+      warnings,
+    } = await xmlToIr(xml);
+    const node = byId(ir, id);
+    expect([
+      'binding' in node ? node.binding : undefined,
+      warnings.map((w) => w.message),
+    ]).toEqual([binding, expected]);
+    const reimported = await xmlToIr(await irToXml([ir]));
+    expect(byId(reimported.processes[0], id)).toEqual(node);
+  });
+
+  it('a thrown message with a connector without an id is refused as the plug-in refuses it', async () => {
+    await expectEventRefusal(
+      endTriggerXml(
+        messageDefWith(
+          '',
+          '<operaton:connector><operaton:connectorId> </operaton:connectorId></operaton:connector>',
+        ),
+      ),
+      'Typed',
+      "its message definition binds an 'operaton:connector' without a 'connectorId'",
+      ['note: Operaton refuses to deploy it'],
+    );
   });
 });
 
@@ -1893,6 +1978,24 @@ describe('xmlToIr: imports a repetition', () => {
           'lines',
         ),
       ],
+    ],
+    ...[
+      ['a keyword', 'user'],
+      ['an expression', '${invoice}'],
+      ['a name with a space', 'my var'],
+    ].map(([what, name]): [string, string, string, object, unknown[]] => [
+      `${what} as the element variable imports as written`,
+      `operaton:collection="lines" operaton:elementVariable="${name}"`,
+      '',
+      { collection: 'lines', elementVariable: name },
+      [],
+    ]),
+    [
+      'a bpmn:inputDataItem name the plain form cannot spell imports as written',
+      'operaton:collection="lines"',
+      '<bpmn:inputDataItem id="Item" name="my var" />',
+      { collection: 'lines', elementVariable: 'my var' },
+      [],
     ],
     [
       'a bpmn:inputDataItem shadows operaton:elementVariable',
@@ -2012,23 +2115,6 @@ describe('xmlToIr: imports a repetition', () => {
       'Operaton refuses to deploy that',
     ],
     [
-      'a bpmn:inputDataItem name outside the identifier the clause writes',
-      repeatedTaskDoc(
-        'operaton:collection="lines"',
-        '<bpmn:inputDataItem id="Item" name="my var" />',
-      ),
-      "it names 'my var' for each run to see, which BPMNscript cannot write back unchanged",
-      'BPMNscript writes that name as a plain identifier, and this name is not one',
-    ],
-    [
-      'an element variable named by a keyword',
-      repeatedTaskDoc(
-        'operaton:collection="lines" operaton:elementVariable="var"',
-      ),
-      "it names 'var' for each run to see, which BPMNscript cannot write back unchanged",
-      'BPMNscript writes that name as a plain identifier, and this name is not one',
-    ],
-    [
       'an operaton:outputParameter on a repeated step',
       oneNodeDoc('userTask', {
         children: `${extensionElements(
@@ -2052,6 +2138,34 @@ describe('xmlToIr: imports a repetition', () => {
       `repetition on 'T' cannot be imported: ${detail}\nnote: ${note}`,
     ]);
   });
+
+  it.each([
+    [
+      'an element variable',
+      repeatedTaskDoc(
+        'operaton:collection="lines" operaton:elementVariable="a&#10;b"',
+      ),
+    ],
+    [
+      'a bpmn:inputDataItem name',
+      repeatedTaskDoc(
+        'operaton:collection="lines"',
+        '<bpmn:inputDataItem id="Item" name="a&#10;b" />',
+      ),
+    ],
+  ])(
+    'an element variable holding a line break is refused (%s)',
+    async (_title, xml) => {
+      const e = await expectRefusal(
+        xmlToIr(xml),
+        UnsupportedVariableNameError,
+        "its element variable names the variable 'a\\nb', which BPMNscript cannot write back unchanged",
+      );
+      expect(e.message.split('\n').slice(1)).toEqual([
+        `note: ${VARIABLE_NAME_RULE}`,
+      ]);
+    },
+  );
 
   const loopedHandler = (loop: string, roots = ''): string =>
     handlerDoc(
@@ -3544,24 +3658,6 @@ describe('xmlToIr: callActivity import', () => {
       "'calledElementBinding=\"version\"' is set without a 'calledElementVersion'",
     ],
     [
-      'calledElementBinding="versionTag", which this surface has no setting for',
-      callDoc('operaton:calledElementBinding="versionTag"'),
-      '\'calledElementBinding="versionTag"\' pins a version tag',
-    ],
-    [
-      'operaton:calledElementTenantId',
-      callDoc('operaton:calledElementTenantId="tenant-a"'),
-      'it names \'operaton:calledElementTenantId="tenant-a"\'',
-    ],
-    [
-      'a caseRef and no calledElement',
-      oneNodeDoc('callActivity', {
-        id: 'CallSub',
-        attrs: 'operaton:caseRef="claims"',
-      }),
-      "it names 'operaton:caseRef=\"claims\"' and no 'calledElement'",
-    ],
-    [
       'neither a calledElement nor a caseRef',
       oneNodeDoc('callActivity', { id: 'CallSub' }),
       "it names neither a 'calledElement' nor an 'operaton:caseRef'",
@@ -3599,6 +3695,201 @@ describe('xmlToIr: callActivity import', () => {
   ])('a call activity with %s is refused', async (_title, xml, detail) => {
     await expectRefusal(xmlToIr(xml), UnsupportedCallActivityError, detail);
   });
+
+  const PROCESS_CALL = {
+    kind: 'callActivity',
+    id: 'CallSub',
+    calledElement: 'sub-process',
+  } as const;
+  const CASE_CALL = {
+    kind: 'callActivity',
+    id: 'CallSub',
+    calledElement: 'claims',
+    calls: 'case',
+  } as const;
+  const caseDoc = (attrs = '') =>
+    oneNodeDoc('callActivity', {
+      id: 'CallSub',
+      attrs: `operaton:caseRef="claims" ${attrs}`,
+    });
+  const notRead = (attr: string, callee: 'process' | 'case') =>
+    onCall(
+      `setting '${attr}' on 'CallSub' was not imported\n` +
+        `note: Operaton does not read it on a ${callee} call`,
+    );
+  const noEffect = (attr: string, without: string) =>
+    onCall(
+      `setting '${attr}' on 'CallSub' was not imported\n` +
+        `note: it has no effect without '${without}'`,
+    );
+
+  it.each([
+    {
+      title: 'a case call imports its key, binding, version and tenant',
+      xml: caseDoc(
+        'operaton:caseBinding="version" operaton:caseVersion="2" operaton:caseTenantId="acme"',
+      ),
+      node: {
+        ...CASE_CALL,
+        binding: { kind: 'version', version: '2' },
+        tenantId: 'acme',
+      },
+      warnings: [],
+    },
+    {
+      title: 'a case call keeps a tenant beside the deployment binding',
+      xml: caseDoc(
+        'operaton:caseBinding="deployment" operaton:caseTenantId="acme"',
+      ),
+      node: {
+        ...CASE_CALL,
+        binding: { kind: 'deployment' },
+        tenantId: 'acme',
+      },
+      warnings: [],
+    },
+    {
+      title:
+        'a case call drops the process pins, each as a setting Operaton does not read there',
+      xml: caseDoc(
+        'operaton:calledElementBinding="deployment" operaton:calledElementVersion="2" operaton:calledElementTenantId="acme"',
+      ),
+      node: CASE_CALL,
+      warnings: [
+        notRead('calledElementBinding', 'case'),
+        notRead('calledElementVersion', 'case'),
+        notRead('calledElementTenantId', 'case'),
+      ],
+    },
+    {
+      title: 'a case call drops both mappers, which Operaton never runs there',
+      xml: caseDoc(
+        'operaton:variableMappingClass="com.acme.Mapper" operaton:variableMappingDelegateExpression="${mapperBean}"',
+      ),
+      node: CASE_CALL,
+      warnings: [
+        onCall(
+          "setting 'variableMappingClass' on 'CallSub' was not imported\n" +
+            'note: Operaton runs no mapper on a case call',
+        ),
+        onCall(
+          "setting 'variableMappingDelegateExpression' on 'CallSub' was not imported\n" +
+            'note: Operaton runs no mapper on a case call',
+        ),
+      ],
+    },
+    {
+      title:
+        'a case call drops a version tag it can never use, since no case is found by one',
+      xml: caseDoc('operaton:calledElementVersionTag="v3"'),
+      node: CASE_CALL,
+      warnings: [
+        noEffect('calledElementVersionTag', 'caseBinding="versionTag"'),
+      ],
+    },
+    {
+      title: 'a process call imports a version tag binding with its tag',
+      xml: callDoc(
+        'operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag="v3"',
+      ),
+      node: {
+        ...PROCESS_CALL,
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+      },
+      warnings: [],
+    },
+    {
+      title: 'a process call imports a tenant, text or an expression',
+      xml: callDoc('operaton:calledElementTenantId="${tenantId}"'),
+      node: { ...PROCESS_CALL, tenantId: '${tenantId}' },
+      warnings: [],
+    },
+    {
+      title:
+        'a process call drops a version tag without the binding that reads it',
+      xml: callDoc(
+        'operaton:calledElementBinding="latest" operaton:calledElementVersionTag="v3"',
+      ),
+      node: { ...PROCESS_CALL, binding: { kind: 'latest' } },
+      warnings: [
+        noEffect(
+          'calledElementVersionTag',
+          'calledElementBinding="versionTag"',
+        ),
+      ],
+    },
+    {
+      title:
+        'a process call drops the case pins, each as a setting Operaton does not read there',
+      xml: callDoc(
+        'operaton:caseBinding="deployment" operaton:caseVersion="2" operaton:caseTenantId="acme"',
+      ),
+      node: PROCESS_CALL,
+      warnings: [
+        notRead('caseBinding', 'process'),
+        notRead('caseVersion', 'process'),
+        notRead('caseTenantId', 'process'),
+      ],
+    },
+    {
+      title: 'an empty tenant is dropped, since Operaton ignores it',
+      xml: callDoc('operaton:calledElementTenantId=""'),
+      node: PROCESS_CALL,
+      warnings: [
+        onCall(
+          "setting 'calledElementTenantId' on 'CallSub' was not imported\n" +
+            'note: Operaton ignores an empty tenant',
+        ),
+      ],
+    },
+  ])('$title', async ({ xml, node, warnings }) => {
+    const imported = await importOnly(xml, 'callActivity');
+    expect([imported.node, imported.warnings]).toEqual([node, warnings]);
+  });
+
+  it.each([
+    [
+      'a case call bound to a version tag, which finds no case',
+      caseDoc(
+        'operaton:caseBinding="versionTag" operaton:calledElementVersionTag="v3"',
+      ),
+      '\'caseBinding="versionTag"\' pins a version tag',
+      [
+        'note: Operaton finds no case by a version tag, so the call fails whenever it runs',
+      ],
+    ],
+    [
+      'a version tag binding without its tag',
+      callDoc('operaton:calledElementBinding="versionTag"'),
+      "'calledElementBinding=\"versionTag\"' is set without a 'calledElementVersionTag'",
+      [
+        "note: Operaton refuses to deploy it (\"Missing attribute 'calledElementVersionTag' when 'calledElementBinding' has value 'versionTag'\")",
+      ],
+    ],
+    [
+      'a version tag binding with an empty tag',
+      callDoc(
+        'operaton:calledElementBinding="versionTag" operaton:calledElementVersionTag=""',
+      ),
+      "'calledElementVersionTag' is empty beside 'calledElementBinding=\"versionTag\"'",
+      [
+        'note: Operaton finds no definition with an empty tag, so the call fails whenever it runs',
+      ],
+    ],
+  ])(
+    'a call activity with %s is refused',
+    async (_title, xml, detail, notes) => {
+      const e = await expectRefusal(
+        xmlToIr(xml),
+        UnsupportedCallActivityError,
+        detail,
+      );
+      expect(e.message.split('\n').slice(1)).toEqual([
+        ...notes,
+        "help: name a 'calledElement', and map variables with 'source' or 'sourceExpression' and 'target', or 'variables=\"all\"'",
+      ]);
+    },
+  );
 
   // Backticks carry any name but a line break, which the engine reads verbatim.
   it.each([
@@ -4614,25 +4905,6 @@ describe('xmlToIr: a message without a name', () => {
       await expectEventRefusal(xml, elementId, CAUGHT, CAUGHT_NOTE);
     },
   );
-
-  it('a connector on a thrown message without a name stays refused', async () => {
-    await expectEventRefusal(
-      rootedDoc(
-        '',
-        `    <bpmn:endEvent id="T"><bpmn:messageEventDefinition>${extensionElements(`          <operaton:connector>
-            <operaton:connectorId>http-connector</operaton:connectorId>
-          </operaton:connector>`)}</bpmn:messageEventDefinition></bpmn:endEvent>
-    <bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="T" />`,
-        operatonDefs,
-      ),
-      'T',
-      'a thrown message carries a connector',
-      [
-        'note: the connector is what makes the engine really send it, and BPMNscript has no place to keep it',
-        ...THROWN_MESSAGE_FORMS,
-      ],
-    );
-  });
 });
 
 describe('xmlToIr: compensation import', () => {
@@ -7399,21 +7671,15 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ],
     ],
     [
-      'an operaton:expression child holding an expression after text drops, because the script cannot spell a template that opens late',
+      'an operaton:expression child holding an expression after text carries as the expression, which the engine evaluates to one string',
       'serviceTask',
       CLASS,
       field(
         'name="greeting"',
         '<operaton:expression>Hello ${who}</operaton:expression>',
       ),
-      SVC,
-      [
-        respelled(
-          "an 'expression' attribute or child holding 'Hello ${who}' would be " +
-            "written back as a 'stringValue' attribute, and the engine would " +
-            'inject that text rather than evaluate it',
-        ),
-      ],
+      withFields({ name: 'greeting', value: 'Hello ${who}' }),
+      [],
     ],
     [
       'an operaton:expression child holding a backslash drops, because the engine reads the backslash as an escape',
@@ -7461,22 +7727,18 @@ describe('xmlToIr: an injected field rides a class or a delegate binding', () =>
       ],
     ],
     [
-      'a pretty-printed operaton:expression child drops, because the engine evaluates the body it is handed untrimmed and the script has no template opening after whitespace',
+      'a pretty-printed operaton:expression child carries verbatim, since the engine evaluates the body it is handed untrimmed',
       'serviceTask',
       CLASS,
       field(
         'name="greeting"',
         '\n          <operaton:expression>\n            ${who}\n          </operaton:expression>\n        ',
       ),
-      SVC,
-      [
-        respelled(
-          "an 'expression' attribute or child holding " +
-            "'\\n            ${who}\\n          ' would be written back as a " +
-            'quoted literal, since a raw template opens directly after its ' +
-            'quote, and the engine would inject that text rather than evaluate it',
-        ),
-      ],
+      withFields({
+        name: 'greeting',
+        value: '\n            ${who}\n          ',
+      }),
+      [],
     ],
     [
       'a stringValue beside an operaton:expression child carries the stringValue Operaton reads, and reports the child it passes over',
@@ -7898,18 +8160,6 @@ describe('xmlToIr: a service-like task the engine would refuse is refused with i
       '\'operaton:mapDecisionResult="firstEntry"\'',
       [
         'note: Operaton refuses to deploy it ("No decision result mapper found for name \'firstEntry\'")',
-      ],
-    ],
-    [
-      'a business rule task with a tenant, as the call activity does',
-      oneNodeDoc('businessRuleTask', {
-        attrs: 'operaton:decisionRef="d" operaton:decisionRefTenantId="acme"',
-      }),
-      'Business rule task',
-      'T',
-      'it names \'operaton:decisionRefTenantId="acme"\'',
-      [
-        'note: it pins the tenant Operaton resolves the decision against, so dropping it would change which decision runs, and BPMNscript has no tenant setting',
       ],
     ],
     [
@@ -9305,6 +9555,64 @@ describe('xmlToIr: task kinds', () => {
     expect(node.resultVariable).toBe('risk');
   });
 
+  it.each([
+    {
+      title: 'a decision imports its tenant, text or an expression',
+      attrs: 'operaton:decisionRefTenantId="${tenantId}"',
+      binding: {
+        kind: 'decision',
+        decisionRef: 'riskRating',
+        tenantId: '${tenantId}',
+      },
+      warnings: [],
+    },
+    {
+      title: 'a decision imports a version tag binding with its tag',
+      attrs:
+        'operaton:decisionRefBinding="versionTag" operaton:decisionRefVersionTag="v3"',
+      binding: {
+        kind: 'decision',
+        decisionRef: 'riskRating',
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+      },
+      warnings: [],
+    },
+    {
+      title: 'a decision drops a version tag without the binding that reads it',
+      attrs:
+        'operaton:decisionRefBinding="latest" operaton:decisionRefVersionTag="v3"',
+      binding: {
+        kind: 'decision',
+        decisionRef: 'riskRating',
+        binding: { kind: 'latest' },
+      },
+      warnings: [
+        "setting 'decisionRefVersionTag' on 'T' was not imported\n" +
+          'note: it has no effect without \'decisionRefBinding="versionTag"\'',
+      ],
+    },
+    {
+      title: 'an empty decision tenant is dropped, since Operaton ignores it',
+      attrs: 'operaton:decisionRefTenantId=""',
+      binding: { kind: 'decision', decisionRef: 'riskRating' },
+      warnings: [
+        "setting 'decisionRefTenantId' on 'T' was not imported\n" +
+          'note: Operaton ignores an empty tenant',
+      ],
+    },
+  ])('$title', async ({ attrs, binding, warnings }) => {
+    const imported = await importOnly(
+      oneNodeDoc('businessRuleTask', {
+        attrs: `operaton:decisionRef="riskRating" ${attrs}`,
+      }),
+      'serviceTask',
+    );
+    expect([
+      imported.node.binding,
+      imported.warnings.map((w) => w.message),
+    ]).toEqual([binding, warnings]);
+  });
+
   const KINDS = [
     ['task', '', 'plain task'],
     ['sendTask', 'operaton:class="com.example.Send"', 'send task'],
@@ -9957,14 +10265,6 @@ describe('xmlToIr: error and message roots', () => {
 describe('xmlToIr: a shape the engine deploys and then fails on every run is refused', () => {
   const task = (tag: string, attrs: string, children = ''): string =>
     oneNodeDoc(tag, { attrs, children });
-  const listener = (tag: string, kind: string, attrs: string): string =>
-    task(
-      tag,
-      '',
-      extensionElements(
-        `        <operaton:${kind} event="${kind === 'taskListener' ? 'create' : 'start'}" ${attrs} />`,
-      ),
-    );
   const formField = (fieldXml: string): string =>
     task('userTask', '', extensionElements(formOn(fieldXml)));
   const extension = (detail: string, ...notes: string[]) =>
@@ -9992,23 +10292,17 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
 
   it.each<RefusalRow>([
     [
-      'a class on an execution listener that is a template',
-      listener('task', 'executionListener', 'class="${x}"'),
+      'a class on a flow listener that is a template, which runs only when the flow is taken',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E">${extensionElements(
+      '        <operaton:executionListener event="take" class="${x}" />',
+    )}</bpmn:sequenceFlow>`,
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:executionListener' has 'class=\"${x}\"', a class name holding an expression",
         CLASS_HOLDS_EXPRESSION,
-      ),
-    ],
-    [
-      'a variable mapping class that is a template',
-      task(
-        'callActivity',
-        'calledElement="x" operaton:variableMappingClass="${bean}"',
-      ),
-      UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"${bean}\"', a class name holding an expression\n" +
-        `${CLASS_HOLDS_EXPRESSION}\n${CALL_FORMS}`,
+      ).replace("on 'T'", "on 'F'"),
     ],
     ...[
       ['an empty variable mapping class', 'operaton:variableMappingClass=""'],
@@ -10561,6 +10855,33 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
         task('businessRuleTask', 'operaton:class="com.#{pkg}.Rules"'),
         "business rule task 'T'",
         'com.#{pkg}.Rules',
+      ],
+      [
+        'a variable mapping class on a call activity',
+        task(
+          'callActivity',
+          'calledElement="x" operaton:variableMappingClass="${pkg}.Mapper"',
+        ),
+        "call activity 'T'",
+        '${pkg}.Mapper',
+      ],
+      [
+        'an execution listener on start',
+        listener('task', 'executionListener', 'class="${x}"'),
+        "the execution listener on 'T'",
+        '${x}',
+      ],
+      [
+        'an execution listener on end',
+        task(
+          'userTask',
+          '',
+          extensionElements(
+            '        <operaton:executionListener event="end" class="${x}" />',
+          ),
+        ),
+        "the execution listener on 'T'",
+        '${x}',
       ],
       [
         'a thrown message',
@@ -11353,11 +11674,11 @@ describe('xmlToIr: warnings on content Operaton reads carry engineReads', () => 
       ],
     ],
     [
-      'a field the round trip would move to the other slot',
+      'a field the round trip would move to the other slot, as an expression holding a backslash and no opener',
       oneNodeDoc('serviceTask', {
         attrs: 'operaton:class="com.example.W"',
         children: extensionElements(
-          '<operaton:field name="to"><operaton:expression>Hello ${name}</operaton:expression></operaton:field>',
+          '<operaton:field name="to"><operaton:expression>a\\b</operaton:expression></operaton:field>',
         ),
       }),
       [['T', 'extensionAttribute', READ]],

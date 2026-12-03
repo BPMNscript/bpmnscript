@@ -266,13 +266,12 @@ export const SERVICE_TASK_BINDING_KEYS: readonly string[] = [
 ];
 
 /**
- * Neither a built-in `type`, with the fields it requires, nor a connector, with
- * its request and response lines, is written for a thrown message.
+ * A thrown message takes a service task's bindings and its connector, with the
+ * request and response lines, which the Connect plug-in reads off the message
+ * definition. It takes no built-in `type`: the plug-in never reads one there.
  */
 export const THROW_BINDING_KEYS: readonly string[] =
-  SERVICE_TASK_BINDING_KEYS.filter(
-    (key) => key !== TYPE_BINDING_KEY && key !== CONNECTOR_BINDING_KEY,
-  );
+  SERVICE_TASK_BINDING_KEYS.filter((key) => key !== TYPE_BINDING_KEY);
 
 export const THROW_BINDING_TRIGGER = 'message';
 
@@ -356,9 +355,30 @@ export const BUSINESS_RULE_BINDING_KEYS: readonly string[] = [
   'decision',
 ];
 
-export const DECISION_MODIFIER_KEYS: readonly string[] = [
+/**
+ * A process's own version tag in its header, and on a call or a decision step
+ * the version tag of the definition it pins (`calledElementVersionTag`,
+ * `decisionRefVersionTag`), which selects the version-tag binding by itself.
+ */
+export const VERSION_TAG_KEY = 'versionTag';
+
+/**
+ * The tenant of the definition a call or a decision step pins. The engine
+ * reads it as text or an expression, and uses it for every binding but
+ * `deployment`.
+ */
+export const TENANT_KEY = 'tenant';
+
+/** What a call or a decision step pins about the definition it runs, in print order. */
+export const CALLABLE_PIN_KEYS: readonly string[] = [
   'binding',
   'version',
+  VERSION_TAG_KEY,
+  TENANT_KEY,
+];
+
+export const DECISION_MODIFIER_KEYS: readonly string[] = [
+  ...CALLABLE_PIN_KEYS,
   'mapDecisionResult',
 ];
 
@@ -393,6 +413,12 @@ export const CALL_MAPPER_KEY_BY_KIND = {
   class: 'mapper',
   delegateExpression: 'mapperDelegate',
 } as const;
+
+/**
+ * Exactly one names what a call starts: a process (`calledElement`) or a case
+ * (`caseRef`).
+ */
+export const CALL_TARGET_KEYS = ['process', 'case'] as const;
 
 export const CALL_BINDING_VALUES = ['latest', 'deployment'] as const;
 
@@ -429,7 +455,7 @@ export const GATEWAY_JOIN_KEYS: readonly string[] =
   GATEWAY_HEAD_KEYS.map(joinSettingKey);
 
 export const PROCESS_ENGINE_HEADER_KEYS = [
-  'versionTag',
+  VERSION_TAG_KEY,
   'historyTimeToLive',
   'candidateStarterUsers',
   'candidateStarterGroups',
@@ -556,6 +582,13 @@ export const ERROR_MAPPING_WHEN = 'when';
  * fallback; the TextMate grammar spells it too (`textmate-postprocess.mjs`).
  */
 export const ELSE_FAIL_WORD = 'fail';
+
+/**
+ * Opens the routes on a step: conditions written on the step's own outgoing
+ * flows, with no gateway. A keyword of the grammar, so the table of reserved
+ * words reads it back.
+ */
+export const STEP_ROUTES_WORD = 'then';
 
 export type TimerKind = 'duration' | 'date' | 'cycle';
 
@@ -1102,6 +1135,13 @@ export interface TriggerPayloadRule {
   /** Whether the trigger may open a host-less handler (an event sub-process). */
   readonly hostless: boolean;
   /**
+   * Whether a boundary may attach to a named host-less handler. The engine
+   * takes a boundary on any activity at its level, an event sub-process
+   * included; `cancel` belongs to a transaction alone, and compensation on an
+   * event sub-process is unverified.
+   */
+  readonly handlerHost: boolean;
+  /**
    * Whether a `throw` or `emit` takes a step as its positional value, raising
    * the event for that step alone (`activityRef`). A catch never takes one.
    */
@@ -1117,6 +1157,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   escalation: {
@@ -1127,6 +1168,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   message: {
@@ -1137,6 +1179,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   signal: {
@@ -1147,6 +1190,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   timer: {
@@ -1157,6 +1201,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   condition: {
@@ -1167,6 +1212,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: true,
     boundary: true,
     hostless: true,
+    handlerHost: true,
     stepTarget: false,
   },
   compensation: {
@@ -1177,6 +1223,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: true,
+    handlerHost: false,
     stepTarget: true,
   },
   cancel: {
@@ -1187,6 +1234,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: true,
     hostless: false,
+    handlerHost: false,
     stepTarget: false,
   },
   // The engine's link table is keyed by name alone, so a link opens no handler.
@@ -1198,6 +1246,7 @@ export const TRIGGER_PAYLOAD: Readonly<Record<string, TriggerPayloadRule>> = {
     alongside: false,
     boundary: false,
     hostless: false,
+    handlerHost: false,
     stepTarget: false,
   },
 } satisfies Record<(typeof ON_TRIGGERS)[number] | 'link', TriggerPayloadRule>;
@@ -1503,9 +1552,8 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     description: 'a call',
     own: [
       ...LABEL_KEYS,
-      'process',
-      'binding',
-      'version',
+      ...CALL_TARGET_KEYS,
+      ...CALLABLE_PIN_KEYS,
       'businessKey',
       'mapper',
       'mapperDelegate',
@@ -1530,6 +1578,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     parameters: INPUT_DIRECTION,
     fields: true,
     mappings: true,
+    connector: true,
   }),
   // As a throw. Operaton also never runs a link throw's mapping, and
   // BPMNscript writes a link catch without one; the validator refuses both.
@@ -1539,6 +1588,7 @@ export const ATTRIBUTE_BLOCK_RULES: Readonly<
     parameters: true,
     fields: true,
     mappings: true,
+    connector: true,
   }),
   IntermediateCatchEvent: withKeys({
     description: 'an awaited event',

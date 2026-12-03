@@ -39,6 +39,7 @@ export const NORMALIZATIONS = [
   'dangling-error-reference',
   'derived-name',
   'unreachable',
+  'single-token-inclusive-join',
 ] as const;
 
 export type NormalizationName = (typeof NORMALIZATIONS)[number];
@@ -118,8 +119,13 @@ function normalizeContainer<T extends FlowContainer>(
   off: ReadonlySet<NormalizationName>,
   errorCaught: boolean,
 ): T {
+  // Judged on the container as authored: a pruned element with two outgoing
+  // flows was still a token source.
+  const single = off.has('single-token-inclusive-join')
+    ? container
+    : withSingleTokenJoinsExclusive(container);
   // Before re-keying, so both halves have the same element set.
-  const read = withoutIgnoredConditions(container);
+  const read = withoutIgnoredConditions(single);
   const described = off.has('gateway-names')
     ? read
     : withoutGatewayDocumentation(read);
@@ -150,9 +156,13 @@ function normalizeContainer<T extends FlowContainer>(
     off.has('synthesized-ids')
       ? new Map()
       : buildCanonicalIds(inlined, signatureOf);
-  const gatewayIdMap = keyed((fe) => gatewaySignature(fe, inlined));
+  // A boundary on an event sub-process is keyed by the handler's key, since
+  // the handler's own id differs between the two sides.
+  const handlerKeys = keyed(eventSubProcessSignature);
+  const hostKey = (id: string): string => handlerKeys.get(id) ?? id;
+  const gatewayIdMap = keyed((fe) => gatewaySignature(fe, inlined, hostKey));
   const handlerIdMap = keyed(eventSubProcessSignature);
-  const boundaryIdMap = keyed(boundarySignature);
+  const boundaryIdMap = keyed((fe) => boundarySignature(fe, hostKey));
 
   const rekey = !off.has('synthesized-ids');
   const canonicalId = (id: string): string =>
@@ -176,6 +186,7 @@ function normalizeContainer<T extends FlowContainer>(
       return {
         ...fe,
         id: canonicalId(fe.id),
+        attachedToRef: hostKey(fe.attachedToRef),
         ...reKeyedDefault(fe),
         ...routeOrder(fe),
       };
@@ -240,6 +251,70 @@ function normalizeContainer<T extends FlowContainer>(
     flowElements,
     sequenceFlows,
   } as T;
+}
+
+/**
+ * Reads an inclusive gateway with one unconditioned outgoing flow as an
+ * exclusive one, in a container where no two tokens can ever be live at once.
+ *
+ * With one leaf execution in the scope, `activatesGateway` of
+ * `InclusiveGatewayActivityBehavior` fires at once (no other execution can
+ * still arrive), and an unconditioned flow is always taken, so the token
+ * passes as it does an exclusive merge. The script spells only the exclusive
+ * merge.
+ * A second token needs a source of concurrency in the container: an element
+ * other than an exclusive or event-based gateway with two or more outgoing
+ * flows, a non-interrupting boundary event, or a non-interrupting event
+ * sub-process. Elements nothing reaches count too, so this runs before any
+ * pruning. A nested container is judged on its own, since its tokens live in
+ * their own scope.
+ * This is an exception, not an equivalence: process instance modification can
+ * start a second token anywhere, and then the original's inclusive join waits
+ * where the exclusive merge does not.
+ */
+function withSingleTokenJoinsExclusive<T extends FlowContainer>(
+  container: T,
+): T {
+  if (!hasOneToken(container)) return container;
+  const outgoing = new Map<string, SequenceFlow[]>();
+  for (const sf of container.sequenceFlows)
+    outgoing.set(sf.sourceRef, [...(outgoing.get(sf.sourceRef) ?? []), sf]);
+  return {
+    ...container,
+    flowElements: container.flowElements.map((fe) => {
+      const flows = outgoing.get(fe.id) ?? [];
+      return fe.kind === 'inclusiveGateway' &&
+        flows.length === 1 &&
+        flows[0].conditionExpression === undefined
+        ? ({ ...fe, kind: 'exclusiveGateway' } as FlowElement)
+        : fe;
+    }),
+  };
+}
+
+function hasOneToken(container: FlowContainer): boolean {
+  const kinds = new Map(container.flowElements.map((fe) => [fe.id, fe.kind]));
+  const counts = new Map<string, number>();
+  for (const { sourceRef } of container.sequenceFlows)
+    counts.set(sourceRef, (counts.get(sourceRef) ?? 0) + 1);
+  const forks = [...counts].some(
+    ([id, n]) =>
+      n >= 2 &&
+      kinds.get(id) !== 'exclusiveGateway' &&
+      kinds.get(id) !== 'eventBasedGateway',
+  );
+  return (
+    !forks &&
+    !container.flowElements.some(
+      (fe) =>
+        (fe.kind === 'boundaryEvent' && fe.cancelActivity === false) ||
+        (fe.kind === 'subProcess' &&
+          fe.triggeredByEvent === true &&
+          fe.flowElements.some(
+            (e) => e.kind === 'startEvent' && e.isInterrupting === false,
+          )),
+    )
+  );
 }
 
 // A gateway with one outgoing flow is only transparent when that flow is
@@ -943,6 +1018,7 @@ function buildCanonicalIds(
 function gatewaySignature(
   fe: FlowElement,
   ir: FlowContainer,
+  hostKey: (id: string) => string,
 ): string | undefined {
   if (!isGateway(fe)) return undefined;
 
@@ -950,7 +1026,7 @@ function gatewaySignature(
     const el = ir.flowElements.find((e) => e.id === id);
     if (el !== undefined && isGateway(el)) return `gateway:${el.kind}`;
     // A boundary's id is minted differently on each side.
-    return el === undefined ? id : (boundarySignature(el) ?? id);
+    return el === undefined ? id : (boundarySignature(el, hostKey) ?? id);
   };
   const incoming = ir.sequenceFlows
     .filter((sf) => sf.targetRef === fe.id)
@@ -984,14 +1060,17 @@ function eventSubProcessSignature(fe: FlowElement): string | undefined {
 
 // The `_2` suffix separating two same-trigger boundaries on one host is not
 // stable on import, since moddle may present them in either order.
-function boundarySignature(fe: FlowElement): string | undefined {
+function boundarySignature(
+  fe: FlowElement,
+  hostKey: (id: string) => string,
+): string | undefined {
   if (fe.kind !== 'boundaryEvent') return undefined;
 
   const code = definitionPayloadKey(fe.eventDefinition);
   const interrupting =
     fe.cancelActivity === false ? 'non-interrupting' : 'interrupting';
 
-  return `Boundary_[host:${fe.attachedToRef}]_[trigger:${fe.eventDefinition.kind}]_[code:${code}]_[${interrupting}]`;
+  return `Boundary_[host:${hostKey(fe.attachedToRef)}]_[trigger:${fe.eventDefinition.kind}]_[code:${code}]_[${interrupting}]`;
 }
 
 function flowConditionKey(flow: SequenceFlow, absent: string): string {

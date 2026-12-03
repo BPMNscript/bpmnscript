@@ -27,6 +27,8 @@ How is a raw template read, printed and nested, and how does a structured slot p
 - Print every structured slot body as a quoted raw template with its opener: the text comes back as it was, but the editor gives a `#{` condition or cardinality no type checks and no hover, and the validator reads it as an opaque string.
 - Read the token verbatim, unescape at each consumption point, and rewrite `#{` to `${` in every quoted body, which spreads the inverse over every consumption point and changes the text of a raw template the engine evaluates identically either way.
 - Read the token verbatim and stop the printer from escaping, which loses a quote, a backslash or a line break inside a body on the way back out.
+- Lex a quoted string with an opener anywhere as a raw template in every slot, which would make `"Hello ${name}"` mean what an author of Camunda models expects, but turns a process label or a version tag holding `${` into an error and adds a backslash to printed text that never needed one.
+- A marker for a field value with text around a template, `field subject = template "Hello ${name}"`, which needs no lexer rule but adds a second value form for what the engine evaluates the same way.
 
 ## Decision Outcome
 
@@ -48,7 +50,15 @@ A composite condition such as `${a}=="ok"` prints verbatim for the same reason, 
 Only a body with no opener at all is wrapped in `${...}`.
 A variable read only inside a quoted body is not declared, since the printer does not parse it.
 A prose value that happens to open with either opener, a label, a map key, a form value, goes through `quoteLiteral()`, which puts a backslash before it, `"\${..."`, so the value lexes as `STRING` and reads back byte for byte.
-An injected field Operaton reads as text prints the same way, so `field template = "\${orderId}"` compiles to a `stringValue` the engine injects as written ([ADR-0018](0018-forms-and-field-injection.md)).
+A slot the engine reads as plain text, such as the process header's label, documentation and version tag or an error or escalation code, keeps an opener as text wherever it stands, a leading one included, and draws no diagnostic.
+An error declaration's `message` is a slot the engine evaluates: `ErrorEndEventActivityBehavior` resolves it against the throwing execution, so a `${reason}` in it reads a variable.
+The compiler writes it as the source holds it, and a `\${` stays in the written text as the engine's escape for an opener that is text.
+The printer writes an imported message unescaped, so a `${reason}` in the original comes back as `message: "${reason}"` and still evaluates.
+The terminal opens only on a leading opener, so a string with an opener further in lexes as `STRING`, and each slot decides whether it is text or the composite template the engine evaluates.
+A field value, which the engine evaluates, reads a string with an unescaped opener anywhere as the template (`"Hello ${name}"`), the rule Operaton applies to every attribute it evaluates, and reads a string whose every opener is escaped, `\${`, as text.
+A value that mixes the two is one expression, so `"\${a} and ${b}"` reaches the engine with the backslash kept, where it keeps the first opener as text.
+The printer writes a field it must keep as text with a backslash before every opener, since `quoteAsText` is the inverse of that read.
+An injected field Operaton reads as text prints the same way, so `field template = "\${orderId}"` and `field note = "Total \${x} due"` compile to a `stringValue` the engine injects as written ([ADR-0018](0018-forms-and-field-injection.md)).
 The importer carries a message or signal name opening with `${` as written, since `BpmnParse.parseMessages` and `BpmnParse.parseSignals` evaluate every name through `createExpression` and the shape deploys.
 A message start keeps its refusal, since the engine rejects an expression there.
 
@@ -60,10 +70,13 @@ A message start keeps its refusal, since the engine rejects an expression there.
 - Bad, because a backslash inside a raw template is an escape, so `\"` reaches the engine as one character.
   An author who wants the engine to see a backslash writes two.
 - Bad, because a `#{...}` body in a structured slot is rebuilt with `${`, so the rebuilt document differs from the source in the opener, which the `rewritten` warning reports.
+- Good, because a field value with text around a template, such as `"Hello ${name}"`, compiles to the expression the engine evaluates, and a process label that holds `${` stays text with no escape.
+- Bad, because the same quoted string means text in one slot and a template in another, so an author has to know which kind a slot is.
 - Bad, because a composite body or one outside the JUEL subset still prints as a quoted raw template, which the editor gives no type checks and no hover, and the validator reads as an opaque string.
 
 ### Confirmation
 
 The `renderExpression` table in `packages/language/test/parsing.test.ts` pins the converter's read, both openers and the nested splice, and `packages/transform/test/juel.test.ts` re-parses every printed raw fallback through the grammar and asserts the body it reads back.
 `packages/transform/test/ir-to-dsl.test.ts` pins the escaped enum value, the `#{` priority and form default, the table of structured slots that print bare or keep the text, the composite conditions that rebuild unchanged, and the absence of a declaration for a variable read only inside a printed `#{...}` body.
+`packages/transform/test/named-handlers-and-field-templates.test.ts` pins a field value with text around a template, both openers, the escaped opener and the print of each, and `tests/event-handler-names.round-trip.test.ts` round-trips them.
 `packages/transform/test/xml-to-ir.test.ts` pins the refused expression name on a message start, and its table of condition bodies across the four slots pins which composites import and which are refused.

@@ -50,6 +50,8 @@ import type {
   Setting,
   StartEvent,
   Statement,
+  StepRoutes,
+  StopStatement,
   SubProcess,
   ThrowStatement,
   UserTask,
@@ -123,6 +125,7 @@ import {
   isServiceTask,
   isStartEvent,
   isStatement,
+  isStopStatement,
   isSubProcess,
   isTernary,
   isThrowStatement,
@@ -156,6 +159,9 @@ import {
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
+  CALL_TARGET_KEYS,
+  TENANT_KEY,
+  VERSION_TAG_KEY,
   MAPPING_DIRECTIONS,
   CATCH_TRIGGERS,
   CONDITION_TRIGGER_KEYS,
@@ -313,6 +319,8 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     ParallelStatement: validator.checkParallelStatement,
     RaceStatement: validator.checkRaceStatement,
     GotoStatement: validator.checkGotoStatement,
+    StopStatement: validator.checkStopStatement,
+    StepRoutes: validator.checkStepRoutes,
     SubProcess: validator.checkSubProcess,
     CallActivity: validator.checkCallActivity,
     OnHandler: validator.checkOnHandler,
@@ -326,6 +334,10 @@ export function registerValidationChecks(services: BpmnScriptServices) {
   };
   registry.register(checks, validator);
 }
+
+const CALL_MAPPER_KEYS: readonly string[] = Object.values(
+  CALL_MAPPER_KEY_BY_KIND,
+);
 
 type VersionPinnedElement =
   CallActivity | BusinessRuleTask | UserTask | StartEvent;
@@ -352,7 +364,7 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,
-  'process',
+  ...CALL_TARGET_KEYS,
   ...USER_TASK_VERBATIM_KEYS.filter((key) => key !== USER_TASK_PRIORITY_KEY),
   ...engineSpellings('retryCycle'),
   'resultVariable',
@@ -746,7 +758,42 @@ export const MAP_DECISION_RESULT_UNREAD_MESSAGE = diagnosticText(
 export const decisionModifierMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no 'decision' beside it`,
-    "note: the engine reads 'binding', 'version', and 'mapDecisionResult' only on a step that evaluates a decision table",
+    `note: the engine reads ${formatWordList(DECISION_MODIFIER_KEYS)} only on a step that evaluates a decision table`,
+  );
+
+export const CALL_TARGET_MISSING_MESSAGE = diagnosticText(
+  "this call has no 'process' or 'case' setting naming what it starts",
+  `help: add 'process: "<id>"' or 'case: "<key>"'`,
+);
+
+export const CALL_TARGET_BOTH_MESSAGE = diagnosticText(
+  "this call names both a 'process' and a 'case'",
+  'help: a call starts one thing, so keep one of them',
+);
+
+export const caseCallMapperMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' has no effect on a call to a case`,
+    'note: Operaton runs no mapper on a case call',
+  );
+
+export const CASE_VERSION_TAG_MESSAGE = diagnosticText(
+  'a call to a case cannot pin a version tag',
+  'note: Operaton looks a case up by key, deployment or version, never by tag',
+);
+
+export const TENANT_BESIDE_DEPLOYMENT_MESSAGE = diagnosticText(
+  "setting 'tenant' has no effect beside 'binding: deployment'",
+  "note: a deployment binding finds the definition in the caller's deployment, whatever its tenant",
+);
+
+export const versionTagClashMessage = (
+  subject: string,
+  written: readonly string[],
+) =>
+  diagnosticText(
+    `${subject} combines ${formatWordList(written)}`,
+    `help: write one of 'version: <number>', 'versionTag: "<tag>"', or a 'binding' mode`,
   );
 
 export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
@@ -1022,6 +1069,13 @@ const EMPTY_BINDING_NOUN: Readonly<Record<string, string>> = {
   topic: 'topic a worker subscribes to',
   decision: 'decision table to evaluate',
   process: 'process to start',
+  case: 'case to start',
+};
+
+/** What each pin setting names, for the refusal of an empty one. */
+const EMPTY_PIN_NOUN: Readonly<Record<string, string>> = {
+  [TENANT_KEY]: 'tenant that owns the definition',
+  [VERSION_TAG_KEY]: 'version tag to pin',
 };
 
 export const literalElBindingMessage = (key: string) =>
@@ -1432,8 +1486,17 @@ const FORM_PROPERTY_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   [DATE_PATTERN_KEY]: datePatternShape,
 };
 
+/**
+ * The text of a slot the engine reads as written. A quoted string opening with
+ * `${` or `#{` parses as a template, but the engine stores it as plain text.
+ */
+function plainTextOf(value: Expr | undefined): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  return isRawExpr(value) ? value.raw : undefined;
+}
+
 const headerLiteral: ValueShapeRule = (key, value) =>
-  isLiteralString(value) ? undefined : headerLiteralMessage(key);
+  plainTextOf(value) === undefined ? headerLiteralMessage(key) : undefined;
 
 /** A rule whose findings differ in severity says which each one is. */
 type SeverityRule = (
@@ -1458,12 +1521,14 @@ const historyTimeToLive: SeverityRule = (_key, value) =>
       ? ['warning', NO_HISTORY_TIME_TO_LIVE_MESSAGE]
       : ['error', HISTORY_TIME_TO_LIVE_MESSAGE];
 
-const versionTag: ValueShapeRule = (_key, value) =>
-  !isLiteralString(value)
+const versionTag: ValueShapeRule = (_key, value) => {
+  const text = plainTextOf(value);
+  return text === undefined
     ? VERSION_TAG_LITERAL_MESSAGE
-    : value.value.length > VERSION_TAG_MAX_LENGTH
+    : text.length > VERSION_TAG_MAX_LENGTH
       ? VERSION_TAG_LENGTH_MESSAGE
       : undefined;
+};
 
 /** A bare name is an id; a template is stored as text, so it only warns. */
 const candidateStarters: SeverityRule = (key, value) =>
@@ -1583,6 +1648,12 @@ export const PARALLEL_SECOND_ELSE_MESSAGE = diagnosticText(
   "a 'parallel' statement has a second 'else' branch",
   "note: the first 'else' already runs when no condition held",
   'help: fold this branch into it, or give it a condition',
+);
+
+export const PARALLEL_ROUTE_TAIL_MESSAGE = diagnosticText(
+  "routes at the end of a 'parallel' branch can reach its join more than once",
+  'note: the join waits for one arrival from each branch, while routes can send a branch into it along several flows',
+  "help: end each route with 'stop' or 'end', put a step after the routes, or give the 'parallel' branches conditions",
 );
 
 export const PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE = diagnosticText(
@@ -1798,6 +1869,61 @@ export const DEAD_LOOP_MESSAGE = diagnosticText(
 const UNREACHABLE_MESSAGE = diagnosticText(
   'this step can never run',
   'note: a statement before it always ends or redirects the flow, so the step would have no incoming flow, which is invalid BPMN',
+);
+
+export const STOP_FIRST_MESSAGE = diagnosticText(
+  "'stop' has no step before it to end",
+  'note: it ends the path of the step before it, and a branch head has none',
+  'help: leave the branch empty, or put the step whose path ends here before it',
+);
+
+export const stopAfterCompoundMessage = (keyword: string): string =>
+  diagnosticText(
+    `'stop' follows a '${keyword}' statement`,
+    "note: where the statement's paths meet there would be no way out, which stops the run",
+    "help: write 'stop' at the end of each branch",
+  );
+
+export const STOP_AFTER_ROUTES_MESSAGE = diagnosticText(
+  "'stop' follows a step with routes",
+  'note: the routes leave the step itself, and an empty route has no step of its own to end',
+  "help: write 'stop' after the last step of each branch that should end",
+);
+
+export const STOP_LOOP_TAIL_MESSAGE = diagnosticText(
+  "'stop' ends the body of a loop",
+  'note: the loop could never repeat',
+  "help: write 'stop' inside an 'if' in the body, or after the loop",
+);
+
+export const ROUTES_NO_CONDITION_MESSAGE = diagnosticText(
+  'no route of this step has a condition',
+  'note: with no condition, every route is taken',
+  "help: write the routes as a 'parallel' block, or give one a condition",
+);
+
+export const ROUTES_SECOND_ELSE_MESSAGE = diagnosticText(
+  "the routes of this step have a second 'else'",
+  "note: the first 'else' already runs when no condition held",
+  'help: fold this route into it, or give it a condition',
+);
+
+export const ROUTES_ELSE_LAST_MESSAGE = diagnosticText(
+  "the 'else' route is not the last one",
+  "note: 'else' is the route taken when no condition held, and it closes the list",
+  "help: move the 'else' route after the conditioned ones",
+);
+
+export const ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
+  "this 'else' route can never run",
+  "note: an 'else' runs only when no sibling route was taken, and a route with no condition is always taken",
+  "help: give every sibling a condition, or remove the 'else'",
+);
+
+export const ROUTES_ELSE_ON_REPEATED_MESSAGE = diagnosticText(
+  "a repeated step cannot have an 'else' route",
+  'note: the engine looks for the default route when the repetition ends and fails every run',
+  "help: give the last route a condition that always holds, or remove the 'else'",
 );
 
 export function emptyLoopBodyMessage(keyword: string): string {
@@ -2326,7 +2452,19 @@ function blockStatements(block: Block | undefined): Statement[] {
   return block?.statements ?? [];
 }
 
+/** The routes written on an activity, if any. */
+function routesOf(stmt: Statement): StepRoutes | undefined {
+  return 'routes' in stmt ? stmt.routes : undefined;
+}
+
 function childBlocks(stmt: Statement): Array<Block | undefined> {
+  return [
+    ...ownBlocks(stmt),
+    ...(routesOf(stmt)?.branches.map((branch) => branch.body) ?? []),
+  ];
+}
+
+function ownBlocks(stmt: Statement): Array<Block | undefined> {
   if (isIfStatement(stmt)) {
     return [
       stmt.then,
@@ -2344,6 +2482,16 @@ function childBlocks(stmt: Statement): Array<Block | undefined> {
     return [stmt.body];
   }
   return [];
+}
+
+/** The keyword of a statement whose paths meet again behind it, else `undefined`. */
+function compoundKeywordOf(stmt: Statement): string | undefined {
+  if (isIfStatement(stmt)) return 'if';
+  if (isParallelStatement(stmt)) return 'parallel';
+  if (isWhileStatement(stmt)) return 'while';
+  if (isDoWhileStatement(stmt)) return 'do';
+  if (isRaceStatement(stmt)) return 'await';
+  return undefined;
 }
 
 /** A handler never joins the main sequence. */
@@ -2395,7 +2543,9 @@ function isLinkCatch(node: AstNode): node is IntermediateCatchEvent {
 
 /**
  * Whether `stmt` always ends or diverts the flow, which is exactly when the
- * transform prunes its join. An `if` without `else` and a `while` never do; an
+ * transform prunes its join together with the label, settings and listeners
+ * written for it. A join a `stop` leaves with one flow is kept when it carries
+ * any of those. An `if` without `else` and a `while` never terminate; an
  * `emit link` does, since Operaton refuses a flow out of a link throw.
  */
 function statementTerminates(stmt: Statement): boolean {
@@ -2403,9 +2553,21 @@ function statementTerminates(stmt: Statement): boolean {
     isEndEvent(stmt) ||
     isGotoStatement(stmt) ||
     isThrowStatement(stmt) ||
-    isLinkThrow(stmt)
+    isLinkThrow(stmt) ||
+    isStopStatement(stmt)
   ) {
     return true;
+  }
+  // Routes leave the step itself, so only an `else` that stops too closes
+  // them; with none written the step may leave through a route that goes on.
+  const routes = routesOf(stmt);
+  if (routes !== undefined) {
+    return (
+      routes.branches.some((branch) => branch.otherwise) &&
+      routes.branches.every((branch) =>
+        blockTerminates(blockStatements(branch.body)),
+      )
+    );
   }
   // With every parallel branch conditioned, the transform's fallback runs straight to the join.
   const counts = isIfStatement(stmt)
@@ -2440,6 +2602,23 @@ function checkElseFailWord(
 function blockTerminates(statements: Statement[]): boolean {
   const last = statements.findLast((stmt) => !isOnHandler(stmt));
   return last !== undefined && statementTerminates(last);
+}
+
+/**
+ * How many flows leave the end of a block into whatever follows it. Only a
+ * step's routes make more than one: each route that carries on is a flow of
+ * its own, and an empty route is the step's flow itself.
+ */
+function tailFlowCount(statements: Statement[]): number {
+  const last = statements.findLast((stmt) => !isOnHandler(stmt));
+  if (last === undefined) return 1;
+  if (statementTerminates(last)) return 0;
+  const routes = routesOf(last);
+  if (routes === undefined) return 1;
+  return routes.branches.reduce((sum, branch) => {
+    const body = blockStatements(branch.body);
+    return sum + (body.length === 0 ? 1 : tailFlowCount(body));
+  }, 0);
 }
 
 function previousFlowStatement(
@@ -3771,6 +3950,7 @@ export class BpmnScriptValidator {
     }
     this.checkDecisionModifiers(task, accept);
     this.checkVersionPin(task, 'a decision step', accept);
+    this.checkCallablePin(task, 'a decision step', accept);
     this.checkDecisionResultMapping(task, accept);
   };
 
@@ -5253,6 +5433,89 @@ export class BpmnScriptValidator {
   };
 
   /**
+   * A `stop` writes no element: it ends the path of the step before it, so it
+   * needs one. A compound statement before it is refused because its paths
+   * meet on a join that would have no outgoing flow. So is a step with routes,
+   * whose empty routes have no step of their own to end. A terminator before it
+   * already draws the unreachable error.
+   */
+  checkStopStatement = (
+    stmt: StopStatement,
+    accept: ValidationAcceptor,
+  ): void => {
+    const container = stmt.$container;
+    const siblings = isProcess(container)
+      ? container.body
+      : blockStatements(container);
+    const index = siblings.indexOf(stmt);
+    const previous = previousFlowStatement(siblings, index);
+    if (previous === undefined) {
+      accept('error', STOP_FIRST_MESSAGE, { node: stmt });
+    } else if (!statementTerminates(previous)) {
+      const keyword = compoundKeywordOf(previous);
+      if (keyword !== undefined) {
+        accept('error', stopAfterCompoundMessage(keyword), { node: stmt });
+      } else if (routesOf(previous) !== undefined) {
+        accept('error', STOP_AFTER_ROUTES_MESSAGE, { node: stmt });
+      }
+    }
+    const last = siblings.findLast((sibling) => !isOnHandler(sibling));
+    if (last === stmt && isWhileStatement(container.$container)) {
+      accept('error', STOP_LOOP_TAIL_MESSAGE, { node: stmt });
+    }
+  };
+
+  /**
+   * The branch rules of `parallel` on the flows of one step, which has no join
+   * and no gateway, so `else` is the step's default flow.
+   */
+  checkStepRoutes = (routes: StepRoutes, accept: ValidationAcceptor): void => {
+    const branches = routes.branches;
+    const conditioned = branches.some(
+      (branch) => branch.condition !== undefined,
+    );
+    if (!conditioned) {
+      accept('error', ROUTES_NO_CONDITION_MESSAGE, {
+        node: routes,
+        property: 'word',
+      });
+    } else {
+      const fallbacks = branches.filter((branch) => branch.otherwise);
+      for (const branch of fallbacks.slice(1)) {
+        accept('error', ROUTES_SECOND_ELSE_MESSAGE, {
+          node: branch,
+          property: 'otherwise',
+        });
+      }
+      const first = fallbacks[0];
+      if (first !== undefined && fallbacks.length === 1) {
+        if (first !== branches[branches.length - 1]) {
+          accept('error', ROUTES_ELSE_LAST_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        } else if (
+          branches.some(
+            (branch) => branch.condition === undefined && !branch.otherwise,
+          )
+        ) {
+          accept('error', ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        }
+      }
+    }
+    const fallback = branches.find((branch) => branch.otherwise);
+    if (fallback !== undefined && isRepeated(routes.$container)) {
+      accept('error', ROUTES_ELSE_ON_REPEATED_MESSAGE, {
+        node: fallback,
+        property: 'otherwise',
+      });
+    }
+  };
+
+  /**
    * The grammar admits parameters and listeners in any body, but only an
    * attribute block is lowered.
    */
@@ -5338,7 +5601,31 @@ export class BpmnScriptValidator {
       );
     });
     this.checkFallbackBranch(stmt, accept);
+    this.checkRouteTails(stmt, accept);
   };
+
+  /** A parallel join counts one arrival per branch; only the inclusive join of a conditioned fork copes with several. */
+  private checkRouteTails(
+    stmt: ParallelStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
+    for (const branch of stmt.branches) {
+      const last = blockStatements(branch.body).findLast(
+        (s) => !isOnHandler(s),
+      );
+      const routes = last === undefined ? undefined : routesOf(last);
+      if (
+        routes !== undefined &&
+        tailFlowCount(blockStatements(branch.body)) > 1
+      ) {
+        accept('error', PARALLEL_ROUTE_TAIL_MESSAGE, {
+          node: routes,
+          property: 'word',
+        });
+      }
+    }
+  }
 
   private checkFallbackBranch(
     stmt: ParallelStatement,
@@ -5456,6 +5743,13 @@ export class BpmnScriptValidator {
       return;
     }
     const targetName = targetStatementName(target);
+    if (isOnHandler(target)) {
+      accept('error', gotoHandlerMessage(targetName), {
+        node: goto,
+        property: 'target',
+      });
+      return;
+    }
     if (isLinkCatch(target)) {
       accept(
         'error',
@@ -5485,24 +5779,102 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void => {
     this.checkAttributeBlock(call, accept);
-    this.checkCallProcessAttribute(call, accept);
+    this.checkCallTarget(call, accept);
     this.checkVersionPin(call, 'a call', accept);
+    this.checkCallablePin(call, 'a call', accept);
     this.checkCallMapperExclusion(call, accept);
   };
 
-  private checkCallProcessAttribute(
+  /** A case call has no mapper to run and no version tag to look up. */
+  private checkCallTarget(
     call: CallActivity,
     accept: ValidationAcceptor,
   ): void {
-    if (settingsOf(call.items).some((a) => a.key === 'process')) return;
-    accept(
-      'error',
-      diagnosticText(
-        "this call has no 'process' setting naming the process it starts",
-        `help: add 'process: "<id>"'`,
-      ),
-      { node: call, property: 'name' },
+    const settings = settingsOf(call.items);
+    const writes = (key: string) => settings.some((a) => a.key === key);
+    const [process, caseKey] = CALL_TARGET_KEYS.map(writes);
+    if (process && caseKey) {
+      accept('error', CALL_TARGET_BOTH_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    } else if (!process && !caseKey) {
+      accept('error', CALL_TARGET_MISSING_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    }
+    if (!caseKey) return;
+    for (const attr of settings) {
+      if (attr.key === VERSION_TAG_KEY) {
+        accept('error', CASE_VERSION_TAG_MESSAGE, {
+          node: attr,
+          property: 'key',
+        });
+      } else if (CALL_MAPPER_KEYS.includes(attr.key)) {
+        accept('error', caseCallMapperMessage(attr.key), {
+          node: attr,
+          property: 'key',
+        });
+      }
+    }
+  }
+
+  /**
+   * `versionTag` selects the version-tag binding by itself, so it excludes
+   * `binding` and `version`. `tenant` and `versionTag` are text or a template,
+   * never empty.
+   */
+  private checkCallablePin(
+    owner: CallActivity | BusinessRuleTask,
+    subject: string,
+    accept: ValidationAcceptor,
+  ): void {
+    const settings = settingsOf(owner.items);
+    const find = (key: string) => settings.find((a) => a.key === key);
+    const clashing = ['binding', 'version', VERSION_TAG_KEY].filter(
+      (key) => find(key) !== undefined,
     );
+    if (clashing.includes(VERSION_TAG_KEY) && clashing.length > 1) {
+      accept('error', versionTagClashMessage(subject, clashing), {
+        node: owner,
+        property: 'name',
+      });
+    }
+
+    const tenant = find(TENANT_KEY);
+    const binding = find('binding');
+    if (
+      tenant !== undefined &&
+      binding !== undefined &&
+      bindingValueText(binding.value) === 'deployment'
+    ) {
+      accept('warning', TENANT_BESIDE_DEPLOYMENT_MESSAGE, {
+        node: tenant,
+        property: 'key',
+      });
+    }
+
+    for (const key of [TENANT_KEY, VERSION_TAG_KEY]) {
+      const attr = find(key);
+      if (attr === undefined) continue;
+      const target = { node: attr, property: 'value' } as const;
+      if (!isLiteralString(attr.value) && !isRawExpr(attr.value)) {
+        accept('error', textValueShapeMessage(key), target);
+      } else if (
+        isLiteralString(attr.value) &&
+        attr.value.value.trim() === ''
+      ) {
+        accept(
+          'error',
+          diagnosticText(
+            `setting '${key}' is empty`,
+            `help: name the ${EMPTY_PIN_NOUN[key]}`,
+          ),
+          target,
+        );
+      }
+    }
   }
 
   /** Bare `version` parses as a variable reference, quoted as a string; both read the same text. */
@@ -5555,7 +5927,7 @@ export class BpmnScriptValidator {
   ): void {
     checkAtMostOneBinding(
       settingsOf(call.items),
-      Object.values(CALL_MAPPER_KEY_BY_KIND),
+      CALL_MAPPER_KEYS,
       'a call',
       { node: call, property: 'name' },
       accept,
@@ -5621,10 +5993,17 @@ export class BpmnScriptValidator {
         'error',
         misplacedListener
           ? processListenerEventMessage(handler.trigger)
-          : onTriggerMessage(handler.trigger),
+          : onTriggerMessage(handler.trigger, handler.name),
         { node: handler, property: 'trigger' },
       );
       return;
+    }
+
+    if (handler.host !== undefined && handler.name !== undefined) {
+      accept('error', NAMED_BOUNDARY_MESSAGE, {
+        node: handler,
+        property: 'name',
+      });
     }
 
     this.checkHandlerPlacement(handler, accept);
@@ -5984,7 +6363,7 @@ export class BpmnScriptValidator {
       return;
     }
 
-    if (!isActivityStatement(host)) {
+    if (!isBoundaryHost(host)) {
       accept('error', illegalHostMessage(host), {
         node: handler,
         property: 'host',
@@ -5994,6 +6373,14 @@ export class BpmnScriptValidator {
 
     if (isUndoStep(host)) {
       accept('error', UNDO_STEP_HOST_MESSAGE, {
+        node: handler,
+        property: 'host',
+      });
+      return;
+    }
+
+    if (handler.trigger === 'compensation' && isOnHandler(host)) {
+      accept('error', compensationOnHandlerMessage(targetStatementName(host)), {
         node: handler,
         property: 'host',
       });
@@ -6298,13 +6685,13 @@ export class BpmnScriptValidator {
           node: setting,
           property: 'key',
         });
-      } else if (!isLiteralString(setting.value)) {
+      } else if (plainTextOf(setting.value) === undefined) {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is not a quoted string`,
           { node: setting, property: 'value' },
         );
-      } else if (setting.value.value.length === 0) {
+      } else if (plainTextOf(setting.value) === '') {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is empty`,
@@ -6375,10 +6762,11 @@ export function isReservedName(name: string, containerId?: string): boolean {
 function enclosingContainer(
   node: NamedStatement,
 ): Process | SubProcess | undefined {
-  return AstUtils.getContainerOfType(
-    node.$container,
-    (n): n is Process | SubProcess => isProcess(n) || isSubProcess(n),
-  );
+  let container = enclosingFlowContainer(node);
+  while (container && isOnHandler(container)) {
+    container = enclosingFlowContainer(container);
+  }
+  return container;
 }
 
 /**
@@ -6589,7 +6977,17 @@ const MISPLACED_LISTENER_EVENTS: ReadonlySet<string> = new Set([
   ...TASK_LISTENER_EVENTS,
 ]);
 
-export function onTriggerMessage(word: string): string {
+/**
+ * `on Pack error { }` parses with `Pack` as the trigger and `error` as the
+ * name, so a known trigger in the name slot means a host was meant.
+ */
+export function onTriggerMessage(word: string, name?: string): string {
+  if (name !== undefined && ON_TRIGGERS_SET.has(name)) {
+    return diagnosticText(
+      `unknown event kind '${word}'`,
+      `help: write 'on ${printName(word)}: ${name}' to attach to a step`,
+    );
+  }
   if (word === 'conditional') {
     return CONDITIONAL_TYPO_MESSAGE;
   }
@@ -6717,6 +7115,7 @@ export function catchTriggerMessage(word: string): string {
 export function isActivityStatement(stmt: Statement): boolean {
   return (
     isNamedStatement(stmt) &&
+    !isOnHandler(stmt) &&
     !isStartEvent(stmt) &&
     !isEndEvent(stmt) &&
     !isThrowStatement(stmt) &&
@@ -6776,11 +7175,24 @@ function isRepeatedUndoStep(stmt: Statement): boolean {
 }
 
 /**
- * Operaton allows an `escalation` boundary on a subprocess scope, a call
- * activity or a user task.
+ * A boundary event attaches to an activity or to a named event handler, which
+ * the engine builds as an event sub-process.
+ */
+export function isBoundaryHost(stmt: Statement): boolean {
+  return isActivityStatement(stmt) || isOnHandler(stmt);
+}
+
+/**
+ * Operaton allows an `escalation` boundary on a subprocess scope, an event
+ * sub-process, a call activity or a user task.
  */
 export function isEscalationLegalHost(stmt: Statement): boolean {
-  return isSubProcess(stmt) || isCallActivity(stmt) || isUserTask(stmt);
+  return (
+    isSubProcess(stmt) ||
+    isOnHandler(stmt) ||
+    isCallActivity(stmt) ||
+    isUserTask(stmt)
+  );
 }
 
 export function isAttemptBlock(node: AstNode | undefined): node is SubProcess {
@@ -6862,6 +7274,25 @@ function escalationHostMessage(host: Statement): string {
   return diagnosticText(
     `this escalation boundary attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
     'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task',
+  );
+}
+
+export const NAMED_BOUNDARY_MESSAGE = diagnosticText(
+  'a handler that attaches to a step takes no name',
+  "note: a boundary event's id comes from its host and trigger",
+);
+
+export function gotoHandlerMessage(name: string): string {
+  return diagnosticText(
+    `'goto ${printName(name)}' targets an event handler`,
+    'note: a handler runs only when its trigger fires, and Operaton refuses a flow into it',
+  );
+}
+
+export function compensationOnHandlerMessage(name: string): string {
+  return diagnosticText(
+    `this compensation handler attaches to the event handler '${name}'`,
+    'note: a compensation handler attaches to a step or a subprocess',
   );
 }
 
@@ -7609,6 +8040,7 @@ function nonBooleanShapeOf(
   return nonBooleanShape(probeOf(expr), (name) => symbols.get(name)?.type);
 }
 
+/** A route of a step is no branch here: no join waits behind it, so a jump may enter it. */
 function findEnclosingBranch(
   node: AstNode,
 ): { body: Block; keyword: 'parallel' | 'await' } | undefined {
@@ -7616,7 +8048,7 @@ function findEnclosingBranch(
   let parent: AstNode | undefined = node.$container;
   while (parent) {
     if (isBlock(child)) {
-      if (isParallelBranch(parent)) {
+      if (isParallelBranch(parent) && isParallelStatement(parent.$container)) {
         return { body: child, keyword: 'parallel' };
       }
       if (isRaceBranch(parent)) {

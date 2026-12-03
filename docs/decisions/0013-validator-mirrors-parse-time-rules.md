@@ -46,6 +46,7 @@ The validator groups handlers by the scope the engine subscribes them on: the ho
 Within one scope a message or signal name is refused twice among boundary and event sub-process catches, so a handler inside `Sub` and one attached to `Sub` collide.
 A process start of the same name is keyed apart (`hasMultipleEventDefinitionsWithSameName` compares the start flag too) and sits beside either.
 A boundary on a repeated host subscribes on the multi-instance body, one scope above the host's own (`getMultiInstanceScope`), so a name inside such a host stays free.
+A boundary on a named handler subscribes on that handler, so it collides with a catch of the same kind and name inside the handler's body and with a second boundary on the same handler, and a handler of the same name in the outer scope stays free.
 An escalation, error, or cancel catch is compared against catches of its own kind alone, and an escalation catch-all beside a coded catch of its kind is refused.
 A second `on error` handler for one code draws a warning, since `addErrorEventDefinition` sorts the definitions and the runtime takes the first match, so the later handler never runs.
 The engine deploys the document, which keeps this one out of the refusals above.

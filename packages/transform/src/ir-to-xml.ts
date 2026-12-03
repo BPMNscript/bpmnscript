@@ -6,7 +6,7 @@
 
 import {
   ENGINE_KEYS,
-  EXPRESSION_OPEN,
+  EXPRESSION_ANYWHERE,
   FLOW_LISTENER_EVENT,
   type TimerKind,
   USER_TASK_VERBATIM_KEYS,
@@ -29,11 +29,16 @@ import {
   layoutInputXml,
   processDiagram,
 } from './compensation-layout.js';
+import {
+  orderOutgoingForLayout,
+  reverseSplitsForLayout,
+} from './layout-order.js';
 import { composePools } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
   BpmnDocument,
   BpmnProcess,
+  CallableBinding,
   CallActivity,
   CallVariableMapper,
   CallVariableMapping,
@@ -62,7 +67,6 @@ import type {
   ServiceTaskBinding,
   TaskListener,
   VariableDeclaration,
-  VersionBinding,
 } from './ir/types.js';
 import {
   carriesFields,
@@ -175,7 +179,15 @@ export async function irToXml(
 
   if (collaboration === undefined && !holdsAssociations(processElements[0]!)) {
     try {
-      return writtenXml(await layoutProcess(xml));
+      return writtenXml(
+        await layOutWithRetry(processElements, async (reversed) =>
+          layoutProcess(
+            reversed
+              ? (await moddle.toXML(definitions, { format: true })).xml
+              : xml,
+          ),
+        ),
+      );
     } catch (cause) {
       return failed(cause);
     }
@@ -183,9 +195,11 @@ export async function irToXml(
 
   let laidOut: string[];
   try {
-    laidOut = await Promise.all(
-      processElements.map((processElement) =>
-        layoutAlone(moddle, processElement, sharedRoots),
+    laidOut = await layOutWithRetry(processElements, () =>
+      Promise.all(
+        processElements.map((processElement) =>
+          layoutAlone(moddle, processElement, sharedRoots),
+        ),
       ),
     );
   } catch (cause) {
@@ -198,6 +212,30 @@ export async function irToXml(
   ];
   const { xml: laidOutXml } = await moddle.toXML(definitions, { format: true });
   return writtenXml(laidOutXml);
+}
+
+/**
+ * `attempt(false)` lays out the processes as built. When the library cannot,
+ * `attempt(true)` runs once more with every split's flows listed the other
+ * way round, which the library places differently (see `layout-order.ts`).
+ * The first failure is the one reported.
+ */
+async function layOutWithRetry<T>(
+  processElements: readonly ModdleElement[],
+  attempt: (reversed: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await attempt(false);
+  } catch (first) {
+    for (const processElement of processElements) {
+      reverseSplitsForLayout(processElement);
+    }
+    try {
+      return await attempt(true);
+    } catch {
+      throw first;
+    }
+  }
 }
 
 /**
@@ -575,6 +613,7 @@ function serviceTaskBindingAttrs(
         ...(binding.binding === undefined
           ? {}
           : versionBindingAttrs('operaton:decisionRef', binding.binding)),
+        ...tenantAttr('operaton:decisionRef', binding.tenantId),
         ...(binding.mapDecisionResult === undefined
           ? {}
           : { 'operaton:mapDecisionResult': binding.mapDecisionResult }),
@@ -657,8 +696,8 @@ function definitionAttrs(
       }
       return attrs;
     }
-    // Operaton reads a thrown message's binding, its fields included, and a
-    // thrown signal's payload off the definition element.
+    // Operaton reads a thrown message's binding, its fields and its connector,
+    // and a thrown signal's payload, off the definition element.
     case 'message':
       return {
         ...(def.messageName === undefined
@@ -671,9 +710,14 @@ function definitionAttrs(
           moddle,
           owner.binding === undefined
             ? []
-            : codeBindingFields(owner.binding).map((field) =>
-                buildField(moddle, field),
-              ),
+            : [
+                ...codeBindingFields(owner.binding).map((field) =>
+                  buildField(moddle, field),
+                ),
+                ...(owner.binding.kind === 'connector'
+                  ? [buildConnector(moddle, owner.binding)]
+                  : []),
+              ],
         ),
       };
     case 'signal':
@@ -856,12 +900,14 @@ function buildContainerChildren(
     flowNodeById,
     roots.taken,
   );
+  const nodesInOrder = inEngineParseOrder(container.flowElements).map((n) =>
+    requireById(flowNodeById, n.id),
+  );
+  orderOutgoingForLayout(nodesInOrder);
 
   return {
     flowElements: [
-      ...inEngineParseOrder(container.flowElements).map((n) =>
-        requireById(flowNodeById, n.id),
-      ),
+      ...nodesInOrder,
       ...container.sequenceFlows.map((f) =>
         requireById(sequenceFlowById, f.id),
       ),
@@ -1054,15 +1100,22 @@ function createFlowNode(
     }
 
     case 'callActivity': {
+      const isCase = node.calls === 'case';
+      const prefix = isCase ? 'operaton:case' : 'operaton:calledElement';
       const attrs: Record<string, unknown> = {
         ...baseAttrs,
-        calledElement: node.calledElement,
+        ...(isCase
+          ? { 'operaton:caseRef': node.calledElement }
+          : { calledElement: node.calledElement }),
+        ...tenantAttr(prefix, node.tenantId),
       };
-      if (node.binding !== undefined) {
-        Object.assign(
-          attrs,
-          versionBindingAttrs('operaton:calledElement', node.binding),
-        );
+      // The engine has no version-tag lookup for a case, so the call would
+      // fail on every run.
+      if (
+        node.binding !== undefined &&
+        !(isCase && node.binding.kind === 'versionTag')
+      ) {
+        Object.assign(attrs, versionBindingAttrs(prefix, node.binding));
       }
       if (node.mapper !== undefined) {
         attrs[`operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[node.mapper.kind]}`] =
@@ -1111,14 +1164,24 @@ export const VARIABLE_MAPPING_ATTR_BY_KIND: Record<
 
 function versionBindingAttrs(
   prefix: string,
-  binding: VersionBinding,
+  binding: CallableBinding,
 ): Record<string, unknown> {
   return {
     [`${prefix}Binding`]: binding.kind,
     ...(binding.kind === 'version'
       ? { [`${prefix}Version`]: binding.version }
       : {}),
+    ...(binding.kind === 'versionTag'
+      ? { [`${prefix}VersionTag`]: binding.versionTag }
+      : {}),
   };
+}
+
+function tenantAttr(
+  prefix: string,
+  tenantId: string | undefined,
+): Record<string, unknown> {
+  return tenantId === undefined ? {} : { [`${prefix}TenantId`]: tenantId };
 }
 
 /**
@@ -1478,9 +1541,9 @@ function codeBindingFields(
 }
 
 /**
- * `stringValue` is injected verbatim; `expression` (a value opening `${` or
- * `#{` without `literal`) is evaluated per instantiation and serializes as a
- * child.
+ * `stringValue` is injected verbatim; `expression` (a value holding `${` or
+ * `#{` without `literal`) is evaluated per instantiation, text around the
+ * template included, and serializes as a child.
  */
 function buildField(
   moddle: BpmnModdleInstance,
@@ -1488,7 +1551,7 @@ function buildField(
 ): ModdleElement {
   return moddle.create('operaton:Field', {
     name: field.name,
-    ...(field.literal !== true && EXPRESSION_OPEN.test(field.value)
+    ...(field.literal !== true && EXPRESSION_ANYWHERE.test(field.value)
       ? { expression: field.value }
       : { stringValue: field.value }),
   });
@@ -1802,19 +1865,6 @@ function attachIncomingOutgoing(
     const flowModdle = requireById(sequenceFlowById, flow.id);
     requireById(flowNodeById, flow.sourceRef).outgoing.push(flowModdle);
     requireById(flowNodeById, flow.targetRef).incoming.push(flowModdle);
-  }
-
-  // `bpmn-auto-layout` places each branch of a split below the target of the
-  // `outgoing` entry before it, and leaves a target with several incoming
-  // flows unplaced until its last one is. A branch listed after an empty
-  // branch to the join therefore lands in the start column or crashes the
-  // layout, so such targets go last. The engine ignores the order of this list.
-  const merges = (flow: ModdleElement): number =>
-    flow.targetRef.incoming.length > 1 ? 1 : 0;
-  for (const node of flowNodeById.values()) {
-    node.outgoing.sort(
-      (a: ModdleElement, b: ModdleElement) => merges(a) - merges(b),
-    );
   }
 }
 

@@ -83,6 +83,21 @@ describe('document outline', () => {
     });
   });
 
+  test('a named handler is listed under its name, the boundary on it under its header', async () => {
+    await symbols({
+      text: 'process P { user A on error H { user B } on H: timer("PT1H") { user C } }',
+      assert: (result) =>
+        expect(flatten(result, 0)).toEqual([
+          'Module P',
+          '  Function A',
+          '  Event H',
+          '    Function B',
+          '  Event on H: timer("PT1H")',
+          '    Function C',
+        ]),
+    });
+  });
+
   test('a variable and a code constant are kinded by their declaration, not by the declared type', async () => {
     await symbols({
       text: 'process P { var total: number var tag: string error BAD start S end E }',

@@ -32,7 +32,6 @@ import {
   isFormConstraintName,
   ISO_DATE_ONLY_TEXT,
   isDynamicScriptPath,
-  isPlainName,
   isSpellableName,
   VAR_TYPES,
   VARIABLE_DECLARATION_ATTRIBUTE_KEYS,
@@ -72,6 +71,7 @@ import type {
   BoundaryEvent,
   BpmnDocument,
   BpmnProcess,
+  CallableBinding,
   CallActivity,
   CallVariableMapper,
   CallVariableMapping,
@@ -273,6 +273,7 @@ const IMPLEMENTATION_EXTRA_ATTRS = [
 const IMPLEMENTATION_EXTRA_CHILDREN: readonly string[] = [
   'operaton:Field',
   'operaton:ErrorEventDefinition',
+  'operaton:Connector',
 ];
 
 /**
@@ -291,6 +292,7 @@ const THROW_EVENT_TAGS: readonly string[] = [
 const DECISION_MODIFIER_ATTRS = [
   'decisionRefBinding',
   'decisionRefVersion',
+  'decisionRefVersionTag',
   'decisionRefTenantId',
   'mapDecisionResult',
 ] as const;
@@ -358,6 +360,12 @@ const CONSUMED_EXTENSION_ATTRS = consumptionTable([
     [
       'calledElementBinding',
       'calledElementVersion',
+      'calledElementVersionTag',
+      'calledElementTenantId',
+      'caseRef',
+      'caseBinding',
+      'caseVersion',
+      'caseTenantId',
       ...Object.values(VARIABLE_MAPPING_ATTR_BY_KIND),
     ],
     ['bpmn:CallActivity'],
@@ -409,8 +417,7 @@ const CONSUMED_EXTENSION_ELEMENTS = consumptionTable([
   ['operaton:Properties', [...SERVICE_TASK_LIKE_OWNERS, ...THROW_EVENT_TAGS]],
   ['operaton:ErrorEventDefinition', IMPLEMENTATION_OWNERS],
   ['operaton:PotentialStarter', ['bpmn:Process']],
-  // A thrown message's connector refuses before the sweep runs.
-  ['operaton:Connector', SERVICE_TASK_LIKE_OWNERS],
+  ['operaton:Connector', IMPLEMENTATION_OWNERS],
 ]);
 
 /**
@@ -3003,6 +3010,9 @@ const SUB_PROCESS_NOUNS = {
 } as const;
 
 function activityNoun(host: ActivityElement): string {
+  if (host.kind === 'subProcess' && host.triggeredByEvent === true) {
+    return 'event sub-process';
+  }
   if (host.kind === 'serviceTask' && host.element !== undefined) {
     return SERVICE_TASK_LIKE_NOUNS[host.element];
   }
@@ -3065,12 +3075,7 @@ function checkBoundaryEventHosts(
 ): void {
   const activityById = new Map<string, ActivityElement>();
   for (const el of flowElements) {
-    // An event subprocess prints with no id, so a boundary on one has nothing
-    // to print against.
-    if (
-      isActivity(el) &&
-      !(el.kind === 'subProcess' && el.triggeredByEvent === true)
-    ) {
+    if (isActivity(el)) {
       activityById.set(el.id, el);
     }
   }
@@ -3110,6 +3115,17 @@ function checkBoundaryEventHosts(
               withArticle(ACTIVITY_NOUNS[kind]),
             ),
           ),
+      );
+    }
+    if (
+      el.eventDefinition.kind === 'compensation' &&
+      host.kind === 'subProcess' &&
+      host.triggeredByEvent === true
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `a compensation boundary event attaches to '${el.attachedToRef}', an event sub-process`,
+        'note: BPMNscript attaches a compensation handler to a step or a sub-process',
       );
     }
     if (el.eventDefinition.kind === 'cancel' && !givesUpItsWork(host)) {
@@ -4419,48 +4435,49 @@ function mapCallActivity(
   const id = requireId(el);
   const named = readNamed(el, id, warnings);
 
-  const calledElement = readString(el, 'calledElement');
+  const processKey = readString(el, 'calledElement');
   // `parseCallActivity` refuses neither and both, and runs a `caseRef` alone as
   // a case call.
-  const caseRef = readNamespacedAttr(el, 'caseRef');
-  if (calledElement === undefined) {
-    throw caseRef === undefined
-      ? new UnsupportedCallActivityError(
-          id,
-          "it names neither a 'calledElement' nor an 'operaton:caseRef'",
-          'note: Operaton refuses to deploy it ("Missing ' +
-            "attribute 'calledElement' or 'caseRef'\")",
-        )
-      : new UnsupportedCallActivityError(
-          id,
-          `it names 'operaton:caseRef="${caseRef}"' and no 'calledElement'`,
-          'note: Operaton calls a case instead of a process, which BPMNscript has no form for',
-        );
-  }
-  if (caseRef !== undefined) {
+  const caseKey = readNamespacedAttr(el, 'caseRef');
+  if (processKey !== undefined && caseKey !== undefined) {
     throw new UnsupportedCallActivityError(
       id,
-      `it names a 'calledElement' beside 'operaton:caseRef="${caseRef}"'`,
+      `it names a 'calledElement' beside 'operaton:caseRef="${caseKey}"'`,
       'note: Operaton refuses to deploy it ("The attributes ' +
         "'calledElement' or 'caseRef' cannot be used together\")",
     );
   }
-  const tenantId = readNamespacedAttr(el, 'calledElementTenantId');
-  if (tenantId !== undefined) {
+  const calledElement = processKey ?? caseKey;
+  if (calledElement === undefined) {
     throw new UnsupportedCallActivityError(
       id,
-      ...tenantPinDetail('calledElementTenantId', tenantId, 'called process'),
+      "it names neither a 'calledElement' nor an 'operaton:caseRef'",
+      'note: Operaton refuses to deploy it ("Missing ' +
+        "attribute 'calledElement' or 'caseRef'\")",
     );
   }
+  const callee = caseKey === undefined ? 'process' : 'case';
 
+  const pinPrefix = callee === 'case' ? 'case' : 'calledElement';
+  for (const attr of OTHER_CALLEE_PIN_ATTRS[callee]) {
+    if (readNamespacedAttr(el, attr) === undefined) continue;
+    warnings.push({
+      elementId: id,
+      category: 'extensionAttribute',
+      message:
+        `setting '${attr}' on '${id}' was not imported\n` +
+        `note: Operaton does not read it on a ${callee} call`,
+    });
+  }
   const binding = readVersionBinding(
     el,
     id,
-    'calledElement',
+    pinPrefix,
     (detail, ...notes) =>
       new UnsupportedCallActivityError(id, detail, ...notes),
     warnings,
   );
+  const tenantId = readTenantId(el, id, `${pinPrefix}TenantId`, warnings);
   const { businessKey, inMappings, outMappings } = readCallMappings(
     extensionValues(el),
     id,
@@ -4468,17 +4485,77 @@ function mapCallActivity(
       new UnsupportedCallActivityError(id, detail, ...notes),
     warnings,
   );
-  const mapper = readCallVariableMapper(el, id, warnings);
+  if (callee === 'case') warnCaseCallMapper(el, id, warnings);
+  const mapper =
+    callee === 'case' ? undefined : readCallVariableMapper(el, id, warnings);
 
   return {
     kind: 'callActivity',
     id,
     ...named,
     calledElement,
-    ...defined({ binding, businessKey, mapper, inMappings, outMappings }),
+    ...(callee === 'case' ? { calls: 'case' as const } : {}),
+    ...defined({
+      binding,
+      tenantId,
+      businessKey,
+      mapper,
+      inMappings,
+      outMappings,
+    }),
     ...readEngineAttributes(el, id, warnings),
     ...readIoMapping(el, id, warnings),
   };
+}
+
+/**
+ * `parseCallActivity` reads the version tag under one name for both callees and
+ * every other pin under the callee's own.
+ */
+const OTHER_CALLEE_PIN_ATTRS = {
+  process: ['caseBinding', 'caseVersion', 'caseTenantId'],
+  case: [
+    'calledElementBinding',
+    'calledElementVersion',
+    'calledElementTenantId',
+  ],
+} as const;
+
+/** `parseTenantId` ignores an empty tenant and keeps any other text. */
+function readTenantId(
+  el: ModdleElement,
+  id: string,
+  attr: string,
+  warnings: ImportWarning[],
+): string | undefined {
+  const tenantId = readNamespacedText(el, attr);
+  if (tenantId !== '') return tenantId;
+  warnings.push({
+    elementId: id,
+    category: 'extensionAttribute',
+    message:
+      `setting '${attr}' on '${id}' was not imported\n` +
+      'note: Operaton ignores an empty tenant',
+  });
+  return undefined;
+}
+
+/** `parseCallActivity` builds a mapper for a process call alone. */
+function warnCaseCallMapper(
+  el: ModdleElement,
+  id: string,
+  warnings: ImportWarning[],
+): void {
+  for (const attr of Object.values(VARIABLE_MAPPING_ATTR_BY_KIND)) {
+    if (readNamespacedText(el, attr) === undefined) continue;
+    warnings.push({
+      elementId: id,
+      category: 'extensionAttribute',
+      message:
+        `setting '${attr}' on '${id}' was not imported\n` +
+        'note: Operaton runs no mapper on a case call',
+    });
+  }
 }
 
 /**
@@ -4519,6 +4596,7 @@ function readCallVariableMapper(
     `call activity '${id}'`,
     'variable mapping delegate expression',
   );
+  refuseClassHoldingExpression(mapper, id, `call activity '${id}'`);
   const unrunnable = unrunnableCodeBinding(
     mapper,
     `operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[mapper.kind]}`,
@@ -4532,39 +4610,45 @@ function readCallVariableMapper(
 /** Builds a refusal from a short cause and the `note:`/`help:` lines after it. */
 type Refusal = (detail: string, ...notes: string[]) => Error;
 
-function tenantPinDetail(
-  attr: string,
-  value: string,
-  what: string,
-): [detail: string, ...notes: string[]] {
-  return [
-    `it names 'operaton:${attr}="${value}"'`,
-    `note: it pins the tenant Operaton resolves the ${what} against, so dropping it would change which ${what} runs, and BPMNscript has no tenant setting`,
-  ];
-}
-
-/** Where the engine parses a pinned version, failing on text that is no number. */
-const VERSION_READ_POINT = {
+/**
+ * Where the engine parses a pinned version, failing on text that is no number,
+ * and the attribute it reads a version tag from: a case call reads the
+ * process call's.
+ */
+const PIN_READ_POINT = {
   calledElement: 'the call is reached',
+  case: 'the call is reached',
   decisionRef: 'the decision is evaluated',
   formRef: 'a form is looked up',
 } as const;
 
+const VERSION_TAG_ATTR = {
+  calledElement: 'calledElementVersionTag',
+  case: 'calledElementVersionTag',
+  decisionRef: 'decisionRefVersionTag',
+} as const;
+
 /**
  * A word outside `parseBinding`'s four runs as latest; `parseFormDefinition`
- * refuses it on a form reference.
+ * refuses it on a form reference, which has no version tag either.
  */
-function readVersionBinding(
+function readVersionBinding<P extends keyof typeof PIN_READ_POINT>(
   el: ModdleElement,
   id: string,
-  prefix: 'calledElement' | 'decisionRef' | 'formRef',
+  prefix: P,
   refusal: Refusal,
   warnings: ImportWarning[],
-): VersionBinding | undefined {
+): (P extends 'formRef' ? VersionBinding : CallableBinding) | undefined {
   const bindingValue = readNamespacedAttr(el, `${prefix}Binding`);
   const version = readNamespacedAttr(el, `${prefix}Version`);
+  const tagAttr =
+    prefix === 'formRef'
+      ? undefined
+      : VERSION_TAG_ATTR[prefix as Exclude<P, 'formRef'>];
+  const versionTag =
+    tagAttr === undefined ? undefined : readNamespacedText(el, tagAttr);
 
-  let binding: VersionBinding | undefined;
+  let binding: CallableBinding | undefined;
   switch (bindingValue) {
     case undefined:
       binding = undefined;
@@ -4587,19 +4671,36 @@ function readVersionBinding(
         throw refusal(
           `'${prefix}Version="${version}"' is not a version number the engine can read, or an expression`,
           isJavaInt(version)
-            ? `note: the engine looks the version up each time ${VERSION_READ_POINT[prefix]}, and no deployed version matches it, since versions start at 1`
-            : `note: the engine parses the version as an integer each time ${VERSION_READ_POINT[prefix]}, and this text fails to parse`,
+            ? `note: the engine looks the version up each time ${PIN_READ_POINT[prefix]}, and no deployed version matches it, since versions start at 1`
+            : `note: the engine parses the version as an integer each time ${PIN_READ_POINT[prefix]}, and this text fails to parse`,
         );
       }
       binding = { kind: 'version', version };
       break;
     case 'versionTag':
-      throw prefix === 'formRef'
-        ? refusal(...formRefBindingRefusal(bindingValue))
-        : refusal(
-            `'${prefix}Binding="versionTag"' pins a version tag`,
-            'note: BPMNscript has no setting for a version tag',
-          );
+      if (tagAttr === undefined) {
+        throw refusal(...formRefBindingRefusal(bindingValue));
+      }
+      if (prefix === 'case') {
+        throw refusal(
+          `'${prefix}Binding="versionTag"' pins a version tag`,
+          'note: Operaton finds no case by a version tag, so the call fails whenever it runs',
+        );
+      }
+      if (versionTag === undefined) {
+        throw refusal(
+          `'${prefix}Binding="versionTag"' is set without a '${tagAttr}'`,
+          `note: Operaton refuses to deploy it ("Missing attribute '${tagAttr}' when '${prefix}Binding' has value 'versionTag'")`,
+        );
+      }
+      if (versionTag === '') {
+        throw refusal(
+          `'${tagAttr}' is empty beside '${prefix}Binding="versionTag"'`,
+          'note: Operaton finds no definition with an empty tag, so the call fails whenever it runs',
+        );
+      }
+      binding = { kind: 'versionTag', versionTag };
+      break;
     default:
       if (prefix === 'formRef')
         throw refusal(...formRefBindingRefusal(bindingValue));
@@ -4625,8 +4726,23 @@ function readVersionBinding(
         `note: it has no effect without '${prefix}Binding="version"'`,
     });
   }
+  if (
+    tagAttr !== undefined &&
+    versionTag !== undefined &&
+    binding?.kind !== 'versionTag'
+  ) {
+    warnings.push({
+      elementId: id,
+      category: 'extensionAttribute',
+      message:
+        `setting '${tagAttr}' on '${id}' was not imported\n` +
+        `note: it has no effect without '${prefix}Binding="versionTag"'`,
+    });
+  }
 
-  return binding;
+  // A form reference refuses a version tag above, so it never reaches here.
+  return binding as
+    (P extends 'formRef' ? VersionBinding : CallableBinding) | undefined;
 }
 
 function formRefBindingRefusal(word: string): [string, string] {
@@ -5776,15 +5892,11 @@ function warnThrownMessageExtraDrop(
   });
 }
 
-function hasConnector(el: ModdleElement): boolean {
-  return extensionsOf(el, 'operaton:Connector').length > 0;
-}
-
 /**
  * A thrown message without an implementation records and continues. The
- * Connect plugin runs a connector on a thrown message too, but the block of a
- * throw takes no request or response lines, so it refuses rather than become
- * a no-op.
+ * Connect plugin reads a connector off the message definition and replaces
+ * whatever the attributes built, so the connector is the binding and the
+ * attributes beside it are dropped, though their deploy refusals still apply.
  */
 function readThrownMessageBinding(
   defEl: ModdleElement,
@@ -5794,13 +5906,14 @@ function readThrownMessageBinding(
 ): ServiceTaskBinding | undefined {
   if (defEl.$type !== 'bpmn:MessageEventDefinition') return undefined;
 
-  if (hasConnector(defEl)) {
-    throw new UnsupportedEventFeatureError(
-      id,
-      'a thrown message carries a connector',
-      'note: the connector is what makes the engine really send it, and BPMNscript has no place to keep it',
-      ...THROWN_MESSAGE_FORM_LINES,
-    );
+  const connectorEl = onlyExtensionElement(
+    defEl,
+    'operaton:Connector',
+    id,
+    ' when the Connect plugin reads them',
+  );
+  if (connectorEl !== undefined) {
+    warnShadowedByConnector(defEl, id, undefined, warnings);
   }
 
   let binding = readCodeOrExternalBinding(defEl, id, warnings, 'thrownMessage');
@@ -5826,6 +5939,7 @@ function readThrownMessageBinding(
   }
   if (
     binding === undefined &&
+    connectorEl === undefined &&
     readNamespacedAttr(defEl, 'topic') !== undefined
   ) {
     warnings.push({
@@ -5875,6 +5989,10 @@ function readThrownMessageBinding(
             : `an 'operaton:type="external"' binding`
         } never writes it`,
     });
+  }
+
+  if (connectorEl !== undefined) {
+    binding = readConnectorBinding(connectorEl, id, refusal, warnings);
   }
 
   // `parseServiceTaskLike` injects the definition's fields into its class or
@@ -6312,18 +6430,16 @@ function readElementVariable(
     }
   }
   const elementVariable = dataItem === undefined ? setting : itemName;
-  // A name outside the grammar's ID terminal would not parse back; an empty
-  // one is reported by the caller.
+  // An empty name is reported by the caller.
   if (
     elementVariable !== undefined &&
     elementVariable !== '' &&
-    !isPlainName(elementVariable)
+    !isSpellableName(elementVariable)
   ) {
-    throw new UnsupportedLoopCharacteristicsError(
+    throw new UnsupportedVariableNameError(
       id,
-      MULTI_INSTANCE,
-      `it names '${oneLine(elementVariable)}' for each run to see, which BPMNscript cannot write back unchanged`,
-      'note: BPMNscript writes that name as a plain identifier, and this name is not one',
+      'its element variable',
+      elementVariable,
     );
   }
   return elementVariable;
@@ -7254,7 +7370,8 @@ function refuseBuiltinShapes(
   const named = `'operaton:type="${type}"'`;
   if (type === 'shell') {
     const evaluated = fields.find(
-      (field) => field.literal !== true && EXPRESSION_OPEN.test(field.value),
+      (field) =>
+        field.literal !== true && EXPRESSION_ANYWHERE.test(field.value),
     );
     if (evaluated !== undefined) {
       throw refusal(
@@ -7603,13 +7720,6 @@ function readDecisionBinding(
   }
   warnShadowedImplementation(el, id, "an 'operaton:decisionRef'", [], warnings);
 
-  const tenantId = readNamespacedAttr(el, 'decisionRefTenantId');
-  if (tenantId !== undefined) {
-    throw refusal(
-      ...tenantPinDetail('decisionRefTenantId', tenantId, 'decision'),
-    );
-  }
-
   const mapping = readNamespacedText(el, 'mapDecisionResult');
   const mapDecisionResult = DECISION_RESULT_MAPPINGS.find((m) => m === mapping);
   if (mapping !== undefined && mapDecisionResult === undefined) {
@@ -7620,10 +7730,11 @@ function readDecisionBinding(
   }
 
   const binding = readVersionBinding(el, id, 'decisionRef', refusal, warnings);
+  const tenantId = readTenantId(el, id, 'decisionRefTenantId', warnings);
   return {
     kind: 'decision',
     decisionRef,
-    ...defined({ binding, mapDecisionResult }),
+    ...defined({ binding, tenantId, mapDecisionResult }),
   };
 }
 
@@ -9754,11 +9865,16 @@ function resolveListenerBinding(
       ownerId,
       `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
     );
-    if (!isExecutionListener && runsEveryTime) {
+    // A flow's `take` listener runs only when the flow is taken, so it keeps
+    // its ordinary refusal.
+    const onFlow = (spec.events as readonly string[]).includes(
+      FLOW_LISTENER_EVENT,
+    );
+    if (runsEveryTime && !onFlow) {
       refuseClassHoldingExpression(
         binding,
         ownerId,
-        `the task listener on '${ownerId}'`,
+        `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
       );
     }
     const unrunnable = unrunnableCodeBinding(binding, binding.kind);
@@ -9975,12 +10091,9 @@ function withInjectedFields<B extends ServiceTaskBinding | ListenerBinding>(
   return fields.length === 0 ? binding : { ...binding, fields };
 }
 
-/** The grammar's `RAW_TEMPLATE` terminal opens directly after the quote. */
-const RAW_TEMPLATE_OPEN = /^[$#]\{/;
-
 /**
- * The IR picks the slot from its leading `${`/`#{`, so a slot disagreeing with
- * its text is reported. The engine reads an `expression` attribute and an
+ * The IR picks the slot from an opener anywhere in the text, so a slot
+ * disagreeing with its text is reported. The engine reads an `expression` attribute and an
  * `operaton:expression` child alike, and moddle stores both in one property,
  * so the subject covers both forms.
  */
@@ -10052,9 +10165,9 @@ function readField(
   }
 
   // A value the round trip would move to the other slot, or cannot spell, is
-  // reported. A literal opening with an opener keeps its slot through the
+  // reported. A literal holding an opener keeps its slot through the
   // `literal` flag.
-  const opens = EXPRESSION_OPEN.test(chosen.value);
+  const holdsOpener = EXPRESSION_ANYWHERE.test(chosen.value);
   if (
     chosen.slot.evaluated &&
     plainExpressionAsText &&
@@ -10069,20 +10182,11 @@ function readField(
     });
     return { name, value: chosen.value };
   }
-  let writtenBack: string | undefined;
-  if (chosen.slot.evaluated && !opens) {
-    writtenBack =
-      "a 'stringValue' attribute, and the engine would inject that text " +
-      'rather than evaluate it';
-  } else if (chosen.slot.evaluated && !RAW_TEMPLATE_OPEN.test(chosen.value)) {
-    writtenBack =
-      'a quoted literal, since a raw template opens directly after its ' +
-      'quote, and the engine would inject that text rather than evaluate it';
-  }
-  if (writtenBack !== undefined) {
+  if (chosen.slot.evaluated && !holdsOpener) {
     return drop(
       `${chosen.slot.subject} holding '${oneLine(chosen.value)}' would be ` +
-        `written back as ${writtenBack}`,
+        "written back as a 'stringValue' attribute, and the engine would " +
+        'inject that text rather than evaluate it',
       true,
     );
   }
@@ -10110,7 +10214,9 @@ function readField(
   return {
     name,
     value: chosen.value,
-    ...(!chosen.slot.evaluated && opens ? { literal: true as const } : {}),
+    ...(!chosen.slot.evaluated && holdsOpener
+      ? { literal: true as const }
+      : {}),
   };
 }
 

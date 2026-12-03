@@ -12,7 +12,7 @@ A few stand alone as inputs for one direction only.
 | `bad-service-task-no-binding.bpmn`     | The import refusal path                                                                  |
 | `structured-control-flow.bpmnscript`   | Round-trip idempotence for `if`, `while`, and `parallel`                                 |
 | `nested-subprocess.{bpmnscript,bpmn}`  | Embedded sub-process round trip                                                          |
-| `event-handlers.{bpmnscript,bpmn}`     | The error and escalation layer                                                           |
+| `event-handlers.{bpmnscript,bpmn}`     | The error and escalation layer, with a named handler and a boundary on it                |
 | `event-triggers.{bpmnscript,bpmn}`     | The message, signal, timer, and conditional triggers, with a narrowed conditional        |
 | `compensation.{bpmnscript,bpmn}`       | The compensation (undo-block) layer                                                      |
 | `compensation-steps.{bpmnscript,bpmn}` | Per-step undo blocks, with a targeted and an untargeted compensation throw               |
@@ -131,8 +131,10 @@ An order-processing narrative exercising the whole try/catch surface in one prog
 - a terminal `throw escalation`
 - explicit ids on a throw and an emit with a `goto` targeting the named emit
 - a process variable called `message` used in a condition, so the contextual event words coexist with same-named variables
+- a named `on error` handler (`TimeoutRecovery`) that an `on TimeoutRecovery: escalation` boundary attaches to
 
-Each handler opens with an explicit trigger `start` and closes with an explicit `end`.
+Each event sub-process handler opens with an explicit trigger `start` and closes with an explicit `end`.
+The boundary handler has no `start`, because it takes its start from the boundary event.
 
 Contract: the deduped roots (one per declared code, each carrying its declared name and each error root its message), the shared `errorRef` and `escalationRef`, `isInterrupting="false"` on the `alongside` handler, each handler shape inside its parent's bounds, and every authored id.
 
@@ -212,6 +214,7 @@ A motor-claim settlement narrative carrying the flat engine settings, the ones w
 `versionTag`, `historyTimeToLive`, `candidateStarterUsers`, `candidateStarterGroups`, and `isStartableInTasklist` sit on the process header, `initiator` on the start, and `asyncBefore`, `asyncAfter`, `exclusive`, `jobPriority`, and `retryCycle` are spread across a start, an end, a user task, a service task, a script task, a subprocess, a call, an `await`, an `emit`, and both handler forms.
 Five of the seven keys a user task owns (`assignee`, `formKey`, `candidateGroups`, `candidateUsers`, `priority`) sit together on one task, and `resultVariable` on both a service and a script task.
 `TriageClaim` names its form with `formKey` and `ApprovePayout` with a `formRef` pinned to a version, so both ways of naming a form sit in one artifact on separate tasks, which is the only way they can appear together: Operaton refuses to deploy a user task carrying both.
+The mechanics branch of the inspection `parallel` ends at a `stop`, so only the bodywork branch reaches `InspectionReported` and no join is drawn.
 The header's `historyTimeToLive` is `P90D` rather than the `P30D` the compiler writes for a script that sets none, because the printer leaves that value out of the script and the fixture would otherwise pin nothing.
 
 Both handler forms are here so the placement rule is pinned in the artifact rather than only in prose.
@@ -231,6 +234,7 @@ A process exercising the `operaton:inputOutput` block in all four value forms, a
 The scalar and the inline script each appear in both directions.
 As a parameter's own value the list is only ever an input and the map only ever an output, and each of the two structured forms nests inside the other.
 The call carries its own `in`/`out` variable mappings beside its parameters, so one artifact pins the two mechanisms as distinct: a variable mapping crosses the process boundary into the callee, a parameter binds a value into the activity's own execution scope.
+A second call names a case (`case:`) pinned to a version in a tenant, so a case call and its tenant sit beside the process call.
 The `on message` handler at the end carries no parameter: it lowers to an event sub-process, which `BpmnParse.checkActivityInputOutputSupported` refuses a mapping on ([ADR-0020](../../docs/decisions/0020-listeners-reuse-on-inside-the-attribute-block.md)).
 
 Contract: the parameter names and their declaration order per direction, each value's form, the `scriptFormat` on each inline script, and the call's variable mappings serialized beside the `operaton:inputOutput` block rather than inside it.
@@ -264,8 +268,9 @@ Contract: one `bpmn:Message` root per distinct name in first-appearance order (`
 ## `task-kinds.{bpmnscript,bpmn}`
 
 An order-settlement narrative carrying the four activity statements the engine routes through a tag of their own.
-A `step` the engine records and passes straight through, a `send` bound to a Java class, a `receive` naming the message it waits for beside a second naming none, and three `decide` steps covering both bindings a decision step takes.
-`RateRisk` pins a decision table with `binding = latest` and maps its result into a `resultVariable`, `ChooseCarrier` falls through to a code binding, and `PriceShipping` pins `version = 3`, so the two version forms and the result mapping sit in one artifact.
+A `step` the engine records and passes straight through, a `send` bound to a Java class, a `receive` naming the message it waits for beside a second naming none, and four `decide` steps covering the bindings a decision step takes.
+`RateRisk` pins a decision table with `binding = latest` and maps its result into a `resultVariable`, `ChooseCarrier` falls through to a code binding, `PriceShipping` pins `version = 3`, and `CheckCustoms` pins a version tag in a tenant, so the version forms and the result mapping sit in one artifact.
+`ChooseCarrier` also leaves through two routes written on the step itself (`then`), a condition and an `else`, with no gateway behind them.
 An `emit message` carrying a class sits mid-flow, so a message throw the path continues past is frozen beside the one that ends the path.
 The closing `throw message` carries a class, so the message end names the code that publishes it instead of parsing as a none end.
 That message end and the receive task name the same message, which is what makes the derived root one shared root rather than one per kind.
@@ -510,6 +515,7 @@ An order-notification narrative whose steps call external systems through the Co
 `PostOrder` is a `service` step whose `request` lines cover every value form a request takes, a text, a map and an expression, and whose `response` lines set two variables, one through a JavaScript fence.
 `MailCustomer` is a `send` step with text requests, and `RateAddress` is a `decide` step with a connector and no parameters.
 `ReportDelivery` carries `request` and `response` lines beside the step's own `input` and `output`, so both mappings sit side by side.
+`AnnounceShipment` is an `emit message` with a connector, so the connector sits on a message definition as well as on a task.
 
 Contract:
 

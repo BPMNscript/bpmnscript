@@ -933,7 +933,7 @@ describe('normalizeIr switches', () => {
     else expect(normalizeIr(fork)).toEqual(normalizeIr(direct));
   });
 
-  it('the normalizations end with unreachable', () => {
+  it('the normalizations end with single-token-inclusive-join', () => {
     expect(NORMALIZATIONS).toEqual([
       'synthesized-ids',
       'gateway-names',
@@ -947,6 +947,7 @@ describe('normalizeIr switches', () => {
       'dangling-error-reference',
       'derived-name',
       'unreachable',
+      'single-token-inclusive-join',
     ]);
   });
 
@@ -2007,5 +2008,188 @@ describe('normalizeIr elements nothing can activate', () => {
         normalizeIr(ir, new Set(['unreachable' as NormalizationName])),
       ),
     ).toEqual(withoutIt);
+  });
+});
+
+describe('normalizeIr inclusive joins only one token reaches', () => {
+  type Piece = { flowElements: FlowElement[]; sequenceFlows: SequenceFlow[] };
+  const EMPTY: Piece = { flowElements: [], sequenceFlows: [] };
+  const OFF = new Set<NormalizationName>(['single-token-inclusive-join']);
+
+  // An exclusive split whose routes meet at a `kind` gateway, `extra` beside it.
+  const piece = (
+    kind: 'inclusiveGateway' | 'exclusiveGateway',
+    extra: Piece = EMPTY,
+    soleCondition?: string,
+  ): Piece => ({
+    flowElements: [
+      { kind: 'startEvent', id: 'S' },
+      ...tasks('A', 'B'),
+      { kind: 'exclusiveGateway', id: 'G' },
+      { kind, id: 'J' },
+      { kind: 'endEvent', id: 'E' },
+      ...extra.flowElements,
+    ],
+    sequenceFlows: [
+      flow('f0', 'S', 'G'),
+      { ...flow('f1', 'G', 'A'), conditionExpression: '${x}' },
+      flow('f2', 'G', 'B'),
+      flow('f3', 'A', 'J'),
+      flow('f4', 'B', 'J'),
+      { ...flow('f5', 'J', 'E'), conditionExpression: soleCondition },
+      ...extra.sequenceFlows,
+    ],
+  });
+  const whole = (p: Piece): BpmnProcess =>
+    process(p.flowElements, p.sequenceFlows);
+  const fork = (kind: string): Piece => ({
+    flowElements: [{ kind, id: 'F' } as FlowElement, ...tasks('C1', 'C2')],
+    sequenceFlows: [flow('g1', 'F', 'C1'), flow('g2', 'F', 'C2')],
+  });
+  const handler = (interrupting: boolean): Piece => ({
+    flowElements: [
+      {
+        kind: 'subProcess',
+        id: 'H',
+        triggeredByEvent: true,
+        flowElements: [
+          {
+            kind: 'startEvent',
+            id: 'HS',
+            eventDefinition: { kind: 'message', messageName: 'm' },
+            ...(interrupting ? {} : { isInterrupting: false }),
+          } as FlowElement,
+        ],
+        sequenceFlows: [],
+      } as FlowElement,
+    ],
+    sequenceFlows: [],
+  });
+  const boundaryOnA = (cancelActivity?: false): Piece => ({
+    flowElements: [
+      boundary('Bd', 'A', TIMER_PT2H, cancelActivity),
+      { kind: 'endEvent', id: 'E2' },
+    ],
+    sequenceFlows: [flow('g1', 'Bd', 'E2')],
+  });
+
+  // Revert: dropping the rewrite in `withSingleTokenJoinsExclusive` turns the
+  // `true` rows red; dropping one container test in `hasOneToken` turns its
+  // `false` row red; judging the container after `withoutUnreachable` turns
+  // the unreachable-step row red.
+  it.each<[string, Piece, string | undefined, boolean]>([
+    ['an exclusive split into an inclusive merge', EMPTY, undefined, true],
+    [
+      'an event-based fork, whose one token takes one route',
+      {
+        flowElements: [
+          { kind: 'eventBasedGateway', id: 'EB' } as FlowElement,
+          ...tasks('C1', 'C2'),
+        ],
+        sequenceFlows: [flow('g1', 'EB', 'C1'), flow('g2', 'EB', 'C2')],
+      },
+      undefined,
+      true,
+    ],
+    ['an interrupting boundary event', boundaryOnA(), undefined, true],
+    ['an interrupting event sub-process', handler(true), undefined, true],
+    [
+      'a step with two unconditioned flows that nothing reaches',
+      {
+        flowElements: tasks('X', 'C1', 'C2'),
+        sequenceFlows: [flow('g1', 'X', 'C1'), flow('g2', 'X', 'C2')],
+      },
+      undefined,
+      false,
+    ],
+    ['a parallel fork elsewhere', fork('parallelGateway'), undefined, false],
+    ['an inclusive fork elsewhere', fork('inclusiveGateway'), undefined, false],
+    ['a non-interrupting boundary event', boundaryOnA(false), undefined, false],
+    ['a non-interrupting event sub-process', handler(false), undefined, false],
+    [
+      'a single outgoing flow that carries a condition',
+      EMPTY,
+      '${done}',
+      false,
+    ],
+  ])('%s compares as an exclusive merge: %s', (_t, extra, cond, rewritten) => {
+    const original = whole(piece('inclusiveGateway', extra, cond));
+    const exclusive = whole(piece('exclusiveGateway', extra, cond));
+    if (rewritten)
+      expect(normalizeIr(original)).toEqual(normalizeIr(exclusive));
+    else expect(normalizeIr(original)).not.toEqual(normalizeIr(exclusive));
+    expect(normalizeIr(original, OFF)).not.toEqual(normalizeIr(exclusive, OFF));
+  });
+
+  it('each nested container is judged on its own', () => {
+    const inner = (
+      kind: 'inclusiveGateway' | 'exclusiveGateway',
+      extra = EMPTY,
+    ) =>
+      ({
+        kind: 'subProcess',
+        id: 'Sub',
+        ...piece(kind, extra),
+      }) as FlowElement;
+    const outer = (sub: FlowElement, outerFork: boolean) =>
+      process(
+        [
+          sub,
+          ...(outerFork
+            ? [
+                { kind: 'parallelGateway', id: 'F' } as FlowElement,
+                ...tasks('C1', 'C2'),
+              ]
+            : []),
+        ],
+        outerFork ? [flow('g1', 'F', 'Sub'), flow('g2', 'F', 'C2')] : [],
+      );
+    // A fork around the sub-process leaves the sub-process's own join read.
+    expect(normalizeIr(outer(inner('inclusiveGateway'), true))).toEqual(
+      normalizeIr(outer(inner('exclusiveGateway'), true)),
+    );
+    // A fork inside it keeps its join, whatever the outer container is.
+    const forked = fork('parallelGateway');
+    expect(
+      normalizeIr(outer(inner('inclusiveGateway', forked), false)),
+    ).not.toEqual(normalizeIr(outer(inner('exclusiveGateway', forked), false)));
+  });
+});
+
+describe('normalizeIr boundaries on event sub-processes', () => {
+  // Revert: dropping `attachedToRef: hostKey(...)` from the boundary, or the
+  // `hostKey` in `boundarySignature`, leaves the renamed handler's boundary
+  // pointing at the old id.
+  it('a boundary on a renamed event sub-process compares through the handler key', () => {
+    const build = (handlerId: string, boundaryId: string): BpmnProcess =>
+      process(
+        [
+          {
+            kind: 'subProcess',
+            id: handlerId,
+            triggeredByEvent: true,
+            flowElements: [
+              {
+                kind: 'startEvent',
+                id: 'HS',
+                eventDefinition: ERROR_A,
+              } as FlowElement,
+            ],
+            sequenceFlows: [],
+          } as FlowElement,
+          boundary(boundaryId, handlerId, TIMER_PT2H),
+          { kind: 'endEvent', id: 'E' },
+        ],
+        [flow('f1', boundaryId, 'E')],
+      );
+    const a = normalizeIr(build('EventSubProcess_1', 'Boundary_1'));
+    const b = normalizeIr(build('ErrorHandler', 'Boundary_x'));
+    expect(a).toEqual(b);
+    expect(a.flowElements.filter((fe) => fe.kind === 'boundaryEvent')).toEqual([
+      expect.objectContaining({
+        attachedToRef:
+          'EventSubProcess_[trigger:error]_[code:A]_[interrupting]',
+      }),
+    ]);
   });
 });

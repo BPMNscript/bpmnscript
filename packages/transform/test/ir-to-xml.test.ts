@@ -42,6 +42,7 @@ import {
 } from './helpers/ir-fixtures.js';
 import type {
   BpmnProcess,
+  CallActivity,
   CatchEventDefinition,
   FlowElement,
   FormField,
@@ -52,6 +53,7 @@ import type {
   LoopCharacteristics,
   ScriptSource,
   ServiceTask,
+  ServiceTaskBinding,
   VariableDeclaration,
 } from '../src/ir/types.js';
 import { xmlToIr } from '../src/xml-to-ir.js';
@@ -539,6 +541,103 @@ describe('irToXml: call activities', () => {
         'extensionElements',
       ]),
     ).toEqual({ name: 'Process Payment', ...expected });
+  });
+});
+
+describe('irToXml: pins on a call or decision', () => {
+  /** The attributes the engine reads off the element, without the namespace. */
+  function engineAttrs(xml: string, id: string): Record<string, string> {
+    const tag = openingTag(xml, id);
+    return Object.fromEntries(
+      [...tag.matchAll(/\s((?:operaton:)?[A-Za-z]+)="([^"]*)"/g)]
+        .map(([, name, value]) => [name!.replace('operaton:', ''), value!])
+        .filter(([name]) => name !== 'id' && name !== 'name'),
+    );
+  }
+
+  const call = (extra: Partial<CallActivity>): FlowElement => ({
+    kind: 'callActivity',
+    id: 'C',
+    calledElement: 'target',
+    ...extra,
+  });
+  const decision = (
+    extra: Partial<Extract<ServiceTaskBinding, { kind: 'decision' }>>,
+  ): FlowElement => ({
+    kind: 'serviceTask',
+    id: 'C',
+    element: 'businessRule',
+    binding: { kind: 'decision', decisionRef: 'target', ...extra },
+  });
+
+  it.each<[title: string, node: FlowElement, written: Record<string, string>]>([
+    [
+      'a process call pinned to a version tag writes the binding and the tag',
+      call({ binding: { kind: 'versionTag', versionTag: 'v3' } }),
+      {
+        calledElement: 'target',
+        calledElementBinding: 'versionTag',
+        calledElementVersionTag: 'v3',
+      },
+    ],
+    [
+      'a process call with a tenant and a deployment binding writes both',
+      call({ binding: { kind: 'deployment' }, tenantId: '${tenantId}' }),
+      {
+        calledElement: 'target',
+        calledElementBinding: 'deployment',
+        calledElementTenantId: '${tenantId}',
+      },
+    ],
+    [
+      'a case call writes caseRef in place of calledElement, with its binding, version and tenant',
+      call({
+        calls: 'case',
+        binding: { kind: 'version', version: '2' },
+        tenantId: 'acme',
+      }),
+      {
+        caseRef: 'target',
+        caseBinding: 'version',
+        caseVersion: '2',
+        caseTenantId: 'acme',
+      },
+    ],
+    [
+      'a case call with no pin writes caseRef alone',
+      call({ calls: 'case' }),
+      { caseRef: 'target' },
+    ],
+    [
+      'a case call never writes a version tag',
+      call({
+        calls: 'case',
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+      }),
+      { caseRef: 'target' },
+    ],
+    [
+      'a decision with a tenant and a version tag writes both beside its binding',
+      decision({
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+        tenantId: 'acme',
+      }),
+      {
+        decisionRef: 'target',
+        decisionRefBinding: 'versionTag',
+        decisionRefVersionTag: 'v3',
+        decisionRefTenantId: 'acme',
+      },
+    ],
+    [
+      'a decision with a tenant alone writes no binding',
+      decision({ tenantId: 'acme' }),
+      { decisionRef: 'target', decisionRefTenantId: 'acme' },
+    ],
+  ])('%s', async (_title, node, written) => {
+    const xml = await irToXml([minimalCallIr(node)]);
+    await expectNoModdleWarnings(xml);
+    expect(engineAttrs(xml, 'C')).toEqual(written);
   });
 });
 
@@ -2960,10 +3059,67 @@ describe('irToXml: signal payloads and injected fields compiled from a script', 
       'bpmn:messageEventDefinition',
       '<bpmn:messageEventDefinition messageRef="Message_M" operaton:delegateExpression="${d}"><bpmn:extensionElements><operaton:field name="f" stringValue="x" /></bpmn:extensionElements></bpmn:messageEventDefinition>',
     ],
+    [
+      "a connector on an emitted message sits on the message's definition with its request and response",
+      'process P { user A emit message Sent("M", connector: "http-connector") { request url = "u" response status = "${s}" } }',
+      'bpmn:messageEventDefinition',
+      '<bpmn:messageEventDefinition messageRef="Message_M"><bpmn:extensionElements><operaton:connector><operaton:connectorId>http-connector</operaton:connectorId><operaton:inputOutput><operaton:inputParameter name="url">u</operaton:inputParameter><operaton:outputParameter name="status">${s}</operaton:outputParameter></operaton:inputOutput></operaton:connector></bpmn:extensionElements></bpmn:messageEventDefinition>',
+    ],
+    [
+      'a connector on a message end writes the id alone',
+      'process P { user A throw message Sent("M", connector: "http-connector") }',
+      'bpmn:messageEventDefinition',
+      '<bpmn:messageEventDefinition messageRef="Message_M"><bpmn:extensionElements><operaton:connector><operaton:connectorId>http-connector</operaton:connectorId></operaton:connector></bpmn:extensionElements></bpmn:messageEventDefinition>',
+    ],
   ])('%s', async (_title, source, tag, expected) => {
     const xml = await irToXml([await parseIr(source)]);
     expect(tagBlock(xml, tag)).toBe(expected);
   });
+});
+
+describe('irToXml: a leading opener in a plain-text slot is literal text', () => {
+  it.each<readonly [slot: string, header: string, decl: string, xml: RegExp]>([
+    [
+      'the process label',
+      'label: "${x}"',
+      '',
+      /<bpmn:process [^>]*name="\$\{x\}"/,
+    ],
+    [
+      'the process documentation',
+      'documentation: "${d}"',
+      '',
+      /<bpmn:documentation>\$\{d\}<\/bpmn:documentation>/,
+    ],
+    [
+      'the process version tag',
+      'versionTag: "${v}"',
+      '',
+      /<bpmn:process [^>]*operaton:versionTag="\$\{v\}"/,
+    ],
+    [
+      'an error declaration code',
+      '',
+      'error E(code: "${c}") throw error(E)',
+      /<bpmn:error [^>]*errorCode="\$\{c\}"/,
+    ],
+    [
+      'an error declaration message',
+      '',
+      'error E(message: "${m}") throw error(E)',
+      /<bpmn:error [^>]*operaton:errorMessage="\$\{m\}"/,
+    ],
+  ])(
+    '%s carries the text as written',
+    async (_slot, header, decl, expected) => {
+      const xml = await irToXml([
+        await parseIr(
+          `process P${header === '' ? '' : `(${header})`} { ${decl} user A }`,
+        ),
+      ]);
+      expect(xml.match(expected)).not.toBeNull();
+    },
+  );
 });
 
 describe('irToXml: scripts loaded from a file', () => {

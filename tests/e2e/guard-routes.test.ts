@@ -1,9 +1,11 @@
 // A step or loop whose only route out is conditioned stops the run when the
-// condition is false: the engine has no flow to take. The printer writes that
-// shape as `if (c) { } else fail` and the compiler turns it back into an
-// inclusive split with one conditioned flow and no default. Each journey runs
-// a hand-written original and its rebuild (import, print, parse and validate
-// the printed source, compile, export) on the engine and compares the runs.
+// condition is false: the engine has no flow to take. The printer writes a
+// step's route as `then { if (c) { } }`, which the compiler turns back into
+// the step's own conditioned flow, and a gateway's as `if (c) { } else fail`,
+// an inclusive split with one conditioned flow and no default. Each journey
+// runs a hand-written original and its rebuild (import, print, parse and
+// validate the printed source, compile, export) on the engine and compares
+// the runs.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
@@ -82,18 +84,19 @@ const DIRECT_SOURCE = `process guard-direct {
 }
 `;
 
-// A step with no flow to take fails in `performOutgoingBehavior`; the rebuilt
-// inclusive split with no flow to take fails in its own behaviour.
+// A step with no flow to take fails in `performOutgoingBehavior`, and so does
+// the rebuilt step; an inclusive split with no flow to take fails in its own
+// behaviour.
 const NO_FLOW_FROM_STEP = 'ENGINE-02006';
 const NO_FLOW_FROM_SPLIT = 'ENGINE-02004';
 
-async function rebuild(xml: string): Promise<string> {
+async function rebuild(xml: string, printed: RegExp): Promise<string> {
   const {
     processes: [ir],
   } = await xmlToIr(xml);
   const dsl = printDsl(ir);
   expect(await validationErrors(dsl)).toEqual([]);
-  expect(dsl).toMatch(/else fail/);
+  expect(dsl).toMatch(printed);
   return irToXml(astToIr(await parseToAst(dsl)));
 }
 
@@ -109,9 +112,10 @@ describe.skipIf(SKIP)(
     async function both<T>(
       key: string,
       xml: string,
+      printed: RegExp,
       run: (variant: 'original' | 'rebuilt') => Promise<T>,
     ): Promise<Record<'original' | 'rebuilt', T>> {
-      const rebuilt = await rebuild(xml);
+      const rebuilt = await rebuild(xml, printed);
       const results = {} as Record<'original' | 'rebuilt', T>;
       for (const [variant, source] of [
         ['original', xml],
@@ -154,18 +158,19 @@ describe.skipIf(SKIP)(
         const outcomes = await both(
           'guard-step',
           STEP_GUARD,
-          async (variant) => {
-            const refusal =
-              variant === 'original' ? NO_FLOW_FROM_STEP : NO_FLOW_FROM_SPLIT;
-            return {
-              holds: await startAndObserve('guard-step', { ok: true }, refusal),
-              fails: await startAndObserve(
-                'guard-step',
-                { ok: false },
-                refusal,
-              ),
-            };
-          },
+          / then \{\n {4}if \(ok\) \{\n {4}\}\n/,
+          async () => ({
+            holds: await startAndObserve(
+              'guard-step',
+              { ok: true },
+              NO_FLOW_FROM_STEP,
+            ),
+            fails: await startAndObserve(
+              'guard-step',
+              { ok: false },
+              NO_FLOW_FROM_STEP,
+            ),
+          }),
         );
         const expected = {
           holds: { stopped: false, tasks: ['Review'], left: 1 },
@@ -193,10 +198,15 @@ describe.skipIf(SKIP)(
           );
           return { stopped: false, work };
         };
-        const outcomes = await both('guard-loop', LOOP_GUARD, async () => ({
-          fromZero: await run('guard-loop', 0),
-          fromFive: await run('guard-loop', 5),
-        }));
+        const outcomes = await both(
+          'guard-loop',
+          LOOP_GUARD,
+          /else fail/,
+          async () => ({
+            fromZero: await run('guard-loop', 0),
+            fromFive: await run('guard-loop', 5),
+          }),
+        );
         const expected = {
           fromZero: { stopped: false, work: ['Count', 'Count', 'End'] },
           fromFive: { stopped: true, work: [] },

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { astToIr, HISTORY_TIME_TO_LIVE } from '@bpmn-script/transform';
+import {
+  astToIr,
+  HISTORY_TIME_TO_LIVE,
+  irToDsl,
+  xmlToIr,
+} from '@bpmn-script/transform';
 import type {
   BpmnDocument,
   BpmnProcess,
@@ -14,7 +19,8 @@ import {
   type ModelReport,
   type NormalizationName,
 } from './model-equivalence.js';
-import { onlyProcess, parseToAst } from './pipeline.js';
+import { bpmnDoc } from './bpmn-doc.js';
+import { onlyProcess, parseToAst, validationErrors } from './pipeline.js';
 
 const compile = async (source: string) =>
   onlyProcess(astToIr(await parseToAst(source)));
@@ -2431,7 +2437,79 @@ describe('an original with a flow that nothing takes into a gateway that waits f
   // Revert: dropping the join check in `withoutShadowedRoutes` or
   // `withoutUnreachable` lets a rebuild without the flow compare equal, though
   // the original's join waits for it forever.
+  // Revert for the two rows after them: dropping the fork or the
+  // non-interrupting-boundary test in `hasOneToken` lets the inclusive join
+  // read as an exclusive merge, and the route that keeps it waiting then goes.
+  const keepsJoinWaiting = (
+    source: Record<string, string>,
+    flows: string[],
+  ) => ({
+    original: model(
+      {
+        G: 'exclusiveGateway',
+        E2: 'endEvent',
+        J: 'inclusiveGateway',
+        T: 'userTask',
+        E: 'endEvent',
+        ...source,
+      },
+      [...flows, 'X -> G', 'G -> E2', 'G -> J ? ${c}', 'J -> T', 'T -> E'],
+    ),
+    other: model(
+      {
+        E2: 'endEvent',
+        J: 'inclusiveGateway',
+        T: 'userTask',
+        E: 'endEvent',
+        ...source,
+      },
+      [...flows, 'X -> E2', 'J -> T', 'T -> E'],
+    ),
+  });
+
   it.each([
+    {
+      title:
+        'a route behind an unconditioned one that keeps an inclusive join waiting beside an inclusive fork',
+      ...keepsJoinWaiting(
+        {
+          S: 'startEvent',
+          F: 'inclusiveGateway',
+          A: 'userTask',
+          X: 'userTask',
+        },
+        ['S -> F', 'F -> A', 'F -> X', 'A -> J'],
+      ),
+    },
+    {
+      title:
+        'a route behind an unconditioned one that keeps an inclusive join waiting beside a non-interrupting boundary',
+      ...(() => {
+        const pair = keepsJoinWaiting(
+          { S: 'startEvent', A: 'userTask', X: 'boundaryEvent' },
+          ['S -> A', 'A -> J'],
+        );
+        const timer = (ir: BpmnProcess): BpmnProcess => ({
+          ...ir,
+          flowElements: ir.flowElements.map((fe) =>
+            fe.id === 'X'
+              ? ({
+                  kind: 'boundaryEvent',
+                  id: 'X',
+                  attachedToRef: 'A',
+                  cancelActivity: false,
+                  eventDefinition: {
+                    kind: 'timer',
+                    timerKind: 'duration',
+                    expression: 'PT1H',
+                  },
+                } as FlowElement)
+              : fe,
+          ),
+        });
+        return { original: timer(pair.original), other: timer(pair.other) };
+      })(),
+    },
     {
       title: 'a step no flow reaches that flows into a parallel join',
       original: model(
@@ -2507,4 +2585,116 @@ describe('an original with a flow that nothing takes into a gateway that waits f
       expect(compareModels(other, original).level).toBe('changed');
     },
   );
+});
+
+describe('an original that joins exclusive routes with an inclusive gateway', () => {
+  const xml = (join: string, extra = '') =>
+    bpmnDoc(
+      [
+        '    <bpmn:startEvent id="S" />',
+        '    <bpmn:exclusiveGateway id="G" default="F2" />',
+        '    <bpmn:userTask id="A" />',
+        '    <bpmn:userTask id="B" />',
+        `    <bpmn:${join} id="J" />`,
+        '    <bpmn:endEvent id="E" />',
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G" />',
+        '    <bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="A"><bpmn:conditionExpression>${x}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="B" />',
+        '    <bpmn:sequenceFlow id="F3" sourceRef="A" targetRef="J" />',
+        '    <bpmn:sequenceFlow id="F4" sourceRef="B" targetRef="J" />',
+        '    <bpmn:sequenceFlow id="F5" sourceRef="J" targetRef="E" />',
+        extra,
+      ].join('\n'),
+    );
+  const rebuild = async (source: string) => {
+    const { processes } = await xmlToIr(source);
+    const printed = irToDsl(processes).source;
+    expect(await validationErrors(printed)).toEqual([]);
+    return { processes, rebuilt: astToIr(await parseToAst(printed)) };
+  };
+
+  // Revert: dropping the rewrite in `withSingleTokenJoinsExclusive` leaves the
+  // inclusive gateway against the printed exclusive merge, so the level is
+  // `changed` and the list empty.
+  it('compares with its rebuild, and reports the tolerance it needed', async () => {
+    const { processes, rebuilt } = await rebuild(xml('inclusiveGateway'));
+    const report = compareDocuments(processes, rebuilt);
+    expect([report.level, report.normalizations.at(-1)]).toEqual([
+      'same',
+      {
+        names: ['single-token-inclusive-join'],
+        elements: [
+          'p/Flow_A_E',
+          'p/Flow_A_Gateway_inclusiveGateway_[in:A,B]_[out:E]',
+          'p/Flow_B_E',
+          'p/Flow_B_Gateway_inclusiveGateway_[in:A,B]_[out:E]',
+          'p/Flow_Gateway_inclusiveGateway_[in:A,B]_[out:E]_E',
+          'p/Gateway_inclusiveGateway_[in:A,B]_[out:E]',
+        ],
+      },
+    ]);
+  });
+
+  // Revert: dropping the fork test in `hasOneToken`.
+  it('stays different when a fork elsewhere in the process could hold a second token', async () => {
+    const forked = [
+      '    <bpmn:parallelGateway id="P" />',
+      '    <bpmn:userTask id="C1" />',
+      '    <bpmn:userTask id="C2" />',
+      '    <bpmn:sequenceFlow id="P1" sourceRef="P" targetRef="C1" />',
+      '    <bpmn:sequenceFlow id="P2" sourceRef="P" targetRef="C2" />',
+    ].join('\n');
+    const { processes, rebuilt } = await rebuild(
+      xml('inclusiveGateway', forked),
+    );
+    const report = compareDocuments(processes, rebuilt);
+    expect([report.level, report.normalizations]).toEqual(['changed', []]);
+  });
+});
+
+describe('an original with a boundary on an event sub-process', () => {
+  const build = (handlerId: string, boundaryId: string): BpmnProcess => ({
+    id: 'p',
+    isExecutable: true,
+    flowElements: [
+      {
+        kind: 'subProcess',
+        id: handlerId,
+        triggeredByEvent: true,
+        flowElements: [
+          {
+            kind: 'startEvent',
+            id: 'HS',
+            eventDefinition: { kind: 'error', errorCode: 'A' },
+          },
+        ],
+        sequenceFlows: [],
+      },
+      {
+        kind: 'boundaryEvent',
+        id: boundaryId,
+        attachedToRef: handlerId,
+        eventDefinition: {
+          kind: 'timer',
+          timerKind: 'duration',
+          expression: 'PT2H',
+        },
+      },
+      { kind: 'endEvent', id: 'E' },
+    ] as FlowElement[],
+    sequenceFlows: [{ id: 'f1', sourceRef: boundaryId, targetRef: 'E' }],
+  });
+
+  // Revert: dropping `attachedToRef: hostKey(...)` in `normalizeContainer`
+  // leaves the boundary pointing at the handler's old id.
+  it('compares with a rebuild that renames the handler', () => {
+    const report = compareModels(
+      build('EventSubProcess_1', 'Boundary_1'),
+      build('ErrorHandler', 'Boundary_x'),
+    );
+    expect([report.level, report.normalizations.map((n) => n.names)]).toEqual([
+      'same',
+      [['synthesized-ids']],
+    ]);
+  });
 });

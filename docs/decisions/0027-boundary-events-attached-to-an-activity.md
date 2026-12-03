@@ -37,16 +37,19 @@ It also settles how a token that appears directly at a boundary event, without e
 - Wrapping the body in a container of its own, as a host-less handler already is, which BPMN's boundary-event semantics rule out: the escape path has to be a flow element of the host's own container, so a `goto` back to the main flow would cross a container boundary.
 - Wiring a boundary event to the analysis's virtual entry like a start event, against leaving it unwired, which makes every escape chain permanently un-restructurable regardless of how simple its own control flow is.
 - A second analysis rooted at each boundary event, which would leave the main flow's dominance relationships untouched but is not supported by the restructurer's single-`Emitter`-per-container design, since two independent analyses over one node and edge set would have no way to agree on which of them owns a node reachable from both.
+- A setting `on error(id: "ErrorHandler")` to name a handler, which adds an `id` setting no other statement has.
+- A name before the trigger, `on ErrorHandler error { }`, which is one colon away from the host form `on ErrorHandler: error { }`, so a typo swaps the meaning without a diagnostic.
 - A host-derived id, against reusing the positional `EventSubProcess_<X>` scheme, which would drift the moment the decompiler reordered handlers to the end of a container's statement list.
 
 ## Decision Outcome
 
-Chosen options: the colon separator, a scope read from the engine, a self-contained body, virtual-entry wiring, and host-derived ids.
+Chosen options: the colon separator, a scope read from the engine, a self-contained body, virtual-entry wiring, host-derived ids, and a name after the trigger for a handler a boundary attaches to.
 
 The host-less form keeps its meaning.
 A host-less `on` compiles to a `bpmn:subProcess` with `triggeredByEvent="true"` in the container whose body holds the handler, the process, a `subprocess` or an `attempt` block, and so catches while any part of that container runs.
 Its trigger sits on the start event the event sub-process opens with, `alongside` writes that start as `isInterrupting="false"`, and the handler's body lowers as the event sub-process's own body, with its own implicit start and end.
-Its id is the positional `EventSubProcess_<X>` (ADR-0010), and the decompiler prints every event sub-process back as a host-less handler after the container's other statements, in model order, since the compiler numbers each one by its statement index.
+Its id is the positional `EventSubProcess_<X>` (ADR-0010) unless the handler carries a name, and the decompiler prints every event sub-process back as a host-less handler after the container's other statements, in model order, since the compiler numbers each one by its statement index.
+It writes the name only on a handler a boundary attaches to, and picks a free one when the handler's id is a minted form or clashes with another name.
 `on compensation` is the host-less handler with a record of its own (ADR-0028), and `cancel` has no host-less form (ADR-0029).
 
 The scope is message, timer, signal, conditional, error, escalation, and compensation.
@@ -56,6 +59,14 @@ Compensation attaches to any activity and compiles to a compensation boundary ev
 Its body is the one rule that differs: it holds zero or one step, because the handler is a single activity, and a `goto` cannot enter that step, because Operaton refuses a flow into a handler.
 A compensation boundary never interrupts its host, so `alongside` is an error on it, and the host keeps its variables and its place in the activity tree.
 Cancel is excluded here because Operaton allows a cancel boundary on a transaction alone, and ADR-0029 surfaces that container as the `attempt` block and admits one there.
+
+A host-less handler takes a name between the trigger and the payload, where `await`, `throw` and `emit` take theirs, as in `on error ErrorHandler { }`, and a boundary then attaches to it in the form every other host uses, `on ErrorHandler: error { }`.
+Operaton takes a boundary on any activity at its level, an event sub-process included (`parseBoundaryEvents` resolves the host with `findActivityAtLevelOfSubprocess`), and the handler becomes the boundary's event scope.
+The name follows the rules of a step's name, replaces the minted id, and is no `goto` target, because Operaton fails the deployment on a flow into an event sub-process.
+A name on a handler that has a host is an error, since a boundary's own id stays synthesized.
+The triggers that may attach to a handler are `error`, `escalation`, `message`, `signal`, `timer` and `condition`.
+`cancel` keeps its rule that only an `attempt` hosts it, and a compensation boundary on a handler is refused because the engine's behaviour there is unverified.
+A boundary on a handler subscribes on that handler (ADR-0013), and its escape path ends where its last statement ends, like every hosted body.
 
 Because a hosted handler's body is not its own container, the scope provider's flow-container walk, the same walk that decides what `goto` may resolve against, treats a hosted `on` as transparent: resolving a name from inside such a body walks straight past the handler to the real enclosing process or subprocess.
 That is what makes `goto` legal in both directions across a hosted handler's body, since both a `goto` inside the body reaching the main flow and a main-flow `goto` reaching into the body resolve against the one container the lowering actually places their statements in.
@@ -92,6 +103,7 @@ The round-trip normalizer compensates on the comparison side instead, keying a b
 `packages/language/test/` pins the colon's disambiguation, the transparency rule in both directions, and the trigger scope, the escalation host restriction, and the one-step body rule of a hosted undo block, each with an exact-message assertion.
 `packages/transform/test/` pins the promotion consequence of transparency, the virtual-entry wiring and the accepted dominance trade-off as an explicit regression case, the self-contained body including a nested `if`/`else` inside an escape chain restructuring cleanly, and the host-derived id template with its collision suffixing.
 `tests/fuzz-regressions.test.ts` pins the mint-rank print order for two boundary handlers sharing a host and trigger, both when one side already carries a minted id and when both are authored and fall back to model order.
+`packages/language/test/validating.test.ts` pins the named-handler rules, `packages/transform/test/named-handlers-and-field-templates.test.ts` pins the compile, import and export of a boundary on an event sub-process, and `tests/event-handler-names.round-trip.test.ts` takes it through the round trip with a handler id that has to be renamed.
 The frozen `tests/golden/boundary-events.bpmn` fixture and its round-trip suite exercise these decisions together across a real DSL -> XML -> IR -> DSL -> IR cycle, including the import-first direction that is this scheme's one open disambiguation case.
 
 ## More Information

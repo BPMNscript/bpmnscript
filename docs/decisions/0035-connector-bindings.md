@@ -40,7 +40,7 @@ Which key does a step write, where do the request and response values go, what h
 - The existing `input` and `output` words under a connector binding, which cannot tell the connector's parameters from the step's own mapping, and 44 corpus connectors sit beside such a mapping.
 - Keep refusing connectors, which rejects 375 corpus rows the engine deploys.
 - A `connector` statement keyword, which reserves a word for a distinction that is still a `bpmn:serviceTask`.
-- Open a member block on thrown messages and write the connector on the message definition, which adds an export path for 3 corpus rows.
+- Leave a thrown message without a connector, which adds no export path but refuses the corpus rows whose thrown message carries one, though the plug-in reads it there.
 - Keep an implementation binding beside the connector in the IR, which breaks the one-binding invariant.
 - Refuse an implementation binding beside a connector, which rejects 21 corpus connectors the engine deploys.
 - Check connector ids against a table of known connectors, which is wrong on any engine with community connectors, such as `mail-send` with 78 corpus uses.
@@ -51,9 +51,10 @@ Chosen option: a sixth binding key `connector: "<id>"` with `request` and `respo
 
 A step's settings carry exactly one of six binding keys: `class`, `expression`, `delegate`, `topic`, `type` and `connector`.
 The key sits last in `SERVICE_TASK_BINDING_KEYS` in `packages/language/src/vocabulary.ts`, and the validator's zero-binding and more-than-one-binding messages list all six.
-`THROW_BINDING_KEYS` and `LISTENER_BINDING_KEYS` leave it out.
-The block of a thrown message carries fields and parameters but no request or response lines, and the plug-in reads a connector on activities and thrown messages alone.
-The importer therefore keeps refusing a connector on a thrown message, with the three corpus rows that carry one.
+`LISTENER_BINDING_KEYS` leaves it out, and `THROW_BINDING_KEYS` leaves out `type` alone.
+`ConnectorParseListener` reads a connector from the `messageEventDefinition` of an end event and of an intermediate throw event, so a `throw message` and an `emit message` take `connector: "<id>"` and the request and response lines the way a step does.
+The exporter writes the `operaton:connector` element into the extension elements of the message definition, where the plug-in reads it, and the importer reads it back from there.
+The same rules apply as on a step: one binding, an id that is neither empty nor blank, a `request` name that is a key and a `response` name that sets a variable.
 
 `request <name> = <value>` and `response <name> = <value>` are member lines of the step, written in the same value forms as `input` and `output`.
 Both words are ordinary identifiers parsed from the `IoParameter` direction slot, so no keyword is reserved.
@@ -91,14 +92,14 @@ The fuzz generator keeps its binding list without `connector`, which keeps the g
 
 ### Consequences
 
-- Good, because the 375 corpus rows that deploy as written become importable, apart from those with a thrown message, and a connector step round-trips through the DSL with its request and response values, a script loaded from a file among them (ADR-0037).
+- Good, because the 375 corpus rows that deploy as written become importable, a connector on a thrown message included, and a connector step round-trips through the DSL with its request and response values, a script loaded from a file among them (ADR-0037).
 - Good, because no word is reserved and no grammar rule is added: `request` and `response` stay free as names, and the one-binding invariant of ADR-0017 holds.
 - Good, because the connector's parameters and the step's own mapping have separate words, so both survive on the 44 corpus connectors that carry both.
 - Bad, because a document with a connector-only step deploys only on an engine with the plug-in registered, and the source gives no hint of it.
 - Bad, because an implementation binding dropped beside a connector is lost, and an engine without the plug-in would have run it, which makes the document written back differ there.
 - Bad, because ids are unchecked: a mistyped id deploys and fails on first execution with "No connector found for connector id".
 - Bad, because response values are unchecked: a misspelled `statusCode` evaluates to nothing without a warning.
-- Bad, because a connector on a thrown message stays refused, and 3 corpus rows that the plug-in would read are out of reach.
+- Good, because a connector on a thrown message imports and prints instead of refusing a document the plug-in runs.
 
 ### Confirmation
 
@@ -106,6 +107,7 @@ The `connector` golden pair under `tests/golden` compiles to the shape `Connecto
 `tests/connector.round-trip.test.ts` pins that pair in both directions and round-trips hand-written connector documents, including the camunda prefix and bindings written beside the connector.
 `tests/engine-faithful.round-trip.test.ts` round-trips connector steps with a script, a map, a template id and a binding written beside the connector.
 The binding tables in `packages/language/test/validating.test.ts` pin the host, binding and id diagnostics, and the import tables in `packages/transform/test/xml-to-ir.test.ts` pin the refusals and the shadowed-binding warnings.
+The table in `packages/language/test/validating.test.ts` for a thrown message bound with a connector pins its lines, `packages/transform/test/ir-to-xml.test.ts` pins the connector written into the message definition, and `packages/transform/test/xml-to-ir.test.ts` pins the refusal of an empty id there.
 `tests/e2e/connectors.test.ts` runs a real HTTP connector against the engine's own REST API, once as written and once after the round trip, and checks that a class written beside the connector never loads.
 
 ## Pros and Cons of the Options
@@ -125,10 +127,10 @@ The binding tables in `packages/language/test/validating.test.ts` pin the host, 
 - Good, because it needs no change.
 - Bad, because it refuses 375 corpus rows the engine deploys, against ADR-0012.
 
-### Open a member block on thrown messages
+### Leave a thrown message without a connector
 
-- Good, because every connector the plug-in reads becomes importable.
-- Bad, because it adds an export path on the message definition for 3 corpus rows.
+- Good, because it adds no export path on the message definition.
+- Bad, because it refuses every document whose thrown message carries a connector, which the plug-in runs.
 
 ### Keep or refuse an implementation binding beside the connector
 

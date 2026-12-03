@@ -1031,6 +1031,7 @@ describe('irToDsl: boundary events', () => {
   user A
   on A: error(X) {
     user Fix
+    stop
   }
 }
 `,
@@ -2450,6 +2451,7 @@ describe('irToDsl: engine attributes', () => {
         '  }',
         '  subprocess Sub(asyncBefore: true) {',
         '    user Inner',
+        '    stop',
         '  }',
         '  await timer("PT1H", asyncBefore: true)',
         '  emit escalation(ESC, exclusive: false)',
@@ -2864,6 +2866,7 @@ x = 1;
     input extra = {}
   } {
     user Inner
+    stop
   }
   call C(process: "other") {
     output total = "\${sum}"
@@ -4216,7 +4219,7 @@ describe('a route Operaton fails on when its condition is false', () => {
 
   const rows: Row[] = [
     [
-      'the only route out of a step prints as a guard after it',
+      'the only route out of a step prints as its one route, with no gateway',
       minimalProcess(
         [start('S'), user('A'), user('B'), end('E')],
         [
@@ -4227,13 +4230,14 @@ describe('a route Operaton fails on when its condition is false', () => {
       ),
       [
         '  start S',
-        '  user A',
-        '  if (ok) {',
-        '  } else fail',
+        '  user A then {',
+        '    if (ok) {',
+        '    }',
+        '  }',
         '  user B',
         '  end E',
       ],
-      guard('${ok}'),
+      [],
     ],
     [
       'a do-while exit prints as a guard after the loop',
@@ -4302,7 +4306,7 @@ describe('a route Operaton fails on when its condition is false', () => {
       ],
     ],
     [
-      'a script condition prints as the guard fence',
+      'a script condition on a step prints as the route fence',
       minimalProcess(
         [start('S'), user('A'), user('B'), end('E')],
         [
@@ -4316,13 +4320,14 @@ describe('a route Operaton fails on when its condition is false', () => {
       ),
       [
         '  start S',
-        '  user A',
-        '  if (```groovy x > 1```) {',
-        '  } else fail',
+        '  user A then {',
+        '    if (```groovy x > 1```) {',
+        '    }',
+        '  }',
         '  user B',
         '  end E',
       ],
-      guard('x > 1'),
+      [],
     ],
     [
       'the only route out of a start event prints as a guard after it',
@@ -4472,17 +4477,19 @@ describe('a route Operaton fails on when its condition is false', () => {
 
   it.each([
     [
-      "a step's route with a take listener keeps the plain print and its warning",
+      "a step's route with a take listener carries it in the head of its branch",
       user('A'),
       [
         '  start S',
-        '  user A {',
-        '    on take(class: "com.acme.Take")',
+        '  user A then {',
+        '    if (ok) {',
+        '      on take(class: "com.acme.Take")',
+        '    }',
         '  }',
         '  user B',
         '  end E',
       ],
-      [['droppedFlowCondition', 'A']],
+      [],
     ],
     [
       "a gateway's route with a take listener carries it inside the guard",
@@ -4801,8 +4808,9 @@ function inclusiveIr(
   );
 }
 
-// Where the token ends, the rebuild must not draw a flow on to a join or a loop head.
-describe('a step where the token ends prints last in its body', () => {
+// Where the token ends, the rebuild must not draw a flow on to a join, a loop
+// head or the next statement: the print writes `stop` right after the step.
+describe('a step where the token ends prints a stop right after it', () => {
   const sub = (id: string, elements: FlowElement[], flows: SequenceFlow[]) =>
     ({
       kind: 'subProcess',
@@ -4865,50 +4873,51 @@ describe('a step where the token ends prints last in its body', () => {
 
   it.each([
     [
-      'a then-block ending in a step prints the step last and jumps to it',
+      'a then-block ending in a step stops inside the block',
       thenBlock,
       [
         '  start S',
         '  if (a) {',
         '    user A',
-        '    goto X',
+        '    user X',
+        '    stop',
         '  }',
         '  user B',
         '  user C',
         '  end E',
-        '  user X',
       ],
-      { X: ['<END>'] },
+      { X: [] },
     ],
     [
-      'only one of two such steps moves, the other keeps its block',
+      'two such steps each stop inside their own block',
       twoDeadEnds,
       [
         '  start S',
         '  if (a) {',
         '    user A',
-        '    goto X1',
+        '    user X1',
+        '    stop',
         '  } else if (b) {',
         '    user B',
         '    user X2',
+        '    stop',
         '  }',
         '  user C',
         '  end E',
-        '  user X1',
       ],
-      { X1: ['<END>'] },
+      { X1: [], X2: [] },
     ],
     [
-      'a step ending the whole body stays where it is',
+      'a step ending the whole body stops it',
       minimalProcess(
         [start('S'), user('A'), user('X')],
         [edge('S', 'A'), edge('A', 'X')],
       ),
-      ['  start S', '  user A', '  user X'],
-      { X: ['<END>'] },
+      ['  start S', '  user A', '  user X', '  stop'],
+      { X: [] },
     ],
     [
-      'a step ending a then-block moves to the end of its sub-process',
+      'a step ending a then-block stops inside its sub-process',
       minimalProcess(
         [
           start('S'),
@@ -4940,15 +4949,15 @@ describe('a step where the token ends prints last in its body', () => {
         '    start SubS',
         '    if (a) {',
         '      user A',
-        '      goto X',
+        '      user X',
+        '      stop',
         '    }',
         '    user B',
         '    end SubE',
-        '    user X',
         '  }',
         '  end E',
       ],
-      { X: ['<END>'] },
+      { X: [] },
     ],
     [
       'two steps ending the token print inside their branches when the choice ends the body',
@@ -4974,12 +4983,13 @@ describe('a step where the token ends prints last in its body', () => {
         '  if (a) {',
         '    user A',
         '    user X1',
-        '  } else {',
-        '    user B',
-        '    user X2',
+        '    stop',
         '  }',
+        '  user B',
+        '  user X2',
+        '  stop',
       ],
-      {},
+      { X1: [], X2: [] },
     ],
     [
       'a step ending a block of a boundary handler stays in the handler',
@@ -5013,15 +5023,16 @@ describe('a step where the token ends prints last in its body', () => {
         '    if (a) {',
         '      user H1',
         '      user X',
+        '      stop',
         '    }',
         '    user H2',
         '    end E2',
         '  }',
       ],
-      {},
+      { X: [] },
     ],
     [
-      'a step that hosts the handler leading back to it is claimed by a jump, not printed inside that handler',
+      'a step that hosts the handler leading back to it stops outside that handler',
       minimalProcess(
         [
           start('S'),
@@ -5048,11 +5059,11 @@ describe('a step where the token ends prints last in its body', () => {
         '  start S',
         '  if (c) {',
         '    user A',
-        '    goto T',
+        '    user T',
+        '    stop',
         '  }',
         '  user X',
         '  end E',
-        '  user T',
         '  on T: timer("PT1H") {',
         '    if (d) {',
         '      goto X',
@@ -5138,6 +5149,28 @@ describe('where the printed flow ends', () => {
     ['a jump', ['user A', 'goto B'], true],
     ['an end event', ['user A', 'end E'], true],
     ['a thrown error', ['user A', 'throw error Boom'], true],
+    ['a stop', ['user A', 'stop'], true],
+    [
+      'an if whose branches both stop',
+      ['if (a) {', '  user A', '  stop', '} else {', '  user B', '  stop', '}'],
+      true,
+    ],
+    [
+      'a parallel block whose branches both stop',
+      [
+        'parallel {',
+        '  {',
+        '    user A',
+        '    stop',
+        '  }',
+        '  {',
+        '    user B',
+        '    stop',
+        '  }',
+        '}',
+      ],
+      true,
+    ],
     ['a link throw', ['emit link("X")'], true],
     ['a message throw', ['emit message("X")'], false],
     ['an empty body', [], false],
@@ -5694,9 +5727,12 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     expect(bodyOf(source)).toBe(
       'process p {\n' +
         '  start S\n' +
-        '  user Triage\n' +
-        '  if (paid) {\n' +
-        '    end E1\n' +
+        '  user Triage then {\n' +
+        '    if (paid) {\n' +
+        '      end E1\n' +
+        '    }\n' +
+        '    else {\n' +
+        '    }\n' +
         '  }\n' +
         '  end E2\n' +
         '}\n',
@@ -6584,9 +6620,11 @@ println 'bye'
       input due = "\${order.due}"
     } {
       user Ship
+      stop
     }
     timer("P3D") {
       user Chase
+      stop
     }
   }
 }
@@ -7834,5 +7872,333 @@ describe('irToDsl: a script prints in the shortest fence that fits', () => {
       model.flowElements[1],
     );
     await printed(model);
+  });
+});
+
+describe('irToDsl: callable pins, repeat elements in backticks and thrown-message connectors', () => {
+  const decision = (binding: object): FlowElement => ({
+    kind: 'serviceTask',
+    id: 'C',
+    element: 'businessRule',
+    resultVariable: 'score',
+    binding: { kind: 'decision', decisionRef: 'risk', ...binding },
+  });
+  const message = (binding: ConnectorBinding): FlowElement => ({
+    kind: 'intermediateThrowEvent',
+    id: 'C',
+    eventDefinition: messageDef('M'),
+    binding,
+  });
+
+  it.each<[title: string, element: FlowElement, statement: string]>([
+    [
+      'a case call prints case in place of process, with its pin and tenant',
+      {
+        kind: 'callActivity',
+        id: 'C',
+        calledElement: 'claims',
+        calls: 'case',
+        binding: { kind: 'version', version: '2' },
+        tenantId: 'acme',
+      },
+      '  call C(case: "claims", version: 2, tenant: "acme")',
+    ],
+    [
+      'a process call prints the version tag before the tenant and an expression tenant verbatim',
+      {
+        kind: 'callActivity',
+        id: 'C',
+        calledElement: 'billing',
+        binding: { kind: 'versionTag', versionTag: '2024.1' },
+        tenantId: '${tenantId}',
+      },
+      '  call C(process: "billing", versionTag: "2024.1", tenant: "${tenantId}")',
+    ],
+    [
+      'a decision prints its version tag and tenant ahead of the result mapping',
+      decision({
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+        tenantId: 'acme',
+      }),
+      '  decide C(decision: "risk", versionTag: "v3", tenant: "acme", resultVariable: "score")',
+    ],
+    [
+      'a repeat element that is a reserved word prints in backticks',
+      {
+        ...user('C'),
+        loop: { collection: 'lines', elementVariable: 'user' },
+      },
+      '  user C for each `user` in lines',
+    ],
+    [
+      'a repeat element with a space and an expression opener prints in backticks',
+      {
+        ...user('C'),
+        loop: { collection: 'lines', elementVariable: '${my var}' },
+      },
+      '  user C for each `${my var}` in lines',
+    ],
+  ])('%s', async (_title, element, statement) => {
+    const model = around(element);
+    const { source, warnings } = printDsl([model]);
+
+    // The model declares the collection it iterates.
+    const declared = 'loop' in element ? '  var lines: any\n' : '';
+    expect(source).toBe(
+      `process p {\n${declared}  start S\n${statement}\n  end E\n}\n`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(byId(await reDesugar(source), 'C')).toEqual(element);
+  });
+
+  it('a thrown message with a connector prints the connector and its request and response lines', async () => {
+    const throwing = message({
+      kind: 'connector',
+      connectorId: 'http-connector',
+      inputParameters: [{ name: 'url', value: textValue('${base}') }],
+      outputParameters: [{ name: 'status', value: textValue('${statusCode}') }],
+    });
+    const { source, warnings } = printDsl([around(throwing)]);
+
+    expect(source).toBe(
+      `process p {
+  start S
+  emit message C("M", connector: "http-connector") {
+    request url = "\${base}"
+    response status = "\${statusCode}"
+  }
+  end E
+}
+`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(byId(await reDesugar(source), 'C')).toEqual(throwing);
+  });
+});
+
+describe('irToDsl: a handler a boundary attaches to prints its name', () => {
+  /** The handler `H` with a boundary on it, in a process or in a sub-process. */
+  const guarded = (
+    handlerId: string,
+    boundary: EventDefinition,
+    extra: FlowElement[] = [],
+  ): BpmnProcess =>
+    minimalProcess(
+      [
+        start('S'),
+        user('Work'),
+        ...extra,
+        end('E'),
+        // The body's ids stay `H_...`: only the handler's own id varies.
+        { ...eventHandler('H', 'HS', errorDef('X')), id: handlerId },
+        boundaryEvent('B', handlerId, boundary),
+        end('Failed'),
+      ],
+      [
+        ...chain('S', 'Work', ...extra.map((el) => el.id), 'E'),
+        edge('B', 'Failed'),
+      ],
+    );
+  /** The boundary listed ahead of the handler it attaches to. */
+  const boundaryFirst = (model: BpmnProcess): BpmnProcess => ({
+    ...model,
+    flowElements: model.flowElements.toSorted(
+      (a, b) =>
+        Number(b.kind === 'boundaryEvent') - Number(a.kind === 'boundaryEvent'),
+    ),
+  });
+  const handlerBody = (name: string): string =>
+    `  on error ${name}(X) {\n    start HS\n    user H_Work\n    end H_End\n  }\n`;
+  const tail = (head: string): string =>
+    `  ${head} {\n    end Failed\n  }\n}\n`;
+
+  const insideSub = minimalProcess(
+    [
+      start('S'),
+      {
+        kind: 'subProcess',
+        id: 'Sub',
+        flowElements: [
+          start('SS'),
+          user('Inner'),
+          end('SE'),
+          eventHandler('SubH', 'SHS', errorDef('X')),
+          boundaryEvent('B', 'SubH', errorDef('Y')),
+          end('Failed'),
+        ],
+        sequenceFlows: [
+          edge('SS', 'Inner'),
+          edge('Inner', 'SE'),
+          edge('B', 'Failed'),
+        ],
+      },
+      end('E'),
+    ],
+    [edge('S', 'Sub'), edge('Sub', 'E')],
+  );
+
+  const MINTED = 'EventSubProcess_1';
+
+  it.each<[title: string, model: BpmnProcess, name: string, source: string]>([
+    [
+      'an error boundary on an error handler names the handler and follows it',
+      guarded('H', errorDef('Y')),
+      'H',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: error(Y)')}`,
+    ],
+    [
+      'a boundary listed ahead of its handler still prints after it',
+      boundaryFirst(guarded('H', errorDef('Y'))),
+      'H',
+      `process p {\n  error Y\n  error X\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: error(Y)')}`,
+    ],
+    [
+      'a timer boundary on a handler follows it with the timer in its parens',
+      guarded('H', timerDef('duration', 'PT1H')),
+      'H',
+      `process p {\n  error X\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: timer("PT1H")')}`,
+    ],
+    [
+      'an id in minted form is renamed, and the boundary attaches to the new name',
+      guarded(MINTED, errorDef('Y')),
+      'Handler_EventSubProcess_1',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  end E\n${handlerBody('Handler_EventSubProcess_1')}${tail('on Handler_EventSubProcess_1: error(Y)')}`,
+    ],
+    [
+      'a renamed handler takes the next free name when the file already uses one',
+      guarded(MINTED, errorDef('Y'), [user('Handler_EventSubProcess_1')]),
+      'Handler_EventSubProcess_1_2',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  user Handler_EventSubProcess_1\n  end E\n${handlerBody('Handler_EventSubProcess_1_2')}${tail('on Handler_EventSubProcess_1_2: error(Y)')}`,
+    ],
+  ])('%s', async (_title, model, name, source) => {
+    const printedDsl = printDsl([model]);
+
+    expect(printedDsl.source).toBe(source);
+    expect(printedDsl.warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const rebuilt = await reDesugar(source);
+    expect(
+      rebuilt.flowElements.flatMap((el) =>
+        el.kind === 'subProcess' && el.triggeredByEvent === true ? [el.id] : [],
+      ),
+    ).toEqual([name]);
+    expect(
+      rebuilt.flowElements.flatMap((el) =>
+        el.kind === 'boundaryEvent' ? [el.attachedToRef] : [],
+      ),
+    ).toEqual([name]);
+  });
+
+  it('a handler inside a sub-process names itself in that body and the boundary follows it there', async () => {
+    const { source, warnings } = printDsl([insideSub]);
+
+    expect(source).toBe(
+      `process p {
+  error X
+  error Y
+  start S
+  subprocess Sub {
+    start SS
+    user Inner
+    end SE
+    on error SubH(X) {
+      start SHS
+      user SubH_Work
+      end SubH_End
+    }
+    on SubH: error(Y) {
+      end Failed
+    }
+  }
+  end E
+}
+`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const sub = (await reDesugar(source)).flowElements.find(
+      (el) => el.kind === 'subProcess',
+    )!;
+    expect(
+      'flowElements' in sub &&
+        sub.flowElements.flatMap((el) =>
+          el.kind === 'boundaryEvent' ? [el.attachedToRef] : [],
+        ),
+    ).toEqual(['SubH']);
+  });
+
+  it.each<[title: string, handler: FlowElement, line: string]>([
+    [
+      'a handler nothing attaches to prints without a name',
+      eventHandler('H', 'HS', errorDef('X')),
+      '  on error(X) {',
+    ],
+    [
+      'a message handler with no boundary prints without a name',
+      eventHandler('Pack', 'HS', messageDef('M')),
+      '  on message("M") {',
+    ],
+  ])('%s', async (_title, handler, line) => {
+    const model = minimalProcess(
+      [start('S'), user('Work'), end('E'), handler],
+      [edge('S', 'Work'), edge('Work', 'E')],
+    );
+    const { source, warnings } = printDsl([model]);
+
+    expect(source.split('\n').filter((l) => l.startsWith('  on '))).toEqual([
+      line,
+    ]);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+  });
+});
+
+describe('irToDsl: a field value with text around a template', () => {
+  const field = (value: FieldInjection): BpmnProcess =>
+    around({
+      kind: 'serviceTask',
+      id: 'T',
+      binding: { ...classBinding('com.example.D'), fields: [value] },
+    });
+
+  it.each<[title: string, value: FieldInjection, line: string]>([
+    [
+      'an evaluated value with text before and after its template prints raw',
+      { name: 'subject', value: 'Hello ${name}, welcome #{place}' },
+      '    field subject = "Hello ${name}, welcome #{place}"',
+    ],
+    [
+      'an evaluated value keeps the whitespace before its opener',
+      { name: 'subject', value: '\n  ${name}' },
+      '    field subject = "\\n  ${name}"',
+    ],
+    [
+      'a text value with an opener after other text prints every opener escaped',
+      { name: 'subject', value: 'Total ${x} and #{y}', literal: true },
+      '    field subject = "Total \\${x} and \\#{y}"',
+    ],
+    [
+      'a text value with a backslash before its opener keeps both',
+      { name: 'subject', value: 'a\\${x}', literal: true },
+      '    field subject = "a\\\\\\${x}"',
+    ],
+    [
+      'a value with no opener prints as plain text',
+      { name: 'subject', value: 'Hello' },
+      '    field subject = "Hello"',
+    ],
+  ])('%s', async (_title, value, line) => {
+    const model = field(value);
+    const { source, warnings } = printDsl([model]);
+
+    expect(source.split('\n').filter((l) => l.includes('field '))).toEqual([
+      line,
+    ]);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const back = byId(await reDesugar(source), 'T') as ServiceTask;
+    expect(back.binding).toEqual((byId(model, 'T') as ServiceTask).binding);
   });
 });

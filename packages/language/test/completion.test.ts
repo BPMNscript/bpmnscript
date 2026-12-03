@@ -13,6 +13,7 @@ import {
   CALL_BINDING_VALUES,
   CONDITION_TRIGGER_KEYS,
   createBpmnScriptServices,
+  DECISION_MODIFIER_KEYS,
   DECISION_RESULT_MAPPINGS,
   ENGINE_KEYS,
   FORM_CONSTRAINT_TYPES,
@@ -225,6 +226,7 @@ const STATEMENTS: Item[] = [
     CONSTRUCT,
     'await {\n\t${1|message,signal|}("${2:NAME}") {\n\t\t$3\n\t}\n\t${4|message,signal|}("${5:OTHER}") {\n\t\t$6\n\t}\n}',
   ],
+  ['stop', KEYWORD, 'stop'],
 ];
 
 const HEADER_DECLS: Item[] = [
@@ -267,6 +269,7 @@ const REPEAT_FORMS: Item[] = [
     'for each ${1:item} in ${2:collection}',
   ],
   ['for', 'how often the preceding step runs', 'for ${1:3}'],
+  ['then', KEYWORD, 'then'],
 ];
 
 /** `compensation` joins inside a subprocess body and after a host, `cancel` only on an attempt host; a service task drops `escalation`. */
@@ -482,6 +485,8 @@ const RESULT_VARIABLE: Item = [
 const BINDING: Item = ['binding', SETTING, 'binding: ${1|latest,deployment|}'];
 const TASK_PRIORITY: Item = ['taskPriority', SETTING, 'taskPriority: ${1:50}'];
 const VERSION: Item = ['version', SETTING, 'version: ${1:1}'];
+const VERSION_TAG: Item = ['versionTag', SETTING, 'versionTag: "${1:1.0.0}"'];
+const TENANT: Item = ['tenant', SETTING, 'tenant: "${1:tenant-id}"'];
 const FORM_KEY: Item = ['formKey', SETTING, 'formKey: "${1:form-key}"'];
 const FORM_REF: Item = ['formRef', SETTING, 'formRef: "${1:form-id}"'];
 
@@ -527,8 +532,11 @@ const CALL_PARENS: Item[] = [
   LABEL,
   DOCUMENTATION,
   ['process', SETTING, 'process: "${1:process-id}"'],
+  ['case', SETTING, 'case: "${1:case-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'businessKey',
     SETTING,
@@ -556,6 +564,8 @@ const DECIDE_PARENS: Item[] = [
   ['decision', SETTING, 'decision: "${1:decision-key}"'],
   BINDING,
   VERSION,
+  VERSION_TAG,
+  TENANT,
   [
     'mapDecisionResult',
     SETTING,
@@ -691,6 +701,30 @@ describe('the completions offered at a caret', () => {
       'the caret after a statement name offers both repeat-clause forms',
       'process p {\n  user U |\n}',
       [...REPEAT_FORMS, ...STATEMENTS],
+    ],
+    [
+      'the caret after a finished step offers then beside the statements',
+      'process p {\n  service S(class: "a.B") |\n}',
+      [['then', KEYWORD, 'then'], ...STATEMENTS],
+    ],
+    [
+      'a start takes no routes, so it offers its trigger words and no then',
+      'process p {\n  start S |\n}',
+      [
+        ['message', EVENT_WORD, 'message'],
+        ['signal', EVENT_WORD, 'signal'],
+        TIMER,
+        CONDITION,
+        ...STATEMENTS,
+      ],
+    ],
+    [
+      'the routes block offers if and else as the branch heads',
+      'process p {\n  service S(class: "a.B") then {\n    |\n  }\n}',
+      [
+        ['if', CONSTRUCT, 'if (${1:condition}) {\n\t$0\n}'],
+        ['else', KEYWORD, 'else'],
+      ],
     ],
     [
       'the top level offers only `process`',
@@ -849,6 +883,15 @@ describe('the completions offered at a caret', () => {
       ],
     ],
     [
+      'the host position offers a named handler of the body beside the activities, and an unnamed one is no host',
+      'process p {\n  user Review\n  on error Rollback {\n    end Rolled\n  }\n  on message("M") {\n    end Heard\n  }\n  on |\n}',
+      [
+        ['Review', 'UserTask', 'Review', CompletionItemKind.Reference],
+        ['Rollback', 'OnHandler', 'Rollback', CompletionItemKind.Reference],
+        ...ON_TRIGGERS,
+      ],
+    ],
+    [
       'the position after the colon offers the triggers the host-less position does, and an undo block',
       'process p {\n  user Review\n  on Review: |\n}',
       [
@@ -984,6 +1027,16 @@ describe('the completions offered at a caret', () => {
       'a connector-bound decision block offers request and response too',
       'process p {\n  decide D(connector: "http-connector") {\n    |\n  }\n}',
       CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound emitted message block offers request and response too',
+      'process p {\n  user A\n  emit message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound thrown message block offers request and response beside the input direction',
+      'process p {\n  user A\n  throw message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS.filter(([label]) => label !== 'output'),
     ],
     // The same brace opens the body, so the body position offers no member.
     [
@@ -1320,6 +1373,7 @@ const REQUIRED_BINDINGS = new Set([
   'connector',
   'decision',
   'process',
+  'case',
 ]);
 
 const binds = ([label]: Item) => REQUIRED_BINDINGS.has(label);
@@ -1334,7 +1388,7 @@ const pinsAForm = ([label]: Item) => FORM_REFERENCE_MODIFIERS.has(label);
 const namesAForm = ([label]: Item) => label === 'formRef';
 
 /** Legal only beside `decision`, so their host binds one. */
-const DECISION_MODIFIERS = new Set(['binding', 'version', 'mapDecisionResult']);
+const DECISION_MODIFIERS = new Set(DECISION_MODIFIER_KEYS);
 
 const pinsADecision = ([label]: Item) => DECISION_MODIFIERS.has(label);
 
@@ -1610,12 +1664,12 @@ describe('offered is a subset of accepted', () => {
     [
       'a thrown message keeps its bindings',
       (x) => `process p {\n  user A\n  throw message("M", ${x})\n}`,
-      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
     [
       'a thrown message offers its settings without waiting for a name',
       (x) => `process p {\n  user A\n  throw message Done(${x})\n}`,
-      [...labels(BINDINGS), TOPIC[0], ...ENGINE_KEYS],
+      [...labels(BINDINGS), TOPIC[0], CONNECTOR[0], ...ENGINE_KEYS],
     ],
     [
       'an awaited message offers nothing until its name is written',
@@ -1866,6 +1920,12 @@ describe('offered is a subset of accepted', () => {
       (x) =>
         `process p {\n  subprocess Sub {\n    user Inside\n    on ${x === '|' ? 'Ins|' : `${x}: timer("PT1H") {\n      end Failed\n    }`}\n  }\n}`,
       ['Inside'],
+    ],
+    [
+      'a handler on a named handler catches the boundary words and neither a cancel nor a compensation',
+      (x) =>
+        `process p {\n  user U\n  on error H {\n    user B\n  }\n  on H: ${x} {\n    user Caught\n  }\n}`,
+      labels(ON_TRIGGERS),
     ],
     [
       'a handler on a user task catches the boundary words and no cancel',

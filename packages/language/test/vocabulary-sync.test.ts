@@ -27,7 +27,10 @@ import {
   THROW_BINDING_KEYS,
   THROW_TRIGGERS,
   createBpmnScriptServices,
+  DECISION_MODIFIER_KEYS,
   reservedWordsOf,
+  STEP_ROUTES_WORD,
+  TRIGGER_PAYLOAD,
 } from '@bpmn-script/language';
 
 const TEXTMATE_GRAMMAR = fileURLToPath(
@@ -98,6 +101,32 @@ describe('lists that must not drift apart', () => {
     expect(words).toEqual([...EXECUTION_LISTENER_EVENTS]);
   });
 
+  test('the routes word and `stop` are grammar keywords, and a handler hosts every boundary trigger but compensation and cancel', () => {
+    const reserved = reservedWordsOf(
+      createBpmnScriptServices(EmptyFileSystem).BpmnScript.Grammar,
+    );
+    expect({
+      keywords: [STEP_ROUTES_WORD, 'stop'].filter((word) => reserved.has(word)),
+      handlerHosts: Object.entries(TRIGGER_PAYLOAD)
+        .filter(([, rule]) => rule.handlerHost)
+        .map(([word]) => word),
+      boundaries: Object.entries(TRIGGER_PAYLOAD)
+        .filter(([, rule]) => rule.boundary && !rule.handlerHost)
+        .map(([word]) => word),
+    }).toEqual({
+      keywords: ['then', 'stop'],
+      handlerHosts: [
+        'error',
+        'escalation',
+        'message',
+        'signal',
+        'timer',
+        'condition',
+      ],
+      boundaries: ['compensation', 'cancel'],
+    });
+  });
+
   test('the completion provider names datatype rules the grammar has', () => {
     const services = createBpmnScriptServices(EmptyFileSystem);
     const rules = new Set(
@@ -110,7 +139,7 @@ describe('lists that must not drift apart', () => {
 });
 
 describe('binding keys and parameter directions', () => {
-  test('throws and listeners never take the connector key, every service-like step does', () => {
+  test('a throw takes a connector but no type, a listener neither, and the call and decision pins stay in print order', () => {
     const withParameters = Object.entries(ATTRIBUTE_BLOCK_RULES)
       .map(([type, rule]) => [type, parameterDirectionsFor(rule)] as const)
       .filter(([, directions]) => directions.length > 0);
@@ -118,6 +147,8 @@ describe('binding keys and parameter directions', () => {
       service: SERVICE_TASK_BINDING_KEYS,
       throw: THROW_BINDING_KEYS,
       listener: LISTENER_BINDING_KEYS,
+      call: ATTRIBUTE_BLOCK_RULES.CallActivity.own,
+      decision: DECISION_MODIFIER_KEYS,
       directions: Object.fromEntries(withParameters),
     }).toEqual({
       service: [
@@ -128,8 +159,28 @@ describe('binding keys and parameter directions', () => {
         'type',
         'connector',
       ],
-      throw: ['class', 'expression', 'delegate', 'topic'],
+      throw: ['class', 'expression', 'delegate', 'topic', 'connector'],
       listener: ['class', 'expression', 'delegate'],
+      call: [
+        'label',
+        'documentation',
+        'process',
+        'case',
+        'binding',
+        'version',
+        'versionTag',
+        'tenant',
+        'businessKey',
+        'mapper',
+        'mapperDelegate',
+      ],
+      decision: [
+        'binding',
+        'version',
+        'versionTag',
+        'tenant',
+        'mapDecisionResult',
+      ],
       directions: {
         EndEvent: ['input'],
         UserTask: ['input', 'output'],
@@ -162,8 +213,8 @@ describe('binding keys and parameter directions', () => {
         ],
         SubProcess: ['input', 'output'],
         CallActivity: ['input', 'output'],
-        ThrowStatement: ['input', 'field'],
-        EmitStatement: ['input', 'output', 'field'],
+        ThrowStatement: ['input', 'field', 'request', 'response'],
+        EmitStatement: ['input', 'output', 'field', 'request', 'response'],
         IntermediateCatchEvent: ['input', 'output'],
         RaceBranch: ['input', 'output'],
       },

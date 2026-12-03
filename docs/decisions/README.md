@@ -50,3 +50,5 @@ The syntax a record mentions is taught in full in the [language reference](../..
 | [0040](0040-what-a-synthesized-gateway-carries.md)                     | What a synthesized gateway carries                                                     | accepted |
 | [0041](0041-property-declarations-on-a-user-task.md)                   | Property declarations on a user task                                                   | accepted |
 | [0042](0042-originals-that-fail-every-run.md)                          | Originals that deploy but hold an element that fails every run                         | accepted |
+| [0043](0043-what-a-call-or-decision-step-pins.md)                      | What a call or decision step pins: a case, a tenant and a version tag                  | accepted |
+| [0044](0044-printing-the-original-flows-of-a-step.md)                  | Printing the original flows of a step: paths that stop and routes on a step            | accepted |

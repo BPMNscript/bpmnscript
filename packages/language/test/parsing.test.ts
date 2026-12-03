@@ -820,6 +820,25 @@ describe('Parsing - expressions', () => {
       '"${fn(\\"a\\", \'b\')}"',
       'RawExpr(raw="${fn(\\"a\\", \'b\')}")',
     ],
+    ...(
+      [
+        [
+          'text before the opener keeps the quoted string a string, which a slot reads as text or as a template',
+          '"Hello ${name}"',
+          'LiteralString(value="Hello ${name}")',
+        ],
+        [
+          'several templates opening the string are one raw template',
+          '"${a} and ${b}"',
+          'RawExpr(raw="${a} and ${b}")',
+        ],
+        [
+          'an escaped leading opener is a string',
+          '"\\${orderId}"',
+          'LiteralString(value="${orderId}")',
+        ],
+      ] as const
+    ).map((row): Row => [...row]),
     [
       'a ternary parses to a Ternary node over three expressions',
       'flag ? a : b',
@@ -1222,6 +1241,79 @@ const VAR_PLACEMENT_GUIDANCE =
   'note: declarations come before the first step of the process\n' +
   'help: move it above the first statement';
 
+describe('Parsing - handler names, repetition elements, stop and routes', () => {
+  test.each<BodyRow>([
+    [
+      'a handler takes a name between its trigger and payload, and a boundary attaches by that name',
+      `start S
+on error ErrorHandler(CODE) { }
+on ErrorHandler: error { }
+on error { }
+on error \`Rollback Handler\` { }
+on Review: timer("PT1H") { }
+on message Paid("Paid") { }`,
+      [
+        'StartEvent(name="S")',
+        'OnHandler(trigger="error", name="ErrorHandler", items=[ParenValue(value=VarRef(ref=->CODE))], body=Block)',
+        'OnHandler(host=->ErrorHandler, trigger="error", body=Block)',
+        'OnHandler(trigger="error", body=Block)',
+        'OnHandler(trigger="error", name="Rollback Handler", body=Block)',
+        'OnHandler(host=->Review, trigger="timer", items=[ParenValue(value=LiteralString(value="PT1H"))], body=Block)',
+        'OnHandler(trigger="message", name="Paid", items=[ParenValue(value=LiteralString(value="Paid"))], body=Block)',
+      ],
+    ],
+    [
+      'a repetition element is a name, so a keyword or a template can be written in backticks',
+      `user A for each \`user\` in users
+user B for 3 each \`\${x}\` in xs
+user C for each in xs`,
+      [
+        'UserTask(name="A", element="user", collection=VarRef(ref=->users))',
+        'UserTask(name="B", cardinality=LiteralInt(value="3"), element="${x}", collection=VarRef(ref=->xs))',
+        'UserTask(name="C", collection=VarRef(ref=->xs))',
+      ],
+    ],
+    [
+      'stop is a statement that takes no name, in a block and in a branch',
+      `user A
+stop
+parallel { { service S(class: "a.B") stop } { user B } }`,
+      [
+        'UserTask(name="A")',
+        'StopStatement',
+        'ParallelStatement(branches=[ParallelBranch(body=Block(statements=[ServiceTask(name="S", items=[Setting(key="class", value=LiteralString(value="a.B"))]), StopStatement])), ParallelBranch(body=Block(statements=[UserTask(name="B")]))])',
+      ],
+    ],
+    [
+      'an activity takes routes after its settings, its member block, its script and its body, and parses as before without them',
+      `service Check(class: "a.B") then { if (x) { } }
+user A { input a = 1 } then { if (a) { } else { } }
+script Sc \`\`\`js\n1\n\`\`\` then { { } }
+subprocess Sp { user Inner } then { if (y) { } { } }
+call C(process: "p") then { if (z) { } }
+user Plain
+end E`,
+      [
+        'ServiceTask(name="Check", items=[Setting(key="class", value=LiteralString(value="a.B"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->x), body=Block)]))',
+        'UserTask(name="A", params=[IoParameter(direction="input", name="a", value=LiteralInt(value="1"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->a), body=Block), ParallelBranch(otherwise=true, body=Block)]))',
+        'ScriptTask(name="Sc", body="```js\\n1\\n```", routes=StepRoutes(word="then", branches=[ParallelBranch(body=Block)]))',
+        'SubProcess(name="Sp", body=Block(statements=[UserTask(name="Inner")]), routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->y), body=Block), ParallelBranch(body=Block)]))',
+        'CallActivity(name="C", items=[Setting(key="process", value=LiteralString(value="p"))], routes=StepRoutes(word="then", branches=[ParallelBranch(condition=VarRef(ref=->z), body=Block)]))',
+        'UserTask(name="Plain")',
+        'EndEvent(name="E")',
+      ],
+    ],
+  ])('%s', async (_title, source, expected) => {
+    await expectBody(`process p {\n${source}\n}`, expected);
+  });
+
+  test('a step with `then` and no branch block is a parse error at the end of the line', async () => {
+    expect(await syntaxDiagnostics('process p { user A then }')).toEqual([
+      "expected '{' after 'then'",
+    ]);
+  });
+});
+
 describe('Parsing - sources the parser rejects', () => {
   test.each<readonly [string, string, readonly string[]]>([
     [
@@ -1613,7 +1705,7 @@ describe('Parsing - a slot has one spelling', () => {
       'a handler times its timer in the parens',
       `process p { on timer after "PT1H" { user A } }`,
       `process p { on timer("PT1H") { user A } }`,
-      ["expected '{' after 'timer'", stepKeywordOnly('after')],
+      ["expected '{' after 'after'"],
     ],
     [
       'a handler marks itself non-interrupting with a flag in the parens',
@@ -1713,10 +1805,14 @@ describe('Parsing - the member block of an event', () => {
       ),
     ).toEqual([
       ['StartEvent', [], false],
-      ['EmitStatement', ['input', 'output', 'field'], true],
+      [
+        'EmitStatement',
+        ['input', 'output', 'field', 'request', 'response'],
+        true,
+      ],
       ['IntermediateCatchEvent', ['input', 'output'], false],
       ['RaceBranch', ['input', 'output'], false],
-      ['ThrowStatement', ['input', 'field'], true],
+      ['ThrowStatement', ['input', 'field', 'request', 'response'], true],
       ['EndEvent', ['input'], false],
     ]);
   });
@@ -1944,8 +2040,10 @@ describe('Parsing - a script loaded from a file', () => {
       'service',
       'start',
       'step',
+      'stop',
       'string',
       'subprocess',
+      'then',
       'throw',
       'true',
       'until',

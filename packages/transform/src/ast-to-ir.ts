@@ -27,6 +27,7 @@ import {
   isParallelStatement,
   isRaceStatement,
   isGotoStatement,
+  isStopStatement,
   isSubProcess,
   isCallActivity,
   isOnHandler,
@@ -35,6 +36,7 @@ import {
   isIntermediateCatchEvent,
   isCodeDecl,
   isLiteralString,
+  isRawExpr,
   isLiteralBool,
   isLiteralNull,
   isLiteralInt,
@@ -76,8 +78,10 @@ import {
   START_TRIGGERS,
   STARTABLE_KEY,
   TASK_PRIORITY_KEY,
+  TENANT_KEY,
   TYPE_BINDING_KEY,
   TYPE_BINDING_VALUES,
+  VERSION_TAG_KEY,
   caughtBindingsOf,
   declaredCodeOf,
   settingsOf,
@@ -126,6 +130,7 @@ import type {
   ParallelStatement,
   RaceStatement,
   RaceBranch,
+  StepRoutes,
   GotoStatement,
   SubProcess as AstSubProcess,
   CallActivity as AstCallActivity,
@@ -147,6 +152,8 @@ import type {
 import type {
   BpmnDocument,
   BpmnProcess,
+  Activity,
+  CallableBinding,
   CallVariableMapper,
   CallVariableMapping,
   CatchEventDefinition,
@@ -214,8 +221,21 @@ import {
 import { HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 
 /**
- * A `null` `exit` suppresses both the implicit flow to the next sibling and the
- * join/end continuation.
+ * A flow still waiting for its target: its source and the properties it was
+ * given. Its id is minted once the target is known, unless it is a gateway's
+ * reserved default.
+ */
+interface OpenEnd {
+  source: string;
+  flowId?: string;
+  attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>;
+  /** The branch of a step's routes it leaves through, which fixes its place among them. */
+  rank?: number;
+}
+
+/**
+ * A `null` `exit` with no `open` ends suppresses both the implicit flow to the
+ * next sibling and the join/end continuation.
  */
 interface Frontier {
   /** `null` for an empty block, whose caller routes to the join. */
@@ -227,6 +247,11 @@ interface Frontier {
    */
   exitFlowId?: string;
   /**
+   * Flows beyond `exit` that continue into whatever follows: the routes on a
+   * step, and the one flow left into a join that was not drawn.
+   */
+  open?: OpenEnd[];
+  /**
    * Starts beyond `exit` still waiting for a step; a container body routes them
    * to its end.
    */
@@ -237,13 +262,17 @@ interface Frontier {
  * `taken` is shared document-wide and seeded with every authored name.
  * `takeBySource` holds a member block's take lines under the element whose
  * outgoing flow runs them; it is shared per process, since an event
- * sub-process's start sits in a nested container.
+ * sub-process's start sits in a nested container. `stops` counts the `stop`
+ * statements lowered in this container. `routeRank` holds the branch index of
+ * each flow of a step's routes, by flow id.
  */
 interface Builder {
   readonly flowElements: FlowElement[];
   readonly sequenceFlows: IrSequenceFlow[];
   readonly taken: Set<string>;
   readonly takeBySource: Map<string, ListenerBinding[]>;
+  readonly routeRank: Map<string, number>;
+  stops: number;
 }
 
 function nestedBuilder(parent: Builder): Builder {
@@ -252,6 +281,8 @@ function nestedBuilder(parent: Builder): Builder {
     sequenceFlows: [],
     taken: parent.taken,
     takeBySource: parent.takeBySource,
+    routeRank: parent.routeRank,
+    stops: 0,
   };
 }
 
@@ -283,6 +314,8 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     sequenceFlows: [],
     taken,
     takeBySource: new Map(),
+    routeRank: new Map(),
+    stops: 0,
   };
 
   lowerContainerBody(builder, process.body, process.name, process.name);
@@ -364,7 +397,7 @@ function collectCodeDecls(
     into.set(code, {
       name: decl.name,
       code,
-      message: attrValue(settingsOf(decl.items), 'message'),
+      message: declaredMessage(decl.items),
     });
   }
 
@@ -410,11 +443,11 @@ function lowerContainerBody(
     }
   }
 
-  if (body.exit !== null) {
-    // Never an authored `end`: that statement reports `exit: null`.
+  if (fallsThrough(body)) {
+    // Never an authored `end` or `stop`: those report no exit.
     const endId = makeEndEventId(containerId, builder.taken);
     builder.flowElements.push({ kind: 'endEvent', id: endId });
-    addFlow(builder, body.exit, endId, undefined, body.exitFlowId);
+    connectExits(builder, body, endId);
     for (const start of body.waitingStarts ?? []) {
       addFlow(builder, start, endId);
     }
@@ -432,8 +465,10 @@ function lowerContainerBody(
  * After a `null` exit later statements are still lowered (they may be jump
  * targets), but no implicit flow bridges the gap. A `start` takes no incoming
  * flow and does not consume the waiting exit, so back-to-back starts all enter
- * the next step. A branch's `coord` carries its segment (`<X>_t`, `<X>_e`,
- * `<X>_b<i>`); each statement's coordinate appends its index.
+ * the next step. A `stop` writes no element: the step before it keeps no
+ * outgoing flow, which the engine ends like a path at an end event. A branch's
+ * `coord` carries its segment (`<X>_t`, `<X>_e`, `<X>_b<i>`); each statement's
+ * coordinate appends its index.
  */
 function lowerBlock(
   builder: Builder,
@@ -443,17 +478,32 @@ function lowerBlock(
   let entry: string | null = null;
   let exit: string | null = null;
   let exitFlowId: string | undefined;
+  let open: OpenEnd[] = [];
   let waitingStarts: string[] = [];
 
   statements.forEach((stmt, index) => {
     const x = `${coord}_${index}`;
     if (isOnHandler(stmt)) {
       if (stmt.host !== undefined) {
-        // As in `lowerGoto`, `$refText` survives an unresolved host.
-        lowerBoundaryHandler(builder, stmt, stmt.host.$refText, x);
+        // As in `lowerGoto`, `$refText` survives an unresolved host. A named
+        // handler hosts through its own id.
+        const target = stmt.host.ref;
+        const hostId =
+          target !== undefined && isOnHandler(target) && target.name
+            ? target.name
+            : stmt.host.$refText;
+        lowerBoundaryHandler(builder, stmt, hostId, x);
       } else {
         lowerOnHandler(builder, stmt, x);
       }
+      return;
+    }
+    if (isStopStatement(stmt)) {
+      builder.stops += 1;
+      exit = null;
+      exitFlowId = undefined;
+      open = [];
+      waitingStarts = [];
       return;
     }
 
@@ -475,14 +525,13 @@ function lowerBlock(
       }
       return;
     }
-    if (exit !== null) {
-      addFlow(builder, exit, stmtEntry, undefined, exitFlowId);
-    }
+    connectExits(builder, { exit, exitFlowId, open }, stmtEntry);
     for (const start of waitingStarts) {
       addFlow(builder, start, stmtEntry);
     }
     exit = frontier.exit;
     exitFlowId = frontier.exitFlowId;
+    open = frontier.open ?? [];
     waitingStarts = [];
   });
 
@@ -490,8 +539,28 @@ function lowerBlock(
     entry,
     exit,
     ...defined({ exitFlowId }),
+    ...(open.length > 0 ? { open } : {}),
     ...(waitingStarts.length > 0 ? { waitingStarts } : {}),
   };
+}
+
+/** Whether the path continues past a frontier, through `exit` or an open flow. */
+function fallsThrough(frontier: Pick<Frontier, 'exit' | 'open'>): boolean {
+  return frontier.exit !== null || (frontier.open?.length ?? 0) > 0;
+}
+
+/** Draws every flow that leaves a frontier into `target`. */
+function connectExits(
+  builder: Builder,
+  frontier: Pick<Frontier, 'exit' | 'exitFlowId' | 'open'>,
+  target: string,
+): void {
+  if (frontier.exit !== null) {
+    addFlow(builder, frontier.exit, target, undefined, frontier.exitFlowId);
+  }
+  for (const end of frontier.open ?? []) {
+    addFlow(builder, end.source, target, end.attrs, end.flowId, end.rank);
+  }
 }
 
 function lowerStatement(
@@ -499,6 +568,67 @@ function lowerStatement(
   stmt: Statement,
   x: string,
 ): Frontier {
+  const frontier = lowerElement(builder, stmt, x);
+  return 'routes' in stmt && stmt.routes !== undefined
+    ? lowerRoutes(builder, stmt.routes, frontier, x)
+    : frontier;
+}
+
+/**
+ * The routes of a step are flows of the step itself, taken as the engine
+ * takes any activity's flows: every one whose condition holds (or that has
+ * none), and the default only when none did. Each branch tail continues
+ * straight into the next statement, with no gateway between.
+ */
+function lowerRoutes(
+  builder: Builder,
+  routes: StepRoutes,
+  step: Frontier,
+  x: string,
+): Frontier {
+  const stepId = step.exit!;
+  // Only the first `else`, so an invalid second one lowers deterministically.
+  const defaultIndex = routes.branches.findIndex((b) => b.otherwise);
+  const open: OpenEnd[] = [];
+
+  routes.branches.forEach((branch, i) => {
+    const flowId =
+      i === defaultIndex ? reserveDefaultFlowId(builder, stepId) : undefined;
+    if (flowId !== undefined) {
+      // `Activity` is the shape every step element shares.
+      (
+        builder.flowElements.find((fe) => fe.id === stepId) as Activity
+      ).defaultFlowId = flowId;
+    }
+    const attrs = {
+      ...(branch.condition !== undefined
+        ? flowCondition({ ...branch, condition: branch.condition })
+        : {}),
+      ...headTake(branch.body),
+    };
+    const lowered = lowerBlock(builder, branch.body.statements, `${x}_b${i}`);
+    if (lowered.entry === null) {
+      open.push({ source: stepId, ...defined({ flowId }), attrs, rank: i });
+      return;
+    }
+    addFlow(builder, stepId, lowered.entry, attrs, flowId, i);
+    if (lowered.exit !== null) {
+      open.push({
+        source: lowered.exit,
+        ...defined({ flowId: lowered.exitFlowId }),
+      });
+    }
+    open.push(...(lowered.open ?? []));
+  });
+
+  return {
+    entry: step.entry,
+    exit: null,
+    ...(open.length > 0 ? { open } : {}),
+  };
+}
+
+function lowerElement(builder: Builder, stmt: Statement, x: string): Frontier {
   if (isStartEvent(stmt)) {
     return lowerStartEvent(builder, stmt);
   }
@@ -886,10 +1016,6 @@ function codeBinding(attrs: KeyValueAttr[]): CodeBinding | undefined {
 /** A binding block with no key; the validator reports it. */
 const NO_BINDING: CodeBinding = { kind: 'class', className: '' };
 
-/**
- * A thrown message reads {@link writtenBinding} alone: its block takes no
- * request or response lines for a connector.
- */
 function serviceTaskBinding(
   attrs: KeyValueAttr[],
   params: AstIoParameter[],
@@ -991,7 +1117,8 @@ function businessRuleBinding(
     kind: 'decision',
     decisionRef,
     ...defined({
-      binding: versionBinding(attrs),
+      binding: callableBinding(attrs),
+      tenantId: elAttrValue(attrs, TENANT_KEY),
       mapDecisionResult:
         mapping === undefined ? undefined : toDecisionResultMapping(mapping),
     }),
@@ -1044,6 +1171,7 @@ function lowerScriptTask(builder: Builder, stmt: AstScriptTask): Frontier {
  * holds.
  */
 function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
+  const stopsBefore = builder.stops;
   const splitId = makeGatewaySplitId(x);
   const joinId = makeGatewayJoinId(x);
   const defaultFlowId =
@@ -1092,7 +1220,7 @@ function lowerIf(builder: Builder, stmt: IfStatement, x: string): Frontier {
     defaultFlowId,
   );
 
-  return { entry: splitId, exit: pruneUnreachableJoin(builder, joinId) };
+  return { entry: splitId, ...closeJoin(builder, joinId, stopsBefore) };
 }
 
 interface ForkBranch {
@@ -1123,7 +1251,7 @@ function lowerForkBranches(
       { ...branch.condition, ...headTake(branch.block) },
       branch.flowId,
     );
-    joinContinuation(builder, lowered, joinId);
+    connectExits(builder, lowered, joinId);
   }
 
   if (
@@ -1158,9 +1286,7 @@ function lowerWhile(
       ...headTake(stmt.body),
     });
   }
-  if (body.exit !== null) {
-    addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
-  }
+  connectExits(builder, body, loopId);
 
   return { entry: loopId, exit: loopId, exitFlowId: defaultFlowId };
 }
@@ -1183,9 +1309,7 @@ function lowerDoWhile(
     ...readGatewayAttributes(stmt),
   });
 
-  if (body.exit !== null) {
-    addFlow(builder, body.exit, loopId, undefined, body.exitFlowId);
-  }
+  connectExits(builder, body, loopId);
   if (body.entry !== null) {
     addFlow(builder, loopId, body.entry, {
       ...condition,
@@ -1214,6 +1338,7 @@ function lowerParallel(
   stmt: ParallelStatement,
   x: string,
 ): Frontier {
+  const stopsBefore = builder.stops;
   const forkId = makeGatewayForkId(x);
   const joinId = makeGatewayJoinId(x);
   const inclusive = stmt.branches.some((b) => b.condition !== undefined);
@@ -1263,7 +1388,7 @@ function lowerParallel(
 
   lowerForkBranches(builder, branches, forkId, joinId, defaultFlowId);
 
-  return { entry: forkId, exit: pruneUnreachableJoin(builder, joinId) };
+  return { entry: forkId, ...closeJoin(builder, joinId, stopsBefore) };
 }
 
 /**
@@ -1273,6 +1398,7 @@ function lowerParallel(
  * the wait state is.
  */
 function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
+  const stopsBefore = builder.stops;
   const raceId = makeGatewayRaceId(x);
   const joinId = makeGatewayJoinId(x);
 
@@ -1302,10 +1428,10 @@ function lowerRace(builder: Builder, stmt: RaceStatement, x: string): Frontier {
 
     const lowered = lowerBlock(builder, branch.body.statements, coord);
     addFlow(builder, catchId, lowered.entry ?? joinId);
-    joinContinuation(builder, lowered, joinId);
+    connectExits(builder, lowered, joinId);
   });
 
-  return { entry: raceId, exit: pruneUnreachableJoin(builder, joinId) };
+  return { entry: raceId, ...closeJoin(builder, joinId, stopsBefore) };
 }
 
 function lowerSubProcess(
@@ -1335,7 +1461,7 @@ function lowerSubProcess(
  * engine reads only off the start event that declares the timer.
  */
 function lowerOnHandler(builder: Builder, stmt: OnHandler, x: string): void {
-  const id = makeEventSubProcessId(x);
+  const id = stmt.name ?? makeEventSubProcessId(x);
 
   const nested = nestedBuilder(builder);
   lowerContainerBody(nested, stmt.body.statements, x, id);
@@ -1403,11 +1529,11 @@ function lowerBoundaryHandler(
   }
 
   // An empty body has no entry, so the boundary event itself falls through.
-  const exit = body.entry === null ? id : body.exit;
-  if (exit !== null) {
+  const tail = body.entry === null ? { exit: id } : body;
+  if (fallsThrough(tail)) {
     const endId = makeEndEventId(id, builder.taken);
     builder.flowElements.push({ kind: 'endEvent', id: endId });
-    addFlow(builder, exit, endId, undefined, body.exitFlowId);
+    connectExits(builder, tail, endId);
   }
 }
 
@@ -1505,7 +1631,8 @@ function thrownMessageBinding(
   if (def.kind !== 'message') {
     return {};
   }
-  const binding = writtenBinding(settingsOf(stmt.items));
+  const attrs = settingsOf(stmt.items);
+  const binding = writtenBinding(attrs) ?? connectorBinding(attrs, stmt.params);
   return binding === undefined
     ? {}
     : { binding: withDeclaredFields(binding, stmt.params) };
@@ -1680,16 +1807,21 @@ function namedTriggerDefinition(
 
 function lowerCallActivity(builder: Builder, stmt: AstCallActivity): Frontier {
   const settings = settingsOf(stmt.items);
-  const calledElement = attrValue(settings, 'process') ?? '';
+  const processKey = attrValue(settings, 'process');
+  const caseKey = attrValue(settings, 'case');
   const { inMappings, outMappings } = lowerCallMappings(stmt.mappings);
 
   builder.flowElements.push({
     kind: 'callActivity',
     id: stmt.name,
     ...namedAttrs(stmt),
-    calledElement,
+    calledElement: processKey ?? caseKey ?? '',
+    ...(processKey === undefined && caseKey !== undefined
+      ? { calls: 'case' as const }
+      : {}),
     ...defined({
-      binding: versionBinding(settings),
+      binding: callableBinding(settings),
+      tenantId: elAttrValue(settings, TENANT_KEY),
       businessKey: elAttrValue(settings, 'businessKey'),
       mapper: callVariableMapper(settings),
     }),
@@ -1720,11 +1852,18 @@ function callVariableMapper(
   return undefined;
 }
 
-/** `version` wins over a stray `binding` (the pair is a validator error). */
-function versionBinding(attrs: KeyValueAttr[]): VersionBinding | undefined {
+/**
+ * `version` and `versionTag` each select their own binding, and win over a
+ * stray `binding` (the combination is a validator error).
+ */
+function callableBinding(attrs: KeyValueAttr[]): CallableBinding | undefined {
   const versionAttr = attrs.find((a) => a.key === 'version');
   if (versionAttr !== undefined) {
     return { kind: 'version', version: numericOrElValue(versionAttr.value) };
+  }
+  const versionTag = elAttrValue(attrs, VERSION_TAG_KEY);
+  if (versionTag !== undefined) {
+    return { kind: 'versionTag', versionTag };
   }
   return bindingMode(attrs);
 }
@@ -2047,17 +2186,70 @@ function textParams(
 }
 
 /**
- * A quoted string is text even when it opens with `${` (written `"\${x}"`);
- * only a raw template is evaluated.
+ * The engine evaluates a field holding an opener anywhere, so a quoted string
+ * with one is an expression too. It stays text only where the source escaped
+ * every opener (`"Hello \${x}"`); the parsed value has lost that backslash, so
+ * the source text decides.
  */
 function readFieldInjections(params: AstIoParameter[]): FieldInjection[] {
-  return textParams(params, FIELD_DIRECTION).map(({ name, text, written }) => ({
-    name,
-    value: text,
-    ...(isLiteralString(written) && EXPRESSION_OPEN.test(text)
-      ? { literal: true as const }
-      : {}),
-  }));
+  return textParams(params, FIELD_DIRECTION).map(
+    ({ name, text, written }): FieldInjection => {
+      if (
+        !(isLiteralString(written) || isRawExpr(written)) ||
+        !EXPRESSION_ANYWHERE.test(text)
+      ) {
+        return { name, value: text };
+      }
+      const escapes = openerEscapes(written, text);
+      if (escapes.length > 0 && escapes.every(Boolean)) {
+        return { name, value: text, literal: true };
+      }
+      return {
+        name,
+        value: escapes.some(Boolean) ? withEscapes(text, escapes) : text,
+      };
+    },
+  );
+}
+
+/**
+ * Per opener of the value in order, whether the source escaped it. A value
+ * with no source is taken as written: an opener at its start is an expression.
+ */
+function openerEscapes(written: AstIoValue, text: string): boolean[] {
+  const source = written.$cstNode?.text;
+  if (source === undefined) {
+    return [isLiteralString(written) && EXPRESSION_OPEN.test(text)];
+  }
+  return [...source.matchAll(/(\\*)[$#]\{/g)].map(
+    ([, slashes]) => slashes!.length % 2 === 1,
+  );
+}
+
+/**
+ * The parsed value has lost the backslash of an escaped opener. In a field
+ * that also holds a real template the engine reads the text as one expression,
+ * where only a backslash keeps the escaped opener as text, so it goes back.
+ */
+function withEscapes(text: string, escapes: boolean[]): string {
+  let opener = 0;
+  return text.replace(/[$#]\{/g, (match) =>
+    escapes[opener++] ? `\\${match}` : match,
+  );
+}
+
+/**
+ * The engine evaluates an error's message, so it keeps the text as written
+ * and a `\${` stays the engine's escape for an opener that is text.
+ */
+function declaredMessage(items: ParenItem[]): string | undefined {
+  const value = settingsOf(items).find((s) => s.key === 'message')?.value;
+  if (value === undefined) return undefined;
+  const text = exprText(value);
+  return (isLiteralString(value) || isRawExpr(value)) &&
+    value.$cstNode !== undefined
+    ? withEscapes(text, openerEscapes(value, text))
+    : text;
 }
 
 function readExtensionProperties(
@@ -2198,22 +2390,38 @@ function flowCondition(head: {
   };
 }
 
+/**
+ * A flow of a step's routes (`rank` is its branch index) goes before the
+ * step's flows of later branches, since an empty branch is drawn only once
+ * the statement after the step is known and the engine takes a step's flows
+ * in document order.
+ */
 function addFlow(
   builder: Builder,
   sourceRef: string,
   targetRef: string,
   attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>,
   forcedId?: string,
+  rank?: number,
 ): void {
   const id =
     forcedId ?? makeSequenceFlowId(sourceRef, targetRef, builder.taken);
 
-  builder.sequenceFlows.push({
-    id,
-    ...attrs,
-    sourceRef,
-    targetRef,
-  });
+  const flow = { id, ...attrs, sourceRef, targetRef };
+  if (rank === undefined) {
+    builder.sequenceFlows.push(flow);
+    return;
+  }
+  builder.routeRank.set(id, rank);
+  const later = builder.sequenceFlows.findIndex(
+    (f) =>
+      f.sourceRef === sourceRef && (builder.routeRank.get(f.id) ?? -1) > rank,
+  );
+  builder.sequenceFlows.splice(
+    later < 0 ? builder.sequenceFlows.length : later,
+    0,
+    flow,
+  );
 }
 
 function takeLines(listeners: AstListener[]): ListenerBinding[] {
@@ -2248,8 +2456,9 @@ function headTake(block: Block): Pick<IrSequenceFlow, 'takeListeners'> {
 }
 
 /**
- * A member block's take lines go on every flow leaving their element. Most of
- * those flows are created after the element is lowered, and an event
+ * A member block's take lines go on every flow leaving their element, ahead of
+ * the take lines the flow carries already (the head of a route's branch). Most
+ * of those flows are created after the element is lowered, and an event
  * sub-process's start is minted inside its body, so they are attached once
  * the whole process is built.
  */
@@ -2259,33 +2468,60 @@ function attachTakeListeners(
 ): void {
   for (const flow of container.sequenceFlows) {
     const take = bySource.get(flow.sourceRef);
-    if (take !== undefined) flow.takeListeners = take;
+    if (take !== undefined) {
+      flow.takeListeners = [...take, ...(flow.takeListeners ?? [])];
+    }
   }
   for (const element of container.flowElements) {
     if (element.kind === 'subProcess') attachTakeListeners(element, bySource);
   }
 }
 
-function joinContinuation(
+/**
+ * A join with no incoming flow (every branch terminated) is invalid BPMN, so
+ * it is not drawn. A join left with one flow after a branch stopped is not
+ * drawn either: that flow stays open and continues straight into whatever
+ * follows, as the original has no pass-through there. A one-in join with no
+ * `stop` inside is kept, so a branch that ends at an `end` compiles as before,
+ * and so is one that carries a label, job settings or listeners, which the
+ * author wrote for it.
+ */
+function closeJoin(
   builder: Builder,
-  branch: Frontier,
   joinId: string,
-): void {
-  if (branch.exit !== null) {
-    addFlow(builder, branch.exit, joinId, undefined, branch.exitFlowId);
-  }
-}
+  stopsBefore: number,
+): Pick<Frontier, 'exit' | 'open'> {
+  const incoming = builder.sequenceFlows.filter(
+    (flow) => flow.targetRef === joinId,
+  );
+  const join = builder.flowElements.find((fe) => fe.id === joinId);
+  const configured = Object.keys(join ?? {}).some(
+    (key) => key !== 'kind' && key !== 'id',
+  );
+  const keep =
+    incoming.length > 1 ||
+    (incoming.length === 1 && (builder.stops === stopsBefore || configured));
+  if (keep) return { exit: joinId };
 
-/** A join with no incoming flow (every branch terminated) is invalid BPMN. */
-function pruneUnreachableJoin(builder: Builder, joinId: string): string | null {
-  if (builder.sequenceFlows.some((flow) => flow.targetRef === joinId)) {
-    return joinId;
-  }
   builder.flowElements.splice(
     builder.flowElements.findIndex((fe) => fe.id === joinId),
     1,
   );
-  return null;
+  const [flow] = incoming;
+  if (flow === undefined) return { exit: null };
+
+  builder.sequenceFlows.splice(builder.sequenceFlows.indexOf(flow), 1);
+  const { id, sourceRef, targetRef: _target, ...attrs } = flow;
+  const source = builder.flowElements.find((fe) => fe.id === sourceRef);
+  // A gateway's default flow keeps the id its `default` attribute names.
+  const isDefault =
+    source !== undefined &&
+    'defaultFlowId' in source &&
+    source.defaultFlowId === id;
+  return {
+    exit: null,
+    open: [{ source: sourceRef, ...(isDefault ? { flowId: id } : {}), attrs }],
+  };
 }
 
 function collectNamedIds(process: Process): string[] {
