@@ -9,7 +9,7 @@ Write executable business processes as text, compile them to BPMN 2.0 XML, and r
 
 BPMNscript is a textual language for executable BPMN 2.0 processes.
 Its compiler writes standard BPMN 2.0 XML with a generated diagram, which [Operaton](https://operaton.org/) deploys and any BPMN modeler opens.
-It also reads an existing `.bpmn` file back into a script, and the [round-trip results](#round-trip-results) show how often the rebuild matches the original in everything Operaton reads.
+It also reads an existing `.bpmn` file back into a script, and the [round-trip results](#round-trip-results) show how often the rebuild is equivalent to the original up to a documented set of tolerances.
 Steps run in the order you write them, so there are no sequence flows to draw and no layout to maintain.
 A process lives in git next to the code it calls, with diffs, completion and compile-time checks.
 
@@ -39,7 +39,7 @@ Across the 35 example programs, counted in non-whitespace characters, the XML wi
 
 The [validation](https://github.com/BPMNscript/validation) repository measures v0.3.0 on three sets.
 Each model is imported, printed as BPMNscript, compiled back to XML and compared with the original (a generated program is compiled first), and the models of the first two sets are deployed to Operaton 2.1.0 on both sides.
-A model passes when the comparison finds the rebuild equivalent to the original in what Operaton reads, up to the tolerances the reports list, and the import dropped nothing Operaton reads.
+A model passes when the comparison finds the rebuild equivalent to the original up to the tolerances the validation repository documents, and the import dropped nothing Operaton reads.
 Every refusal, divergence and crash counts against the rate.
 
 | Set                                                                                                                | Models |         Passed |
