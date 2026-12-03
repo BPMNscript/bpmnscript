@@ -20,16 +20,16 @@ How should `irToDsl` decide which subgraphs can be phrased as `if`, `while`, `pa
 - The analysis must handle AND fork and join pairs (parallel gateways), not just XOR.
 - Unstructured graphs (irreducible control flow, cross-branch jumps) must degrade to `goto` statements instead of crashing the decompiler.
 - A jump is the fallback for what the catalog cannot fold, never the first answer for a shape it can fold.
-- A report describes what runs differently and nothing else, so a print that routes the way the model routes draws none, and what the marker line and the warnings channel say has to be enough to start a hand repair, so a lost split names itself in the source.
+- A report describes what runs differently and nothing else, so a print that routes the way the model routes draws none, and what the marker line and the warnings channel say has to be enough to start a hand repair, so a lost split shows up in the source.
 - The page says what the graph does.
   Statements run top to bottom and the flow between them is never written out, so a statement missing from the page is a flow the reader cannot see.
-- The honest import contract (ADR-0012): what the round trip cannot carry is reported, never dropped without a word.
+- The honest import contract ([ADR-0012](0012-honest-bpmn-import.md)): what the round trip cannot carry is reported, never dropped without a word.
 - The logic must be isolated and separately testable, not entangled with IR types or the grammar.
 
 ## Considered Options
 
-- Dominator and post-dominator analysis with a fixed pattern catalog and a `goto` fallback: each construct gets a criterion that reads the graph rather than a heuristic, and the fallback is a form the language already has, so totality costs no new syntax.
-- RPST (Refined Process Structure Tree) decomposition: a region tree would recover more structured patterns and would answer the continuation question for every construct at once, but the catalog with a `goto` fallback already covers the current scope.
+- Dominator and post-dominator analysis with a fixed pattern catalog and a `goto` fallback: each construct gets a criterion that reads the graph rather than a heuristic, and the fallback is a form the language has, so totality costs no new syntax.
+- RPST (Refined Process Structure Tree) decomposition: a region tree would recover more structured patterns and would answer the continuation question for every construct at once, but the catalog with a `goto` fallback covers the supported subset.
 - Ad-hoc recursive pattern matching without formal control-flow analysis: there is no criterion to check a match against, so an unstructured graph has no defined outcome and the decompiler is free to loop or to throw.
 - An `if` chain for a step with more than one route out, and jumps carrying no conditions where a split degrades: the print of a common modeler shape, a task with two plain flows, then runs one route where the model runs both, and a degraded split's conditions are discarded with no marker for the reader to find.
 - Refusing a step with more than one outgoing flow on import: the printer never sees the shape, but the engine deploys and runs it, and the import contract refuses only what the engine refuses or what changes a stored value.
@@ -85,27 +85,27 @@ The engine stops the run when that condition is false, which the guard says and 
 Every route of a folded exclusive split gets a form: a condition heads its branch, and a route carrying none heads a branch as `true`, takes the chain's `else`, or runs straight into the join as the chain's fall-through, since heading that last route instead would put a `true` over an empty branch and leave the rest of the chain unreachable.
 
 An activity with a conditioned route prints its routes on the step itself, except where its routes meet again at a parallel or inclusive gateway, where it is a repeated step with a default, and where an enclosing loop prints one of its flows.
-A step the routes do not cover is read by `followLinear`, which reads its routes off the model, and two or more hand the step to the fork printer as its split, since `BpmnActivityBehavior.performOutgoingBehavior` leaves a step by every flow whose condition holds or that carries none, and by the flow the step names as `default` only when none was taken.
-The block is inclusive when any route carries a condition or the step names a `default`, the rule `InclusiveGatewayActivityBehavior.execute` applies to a gateway of that kind, and parallel otherwise, with the `default` as the block's `else`.
+A step the routes do not cover is read by `followLinear`, which reads its routes off the model, and two or more hand the step to the fork printer as its split, since `BpmnActivityBehavior.performOutgoingBehavior` leaves a step by every flow whose condition holds or that carries none, and by the flow the step marks as `default` only when none was taken.
+The block is inclusive when any route carries a condition or the step has a `default`, the rule `InclusiveGatewayActivityBehavior.execute` applies to a gateway of that kind, and parallel otherwise, with the `default` as the block's `else`.
 The one shape a choice routes the same way, exactly one weighed route beside the `default`, keeps the `if`/`else` the choice prints, which reads better and lowers to the same routing.
 The fork printer is keyed on a split's id and kind rather than on a gateway, so a step's block takes the merge's `join` settings and no head settings of its own.
 
 A fork with no merge gateway of its kind still prints as a `parallel` block when its routes share no step and each ends or jumps to a step already printed, or when its routes meet at a step that only they enter, the fork's immediate post-dominator (`routesEndApart`, `unsyncedMeet`).
 Each branch then ends in a `goto` to that step, which prints after the block, and the compiler leaves out the join no route reaches, so the step runs once per route, as in the model.
 
-A fork or race the catalog cannot fold prints one marker line naming the split and its kind, `split G degraded to jumps; was inclusive`, and then an `if` chain of jumps with each route's condition on its own jump and the split's fallback as the `else`, each jump taking a branch of that chain since a jump ends its block and a second one beside it could never run.
+A fork or race the catalog cannot fold prints one marker line stating the split and its kind, `split G degraded to jumps; was inclusive`, and then an `if` chain of jumps with each route's condition on its own jump and the split's fallback as the `else`, each jump taking a branch of that chain since a jump ends its block and a second one beside it could never run.
 The report says the conditions are on the jumps and that the split's kind, whether it opened one branch, every branch whose condition held, or the first to resolve, is written nowhere.
 An exclusive split with no clean join prints its jumps with no marker: an `if` chain of jumps is a choice, and an exclusive split takes the first route whose condition holds (`ExclusiveGatewayActivityBehavior.doLeave`), so nothing of it is lost.
 
-A gateway with no route out prints nothing and is reported by kind, the report naming what the model does there: a parallel gateway ends the run as the script's block end does (`ParallelGatewayActivityBehavior.execute` leaves by no route and `PvmExecutionImpl.leaveActivityViaTransitions` ends the execution), an inclusive gateway stops with an error (`InclusiveGatewayActivityBehavior.execute` throws `stuckExecutionException`), an event-based gateway waits forever with nothing to wait for, and an exclusive gateway keeps the model from deploying (`BpmnParse.validateExclusiveGateway`), which the import refuses ahead of the printer, so that last report covers hand-built IR alone.
+A gateway with no route out prints nothing and is reported by kind, the report stating what the model does there: a parallel gateway ends the run as the script's block end does (`ParallelGatewayActivityBehavior.execute` leaves by no route and `PvmExecutionImpl.leaveActivityViaTransitions` ends the execution), an inclusive gateway stops with an error (`InclusiveGatewayActivityBehavior.execute` throws `stuckExecutionException`), an event-based gateway waits forever with nothing to wait for, and an exclusive gateway keeps the model from deploying (`BpmnParse.validateExclusiveGateway`), which the import refuses ahead of the printer, so that last report covers hand-built IR alone.
 The loop patterns ignore a back edge whose source is its target, so such a gateway prints as a choice whose route back into itself has no name and takes the dropped-edge marker, while its exit route keeps its condition.
 An event sub-process a flow edge leads into is malformed IR and the printer throws, as it does on a duplicate id.
 The import refuses the flow ahead of it.
 
 Some edges have no `goto` form at all.
-An edge arriving at a gateway that still chooses between branches cannot be named, because a `goto` names a statement and a gateway has none, so the jump is only expressible through the gateway's successor and only while the routing has a single outcome.
+An edge arriving at a gateway that still chooses between branches cannot be named, because a `goto` targets a statement and a gateway has none, so the jump is only expressible through the gateway's successor and only while the routing has a single outcome.
 An edge whose target the printer elides cannot be named either, the elided element leaving no statement behind for a jump to spell.
-Such an edge is dropped, a marker comment is printed where it would have gone naming the element it led into, and `irToDsl` reports the drop on a warnings channel of its own.
+Such an edge is dropped, a marker comment is printed where it would have gone, referring to the element it led into, and `irToDsl` reports the drop on a warnings channel of its own.
 The marker comment stays in the printed source, where it is the reader's pointer to the place needing repair.
 The branch walk records the `await` or `parallel` branch each statement is printed in, as the path of branch ids from the outermost block down, and every jump records the path it was printed under.
 Once the walk is done, a jump whose target sits in a branch the jump's path does not begin with is reported, since the validator refuses a `goto` into a branch from outside it: a branch's steps run only when the whole block is reached.
@@ -125,7 +125,7 @@ A block whose last statement is a `stop` gets no such end, since the path ended 
 Whether the printer does drop the end is a fact about print order, known only once every chain of the block is on the page, so that half of the decision sits in the emitter: `emitNode` records the end with the position it would have printed at, and `Emitter.emit` then leaves out an end nothing followed and splices any other back at its position, with one report per printed end, in page order.
 The printed source draws exactly one validator error, on the printed `end` line, and renaming the id in the model makes the source clean and round-trips the document structurally unchanged.
 The import warning on a plain end carrying documentation describes both outcomes, since the importer cannot know which position the printer will give an end: where the script can do without the end it is left out and its documentation with it, and anywhere else it prints under a name the script refuses.
-Either way the fix it names is a rename in the diagram.
+Either way the fix it states is a rename in the diagram.
 
 ### Consequences
 
@@ -138,7 +138,7 @@ Either way the fix it names is a rename in the diagram.
 - Good, because a split whose every route is conditioned inside a loop body prints its staying routes inline, so the Operaton invoice example prints its review call inside the loop and the rebuilt process keeps the loop.
   A cascade of such splits inside one body prints as nested chains, each continuing at the same stop node, and the rule adds no state to the walk.
 - Good, because the restructurer reports what it drops instead of leaving the caller to find it, including where the drop changes what a recompiled document runs, such as a degraded split whose kind is written nowhere.
-- Good, because a synthesized plain end that is not its block's tail is refused with an error instead of rewiring its chain into whatever the printer appended next: the reader finds a reserved id on the page, a print warning, and a validator error naming the element to rename.
+- Good, because a synthesized plain end that is not its block's tail is refused with an error instead of rewiring its chain into whatever the printer appended next: the reader finds a reserved id on the page, a print warning, and a validator error that refers to the element to rename.
 - Neutral, because a route running straight into an enclosing construct's stop node prints as an empty branch, which the validator warns about.
   The condition on it survives, where a jump would have lost the branch.
 - Neutral, because a step whose routes reconverge at a merge gateway of another kind degrades to jumps under the marker: the block form synchronizes at a merge of its own kind, which the model does not have there.

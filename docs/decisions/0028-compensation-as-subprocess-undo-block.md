@@ -15,13 +15,13 @@ The engine runs both for the same intent, reversing the completed work of an act
 It restricts the event-sub-process form to embedded sub-processes, so a separate process instance a call activity spawns has none, and caps it at one per sub-process level.
 It also ignores `waitForCompletion="false"` on a compensation throw: the throw always blocks until the triggered compensation finishes.
 A throw may carry an `activityRef`, which limits it to the compensation of one activity.
-The question this decision settles is how the DSL exposes both attachment shapes, and how throwing compensation, for a whole scope or for one step, fits the `on`/`throw`/`emit` vocabulary the rest of the event layer already uses.
+The question this decision settles is how the DSL exposes both attachment shapes, and how throwing compensation, for a whole scope or for one step, fits the `on`/`throw`/`emit` vocabulary the rest of the event layer uses.
 
 ## Decision Drivers
 
 - A shape the engine deploys and runs needs a spelling in the surface, or the import refuses it for a reason that has nothing to do with the engine (ADR-0012).
 - The round trip compares the engine structure, so a surface form that maps one to one onto BPMN's elements keeps the comparison an identity and needs no tolerance.
-- The audience writes processes without BPMN vocabulary already established for `on`/`throw`/`emit`, so a handler for one step reads like every other catch block.
+- The audience writes processes without BPMN vocabulary established for `on`/`throw`/`emit`, so a handler for one step reads like every other catch block.
 - The engine's own rules for compensation, one handler per step, no flow into or out of a handler, no boundary event on a handler, are deployment failures, so a script that validates clean should never meet them (ADR-0013).
 - A throw's target has to resolve like the other names in a script, with Go to Definition, rename and an unresolved-name error.
 
@@ -29,7 +29,7 @@ The question this decision settles is how the DSL exposes both attachment shapes
 
 - Two forms: the host-less `on compensation` block inside a `subprocess` or `attempt`, and a hosted form `on <step>: compensation { <one step> }` that lowers to the boundary event, the association and the handler activity.
 - A wrapper rewrite, where a step that needs a handler is imported as a `subprocess` holding the step and an inner `on compensation` block, which keeps one form but adds a scope and an id Operaton shows in the activity tree and the history, needs a tolerance in the round-trip relation, and cannot be written back as the original.
-- A new keyword for the per-step form, such as `undo X { }`, which gives a second word to what `on` already reads as.
+- A new keyword for the per-step form, such as `undo X { }`, which gives a second word for what `on` reads as.
 - Targeted throws spelled `throw compensation(BookCar)` and `emit compensation Undo(BookCar)`, with the target as a cross-reference to a step of the block the engine searches.
 - A target in the name slot or a keyed `(of: BookCar)`, where the name slot is the throw's own `goto` id and every other code is positional.
 - A dedicated `compensate` verb, kept separate from `emit`, which reads unambiguously as compensation but grows the continuing-throw vocabulary to two words for one behavior and would have to be a reserved keyword.
@@ -59,7 +59,7 @@ Its scope is the engine's lookup, which `BpmnParse` fixes at the throw's own blo
 A hosted handler's body is transparent to this lookup, as it is to `goto` (ADR-0027).
 The target is a bare step name, and a name in any other form is an error.
 
-Compensation joins `throw`/`emit` on the same terms every other trigger kind already established (ADR-0023).
+Compensation joins `throw`/`emit` on the same terms every other trigger kind establishes (ADR-0023).
 It carries no code, because compensation has no name to correlate against, so the paren slot holds the target and nothing else.
 `emit compensation` always waits for the triggered undo to finish before falling through, matching the engine, so the surface has no attribute for `waitForCompletion`.
 An import drops `waitForCompletion="false"` on a throw with a warning, since the run is the same.
@@ -115,7 +115,7 @@ The `isForCompensation` mark is derived from the boundaries that refer to a hand
 - Good, because the hosted form maps one to one onto the boundary event, the association and the handler, so the rebuilt document deploys the same structure and the comparison needs no tolerance.
 - Good, because a step needs no wrapping `subprocess` to be undoable, and the activity tree and the history of an imported model keep the scopes of the original.
 - Good, because a targeted throw resolves like `goto`, and a mistyped target is an error in the editor instead of a deployment failure.
-- Good, because compensation reuses the same verb pair, the same catch-block reading, and the same container rule every other trigger kind already follows.
+- Good, because compensation reuses the same verb pair, the same catch-block reading, and the same container rule every other trigger kind follows.
 - Bad, because the surface has two spellings for undoing work, and an author chooses between a sub-process's host-less block and a hosted block on a step.
 - Bad, because an association in an outer block on a repeated host refuses the import, since neither a faithful nor a behavior-preserving form exists.
 - Neutral, because compensation's ordering, reverse of execution, invocation count, and the variable snapshot an undo block sees are entirely engine behavior, outside anything this surface models.

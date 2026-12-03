@@ -10,7 +10,7 @@ A site copies `src/` into its own tree, from the same checkout or tag it builds 
 That way the site's bundle holds one Monaco and one VS Code API instance, its own, and a fix here reaches every site on its next build.
 
 - Imports between the files are extensionless, as a bundler resolves them (`moduleResolution: "bundler"`).
-- The Monaco packages are peer dependencies: the site installs `@codingame/monaco-vscode-api`, `@codingame/monaco-vscode-editor-api`, `monaco-languageclient` and `vscode-languageclient` in the versions `package.json` names.
+- The Monaco packages are peer dependencies: the site installs `@codingame/monaco-vscode-api`, `@codingame/monaco-vscode-editor-api`, `monaco-languageclient` and `vscode-languageclient` in the versions `package.json` lists.
 - `monaco.ts` and `client.ts` load Monaco and run only in the browser. The other files are plain functions with no imports at runtime, so server code can use them (`share.ts` in a server-rendered link, for example).
 
 ## Files

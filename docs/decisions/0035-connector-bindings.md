@@ -88,7 +88,7 @@ Two connectors on one step are refused where the plug-in reads one, on a service
 The end-to-end engine in `examples/spring-boot` declares `operaton-engine-plugin-connect` and `operaton-connect-connectors-all` 2.1.0.
 The starter registers the plug-in when its class is present.
 The `connectors-all` artifact shades its own HTTP client and avoids a version coupling to the HTTP client of the Spring Boot BOM.
-The fuzz generator keeps its binding list without `connector`, which keeps the generated stage comparable with earlier measurements.
+The fuzz generator keeps its binding list without `connector`, which keeps the generated stage comparable across runs.
 
 ### Consequences
 

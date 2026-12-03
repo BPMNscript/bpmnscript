@@ -10,7 +10,7 @@ decision-makers: Marlon Kranz
 
 The `astToIr` desugarer gives an id to every BPMN element the DSL source leaves unnamed: the exclusive gateway pair enclosing an `if`/`else`, the loop-head gateway for `while`/`do...while`, the fork/join pair for `parallel`, the event-based gateway and exclusive merge for a multi-branch `await`, the catch event each `await` waits at, the boundary event a hosted handler attaches with, the event sub-process a host-less handler becomes, an `emit` or `throw` written without a name, and implicit start/end events.
 It also gives every sequence flow its id, since the script never writes a flow: `irToDsl` prints none of the flow ids an imported document carries, and the compiler mints them again when the printed source is compiled.
-How should these ids be generated, and what does an author's own name have to stay clear of so that the compiler never mints a second element under an id the document already carries?
+How should these ids be generated, and what does an author's own name have to stay clear of so that the compiler never mints a second element under an id the document carries?
 
 The spelling of an author's id is the other half of the same question.
 A BPMN id is an `xs:ID`, while the script's name slot is the `ID` terminal: letters, digits and `_`, a `-` between them, and no keyword.
@@ -71,7 +71,7 @@ A sub-process body's enclosing coordinate is the sub-process's own `<X>`, so gat
 The implicit start and end of a container are seeded from that container's id, the process id at the top level and the sub-process name inside a sub-process, and a boundary escape's end is `EndEvent_<boundary>`.
 All of them resolve against one taken set that spans every process of the file, seeded with every authored name of every process, so every id is document-unique and a flow id minted in one process never repeats in another.
 The association that links a compensation boundary to its handler takes `Association_<boundary id>` from the same set, in the boundary's container.
-If a base id is already in the taken set, the resolution appends `_2`, `_3`, and so on until a free slot is found.
+If a base id is in the taken set, the resolution appends `_2`, `_3`, and so on until a free slot is found.
 
 Gateway ids skip the `taken`/`resolveCollision` guard, because the position-path scheme never generates the same id twice.
 What collides with them is an author-chosen statement name matching a synthesized-id pattern.
@@ -85,7 +85,7 @@ An empty body, or one of only handlers, mints both.
 `StartEvent_1` is an ordinary name.
 A handler body's own implicit start and end, and a boundary escape's end, are minted off an id no author writes, so the validator reserves those three forms by prefix instead: `StartEvent_EventSubProcess_`, `EndEvent_EventSubProcess_` and `EndEvent_Boundary_`.
 
-A flow id collides without any reserved name being written, because the flow into a statement is `Flow_<gatewayId>_<statement>` and a split that names a fallback holds `Flow_<gatewayId>_default` back for it: an `if` chain's fallback, an inclusive fork's fallback, and either loop's exit.
+A flow id collides without any reserved name being written, because the flow into a statement is `Flow_<gatewayId>_<statement>` and a split with a fallback holds `Flow_<gatewayId>_default` back for it: an `if` chain's fallback, an inclusive fork's fallback, and either loop's exit.
 An AND fork and a race reserve nothing, having no fallback to reserve for.
 A statement named `default` in an earlier branch of such a split spells that string, and the document would ship two sequence flows under one id, which is not valid BPMN.
 `reserveDefaultFlowId` (`packages/transform/src/ast-to-ir.ts`) claims the reserved string before any branch is lowered, so the author's flow takes the next free slot instead.
@@ -106,7 +106,8 @@ A gateway of any kind, a boundary event, the catch event of a race branch and a 
 Their authored ids do not survive a rebuild: the compiler synthesizes each one from the templates above, and no warning reports it.
 An event sub-process has a name slot only when a boundary attaches to it: `on error ErrorHandler { }` gives the handler that id in place of `EventSubProcess_<X>`, and `on ErrorHandler: error { }` attaches the boundary.
 The name obeys the rules of a step's name (an engine id, unique in the file, never a minted form) and is no `goto` target, since Operaton refuses a flow into an event sub-process.
-The printer writes the name only on a handler a boundary attaches to, and picks a free name when that handler's id is a minted form or clashes with another name; every other handler keeps its minted id and prints with no name.
+The printer writes the name only on a handler a boundary attaches to, and picks a free name when that handler's id is a minted form or clashes with another name.
+Every other handler keeps its minted id and prints with no name.
 An element with a name slot keeps its id: a task, a sub-process, a start, an end, a single `await`, a named `throw` or `emit`, and a handler a boundary attaches to.
 
 A branch that ends its path with `stop` draws no flow to its join, and a join, or the merge of an `if`, that a stop leaves with fewer than two branches is not minted.

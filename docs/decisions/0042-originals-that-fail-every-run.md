@@ -21,7 +21,7 @@ How should the import treat an original that deploys but holds an element that f
 
 ## Decision Drivers
 
-- ADR-0012 refuses what the engine fails the deployment on and what the printed script would refuse, and a model that deploys but fails on every run belongs to neither group.
+- [ADR-0012](0012-honest-bpmn-import.md) refuses what the engine fails the deployment on and what the printed script would refuse, and a model that deploys but fails on every run belongs to neither group.
 - A shape qualifies only when the engine source shows the failure on every run of the element, never on some data, classpath, script engine or API call.
 - A harness has to classify on something that does not change when a message is reworded.
 - Refusals fire in document order, and a model refused first for an unsupported construct keeps that reason.
@@ -43,7 +43,7 @@ It carries the id of the element and a `shape` key drawn from `ALWAYS_FAILING_SH
 A harness tests for the class before the base class and groups on `shape`, so the category never depends on message text.
 A key keeps its meaning, and a new shape needs a refusal site that raises it.
 
-The message reads "the model deploys, but `<element>` fails every time it runs" and adds one note that names the cause.
+The message reads "the model deploys, but `<element>` fails every time it runs" and adds one note that states the cause.
 It says nothing about the rest of the model, which may run.
 
 The shapes are the ones where the engine source shows the failure on every run of the element: a flow condition, a conditional event's condition or a repetition's completion condition with no opener, with text around a template or empty, a delegate expression that is not one template, a task listener with a blank `class`, a class name holding an expression on a task, a thrown message or such a task listener, a task property with no `dst` or with `link` and no `src`, a user task date neither engine parser reads, a task priority that is not a number, a loop cardinality with text around a template, and a transaction without a start event.
@@ -52,10 +52,10 @@ A conditional event's condition counts on an intermediate catch outside an event
 A completion condition counts on a repetition whose count is a constant whole number of two or more when sequential and of one or more when parallel, since a sequential repetition of one instance never reads it and a count from an expression or a collection may give no instance.
 A task listener counts on `create` and `complete`, and on `assignment` when the task has a fixed assignee and no `create` listener, and not on `update`, `delete` or `timeout`, which fire only on an API call, a cancel or a timer.
 A task priority with a template counts when the text around the templates has a character no whole number holds, and `1${n}` may read as one.
-A shape whose failure depends on data, the classpath, an installed script engine or a form API call is left to the refusals ADR-0012 describes, each under its own class.
+A shape whose failure depends on data, the classpath, an installed script engine or a form API call is left to the refusals [ADR-0012](0012-honest-bpmn-import.md) describes, each under its own class.
 
 Refusals keep firing in document order.
-A model refused earlier for an unsupported construct stays refused for it, so the class counts the originals whose first problem is an element that fails every time.
+A model refused first for an unsupported construct stays refused for it, so the class counts the originals whose first problem is an element that fails every time.
 
 ### Consequences
 

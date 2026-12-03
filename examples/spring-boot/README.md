@@ -144,7 +144,7 @@ The manual-assessment task's form shows the pre-seeded `assessorRes`: set it to 
 Inputs to try:
 
 - `creditScore = 750`, `amount = 5000`: all three rate low.
-  Both externals rating low already grants acceptance, but the assessor task still appears because the internal rating is low, so complete it to let the instance finish.
+  Both externals rating low is enough to grant acceptance, but the assessor task still appears because the internal rating is low, so complete it to let the instance finish.
 - `creditScore = 720`, `amount = 60000`: S1 low, S2 high, internal low, so the assessor decides.
   `assessorRes = low` accepts, `high` rejects.
 - `creditScore = 400`, `amount = 60000`: nothing rates low, so it goes straight to reject with no human step.

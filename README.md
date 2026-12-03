@@ -107,7 +107,7 @@ BPMN is a much larger language than BPMNscript, so a `.bpmn` file can hold more 
 A decompile never changes a process without saying so ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)):
 
 - A construct the language can't express, one Operaton refuses to deploy, or one it deploys and then fails on whenever it is evaluated, is refused with an error and nothing is written.
-- Content BPMNscript doesn't carry, such as a lane, a pool or a text annotation, is dropped with a warning naming each item.
+- Content BPMNscript doesn't carry, such as a lane, a pool or a text annotation, is dropped with a warning listing each item.
 - A construct imported in a changed form gets a warning that says whether the engine runs it differently.
 - A construct the engine deploys and misreads, such as a boolean default it reads as false, is carried as written with a warning.
 - A part of the graph the printer can't fit into a block becomes a `goto`, or a `// unstructured region: hand-repair required` comment where no jump fits, and is warned about.
