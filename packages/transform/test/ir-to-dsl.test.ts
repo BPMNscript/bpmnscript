@@ -7836,3 +7836,106 @@ describe('irToDsl: a script prints in the shortest fence that fits', () => {
     await printed(model);
   });
 });
+
+describe('irToDsl: callable pins, repeat elements in backticks and thrown-message connectors', () => {
+  const decision = (binding: object): FlowElement => ({
+    kind: 'serviceTask',
+    id: 'C',
+    element: 'businessRule',
+    resultVariable: 'score',
+    binding: { kind: 'decision', decisionRef: 'risk', ...binding },
+  });
+  const message = (binding: ConnectorBinding): FlowElement => ({
+    kind: 'intermediateThrowEvent',
+    id: 'C',
+    eventDefinition: messageDef('M'),
+    binding,
+  });
+
+  it.each<[title: string, element: FlowElement, statement: string]>([
+    [
+      'a case call prints case in place of process, with its pin and tenant',
+      {
+        kind: 'callActivity',
+        id: 'C',
+        calledElement: 'claims',
+        calls: 'case',
+        binding: { kind: 'version', version: '2' },
+        tenantId: 'acme',
+      },
+      '  call C(case: "claims", version: 2, tenant: "acme")',
+    ],
+    [
+      'a process call prints the version tag before the tenant and an expression tenant verbatim',
+      {
+        kind: 'callActivity',
+        id: 'C',
+        calledElement: 'billing',
+        binding: { kind: 'versionTag', versionTag: '2024.1' },
+        tenantId: '${tenantId}',
+      },
+      '  call C(process: "billing", versionTag: "2024.1", tenant: "${tenantId}")',
+    ],
+    [
+      'a decision prints its version tag and tenant ahead of the result mapping',
+      decision({
+        binding: { kind: 'versionTag', versionTag: 'v3' },
+        tenantId: 'acme',
+      }),
+      '  decide C(decision: "risk", versionTag: "v3", tenant: "acme", resultVariable: "score")',
+    ],
+    [
+      'a repeat element that is a reserved word prints in backticks',
+      {
+        ...user('C'),
+        loop: { collection: 'lines', elementVariable: 'user' },
+      },
+      '  user C for each `user` in lines',
+    ],
+    [
+      'a repeat element with a space and an expression opener prints in backticks',
+      {
+        ...user('C'),
+        loop: { collection: 'lines', elementVariable: '${my var}' },
+      },
+      '  user C for each `${my var}` in lines',
+    ],
+  ])('%s', async (_title, element, statement) => {
+    const model = around(element);
+    const { source, warnings } = printDsl([model]);
+
+    // The model declares the collection it iterates.
+    const declared = 'loop' in element ? '  var lines: any\n' : '';
+    expect(source).toBe(
+      `process p {\n${declared}  start S\n${statement}\n  end E\n}\n`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(byId(await reDesugar(source), 'C')).toEqual(element);
+  });
+
+  it('a thrown message with a connector prints the connector and its request and response lines', async () => {
+    const throwing = message({
+      kind: 'connector',
+      connectorId: 'http-connector',
+      inputParameters: [{ name: 'url', value: textValue('${base}') }],
+      outputParameters: [{ name: 'status', value: textValue('${statusCode}') }],
+    });
+    const { source, warnings } = printDsl([around(throwing)]);
+
+    expect(source).toBe(
+      `process p {
+  start S
+  emit message C("M", connector: "http-connector") {
+    request url = "\${base}"
+    response status = "\${statusCode}"
+  }
+  end E
+}
+`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    expect(byId(await reDesugar(source), 'C')).toEqual(throwing);
+  });
+});

@@ -8,10 +8,12 @@
 import {
   BUSINESS_KEY_FIELD_KEY,
   CALL_MAPPER_KEY_BY_KIND,
+  CALL_TARGET_KEYS,
   DATE_PATTERN_KEY,
   DOCUMENTATION_KEY,
   ELSE_FAIL_WORD,
   CONNECTOR_BINDING_KEY,
+  TENANT_KEY,
   END_TRIGGERS,
   ENGINE_KEYS,
   type EngineKey,
@@ -5285,9 +5287,7 @@ function bindingSettings(binding: ServiceTaskBinding): string[] {
     case 'decision':
       return [
         setting('decision', quote(binding.decisionRef)),
-        ...(binding.binding === undefined
-          ? []
-          : [versionBindingSetting(binding.binding)]),
+        ...callablePinSettings(binding),
         ...(binding.mapDecisionResult === undefined
           ? []
           : [setting('mapDecisionResult', binding.mapDecisionResult)]),
@@ -5333,6 +5333,9 @@ function throwMembers(
   const mappings = def.kind === 'signal' ? (def.inMappings ?? []) : [];
   return [
     ...(el.binding === undefined ? [] : fieldMembers(el.binding)),
+    ...(el.binding?.kind === 'connector'
+      ? parameterLines(el.binding, REQUEST_DIRECTION, RESPONSE_DIRECTION)
+      : []),
     ...members,
     ...mappings.map((mapping) => [renderCallMapping('in', mapping)]),
   ];
@@ -5356,19 +5359,33 @@ function versionBindingSetting(binding: CallableBinding): string {
   }
 }
 
+/** The version pin and the tenant of a called process, case or decision. */
+function callablePinSettings(pin: {
+  binding?: CallableBinding;
+  tenantId?: string;
+}): string[] {
+  return [
+    ...(pin.binding === undefined ? [] : [versionBindingSetting(pin.binding)]),
+    ...(pin.tenantId === undefined
+      ? []
+      : [setting(TENANT_KEY, quote(pin.tenantId))]),
+  ];
+}
+
 function renderCallActivity(
   el: Extract<FlowElement, { kind: 'callActivity' }>,
   names: PrintNames,
   take: Lines[] = [],
 ): Lines {
+  const [processKey, caseKey] = CALL_TARGET_KEYS;
   const settings: string[] = [
     ...namedSettings(el),
-    setting('process', quote(el.calledElement)),
+    setting(
+      el.calls === 'case' ? caseKey : processKey,
+      quote(el.calledElement),
+    ),
+    ...callablePinSettings(el),
   ];
-
-  if (el.binding !== undefined) {
-    settings.push(versionBindingSetting(el.binding));
-  }
 
   if (el.businessKey !== undefined) {
     settings.push(setting('businessKey', quote(el.businessKey)));
@@ -5775,7 +5792,9 @@ function repeatClause(el: Repeatable, names: PrintNames): string {
   }
   if (loop.collection !== undefined) {
     const element =
-      loop.elementVariable === undefined ? '' : `${loop.elementVariable} `;
+      loop.elementVariable === undefined
+        ? ''
+        : `${printName(loop.elementVariable)} `;
     const collection = isPlainName(loop.collection)
       ? loop.collection
       : quote(loop.collection);
