@@ -703,6 +703,30 @@ describe('the completions offered at a caret', () => {
       [...REPEAT_FORMS, ...STATEMENTS],
     ],
     [
+      'the caret after a finished step offers then beside the statements',
+      'process p {\n  service S(class: "a.B") |\n}',
+      [['then', KEYWORD, 'then'], ...STATEMENTS],
+    ],
+    [
+      'a start takes no routes, so it offers its trigger words and no then',
+      'process p {\n  start S |\n}',
+      [
+        ['message', EVENT_WORD, 'message'],
+        ['signal', EVENT_WORD, 'signal'],
+        TIMER,
+        CONDITION,
+        ...STATEMENTS,
+      ],
+    ],
+    [
+      'the routes block offers if and else as the branch heads',
+      'process p {\n  service S(class: "a.B") then {\n    |\n  }\n}',
+      [
+        ['if', CONSTRUCT, 'if (${1:condition}) {\n\t$0\n}'],
+        ['else', KEYWORD, 'else'],
+      ],
+    ],
+    [
       'the top level offers only `process`',
       'pro|',
       [['process', CONSTRUCT, 'process ${1:name} {\n\t$0\n}']],

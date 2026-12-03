@@ -151,6 +151,11 @@ import {
   resultVariableBindingMessage,
   resultVariableUnreadMessage,
   RETRY_CYCLE_SHAPE_MESSAGE,
+  ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE,
+  ROUTES_ELSE_LAST_MESSAGE,
+  ROUTES_ELSE_ON_REPEATED_MESSAGE,
+  ROUTES_NO_CONDITION_MESSAGE,
+  ROUTES_SECOND_ELSE_MESSAGE,
   RUN_JOB_PRIORITY_MESSAGE,
   runWithoutClauseMessage,
   scriptListenerFieldMessage,
@@ -158,6 +163,9 @@ import {
   SECOND_DEFAULT_START_MESSAGE,
   SECOND_PAREN_VALUE_MESSAGE,
   SIGNAL_IN_ONLY_MESSAGE,
+  STOP_FIRST_MESSAGE,
+  STOP_LOOP_TAIL_MESSAGE,
+  stopAfterCompoundMessage,
   THROW_FIELD_BINDINGS,
   selfAttachedHostMessage,
   settingsOnlyMessage,
@@ -833,6 +841,11 @@ const CONDITION_POSITIONS: Array<[title: string, at: (c: string) => string]> = [
     'a parallel branch head',
     (c) =>
       `process p { var n: number parallel { if (${c}) { user A } { user B } } }`,
+  ],
+  [
+    "a step's route",
+    (c) =>
+      `process p { var n: number service S(class: "a.B") then { if (${c}) { user A } } }`,
   ],
   [
     'a condition handler',
@@ -2281,6 +2294,215 @@ checks('Validation - duplicate declarations', [
     'a call sharing a name with a task is one error',
     `process p { user A call A(process: "p") }`,
     [duplicateStepName('A', 'p')],
+  ],
+]);
+
+const STOP_ENDS_AFTER: Array<[title: string, before: string]> = [
+  ['a service task', 'service A(class: "a.B")'],
+  ['a user task, a wait state', 'user A(assignee: "demo")'],
+  ['a receive task, a wait state', 'receive A(message: "M")'],
+  ['a subprocess', 'subprocess A { user In }'],
+  ['an awaited message', 'await message("M")'],
+  ['an emitted signal', 'emit signal("S")'],
+  ['a start', 'start A'],
+];
+
+const STOP_AFTER_COMPOUND: Array<[keyword: string, before: string]> = [
+  ['if', 'if (c) { user A } else { user B }'],
+  ['if', 'if (c) { user A }'],
+  ['parallel', 'parallel { { user A } { user B } }'],
+  ['while', 'while (c) { user A }'],
+  ['do', 'do { user A } while (c)'],
+  ['await', 'await { message("M") { user A } signal("S") { user B } }'],
+];
+
+checks("Validation - 'stop'", [
+  ...STOP_ENDS_AFTER.map(([title, before]): Case => [
+    `a path may stop right after ${title}`,
+    `process p { ${before} stop }`,
+    [],
+  ]),
+  [
+    'a branch of a parallel may stop after its step while the other runs on to the join',
+    `process p {
+  parallel { { service A(class: "a.B") stop } { user R } }
+  user Archive
+}`,
+    [],
+  ],
+  [
+    'a path may stop in a subprocess, a handler, a hosted handler and a route',
+    `process p {
+  error E
+  var c: boolean
+  subprocess Sub { service A(class: "a.B") stop }
+  user W
+  service C(class: "a.B") then { if (c) { user X stop } else { user Y } }
+  on error(E) { service N(class: "a.B") stop }
+  on W: timer("PT1H") { service M(class: "a.B") stop }
+}`,
+    [],
+  ],
+  [
+    'a stop as the first statement of a branch has no step to end',
+    `process p { parallel { { stop } { user R } } }`,
+    [STOP_FIRST_MESSAGE],
+  ],
+  ...STOP_AFTER_COMPOUND.map(([keyword, before]): Case => [
+    `a stop after ${before} would end on a join with no way out`,
+    `process p { var c: boolean ${before} stop }`,
+    [stopAfterCompoundMessage(keyword)],
+  ]),
+  ...(
+    [
+      ['an end', 'end Done'],
+      ['a goto', 'user A goto A'],
+      ['another stop', 'user A stop'],
+    ] as const
+  ).map(([title, before]): Case => [
+    `a stop after ${title} is only unreachable`,
+    `process p { ${before} stop }`,
+    [UNREACHABLE],
+  ]),
+  [
+    'a stop ending a while body keeps the loop from repeating, a do body already says so',
+    `process p {
+  var c: boolean
+  while (c) { user A stop }
+  do { user B stop } while (c)
+}`,
+    [STOP_LOOP_TAIL_MESSAGE, DEAD_LOOP_MESSAGE],
+  ],
+  [
+    'a stop at the end of a branch inside a loop is not the loop tail',
+    `process p { var c: boolean while (c) { if (c) { user A stop } user B } }`,
+    [],
+  ],
+]);
+
+const ROUTES_STEP = 'service C(class: "a.B")';
+
+checks("Validation - 'stop' decides what stays reachable", [
+  ...(
+    [
+      [
+        'every branch of an if with else',
+        'if (c) { user A stop } else { user B stop }',
+      ],
+      [
+        'every branch of a parallel',
+        'parallel { { user A stop } { user B stop } }',
+      ],
+      [
+        'every branch of a race',
+        'await { message("M") { user A stop } signal("S") { user B stop } }',
+      ],
+      [
+        'every route of a step with an else',
+        `${ROUTES_STEP} then { if (c) { user X stop } else { user Y stop } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `a step after ${title} stopping can never run`,
+    `process p { var c: boolean ${construct} user Dead }`,
+    [UNREACHABLE],
+  ]),
+  ...(
+    [
+      [
+        'one branch of an if falls through',
+        'if (c) { user A stop } else { user B }',
+      ],
+      ['an if has no else', 'if (c) { user A stop }'],
+      [
+        'one route falls through',
+        `${ROUTES_STEP} then { if (c) { user X stop } else { user Y } }`,
+      ],
+      [
+        'a step has routes and no else',
+        `${ROUTES_STEP} then { if (c) { user X stop } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `a step after a construct stays reachable when ${title}`,
+    `process p { var c: boolean ${construct} user Alive }`,
+    [],
+  ]),
+]);
+
+const REPEATED_STEPS = [
+  ['for each', 'service C for each x in xs (class: "a.B")'],
+  ['for a count', 'service C for 3 (class: "a.B")'],
+] as const;
+
+checks('Validation - routes on a step', [
+  [
+    'routes with a condition and an else, and statements after them, are clean',
+    `process p {
+  var c: boolean
+  var d: boolean
+  ${ROUTES_STEP} then {
+    if (c) { user X }
+    if (d) { service N(class: "a.B") }
+    else { user Y }
+  }
+  user Z
+}`,
+    [],
+  ],
+  [
+    'every step kind takes routes',
+    `process p {
+  var c: boolean
+  user A(assignee: "demo") then { if (c) { user A1 } }
+  step B then { if (c) { user B1 } }
+  send C(class: "a.B") then { if (c) { user C1 } }
+  receive D(message: "M") then { if (c) { user D1 } }
+  decide E(decision: "d") then { if (c) { user E1 } }
+  call F(process: "q") then { if (c) { user F1 } }
+  subprocess G { user G0 } then { if (c) { user G1 } }
+}`,
+    [],
+  ],
+  [
+    'routes with no condition are a parallel block',
+    `process p { ${ROUTES_STEP} then { { user X } } }`,
+    [ROUTES_NO_CONDITION_MESSAGE],
+  ],
+  [
+    'an else beside no condition is the same one error',
+    `process p { ${ROUTES_STEP} then { { user X } else { user Y } } }`,
+    [ROUTES_NO_CONDITION_MESSAGE],
+  ],
+  [
+    'a second else is refused',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } else { user Y } else { user Z } } }`,
+    [ROUTES_SECOND_ELSE_MESSAGE],
+  ],
+  [
+    'an else that is not last is refused',
+    `process p { var c: boolean ${ROUTES_STEP} then { else { user Y } if (c) { user X } } }`,
+    [ROUTES_ELSE_LAST_MESSAGE],
+  ],
+  [
+    'an else beside an unconditioned route could never run',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } { user W } else { user Y } } }`,
+    [ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE],
+  ],
+  ...REPEATED_STEPS.map(([title, step]): Case => [
+    `a repeated step (${title}) takes no else route`,
+    `process p { var c: boolean var xs: json ${step} then { if (c) { user X } else { user Y } } }`,
+    [ROUTES_ELSE_ON_REPEATED_MESSAGE],
+  ]),
+  [
+    'a goto may enter a route, which has no join behind it',
+    `process p { var c: boolean ${ROUTES_STEP} then { if (c) { user X } else { user Y } } goto X }`,
+    [],
+  ],
+  [
+    'a repeated step takes conditioned routes with no else',
+    `process p { var c: boolean var xs: json service C for each x in xs (class: "a.B") then { if (c) { user X } } }`,
+    [],
   ],
 ]);
 

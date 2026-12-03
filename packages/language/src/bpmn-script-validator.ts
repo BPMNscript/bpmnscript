@@ -50,6 +50,8 @@ import type {
   Setting,
   StartEvent,
   Statement,
+  StepRoutes,
+  StopStatement,
   SubProcess,
   ThrowStatement,
   UserTask,
@@ -123,6 +125,7 @@ import {
   isServiceTask,
   isStartEvent,
   isStatement,
+  isStopStatement,
   isSubProcess,
   isTernary,
   isThrowStatement,
@@ -316,6 +319,8 @@ export function registerValidationChecks(services: BpmnScriptServices) {
     ParallelStatement: validator.checkParallelStatement,
     RaceStatement: validator.checkRaceStatement,
     GotoStatement: validator.checkGotoStatement,
+    StopStatement: validator.checkStopStatement,
+    StepRoutes: validator.checkStepRoutes,
     SubProcess: validator.checkSubProcess,
     CallActivity: validator.checkCallActivity,
     OnHandler: validator.checkOnHandler,
@@ -1860,6 +1865,55 @@ const UNREACHABLE_MESSAGE = diagnosticText(
   'note: a statement before it always ends or redirects the flow, so the step would have no incoming flow, which is invalid BPMN',
 );
 
+export const STOP_FIRST_MESSAGE = diagnosticText(
+  "'stop' has no step before it to end",
+  'note: it ends the path of the step before it, and a branch head has none',
+  'help: leave the branch empty, or put the step whose path ends here before it',
+);
+
+export const stopAfterCompoundMessage = (keyword: string): string =>
+  diagnosticText(
+    `'stop' follows a '${keyword}' statement`,
+    "note: where the statement's paths meet there would be no way out, which stops the run",
+    "help: write 'stop' at the end of each branch",
+  );
+
+export const STOP_LOOP_TAIL_MESSAGE = diagnosticText(
+  "'stop' ends the body of a loop",
+  'note: the loop could never repeat',
+  "help: write 'stop' inside an 'if' in the body, or after the loop",
+);
+
+export const ROUTES_NO_CONDITION_MESSAGE = diagnosticText(
+  'no route of this step has a condition',
+  'note: with no condition, every route is taken',
+  "help: write the routes as a 'parallel' block, or give one a condition",
+);
+
+export const ROUTES_SECOND_ELSE_MESSAGE = diagnosticText(
+  "the routes of this step have a second 'else'",
+  "note: the first 'else' already runs when no condition held",
+  'help: fold this route into it, or give it a condition',
+);
+
+export const ROUTES_ELSE_LAST_MESSAGE = diagnosticText(
+  "the 'else' route is not the last one",
+  "note: 'else' is the route taken when no condition held, and it closes the list",
+  "help: move the 'else' route after the conditioned ones",
+);
+
+export const ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
+  "this 'else' route can never run",
+  "note: an 'else' runs only when no sibling route was taken, and a route with no condition is always taken",
+  "help: give every sibling a condition, or remove the 'else'",
+);
+
+export const ROUTES_ELSE_ON_REPEATED_MESSAGE = diagnosticText(
+  "a repeated step cannot have an 'else' route",
+  'note: the engine looks for the default route when the repetition ends and fails every run',
+  "help: give the last route a condition that always holds, or remove the 'else'",
+);
+
 export function emptyLoopBodyMessage(keyword: string): string {
   return diagnosticText(
     `the '${keyword}' body has no steps`,
@@ -2386,7 +2440,19 @@ function blockStatements(block: Block | undefined): Statement[] {
   return block?.statements ?? [];
 }
 
+/** The routes written on an activity, if any. */
+function routesOf(stmt: Statement): StepRoutes | undefined {
+  return 'routes' in stmt ? stmt.routes : undefined;
+}
+
 function childBlocks(stmt: Statement): Array<Block | undefined> {
+  return [
+    ...ownBlocks(stmt),
+    ...(routesOf(stmt)?.branches.map((branch) => branch.body) ?? []),
+  ];
+}
+
+function ownBlocks(stmt: Statement): Array<Block | undefined> {
   if (isIfStatement(stmt)) {
     return [
       stmt.then,
@@ -2404,6 +2470,16 @@ function childBlocks(stmt: Statement): Array<Block | undefined> {
     return [stmt.body];
   }
   return [];
+}
+
+/** The keyword of a statement whose paths meet again behind it, else `undefined`. */
+function compoundKeywordOf(stmt: Statement): string | undefined {
+  if (isIfStatement(stmt)) return 'if';
+  if (isParallelStatement(stmt)) return 'parallel';
+  if (isWhileStatement(stmt)) return 'while';
+  if (isDoWhileStatement(stmt)) return 'do';
+  if (isRaceStatement(stmt)) return 'await';
+  return undefined;
 }
 
 /** A handler never joins the main sequence. */
@@ -2463,9 +2539,21 @@ function statementTerminates(stmt: Statement): boolean {
     isEndEvent(stmt) ||
     isGotoStatement(stmt) ||
     isThrowStatement(stmt) ||
-    isLinkThrow(stmt)
+    isLinkThrow(stmt) ||
+    isStopStatement(stmt)
   ) {
     return true;
+  }
+  // Routes leave the step itself, so only an `else` that stops too closes
+  // them; with none written the step may leave through a route that goes on.
+  const routes = routesOf(stmt);
+  if (routes !== undefined) {
+    return (
+      routes.branches.some((branch) => branch.otherwise) &&
+      routes.branches.every((branch) =>
+        blockTerminates(blockStatements(branch.body)),
+      )
+    );
   }
   // With every parallel branch conditioned, the transform's fallback runs straight to the join.
   const counts = isIfStatement(stmt)
@@ -5314,6 +5402,86 @@ export class BpmnScriptValidator {
   };
 
   /**
+   * A `stop` writes no element: it ends the path of the step before it, so it
+   * needs one. A compound statement before it is refused because its paths
+   * meet on a join that would have no outgoing flow. A terminator before it
+   * already draws the unreachable error.
+   */
+  checkStopStatement = (
+    stmt: StopStatement,
+    accept: ValidationAcceptor,
+  ): void => {
+    const container = stmt.$container;
+    const siblings = isProcess(container)
+      ? container.body
+      : blockStatements(container);
+    const index = siblings.indexOf(stmt);
+    const previous = previousFlowStatement(siblings, index);
+    if (previous === undefined) {
+      accept('error', STOP_FIRST_MESSAGE, { node: stmt });
+    } else if (!statementTerminates(previous)) {
+      const keyword = compoundKeywordOf(previous);
+      if (keyword !== undefined) {
+        accept('error', stopAfterCompoundMessage(keyword), { node: stmt });
+      }
+    }
+    const last = siblings.findLast((sibling) => !isOnHandler(sibling));
+    if (last === stmt && isWhileStatement(container.$container)) {
+      accept('error', STOP_LOOP_TAIL_MESSAGE, { node: stmt });
+    }
+  };
+
+  /**
+   * The branch rules of `parallel` on the flows of one step, which has no join
+   * and no gateway, so `else` is the step's default flow.
+   */
+  checkStepRoutes = (routes: StepRoutes, accept: ValidationAcceptor): void => {
+    const branches = routes.branches;
+    const conditioned = branches.some(
+      (branch) => branch.condition !== undefined,
+    );
+    if (!conditioned) {
+      accept('error', ROUTES_NO_CONDITION_MESSAGE, {
+        node: routes,
+        property: 'word',
+      });
+    } else {
+      const fallbacks = branches.filter((branch) => branch.otherwise);
+      for (const branch of fallbacks.slice(1)) {
+        accept('error', ROUTES_SECOND_ELSE_MESSAGE, {
+          node: branch,
+          property: 'otherwise',
+        });
+      }
+      const first = fallbacks[0];
+      if (first !== undefined && fallbacks.length === 1) {
+        if (first !== branches[branches.length - 1]) {
+          accept('error', ROUTES_ELSE_LAST_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        } else if (
+          branches.some(
+            (branch) => branch.condition === undefined && !branch.otherwise,
+          )
+        ) {
+          accept('error', ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE, {
+            node: first,
+            property: 'otherwise',
+          });
+        }
+      }
+    }
+    const fallback = branches.find((branch) => branch.otherwise);
+    if (fallback !== undefined && isRepeated(routes.$container)) {
+      accept('error', ROUTES_ELSE_ON_REPEATED_MESSAGE, {
+        node: fallback,
+        property: 'otherwise',
+      });
+    }
+  };
+
+  /**
    * The grammar admits parameters and listeners in any body, but only an
    * attribute block is lowered.
    */
@@ -7748,6 +7916,7 @@ function nonBooleanShapeOf(
   return nonBooleanShape(probeOf(expr), (name) => symbols.get(name)?.type);
 }
 
+/** A route of a step is no branch here: no join waits behind it, so a jump may enter it. */
 function findEnclosingBranch(
   node: AstNode,
 ): { body: Block; keyword: 'parallel' | 'await' } | undefined {
@@ -7755,7 +7924,7 @@ function findEnclosingBranch(
   let parent: AstNode | undefined = node.$container;
   while (parent) {
     if (isBlock(child)) {
-      if (isParallelBranch(parent)) {
+      if (isParallelBranch(parent) && isParallelStatement(parent.$container)) {
         return { body: child, keyword: 'parallel' };
       }
       if (isRaceBranch(parent)) {

@@ -64,6 +64,16 @@ const ROWS: Row[] = [
   ],
   ['a keyword shows nothing', 'process p {\n  <|>user Review\n}', undefined],
   [
+    'stop states that the path ends with no end event',
+    'process p {\n  user Review\n  <|>stop\n}',
+    'ends this path with no end event: the step before it has no outgoing flow, which Operaton ends as it ends a path at an end event',
+  ],
+  [
+    "then states that the conditions sit on the step's own flows",
+    'process p {\n  var c: boolean\n  service S(class: "a.B") <|>then { if (c) { user A } }\n}',
+    "conditions on the step's own outgoing flows: Operaton takes every flow whose condition holds, and the else flow only when none does",
+  ],
+  [
     'a trigger word shows nothing: it is soft, not a name or reference',
     'process p {\n  error E(message: "m")\n  on <|>error(E) { end Failed }\n}',
     undefined,
