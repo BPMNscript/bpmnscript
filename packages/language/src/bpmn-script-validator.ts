@@ -1650,6 +1650,12 @@ export const PARALLEL_SECOND_ELSE_MESSAGE = diagnosticText(
   'help: fold this branch into it, or give it a condition',
 );
 
+export const PARALLEL_ROUTE_TAIL_MESSAGE = diagnosticText(
+  "routes at the end of a 'parallel' branch can reach its join more than once",
+  'note: the join waits for one arrival from each branch, while routes can send a branch into it along several flows',
+  "help: end each route with 'stop' or 'end', put a step after the routes, or give the 'parallel' branches conditions",
+);
+
 export const PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE = diagnosticText(
   "this 'else' branch has no sibling with a condition to fall back from",
   'note: with no condition anywhere, every branch runs',
@@ -2537,7 +2543,9 @@ function isLinkCatch(node: AstNode): node is IntermediateCatchEvent {
 
 /**
  * Whether `stmt` always ends or diverts the flow, which is exactly when the
- * transform prunes its join. An `if` without `else` and a `while` never do; an
+ * transform prunes its join together with the label, settings and listeners
+ * written for it. A join a `stop` leaves with one flow is kept when it carries
+ * any of those. An `if` without `else` and a `while` never terminate; an
  * `emit link` does, since Operaton refuses a flow out of a link throw.
  */
 function statementTerminates(stmt: Statement): boolean {
@@ -2594,6 +2602,23 @@ function checkElseFailWord(
 function blockTerminates(statements: Statement[]): boolean {
   const last = statements.findLast((stmt) => !isOnHandler(stmt));
   return last !== undefined && statementTerminates(last);
+}
+
+/**
+ * How many flows leave the end of a block into whatever follows it. Only a
+ * step's routes make more than one: each route that carries on is a flow of
+ * its own, and an empty route is the step's flow itself.
+ */
+function tailFlowCount(statements: Statement[]): number {
+  const last = statements.findLast((stmt) => !isOnHandler(stmt));
+  if (last === undefined) return 1;
+  if (statementTerminates(last)) return 0;
+  const routes = routesOf(last);
+  if (routes === undefined) return 1;
+  return routes.branches.reduce((sum, branch) => {
+    const body = blockStatements(branch.body);
+    return sum + (body.length === 0 ? 1 : tailFlowCount(body));
+  }, 0);
 }
 
 function previousFlowStatement(
@@ -5576,7 +5601,31 @@ export class BpmnScriptValidator {
       );
     });
     this.checkFallbackBranch(stmt, accept);
+    this.checkRouteTails(stmt, accept);
   };
+
+  /** A parallel join counts one arrival per branch; only the inclusive join of a conditioned fork copes with several. */
+  private checkRouteTails(
+    stmt: ParallelStatement,
+    accept: ValidationAcceptor,
+  ): void {
+    if (stmt.branches.some((branch) => branch.condition !== undefined)) return;
+    for (const branch of stmt.branches) {
+      const last = blockStatements(branch.body).findLast(
+        (s) => !isOnHandler(s),
+      );
+      const routes = last === undefined ? undefined : routesOf(last);
+      if (
+        routes !== undefined &&
+        tailFlowCount(blockStatements(branch.body)) > 1
+      ) {
+        accept('error', PARALLEL_ROUTE_TAIL_MESSAGE, {
+          node: routes,
+          property: 'word',
+        });
+      }
+    }
+  }
 
   private checkFallbackBranch(
     stmt: ParallelStatement,
@@ -6713,10 +6762,11 @@ export function isReservedName(name: string, containerId?: string): boolean {
 function enclosingContainer(
   node: NamedStatement,
 ): Process | SubProcess | undefined {
-  return AstUtils.getContainerOfType(
-    node.$container,
-    (n): n is Process | SubProcess => isProcess(n) || isSubProcess(n),
-  );
+  let container = enclosingFlowContainer(node);
+  while (container && isOnHandler(container)) {
+    container = enclosingFlowContainer(container);
+  }
+  return container;
 }
 
 /**

@@ -681,3 +681,105 @@ describe("a step's own take line runs ahead of the head lines of its routes", ()
     expect(listened(run.ir3)).toEqual(listened(run.ir1));
   });
 });
+
+// A sub-process keeps its routes after its own block, but they belong to the
+// flow around it: a jump from a route to a step of that flow, and a boundary
+// event that jumps to a route target, stay legal.
+describe('routes on a sub-process reach the steps of the flow around it', () => {
+  const sub = (...rest: string[]) =>
+    [
+      '    <bpmn:startEvent id="S" />',
+      '    <bpmn:subProcess id="Sub"><bpmn:startEvent id="SubS" /><bpmn:endEvent id="SubE" />',
+      '      <bpmn:sequenceFlow id="SF" sourceRef="SubS" targetRef="SubE" /></bpmn:subProcess>',
+      '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Sub" />',
+      ...rest,
+    ].join('\n');
+  const when = (id: string, from: string, to: string, condition: string) =>
+    `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}"><bpmn:conditionExpression>${condition}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+
+  it.each<[title: string, xml: string, source: string[]]>([
+    [
+      'a boundary timer on the sub-process jumps to a route target',
+      bpmnDoc(
+        sub(
+          '    <bpmn:userTask id="X" />',
+          '    <bpmn:userTask id="Y" />',
+          '    <bpmn:endEvent id="E" />',
+          '    <bpmn:boundaryEvent id="T" attachedToRef="Sub"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>',
+          when('F1', 'Sub', 'X', '${a}'),
+          when('F2', 'Sub', 'Y', '${b}'),
+          '    <bpmn:sequenceFlow id="F3" sourceRef="T" targetRef="Y" />',
+          '    <bpmn:sequenceFlow id="F4" sourceRef="X" targetRef="E" />',
+          '    <bpmn:sequenceFlow id="F5" sourceRef="Y" targetRef="E" />',
+        ),
+      ),
+      [
+        'process p {',
+        '  var a: any',
+        '  var b: any',
+        '  start S',
+        '  subprocess Sub {',
+        '    start SubS',
+        '    end SubE',
+        '  } then {',
+        '    if (a) {',
+        '      user X',
+        '    }',
+        '    if (b) {',
+        '      user Y',
+        '    }',
+        '  }',
+        '  end E',
+        '  on Sub: timer("PT1H") {',
+        '    goto Y',
+        '  }',
+        '}',
+        '',
+      ],
+    ],
+    [
+      'a route branch jumps back to an earlier step',
+      bpmnDoc(
+        [
+          '    <bpmn:startEvent id="S" />',
+          '    <bpmn:userTask id="A" />',
+          '    <bpmn:subProcess id="Sub"><bpmn:startEvent id="SubS" /><bpmn:endEvent id="SubE" />',
+          '      <bpmn:sequenceFlow id="SF" sourceRef="SubS" targetRef="SubE" /></bpmn:subProcess>',
+          '    <bpmn:endEvent id="E" />',
+          '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="A" />',
+          '    <bpmn:sequenceFlow id="F1" sourceRef="A" targetRef="Sub" />',
+          when('F2', 'Sub', 'A', '${again}'),
+          when('F3', 'Sub', 'E', '${!again}'),
+        ].join('\n'),
+      ),
+      [
+        'process p {',
+        '  var again: any',
+        '  start S',
+        '  user A',
+        '  subprocess Sub {',
+        '    start SubS',
+        '    end SubE',
+        '  } then {',
+        '    if (again) {',
+        '      goto A',
+        '    }',
+        '    if (!again) {',
+        '    }',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+    ],
+  ])('%s', async (_title, xml, source) => {
+    const run = await print(xml);
+    const report = compareDocuments(run.processes, run.rebuilt);
+
+    expect({
+      source: run.source,
+      errors: run.errors,
+      level: report.level,
+    }).toEqual({ source: source.join('\n'), errors: [], level: 'same' });
+  });
+});

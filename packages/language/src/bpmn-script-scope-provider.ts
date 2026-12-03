@@ -103,18 +103,35 @@ function isFlowContainer(node: AstNode): node is FlowContainer {
 }
 
 /**
+ * The nearest process, subprocess or handler that `node` sits in, found by
+ * climbing from `node`'s parent. The routes of a subprocess hang off the
+ * subprocess node but belong to the flow around it, so they are climbed past.
+ */
+function nearestFlowContainer(node: AstNode): FlowContainer | undefined {
+  let child: AstNode = node;
+  for (
+    let parent = node.$container;
+    parent !== undefined;
+    child = parent, parent = parent.$container
+  ) {
+    if (!isFlowContainer(parent)) continue;
+    if (isSubProcess(parent) && child.$containerProperty === 'routes') continue;
+    return parent;
+  }
+  return undefined;
+}
+
+/**
  * Starts at `node.$container`. A hosted handler is skipped: its body compiles
- * into its host's container.
+ * into its host's container. The routes on a subprocess belong to the
+ * container around the subprocess.
  */
 export function enclosingFlowContainer(
   node: AstNode,
 ): FlowContainer | undefined {
-  let container = AstUtils.getContainerOfType(node.$container, isFlowContainer);
+  let container = nearestFlowContainer(node);
   while (container && isOnHandler(container) && container.host !== undefined) {
-    container = AstUtils.getContainerOfType(
-      container.$container,
-      isFlowContainer,
-    );
+    container = nearestFlowContainer(container);
   }
   return container;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { irToXml } from '../src/ir-to-xml.js';
 import { xmlToIr } from '../src/xml-to-ir.js';
-import type { FlowContainer } from '../src/ir/types.js';
+import { isGateway, type FlowContainer } from '../src/ir/types.js';
 import { ir } from './helpers/parse.js';
 
 const inProcess = (statements: string): string => `process P { ${statements} }`;
@@ -220,6 +220,67 @@ describe('astToIr: a path that stops', () => {
     ],
   ])('%s', async (_title, statements, expected) => {
     expect(shape(await ir(inProcess(statements)))).toEqual(expected);
+  });
+});
+
+describe('astToIr: a join that a stop leaves with one flow', () => {
+  const joinOf = async (statements: string) => {
+    const process = await ir(inProcess(statements));
+    const join = process.flowElements
+      .filter(isGateway)
+      .find((fe) => fe.id.endsWith('_join'));
+    return {
+      join: join && {
+        label: join.name,
+        asyncBefore: 'asyncBefore' in join ? join.asyncBefore : undefined,
+        listeners: join.executionListeners?.map((l) => l.event),
+      },
+      flows: process.sequenceFlows
+        .filter(
+          (f) => f.sourceRef.endsWith('_join') || f.targetRef.endsWith('_join'),
+        )
+        .map((f) => `${f.sourceRef} -> ${f.targetRef}`),
+    };
+  };
+
+  // Red when the pruned join takes its label, async flag or listeners with it
+  // again, which drops what the author wrote without a word.
+  it.each<[string, string, Awaited<ReturnType<typeof joinOf>>]>([
+    [
+      'a label keeps the join of a parallel',
+      'parallel (joinLabel: "Merged") { { user A stop } { user B } } user Z',
+      {
+        join: { label: 'Merged', asyncBefore: undefined, listeners: undefined },
+        flows: ['B -> Gateway_P_0_join', 'Gateway_P_0_join -> Z'],
+      },
+    ],
+    [
+      'an async flag keeps the join of an if',
+      'if (x) (joinAsyncBefore: true) { user A stop } else { user B } user Z',
+      {
+        join: { label: undefined, asyncBefore: true, listeners: undefined },
+        flows: ['B -> Gateway_P_0_join', 'Gateway_P_0_join -> Z'],
+      },
+    ],
+    [
+      'a join listener keeps the join of a parallel',
+      'parallel { on joinStart(class: "a.J") {} { user A stop } { user B } } user Z',
+      {
+        join: {
+          label: undefined,
+          asyncBefore: undefined,
+          listeners: ['start'],
+        },
+        flows: ['B -> Gateway_P_0_join', 'Gateway_P_0_join -> Z'],
+      },
+    ],
+    [
+      'a join with nothing configured is dropped and the flow runs on',
+      'parallel { { user A stop } { user B } } user Z',
+      { join: undefined, flows: [] },
+    ],
+  ])('%s', async (_title, statements, expected) => {
+    expect(await joinOf(statements)).toEqual(expected);
   });
 });
 

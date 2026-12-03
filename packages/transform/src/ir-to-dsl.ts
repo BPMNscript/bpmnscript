@@ -5579,7 +5579,7 @@ function codeDeclarations(process: BpmnProcess): {
             : [setting('code', quoteLiteral(decl.code))]),
           ...(decl.message === undefined
             ? []
-            : [setting('message', quoteLiteral(decl.message))]),
+            : [setting('message', quote(decl.message))]),
         ]),
     );
   };

@@ -349,6 +349,16 @@ describe('a field value with text around a template', () => {
       { name: 'subject', value: '${name} here', literal: true },
     ],
     [
+      'an escaped opener before a real one compiles to the expression that keeps the escape',
+      'field subject = "\\${a}-${b}"',
+      { name: 'subject', value: '\\${a}-${b}' },
+    ],
+    [
+      'a real opener before an escaped one compiles to the expression that keeps the escape',
+      'field subject = "${a}-\\#{b}"',
+      { name: 'subject', value: '${a}-\\#{b}' },
+    ],
+    [
       'text with no opener compiles to a plain value',
       'field subject = "Hello"',
       { name: 'subject', value: 'Hello' },

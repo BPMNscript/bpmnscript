@@ -12,6 +12,7 @@ import {
   summaryOf,
   validationOf,
 } from './helpers/modeler-rebuild.js';
+import { roundTrip, validationErrors } from './helpers/pipeline.js';
 
 const plain = (name: string, text: string): string =>
   `<operaton:field name="${name}" stringValue="${text}" />`;
@@ -122,6 +123,81 @@ it.each<[title: string, task: string, printed: string[], fields: Field[]]>([
       validation: [],
       rebuilt: fields,
       comparison: ['same', [['synthesized-ids'], ['derived-name']], []],
+    });
+  },
+);
+
+// Red when one escaped opener makes the whole field plain text: the compile
+// then writes `stringValue` and the engine never evaluates `${b}`.
+it('a field that escapes one opener and evaluates another compiles to the expression and prints back', async () => {
+  const run = await roundTrip(
+    [
+      'process p {',
+      '  service Step(type: "mail") {',
+      '    field to = "ops@example.com"',
+      '    field text = "Hi"',
+      '    field subject = "\\${a}-${b}"',
+      '  }',
+      '}',
+    ].join('\n'),
+  );
+
+  expect({
+    rebuilt: fieldsOf(run.xml),
+    printed: run.dsl.split('\n').filter((l) => l.includes('field subject')),
+    errors: await validationErrors(run.dsl),
+  }).toEqual({
+    rebuilt: [
+      TO_REBUILT,
+      ['text', 'stringValue', 'Hi'],
+      ['subject', 'expression', '\\${a}-${b}'],
+    ],
+    printed: ['    field subject = "\\\\${a}-${b}"'],
+    errors: [],
+  });
+});
+
+// The engine evaluates an error declaration's message, so a template in it is
+// written as it stands and `\${` is the text escape, as in a field. Red when
+// the print escapes a leading opener (the written template then reads back as
+// text) or the compile drops the backslash of an escaped one (the engine then
+// evaluates it).
+it.each<[title: string, written: string, message: string]>([
+  ['a template alone', 'message: "${reason}"', '${reason}'],
+  [
+    'text around a template',
+    'message: "Failed: ${reason}"',
+    'Failed: ${reason}',
+  ],
+  [
+    'an escaped opener, which the engine keeps as text',
+    'message: "\\${reason}"',
+    '\\${reason}',
+  ],
+  [
+    'an escaped opener beside a template',
+    'message: "\\${a}-${b}"',
+    '\\${a}-${b}',
+  ],
+])(
+  'an error message with %s reaches the engine as written and prints back',
+  async (_title, written, message) => {
+    const run = await roundTrip(
+      `process p { error BOOM(${written}) user A throw error(BOOM) }`,
+    );
+
+    expect({
+      declared: run.ir1.errorDecls,
+      exported: /operaton:errorMessage="([^"]*)"/.exec(run.xml)?.[1],
+      reimported: run.ir3.errorDecls,
+      printed: run.dsl.split('\n').filter((l) => l.includes('error BOOM')),
+      errors: await validationErrors(run.dsl),
+    }).toEqual({
+      declared: [{ name: 'BOOM', code: 'BOOM', message }],
+      exported: message,
+      reimported: [{ name: 'BOOM', code: 'BOOM', message }],
+      printed: [`  error BOOM(message: "${message.replace(/\\/g, '\\\\')}")`],
+      errors: [],
     });
   },
 );

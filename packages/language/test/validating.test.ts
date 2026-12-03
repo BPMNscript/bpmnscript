@@ -138,6 +138,7 @@ import {
   elseFailWordMessage,
   PARALLEL_ELSE_BESIDE_UNCONDITIONED_MESSAGE,
   PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE,
+  PARALLEL_ROUTE_TAIL_MESSAGE,
   PARALLEL_SECOND_ELSE_MESSAGE,
   PARAMETER_HOSTS_MESSAGE,
   PATTERN_LETTERS_MESSAGE,
@@ -2523,6 +2524,59 @@ checks('Validation - routes on a step', [
     `process p { var c: boolean var xs: json service C for each x in xs (class: "a.B") then { if (c) { user X } } }`,
     [],
   ],
+]);
+
+const ROUTES_PREFIX = 'process p { var c: boolean ';
+
+checks('Validation - routes that end a parallel branch', [
+  ...(
+    [
+      [
+        'two routes that carry on',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } { user D } } user W`,
+      ],
+      [
+        'an empty route beside one that carries on',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { } } } { user D } }`,
+      ],
+      [
+        'two routes beside a sibling branch that stops',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } { user D stop } }`,
+      ],
+      [
+        'routes that end in routes of their own',
+        `parallel { { ${ROUTES_STEP} then { if (c) { service E(class: "a.B") then { if (c) { user X } else { user Y } } } else { user Z stop } } } { user D } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `${title} at the end of a branch of an unconditioned parallel can deadlock its join`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [PARALLEL_ROUTE_TAIL_MESSAGE],
+  ]),
+  ...(
+    [
+      [
+        'one route carries on and the others stop',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y stop } } } { user D } } user W`,
+      ],
+      [
+        'a statement follows the routes',
+        `parallel { { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } user W } { user D } }`,
+      ],
+      [
+        'the branches of the parallel carry conditions',
+        `parallel { if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } if (c) { user D } }`,
+      ],
+      [
+        'the routes sit in a branch of an if inside the branch',
+        `parallel { { if (c) { ${ROUTES_STEP} then { if (c) { user X } else { user Y } } } else { user Q } } { user D } }`,
+      ],
+    ] as const
+  ).map(([title, construct]): Case => [
+    `routes at the end of a parallel branch are clean when ${title}`,
+    `${ROUTES_PREFIX}${construct} }`,
+    [],
+  ]),
 ]);
 
 checks('Validation - parallel branch heads', [

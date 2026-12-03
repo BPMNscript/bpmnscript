@@ -36,6 +36,7 @@ import {
   isIntermediateCatchEvent,
   isCodeDecl,
   isLiteralString,
+  isRawExpr,
   isLiteralBool,
   isLiteralNull,
   isLiteralInt,
@@ -396,7 +397,7 @@ function collectCodeDecls(
     into.set(code, {
       name: decl.name,
       code,
-      message: attrValue(settingsOf(decl.items), 'message'),
+      message: declaredMessage(decl.items),
     });
   }
 
@@ -2184,32 +2185,71 @@ function textParams(
     });
 }
 
-/** A `\${` or `\#{` in the source, the backslash not itself escaped. */
-const ESCAPED_OPENER = /(?<!\\)(?:\\\\)*\\[$#]\{/;
-
 /**
  * The engine evaluates a field holding an opener anywhere, so a quoted string
  * with one is an expression too. It stays text only where the source escaped
- * the opener (`"Hello \${x}"`); the parsed value has lost that backslash, so
+ * every opener (`"Hello \${x}"`); the parsed value has lost that backslash, so
  * the source text decides.
  */
 function readFieldInjections(params: AstIoParameter[]): FieldInjection[] {
-  return textParams(params, FIELD_DIRECTION).map(({ name, text, written }) => ({
-    name,
-    value: text,
-    ...(isLiteralString(written) &&
-    EXPRESSION_ANYWHERE.test(text) &&
-    keepsOpenerAsText(written, text)
-      ? { literal: true as const }
-      : {}),
-  }));
+  return textParams(params, FIELD_DIRECTION).map(
+    ({ name, text, written }): FieldInjection => {
+      if (
+        !(isLiteralString(written) || isRawExpr(written)) ||
+        !EXPRESSION_ANYWHERE.test(text)
+      ) {
+        return { name, value: text };
+      }
+      const escapes = openerEscapes(written, text);
+      if (escapes.length > 0 && escapes.every(Boolean)) {
+        return { name, value: text, literal: true };
+      }
+      return {
+        name,
+        value: escapes.some(Boolean) ? withEscapes(text, escapes) : text,
+      };
+    },
+  );
 }
 
-function keepsOpenerAsText(written: AstIoValue, text: string): boolean {
+/**
+ * Per opener of the value in order, whether the source escaped it. A value
+ * with no source is taken as written: an opener at its start is an expression.
+ */
+function openerEscapes(written: AstIoValue, text: string): boolean[] {
   const source = written.$cstNode?.text;
-  return source === undefined
-    ? EXPRESSION_OPEN.test(text)
-    : ESCAPED_OPENER.test(source);
+  if (source === undefined) {
+    return [isLiteralString(written) && EXPRESSION_OPEN.test(text)];
+  }
+  return [...source.matchAll(/(\\*)[$#]\{/g)].map(
+    ([, slashes]) => slashes!.length % 2 === 1,
+  );
+}
+
+/**
+ * The parsed value has lost the backslash of an escaped opener. In a field
+ * that also holds a real template the engine reads the text as one expression,
+ * where only a backslash keeps the escaped opener as text, so it goes back.
+ */
+function withEscapes(text: string, escapes: boolean[]): string {
+  let opener = 0;
+  return text.replace(/[$#]\{/g, (match) =>
+    escapes[opener++] ? `\\${match}` : match,
+  );
+}
+
+/**
+ * The engine evaluates an error's message, so it keeps the text as written
+ * and a `\${` stays the engine's escape for an opener that is text.
+ */
+function declaredMessage(items: ParenItem[]): string | undefined {
+  const value = settingsOf(items).find((s) => s.key === 'message')?.value;
+  if (value === undefined) return undefined;
+  const text = exprText(value);
+  return (isLiteralString(value) || isRawExpr(value)) &&
+    value.$cstNode !== undefined
+    ? withEscapes(text, openerEscapes(value, text))
+    : text;
 }
 
 function readExtensionProperties(
@@ -2442,7 +2482,9 @@ function attachTakeListeners(
  * it is not drawn. A join left with one flow after a branch stopped is not
  * drawn either: that flow stays open and continues straight into whatever
  * follows, as the original has no pass-through there. A one-in join with no
- * `stop` inside is kept, so a branch that ends at an `end` compiles as before.
+ * `stop` inside is kept, so a branch that ends at an `end` compiles as before,
+ * and so is one that carries a label, job settings or listeners, which the
+ * author wrote for it.
  */
 function closeJoin(
   builder: Builder,
@@ -2452,9 +2494,13 @@ function closeJoin(
   const incoming = builder.sequenceFlows.filter(
     (flow) => flow.targetRef === joinId,
   );
+  const join = builder.flowElements.find((fe) => fe.id === joinId);
+  const configured = Object.keys(join ?? {}).some(
+    (key) => key !== 'kind' && key !== 'id',
+  );
   const keep =
     incoming.length > 1 ||
-    (incoming.length === 1 && builder.stops === stopsBefore);
+    (incoming.length === 1 && (builder.stops === stopsBefore || configured));
   if (keep) return { exit: joinId };
 
   builder.flowElements.splice(
