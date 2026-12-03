@@ -91,7 +91,6 @@ The exporter and the printer write `binding`, `version`, `versionTag` and `tenan
 - Good, because a process call keeps its IR, so every reader of `calledElement` stays as it was.
 - Bad, because `case` and `process` are two spellings of one slot, and a reader who sees `call X(case: "k")` has to know the call starts a case.
 - Bad, because a case call bound by tag, which the engine deploys and fails on every run, is refused on import and cannot be carried.
-- Bad, because the version-tag attribute keeps its process name `calledElementVersionTag` on a case call, an irregularity the exporter has to know.
 
 ### Confirmation
 

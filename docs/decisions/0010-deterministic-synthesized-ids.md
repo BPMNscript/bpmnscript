@@ -109,7 +109,7 @@ The name obeys the rules of a step's name (an engine id, unique in the file, nev
 The printer writes the name only on a handler a boundary attaches to, and picks a free name when that handler's id is a minted form or clashes with another name; every other handler keeps its minted id and prints with no name.
 An element with a name slot keeps its id: a task, a sub-process, a start, an end, a single `await`, a named `throw` or `emit`, and a handler a boundary attaches to.
 
-A branch that ends its path with `stop` draws no flow to its join, and a join that fewer than two branches reach, as well as the merge of an `if` that fewer than two branches reach, is not minted.
+A branch that ends its path with `stop` draws no flow to its join, and a join, or the merge of an `if`, that a stop leaves with fewer than two branches is not minted.
 The ids of the gateways that remain keep their coordinates, since a coordinate comes from the statement's position.
 
 A name in backticks still becomes an id, so the validator holds a process or statement name to ASCII letters, digits, `_`, `-` and `.`, starting with a letter or `_` (`ENGINE_ID_TEXT`).

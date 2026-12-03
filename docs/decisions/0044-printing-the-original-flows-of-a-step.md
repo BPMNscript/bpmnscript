@@ -64,7 +64,7 @@ process notify-and-review {
 ```
 
 The step before `stop` has no outgoing flow.
-A `parallel` branch that stops draws no flow to the join, and a join, or an `if` merge, that fewer than two branches reach is not drawn.
+A `parallel` branch that stops draws no flow to the join, and a join, or an `if` merge, that a stop leaves with fewer than two branches is not drawn.
 The compiler mints no implicit end for a block whose last statement is `stop`.
 A wait state before it, a user task, a receive task or an `await`, is allowed: the path ends once the wait completes.
 `stop` is a hard keyword, so a variable named `stop` is written as `"${stop}"`.
@@ -123,7 +123,7 @@ A conditioned flow leaving an event, and several unconditioned flows leaving a s
 
 The `'stop'` tables in `packages/language/test/validating.test.ts` pin where `stop` is accepted and each refusal with its message, and the routes tables pin the condition, `else` and repetition rules.
 `packages/transform/test/stop-and-routes.test.ts` pins the flows the compiler draws for a stopped path and for routes, and the exported XML.
-`tests/step-routes.round-trip.test.ts` and `tests/dead-end-chains.round-trip.test.ts` import a hand-written model, print it, re-parse and validate the printed source, and compare it with the original.
+`tests/step-routes.round-trip.test.ts` and `tests/stopped-paths.round-trip.test.ts` import a hand-written model, print it, re-parse and validate the printed source, and compare it with the original.
 `tests/e2e/disjoint-routes.test.ts` and `tests/e2e/guard-routes.test.ts` run an original and its rebuild on a real Operaton engine and compare the routes taken.
 
 ## More Information

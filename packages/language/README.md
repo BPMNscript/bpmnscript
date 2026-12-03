@@ -842,7 +842,8 @@ process check-and-book {
 The engine leaves an activity through every flow whose condition holds, so both `Approve` and `NotifyManager` run for a large amount and a vip.
 A branch with no condition always runs, and `else` runs only when no condition held.
 When no condition holds and there is no `else`, the engine stops the run with an error.
-A branch that does not end its path carries on at the statement after the step, with no join gateway, so `Archive` follows each branch above.
+A branch that does not end its path carries on at the statement after the step, with no join gateway, so that statement runs once for each route taken: `Archive` runs twice for a large amount and a vip.
+Inside a loop, each taken route runs on to the loop's check and re-enters the loop.
 `then` is a reserved word.
 
 Any activity takes the block: `user`, `service`, `script`, `step`, `send`, `receive`, `decide`, `call`, `subprocess` and `attempt`, after its parens and braces, and after its body for the last two.

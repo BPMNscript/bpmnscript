@@ -10265,14 +10265,6 @@ describe('xmlToIr: error and message roots', () => {
 describe('xmlToIr: a shape the engine deploys and then fails on every run is refused', () => {
   const task = (tag: string, attrs: string, children = ''): string =>
     oneNodeDoc(tag, { attrs, children });
-  const listener = (tag: string, kind: string, attrs: string): string =>
-    task(
-      tag,
-      '',
-      extensionElements(
-        `        <operaton:${kind} event="${kind === 'taskListener' ? 'create' : 'start'}" ${attrs} />`,
-      ),
-    );
   const formField = (fieldXml: string): string =>
     task('userTask', '', extensionElements(formOn(fieldXml)));
   const extension = (detail: string, ...notes: string[]) =>
@@ -10300,23 +10292,17 @@ describe('xmlToIr: a shape the engine deploys and then fails on every run is ref
 
   it.each<RefusalRow>([
     [
-      'a class on an execution listener that is a template',
-      listener('task', 'executionListener', 'class="${x}"'),
+      'a class on a flow listener that is a template, which runs only when the flow is taken',
+      operatonDoc`    <bpmn:startEvent id="S" />
+    <bpmn:endEvent id="E" />
+    <bpmn:sequenceFlow id="F" sourceRef="S" targetRef="E">${extensionElements(
+      '        <operaton:executionListener event="take" class="${x}" />',
+    )}</bpmn:sequenceFlow>`,
       UnsupportedExtensionFormError,
       extension(
         "an 'operaton:executionListener' has 'class=\"${x}\"', a class name holding an expression",
         CLASS_HOLDS_EXPRESSION,
-      ),
-    ],
-    [
-      'a variable mapping class that is a template',
-      task(
-        'callActivity',
-        'calledElement="x" operaton:variableMappingClass="${bean}"',
-      ),
-      UnsupportedCallActivityError,
-      "call activity 'T' cannot be imported: 'operaton:variableMappingClass=\"${bean}\"', a class name holding an expression\n" +
-        `${CLASS_HOLDS_EXPRESSION}\n${CALL_FORMS}`,
+      ).replace("on 'T'", "on 'F'"),
     ],
     ...[
       ['an empty variable mapping class', 'operaton:variableMappingClass=""'],
@@ -10869,6 +10855,33 @@ describe('xmlToIr: an element that fails every time it runs is refused with its 
         task('businessRuleTask', 'operaton:class="com.#{pkg}.Rules"'),
         "business rule task 'T'",
         'com.#{pkg}.Rules',
+      ],
+      [
+        'a variable mapping class on a call activity',
+        task(
+          'callActivity',
+          'calledElement="x" operaton:variableMappingClass="${pkg}.Mapper"',
+        ),
+        "call activity 'T'",
+        '${pkg}.Mapper',
+      ],
+      [
+        'an execution listener on start',
+        listener('task', 'executionListener', 'class="${x}"'),
+        "the execution listener on 'T'",
+        '${x}',
+      ],
+      [
+        'an execution listener on end',
+        task(
+          'userTask',
+          '',
+          extensionElements(
+            '        <operaton:executionListener event="end" class="${x}" />',
+          ),
+        ),
+        "the execution listener on 'T'",
+        '${x}',
       ],
       [
         'a thrown message',

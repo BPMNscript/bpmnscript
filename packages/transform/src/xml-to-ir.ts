@@ -4596,6 +4596,7 @@ function readCallVariableMapper(
     `call activity '${id}'`,
     'variable mapping delegate expression',
   );
+  refuseClassHoldingExpression(mapper, id, `call activity '${id}'`);
   const unrunnable = unrunnableCodeBinding(
     mapper,
     `operaton:${VARIABLE_MAPPING_ATTR_BY_KIND[mapper.kind]}`,
@@ -9864,11 +9865,16 @@ function resolveListenerBinding(
       ownerId,
       `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
     );
-    if (!isExecutionListener && runsEveryTime) {
+    // A flow's `take` listener runs only when the flow is taken, so it keeps
+    // its ordinary refusal.
+    const onFlow = (spec.events as readonly string[]).includes(
+      FLOW_LISTENER_EVENT,
+    );
+    if (runsEveryTime && !onFlow) {
       refuseClassHoldingExpression(
         binding,
         ownerId,
-        `the task listener on '${ownerId}'`,
+        `the ${isExecutionListener ? 'execution' : 'task'} listener on '${ownerId}'`,
       );
     }
     const unrunnable = unrunnableCodeBinding(binding, binding.kind);
