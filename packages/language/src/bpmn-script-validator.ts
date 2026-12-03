@@ -156,6 +156,9 @@ import {
   BUSINESS_RULE_BINDING_KEYS,
   CALL_BINDING_VALUES,
   CALL_MAPPER_KEY_BY_KIND,
+  CALL_TARGET_KEYS,
+  TENANT_KEY,
+  VERSION_TAG_KEY,
   MAPPING_DIRECTIONS,
   CATCH_TRIGGERS,
   CONDITION_TRIGGER_KEYS,
@@ -327,6 +330,10 @@ export function registerValidationChecks(services: BpmnScriptServices) {
   registry.register(checks, validator);
 }
 
+const CALL_MAPPER_KEYS: readonly string[] = Object.values(
+  CALL_MAPPER_KEY_BY_KIND,
+);
+
 type VersionPinnedElement =
   CallActivity | BusinessRuleTask | UserTask | StartEvent;
 
@@ -352,7 +359,7 @@ export const NON_VARIABLE_ATTR_KEYS: ReadonlySet<string> = new Set([
   'formRef',
   ...BUSINESS_RULE_BINDING_KEYS,
   ...DECISION_MODIFIER_KEYS,
-  'process',
+  ...CALL_TARGET_KEYS,
   ...USER_TASK_VERBATIM_KEYS.filter((key) => key !== USER_TASK_PRIORITY_KEY),
   ...engineSpellings('retryCycle'),
   'resultVariable',
@@ -746,7 +753,42 @@ export const MAP_DECISION_RESULT_UNREAD_MESSAGE = diagnosticText(
 export const decisionModifierMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no 'decision' beside it`,
-    "note: the engine reads 'binding', 'version', and 'mapDecisionResult' only on a step that evaluates a decision table",
+    `note: the engine reads ${formatWordList(DECISION_MODIFIER_KEYS)} only on a step that evaluates a decision table`,
+  );
+
+export const CALL_TARGET_MISSING_MESSAGE = diagnosticText(
+  "this call has no 'process' or 'case' setting naming what it starts",
+  `help: add 'process: "<id>"' or 'case: "<key>"'`,
+);
+
+export const CALL_TARGET_BOTH_MESSAGE = diagnosticText(
+  "this call names both a 'process' and a 'case'",
+  'help: a call starts one thing, so keep one of them',
+);
+
+export const caseCallMapperMessage = (key: string) =>
+  diagnosticText(
+    `setting '${key}' has no effect on a call to a case`,
+    'note: Operaton runs no mapper on a case call',
+  );
+
+export const CASE_VERSION_TAG_MESSAGE = diagnosticText(
+  'a call to a case cannot pin a version tag',
+  'note: Operaton looks a case up by key, deployment or version, never by tag',
+);
+
+export const TENANT_BESIDE_DEPLOYMENT_MESSAGE = diagnosticText(
+  "setting 'tenant' has no effect beside 'binding: deployment'",
+  "note: a deployment binding finds the definition in the caller's deployment, whatever its tenant",
+);
+
+export const versionTagClashMessage = (
+  subject: string,
+  written: readonly string[],
+) =>
+  diagnosticText(
+    `${subject} combines ${formatWordList(written)}`,
+    `help: write one of 'version: <number>', 'versionTag: "<tag>"', or a 'binding' mode`,
   );
 
 export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
@@ -1022,6 +1064,13 @@ const EMPTY_BINDING_NOUN: Readonly<Record<string, string>> = {
   topic: 'topic a worker subscribes to',
   decision: 'decision table to evaluate',
   process: 'process to start',
+  case: 'case to start',
+};
+
+/** What each pin setting names, for the refusal of an empty one. */
+const EMPTY_PIN_NOUN: Readonly<Record<string, string>> = {
+  [TENANT_KEY]: 'tenant that owns the definition',
+  [VERSION_TAG_KEY]: 'version tag to pin',
 };
 
 export const literalElBindingMessage = (key: string) =>
@@ -1432,8 +1481,17 @@ const FORM_PROPERTY_VALUE_RULES: Readonly<Record<string, ValueShapeRule>> = {
   [DATE_PATTERN_KEY]: datePatternShape,
 };
 
+/**
+ * The text of a slot the engine reads as written. A quoted string opening with
+ * `${` or `#{` parses as a template, but the engine stores it as plain text.
+ */
+function plainTextOf(value: Expr | undefined): string | undefined {
+  if (isLiteralString(value)) return value.value;
+  return isRawExpr(value) ? value.raw : undefined;
+}
+
 const headerLiteral: ValueShapeRule = (key, value) =>
-  isLiteralString(value) ? undefined : headerLiteralMessage(key);
+  plainTextOf(value) === undefined ? headerLiteralMessage(key) : undefined;
 
 /** A rule whose findings differ in severity says which each one is. */
 type SeverityRule = (
@@ -1458,12 +1516,14 @@ const historyTimeToLive: SeverityRule = (_key, value) =>
       ? ['warning', NO_HISTORY_TIME_TO_LIVE_MESSAGE]
       : ['error', HISTORY_TIME_TO_LIVE_MESSAGE];
 
-const versionTag: ValueShapeRule = (_key, value) =>
-  !isLiteralString(value)
+const versionTag: ValueShapeRule = (_key, value) => {
+  const text = plainTextOf(value);
+  return text === undefined
     ? VERSION_TAG_LITERAL_MESSAGE
-    : value.value.length > VERSION_TAG_MAX_LENGTH
+    : text.length > VERSION_TAG_MAX_LENGTH
       ? VERSION_TAG_LENGTH_MESSAGE
       : undefined;
+};
 
 /** A bare name is an id; a template is stored as text, so it only warns. */
 const candidateStarters: SeverityRule = (key, value) =>
@@ -3771,6 +3831,7 @@ export class BpmnScriptValidator {
     }
     this.checkDecisionModifiers(task, accept);
     this.checkVersionPin(task, 'a decision step', accept);
+    this.checkCallablePin(task, 'a decision step', accept);
     this.checkDecisionResultMapping(task, accept);
   };
 
@@ -5485,24 +5546,102 @@ export class BpmnScriptValidator {
     accept: ValidationAcceptor,
   ): void => {
     this.checkAttributeBlock(call, accept);
-    this.checkCallProcessAttribute(call, accept);
+    this.checkCallTarget(call, accept);
     this.checkVersionPin(call, 'a call', accept);
+    this.checkCallablePin(call, 'a call', accept);
     this.checkCallMapperExclusion(call, accept);
   };
 
-  private checkCallProcessAttribute(
+  /** A case call has no mapper to run and no version tag to look up. */
+  private checkCallTarget(
     call: CallActivity,
     accept: ValidationAcceptor,
   ): void {
-    if (settingsOf(call.items).some((a) => a.key === 'process')) return;
-    accept(
-      'error',
-      diagnosticText(
-        "this call has no 'process' setting naming the process it starts",
-        `help: add 'process: "<id>"'`,
-      ),
-      { node: call, property: 'name' },
+    const settings = settingsOf(call.items);
+    const writes = (key: string) => settings.some((a) => a.key === key);
+    const [process, caseKey] = CALL_TARGET_KEYS.map(writes);
+    if (process && caseKey) {
+      accept('error', CALL_TARGET_BOTH_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    } else if (!process && !caseKey) {
+      accept('error', CALL_TARGET_MISSING_MESSAGE, {
+        node: call,
+        property: 'name',
+      });
+    }
+    if (!caseKey) return;
+    for (const attr of settings) {
+      if (attr.key === VERSION_TAG_KEY) {
+        accept('error', CASE_VERSION_TAG_MESSAGE, {
+          node: attr,
+          property: 'key',
+        });
+      } else if (CALL_MAPPER_KEYS.includes(attr.key)) {
+        accept('error', caseCallMapperMessage(attr.key), {
+          node: attr,
+          property: 'key',
+        });
+      }
+    }
+  }
+
+  /**
+   * `versionTag` selects the version-tag binding by itself, so it excludes
+   * `binding` and `version`. `tenant` and `versionTag` are text or a template,
+   * never empty.
+   */
+  private checkCallablePin(
+    owner: CallActivity | BusinessRuleTask,
+    subject: string,
+    accept: ValidationAcceptor,
+  ): void {
+    const settings = settingsOf(owner.items);
+    const find = (key: string) => settings.find((a) => a.key === key);
+    const clashing = ['binding', 'version', VERSION_TAG_KEY].filter(
+      (key) => find(key) !== undefined,
     );
+    if (clashing.includes(VERSION_TAG_KEY) && clashing.length > 1) {
+      accept('error', versionTagClashMessage(subject, clashing), {
+        node: owner,
+        property: 'name',
+      });
+    }
+
+    const tenant = find(TENANT_KEY);
+    const binding = find('binding');
+    if (
+      tenant !== undefined &&
+      binding !== undefined &&
+      bindingValueText(binding.value) === 'deployment'
+    ) {
+      accept('warning', TENANT_BESIDE_DEPLOYMENT_MESSAGE, {
+        node: tenant,
+        property: 'key',
+      });
+    }
+
+    for (const key of [TENANT_KEY, VERSION_TAG_KEY]) {
+      const attr = find(key);
+      if (attr === undefined) continue;
+      const target = { node: attr, property: 'value' } as const;
+      if (!isLiteralString(attr.value) && !isRawExpr(attr.value)) {
+        accept('error', textValueShapeMessage(key), target);
+      } else if (
+        isLiteralString(attr.value) &&
+        attr.value.value.trim() === ''
+      ) {
+        accept(
+          'error',
+          diagnosticText(
+            `setting '${key}' is empty`,
+            `help: name the ${EMPTY_PIN_NOUN[key]}`,
+          ),
+          target,
+        );
+      }
+    }
   }
 
   /** Bare `version` parses as a variable reference, quoted as a string; both read the same text. */
@@ -5555,7 +5694,7 @@ export class BpmnScriptValidator {
   ): void {
     checkAtMostOneBinding(
       settingsOf(call.items),
-      Object.values(CALL_MAPPER_KEY_BY_KIND),
+      CALL_MAPPER_KEYS,
       'a call',
       { node: call, property: 'name' },
       accept,
@@ -6298,13 +6437,13 @@ export class BpmnScriptValidator {
           node: setting,
           property: 'key',
         });
-      } else if (!isLiteralString(setting.value)) {
+      } else if (plainTextOf(setting.value) === undefined) {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is not a quoted string`,
           { node: setting, property: 'value' },
         );
-      } else if (setting.value.value.length === 0) {
+      } else if (plainTextOf(setting.value) === '') {
         accept(
           'error',
           `the ${setting.key} of an ${decl.kind} declaration is empty`,

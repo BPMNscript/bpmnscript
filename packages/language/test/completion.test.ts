@@ -995,6 +995,16 @@ describe('the completions offered at a caret', () => {
       'process p {\n  decide D(connector: "http-connector") {\n    |\n  }\n}',
       CONNECTOR_BLOCK_MEMBERS,
     ],
+    [
+      'a connector-bound emitted message block offers request and response too',
+      'process p {\n  user A\n  emit message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS,
+    ],
+    [
+      'a connector-bound thrown message block offers request and response beside the input direction',
+      'process p {\n  user A\n  throw message("M", connector: "c") {\n    |\n  }\n}',
+      CONNECTOR_BLOCK_MEMBERS.filter(([label]) => label !== 'output'),
+    ],
     // The same brace opens the body, so the body position offers no member.
     [
       'a subprocess body offers the statements and no member',
@@ -1330,6 +1340,7 @@ const REQUIRED_BINDINGS = new Set([
   'connector',
   'decision',
   'process',
+  'case',
 ]);
 
 const binds = ([label]: Item) => REQUIRED_BINDINGS.has(label);

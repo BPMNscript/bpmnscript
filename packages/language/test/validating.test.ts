@@ -23,6 +23,10 @@ import {
   cancelEndWithoutHandlerMessage,
   cancelHandlerWithoutEndMessage,
   candidateStarterMessage,
+  CALL_TARGET_BOTH_MESSAGE,
+  CALL_TARGET_MISSING_MESSAGE,
+  CASE_VERSION_TAG_MESSAGE,
+  caseCallMapperMessage,
   catchTriggerMessage,
   COMPENSATE_TYPO_MESSAGE,
   COMPENSATION_ALONGSIDE_MESSAGE,
@@ -41,6 +45,7 @@ import {
   createBpmnScriptServices,
   DEAD_LOOP_MESSAGE,
   decisionModifierMessage,
+  diagnosticText,
   DECLARATION_SETTINGS_ONLY_MESSAGE,
   declarationTemplateMessage,
   declarationWithoutDstMessage,
@@ -163,6 +168,7 @@ import {
   startMessageExpressionMessage,
   startTriggerMessage,
   templateAsClassMessage,
+  TENANT_BESIDE_DEPLOYMENT_MESSAGE,
   throwTriggerMessage,
   TIMER_PAYLOAD_MESSAGE,
   timerJobKeyTwiceMessage,
@@ -182,6 +188,7 @@ import {
   START_FORM_VERSION_EXPRESSION_MESSAGE,
   VERSION_TAG_LENGTH_MESSAGE,
   VERSION_TAG_LITERAL_MESSAGE,
+  versionTagClashMessage,
 } from '@bpmn-script/language';
 import {
   BLOCK_HOSTS,
@@ -360,7 +367,7 @@ const unquotedText = (key: string) =>
   'help: put the value in quotes';
 const SERVICE_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', or 'connector'`;
 const DECISION_BINDINGS = `'class', 'expression', 'delegate', 'topic', 'type', 'connector', or 'decision'`;
-/** No `type` or `connector`: a thrown message has no member block for a built-in behaviour's fields or a connector's parameters. */
+/** No `type`: a thrown message has no member block for a built-in behaviour's fields. */
 const THROW_BINDINGS = `'class', 'expression', 'delegate', 'topic', or 'connector'`;
 const LISTENER_BINDINGS = `'class', 'expression', or 'delegate'`;
 const scriptListenerBindingConflict = (subject: string) =>
@@ -466,9 +473,6 @@ const reservedWord = (word: string) =>
   `'${word}' is a reserved word and cannot be a plain name here\n` +
   `help: to refer to a variable named '${word}', write the quoted raw expression "\${${word}}"`;
 
-const CALL_PROCESS_REQUIRED =
-  "this call has no 'process' setting naming the process it starts\n" +
-  'help: add \'process: "<id>"\'';
 const BINDING_VALUE = "setting 'binding' must be 'latest' or 'deployment'";
 const BINDING_IS_VERSION =
   "'binding: version' is not a binding mode\n" +
@@ -3713,7 +3717,7 @@ checks('Validation - call activities', [
 }`,
     [
       warn(undeclared('callerVar')),
-      CALL_PROCESS_REQUIRED,
+      CALL_TARGET_MISSING_MESSAGE,
       emptyBinding('process', 'process to start'),
       BINDING_IS_VERSION,
       BINDING_VALUE,
@@ -6311,11 +6315,6 @@ checks('Validation - process header value shapes', [
     [HISTORY_TIME_TO_LIVE_MESSAGE],
   ],
   [
-    'a versionTag template is stored as its own text, so it is refused',
-    header('versionTag: "${v}"'),
-    [VERSION_TAG_LITERAL_MESSAGE],
-  ],
-  [
     'a number in versionTag asks for quotes',
     header('versionTag: 3'),
     [VERSION_TAG_LITERAL_MESSAGE],
@@ -6341,8 +6340,8 @@ checks('Validation - process header value shapes', [
     [booleanShapeMessage('isStartableInTasklist')],
   ],
   [
-    'a header label or documentation is a quoted string, never a number or a template',
-    header('label: 3, documentation: "${d}"'),
+    'a header label or documentation is a quoted string, never a number or a bare word',
+    header('label: 3, documentation: foo'),
     [headerLiteralMessage('label'), headerLiteralMessage('documentation')],
   ],
   [
@@ -7076,3 +7075,259 @@ checks('Validation - variableEvents on a process start has no effect', [
     [],
   ],
 ]);
+
+const inProcess = (steps: string) => `process p { var tag: string ${steps} }`;
+
+checks(
+  'Validation - a call names one callee and pins it as the engine can resolve',
+  [
+    ...(
+      [
+        [
+          'a case call pinned by version with a tenant is clean',
+          'call C(case: "k", version: 2, tenant: "t")',
+          [],
+        ],
+        [
+          'a process call pinned by a version tag template is clean',
+          'call C(process: "p", versionTag: "${tag}")',
+          [],
+        ],
+        [
+          'a call pinned by latest with a tenant is clean',
+          'call C(process: "p", binding: latest, tenant: "${tag}")',
+          [],
+        ],
+        [
+          'a call naming neither a process nor a case is refused',
+          'call C(binding: latest)',
+          [CALL_TARGET_MISSING_MESSAGE],
+        ],
+        [
+          'a call naming both a process and a case is refused',
+          'call C(process: "p", case: "k")',
+          [CALL_TARGET_BOTH_MESSAGE],
+        ],
+        [
+          'an empty case key is refused as an empty process is',
+          'call C(case: "")',
+          [emptyBinding('case', 'case to start')],
+        ],
+        [
+          'a mapper class beside a case is refused',
+          'call C(case: "k", mapper: "a.B")',
+          [caseCallMapperMessage('mapper')],
+        ],
+        [
+          'a mapper delegate beside a case is refused',
+          'call C(case: "k", mapperDelegate: "${tag}")',
+          [caseCallMapperMessage('mapperDelegate')],
+        ],
+        [
+          'a version tag beside a case is refused',
+          'call C(case: "k", versionTag: "v")',
+          [CASE_VERSION_TAG_MESSAGE],
+        ],
+        [
+          'a version tag beside a binding is refused',
+          'call C(process: "p", binding: latest, versionTag: "v")',
+          [versionTagClashMessage('a call', ['binding', 'versionTag'])],
+        ],
+        [
+          'a version tag beside a version is refused',
+          'call C(process: "p", version: 2, versionTag: "v")',
+          [versionTagClashMessage('a call', ['version', 'versionTag'])],
+        ],
+        [
+          'a tenant beside a deployment binding is dropped with a warning',
+          'call C(process: "p", binding: deployment, tenant: "t")',
+          [warn(TENANT_BESIDE_DEPLOYMENT_MESSAGE)],
+        ],
+        [
+          'an empty tenant is refused',
+          'call C(process: "p", tenant: "")',
+          [emptyBinding('tenant', 'tenant that owns the definition')],
+        ],
+        [
+          'a blank version tag is refused',
+          'call C(process: "p", versionTag: " ")',
+          [emptyBinding('versionTag', 'version tag to pin')],
+        ],
+        [
+          'a bare word tenant and version tag are refused',
+          'call C(process: "p", tenant: acme, versionTag: stable)',
+          [unquotedText('tenant'), unquotedText('versionTag')],
+        ],
+      ] as Array<[title: string, steps: string, expected: string[]]>
+    ).map(([title, steps, expected]): Case => [
+      title,
+      inProcess(steps),
+      expected,
+    ]),
+    [
+      'a decision pinned by version tag and tenant is clean',
+      inProcess('decide D(decision: "r", versionTag: "v", tenant: "t")'),
+      [],
+    ],
+    ...(
+      [
+        [
+          'a decision version tag beside a binding is refused',
+          'decide D(decision: "r", binding: latest, versionTag: "v")',
+          [
+            versionTagClashMessage('a decision step', [
+              'binding',
+              'versionTag',
+            ]),
+          ],
+        ],
+        [
+          'a decision tenant beside a deployment binding is dropped with a warning',
+          'decide D(decision: "r", binding: deployment, tenant: "t")',
+          [warn(TENANT_BESIDE_DEPLOYMENT_MESSAGE)],
+        ],
+        [
+          'an empty decision tenant is refused',
+          'decide D(decision: "r", tenant: "")',
+          [emptyBinding('tenant', 'tenant that owns the definition')],
+        ],
+        [
+          'a tenant on a decision bound by code is read by nothing',
+          'decide D(class: "a.B", tenant: "t")',
+          [decisionModifierMessage('tenant')],
+        ],
+        [
+          'a version tag on a decision bound by code is read by nothing',
+          'decide D(class: "a.B", versionTag: "v")',
+          [decisionModifierMessage('versionTag')],
+        ],
+      ] as Array<[title: string, steps: string, expected: string[]]>
+    ).map(([title, steps, expected]): Case => [
+      title,
+      inProcess(steps),
+      expected,
+    ]),
+  ],
+);
+
+checks(
+  'Validation - a thrown message bound with a connector takes request and response lines',
+  [
+    ...(
+      [
+        ['throw', 'a throw statement'],
+        ['emit', 'an emit statement'],
+      ] as const
+    ).flatMap(([keyword, subject]): Case[] => [
+      [
+        `${keyword} message with a connector and its lines is clean`,
+        `process p { ${keyword} message("M", connector: "c") { request a = 1 response r = "\${response}" } }`,
+        [],
+      ],
+      [
+        `${keyword} message bound to a class refuses a request line`,
+        `process p { ${keyword} message("M", class: "a.B") { request a = 1 } }`,
+        [connectorBindingMessage(subject, 'request', ['class'])],
+      ],
+      [
+        `${keyword} message bound to a topic refuses a response line`,
+        `process p { ${keyword} message("M", topic: "t") { response r = "x" } }`,
+        [connectorBindingMessage(subject, 'response', ['topic'])],
+      ],
+      [
+        `${keyword} message with a connector and a class declares two bindings`,
+        `process p { ${keyword} message("M", connector: "c", class: "a.B") }`,
+        [
+          bindingConflict(
+            keyword === 'throw' ? 'a thrown message' : 'an emitted message',
+            'connector, class',
+            THROW_BINDINGS,
+          ),
+        ],
+      ],
+      [
+        `${keyword} message with a connector refuses a field line`,
+        `process p { ${keyword} message("M", connector: "c") { field f = "x" } }`,
+        [fieldBindingMessage(subject, ['connector'], THROW_FIELD_BINDINGS)],
+      ],
+      [
+        `${keyword} message with an empty connector id is refused`,
+        `process p { ${keyword} message("M", connector: "") }`,
+        [EMPTY_CONNECTOR_ID_MESSAGE],
+      ],
+      [
+        `${keyword} signal does not take a connector`,
+        `process p { ${keyword} signal("S", connector: "c") }`,
+        [
+          diagnosticText(
+            `setting 'connector' is not valid on ${keyword === 'throw' ? 'a thrown' : 'an emitted'} signal`,
+            'note: an implementation is what makes the engine send a message, so only a message carries one',
+          ),
+        ],
+      ],
+    ]),
+  ],
+);
+
+checks('Validation - a repetition element in backticks declares its variable', [
+  [
+    'the body reads an element written in backticks by its plain name',
+    'process p { var lines: json user U for each `line` in lines { input x = line } }',
+    [],
+  ],
+  [
+    'a body reads no element name when the clause declares none',
+    'process p { var lines: json user U for each in lines { input x = line } }',
+    [warn(undeclared('line'))],
+  ],
+  [
+    'a reserved word is a legal element name, documented like any other',
+    'process p { var users: json user R for each `user` in users (eachDocumentation: "d") }',
+    [],
+  ],
+]);
+
+checks(
+  'Validation - a plain-text slot keeps a leading opener as literal text',
+  [
+    ...(
+      [
+        [
+          'a process header label and documentation holding an opener',
+          'process p(label: "${x}", documentation: "${d}") { start S }',
+          [],
+        ],
+        [
+          'a process header version tag holding an opener',
+          'process p(versionTag: "${x}") { start S }',
+          [],
+        ],
+        [
+          'a process header version tag holding an opener still has the column length',
+          `process p(versionTag: "\${${'v'.repeat(63)}") { start S }`,
+          [VERSION_TAG_LENGTH_MESSAGE],
+        ],
+        [
+          'a process header label that is a number stays refused',
+          'process p(label: 3) { start S }',
+          [headerLiteralMessage('label')],
+        ],
+        [
+          'an error declaration code and message holding an opener',
+          'process p { error E(code: "${x}", message: "${m}") start S }',
+          [],
+        ],
+        [
+          'an escalation declaration code holding an opener',
+          'process p { escalation E(code: "${x}") start S }',
+          [],
+        ],
+        [
+          'an error declaration code that is a bare word stays refused',
+          'process p { error E(code: FOO) start S }',
+          [declarationNotAString('error', 'code')],
+        ],
+      ] as Array<[title: string, source: string, expected: string[]]>
+    ).map(([title, source, expected]): Case => [title, source, expected]),
+  ],
+);
