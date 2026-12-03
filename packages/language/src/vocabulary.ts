@@ -84,6 +84,10 @@ export function diagnosticText(
   return [headline, ...details.filter((line) => !!line)].join('\n');
 }
 
+/** `u` opens only `user task`, which takes `a`. */
+export const withArticle = (noun: string): string =>
+  `${/^'?[aeio]/i.test(noun) ? 'an' : 'a'} ${noun}`;
+
 /**
  * Where `BpmnParse.parseThrowCompensateEventDefinition` looks a compensation
  * target up, shared by the linker and the importer.
@@ -758,7 +762,7 @@ export function declarationSourceWithoutDst(
 }
 
 export const DECLARATION_WITHOUT_DST_NOTE =
-  "note: the engine writes the starting value under the name in 'dst' alone, so the task fails each time it starts";
+  "note: Operaton writes the starting value only under the name in 'dst', so the task fails whenever it starts";
 
 /**
  * `link` copies the variable `src` names and looks up a null name when `src`
@@ -771,7 +775,7 @@ export function declarationLinkWithoutSrc(
 }
 
 export const DECLARATION_LINK_WITHOUT_SRC_NOTE =
-  "note: 'link' copies the variable named in 'src', so without it the task fails each time it starts";
+  "note: 'link' copies the variable named in 'src', so without it the task fails whenever it starts";
 
 /** The declaration settings the engine evaluates as an expression; the rest it reads as text. */
 export const VARIABLE_DECLARATION_EXPRESSION_KEYS = [
@@ -907,6 +911,9 @@ export function unquoteName(quoted: string): string {
  * validates against `BPMN20.xsd`, whose `xsd:ID` admits no `:`.
  */
 export const ENGINE_ID_TEXT = /^[A-Za-z_][\w.-]*$/;
+
+export const ENGINE_ID_NOTE =
+  "note: an id starts with a letter or '_' and holds only ASCII letters, digits, '_', '-', and '.'";
 
 /**
  * `StringUtil.isExpression`: an opening at the start only. An opening further
@@ -1701,7 +1708,7 @@ export function parameterDirectionsFor(
 /** Apart because `attempt` shares the `SubProcess` AST type the rules are keyed by. */
 export const ATTEMPT_BLOCK_RULE: AttributeBlockRule = {
   ...ATTRIBUTE_BLOCK_RULES.SubProcess,
-  description: 'an attempt block',
+  description: "an 'attempt' block",
 };
 
 export function attributeBlockRuleOf(

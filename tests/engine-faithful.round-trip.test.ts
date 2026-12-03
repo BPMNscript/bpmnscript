@@ -287,8 +287,8 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ["warning: script task 'T' has an unsupported language tag 'cobol'"],
       [
         carriedAsWritten(
-          "script on 'T' names the language 'cobol', which BPMNscript has no fence alias for\n" +
-            'note: it was imported as written, and the printed script draws a warning there',
+          "script language 'cobol' on 'T' was imported as written\n" +
+            'note: BPMNscript has no fence alias for it',
         ),
       ],
     ],
@@ -303,9 +303,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           '    <bpmn:sequenceFlow id="F2" sourceRef="A" targetRef="B" />\n' +
           '    <bpmn:sequenceFlow id="F3" sourceRef="B" targetRef="E" />',
       ),
-      [
-        "warning: form field 'x' is typed 'number', but 'x' is already declared as 'string'",
-      ],
+      ["warning: form field 'x' is typed 'number' here and 'string' elsewhere"],
     ],
     [
       'an empty expression on an execution listener',
@@ -317,7 +315,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       [
         carriedAsWritten(
           "an 'operaton:executionListener' on 'T' has 'expression=\"\"'\n" +
-            'note: Operaton evaluates the empty text rather than refusing it, and the rebuilt document carries it',
+            'note: Operaton evaluates the empty text and does nothing',
         ),
       ],
     ],
@@ -340,8 +338,8 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
       ],
       [
         carriedAsWritten(
-          "the engine cannot use default 'yes' on form field 'ok' of 'T' as written\n" +
-            'note: Operaton reads this text as false on every render of the form, so the printed script draws a warning at the field',
+          "default 'yes' on form field 'ok' of 'T' cannot be used by Operaton\n" +
+            'note: Operaton reads this text as false whenever it renders the form',
         ),
       ],
     ],
@@ -360,12 +358,12 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           elementId: 'T',
           category: 'rewritten' as const,
           message:
-            `injected field '${name}' on 'T' is rewritten from an 'operaton:string' child to a 'stringValue' attribute\n` +
-            'note: the engine injects the same text either way',
+            `injected field '${name}' on 'T' was imported as a 'stringValue' attribute\n` +
+            'note: Operaton injects the same text either way',
         })),
         carriedAsWritten(
-          "shell field 'wait' on 'T' is 'TRUE', which the engine reads as false\n" +
-            "note: Operaton compares it with 'true' case-sensitively, and the printed script draws a warning at the field",
+          "shell field 'wait' on 'T' is 'TRUE', read as false\n" +
+            'note: Operaton reads only a lowercase "true" as true',
         ),
       ],
     ],
@@ -425,7 +423,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
         'operaton:candidateStarterUsers="${starters}"',
       ),
       [
-        'warning: setting \'candidateStarterUsers\' holds a "${...}" template, which the engine never evaluates',
+        'warning: setting \'candidateStarterUsers\' holds a "${...}" template, which Operaton never evaluates',
       ],
     ],
     [
@@ -494,7 +492,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
               category: 'extensionAttribute',
               message:
                 "form reference on start 'MS' was not imported\n" +
-                "note: Operaton opens a start form only on the process's default start",
+                "note: Operaton shows a start form only on the process's own start",
             },
           ],
         ] as const,
@@ -542,7 +540,7 @@ describe('shapes the engine deploys and runs import clean and rebuild an equival
           category: 'extensionAttribute',
           message:
             "setting 'class' on 'T' was not imported\n" +
-            "note: it has no effect alongside 'operaton:connector'",
+            "note: Operaton ignores it beside 'operaton:connector'",
         },
       ],
     ],
@@ -656,7 +654,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       'a number default that is not an integer',
       oneStep('T', userTaskForm('T', field('n', 'long', 'defaultValue="abc"'))),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'n' has the default 'abc', which the engine cannot use",
+      "element 'T' cannot be imported: form field 'n' has an unusable default",
     ],
     [
       'an ISO date default on a date field with no pattern',
@@ -665,7 +663,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         userTaskForm('T', field('d', 'date', 'defaultValue="2026-01-31"')),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'd' has the default '2026-01-31', which the engine cannot use",
+      "element 'T' cannot be imported: form field 'd' has an unusable default",
     ],
     [
       'a due date that is literal text',
@@ -700,7 +698,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedFormFieldConstraintError,
-      "constraint 'min' on form field 's' of 'T' cannot be imported: it does not fit a string field",
+      "form field 's' on 'T' cannot hold constraint 'min'",
     ],
     [
       'a maxlength bound that is not an integer',
@@ -717,7 +715,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedFormFieldConstraintError,
-      "constraint 'maxlength' on form field 's' of 'T' cannot be imported: its config '3.5' is not an integer",
+      "form field 's' on 'T' has a non-integer 'maxlength' limit",
     ],
     [
       'an enum default outside its values',
@@ -734,7 +732,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
         ),
       ),
       UnsupportedExtensionFormError,
-      "the Operaton extension content on 'T' cannot be imported: form field 'e' has the default 'gold', which the engine cannot use",
+      "element 'T' cannot be imported: form field 'e' has an unusable default",
     ],
     [
       'a follow-up date that is literal text',
@@ -796,13 +794,13 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
       'an error mapping padded around its template',
       errorMappingDoc('expression=" ${a}==&quot;ok&quot; "'),
       UnsupportedErrorMappingError,
-      "error mapping on 'T' cannot be imported: its body ' ${a}==\"ok\" ' has text around a template",
+      "error mapping on 'T' cannot be imported: its body has text around a template",
     ],
     [
       'an error mapping that nests a template',
       errorMappingDoc('expression="${a==${b}}"'),
       UnsupportedErrorMappingError,
-      "error mapping on 'T' cannot be imported: its body '${a==${b}}' has text around a template",
+      "error mapping on 'T' cannot be imported: its body has text around a template",
     ],
   ] as const)('%s', async (_title, xml, errorClass, firstLine) => {
     const error = await xmlToIr(xml).then(
@@ -817,7 +815,7 @@ describe('shapes the engine deploys but fails on are refused on import', () => {
 const REWRITTEN = (id: string) => ({
   elementId: id,
   category: 'rewritten',
-  message: `'#{' on '${id}' is written back as '\${'\nnote: Operaton evaluates both openers the same way`,
+  message: `'#{' on '${id}' was imported as '\${'\nnote: Operaton evaluates both openers the same way`,
 });
 
 describe('a #{...} structured expression prints as DSL, rebuilds with ${ and is reported under expression-parse-trees', () => {
@@ -979,7 +977,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:serviceTask id="T" operaton:type="" operaton:class="a.B" />',
       ),
       UnsupportedServiceTaskFormError,
-      `service task 'T' uses an unsupported execution form: 'operaton:type=""'`,
+      `service task 'T' cannot be imported: its 'operaton:type' is empty`,
     ],
     [
       'an empty delegate expression ahead of an expression, which fails every run',
@@ -997,7 +995,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:businessRuleTask id="T" operaton:decisionRef="" operaton:class="a.B" />',
       ),
       UnsupportedServiceTaskFormError,
-      `business rule task 'T' uses an unsupported execution form: 'operaton:decisionRef=""', an empty decision key`,
+      `business rule task 'T' cannot be imported: its 'operaton:decisionRef' is empty`,
     ],
     [
       'an empty decision result mapping, which the engine refuses to deploy',
@@ -1006,7 +1004,7 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:businessRuleTask id="T" operaton:decisionRef="d" operaton:mapDecisionResult="" operaton:resultVariable="r" />',
       ),
       UnsupportedServiceTaskFormError,
-      `business rule task 'T' uses an unsupported execution form: 'operaton:mapDecisionResult=""'`,
+      `business rule task 'T' cannot be imported: its 'mapDecisionResult' is unknown`,
     ],
     [
       'an empty result variable beside a class, which the engine refuses to deploy',
@@ -1015,13 +1013,13 @@ describe('an empty attribute the engine reads as present', () => {
         '<bpmn:serviceTask id="T" operaton:class="a.B" operaton:resultVariable="" />',
       ),
       UnsupportedServiceTaskFormError,
-      "service task 'T' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
+      "service task 'T' cannot be imported: its class has a result variable",
     ],
     [
       'an empty error reference, which catches only the empty code',
       errorBoundary('errorRef=""'),
       UnsupportedEventFeatureError,
-      `element 'B' cannot be imported: its error reference ('errorRef=""') stands for the empty error code`,
+      `element 'B' cannot be imported: its empty 'errorRef' stands for the empty error code`,
     ],
     [
       'an error root with an empty code, which catches only that code',
@@ -1097,13 +1095,13 @@ describe('an empty attribute the engine reads as present', () => {
     [
       'an excluded async job of an async timer catch is reported, since one value governs both jobs',
       timerCatch('operaton:asyncAfter="true" operaton:exclusive="false"'),
-      ["'operaton:exclusive=\"false\"' on the event 'Ev' was dropped"],
+      ["'operaton:exclusive=\"false\"' on event 'Ev' was not imported"],
     ],
     [
       'a non-exclusive timer job on an async timer catch is reported',
       timerCatch('operaton:asyncAfter="true"', 'operaton:exclusive="false"'),
       [
-        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also governs its async job in the rebuilt process",
+        "'operaton:exclusive=\"false\"' on the timer of 'Ev' also applies to its async job",
       ],
     ],
   ] as const)('%s', async (_title, xml, outcome) => {
@@ -1208,7 +1206,7 @@ const openerWarnings = (body: string) =>
           elementId: 'F_G_Big',
           category: 'rewritten',
           message:
-            "'#{' on 'F_G_Big' is written back as '${'\n" +
+            "'#{' on 'F_G_Big' was imported as '${'\n" +
             'note: Operaton evaluates both openers the same way',
         },
       ]
@@ -1254,9 +1252,9 @@ describe('a flow named after its #{...} condition keeps its name through the rou
     expect(run.importWarnings.map((w) => w.message)).toEqual([
       ...openerWarnings(body).map((w) => w.message),
       `name '${label}' on the flow 'F_G_Big' was not imported\n` +
-        `note: the script has no label for a flow, and the rebuilt document names it by its condition ('${
+        `note: the script has no label for a flow, so the rebuilt flow is named '${
           body.startsWith('#') ? 'v == true' : 'order["div"]'
-        }')`,
+        }'`,
     ]);
   });
 });

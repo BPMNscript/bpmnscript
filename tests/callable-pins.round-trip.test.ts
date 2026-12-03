@@ -29,7 +29,7 @@ const decision = (attributes: string): string =>
   `<bpmn:businessRuleTask id="Step" ${attributes} />`;
 
 const cross = (attribute: string, kind: 'case' | 'process'): string =>
-  `setting '${attribute}' on 'Step' was not imported\nnote: Operaton does not read it on a ${kind} call`;
+  `setting '${attribute}' on 'Step' was not imported\nnote: Operaton ignores it on a ${kind} call`;
 
 // Red when the importer drops or refuses a pin, the printer leaves a setting
 // out of the call or decide line, or the compiler stops writing the attribute.

@@ -53,7 +53,7 @@ describe('an exception inside a transform', () => {
 
     expect(run.exit).toBe(3);
     expect(run.stderr).toEqual([
-      `Error: internal error (a bug in bpmns): ${boom}`,
+      `error: internal error (a bug in bpmns): ${boom}`,
     ]);
     expect(run.output).toBeUndefined();
   });

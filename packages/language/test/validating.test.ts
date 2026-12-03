@@ -140,7 +140,6 @@ import {
   PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE,
   PARALLEL_ROUTE_TAIL_MESSAGE,
   PARALLEL_SECOND_ELSE_MESSAGE,
-  PARAMETER_HOSTS_MESSAGE,
   PATTERN_LETTERS_MESSAGE,
   PATTERN_VALUE_MESSAGE,
   patternMisfitMessage,
@@ -175,6 +174,7 @@ import {
   settingsOnlyMessage,
   shellFieldExpressionMessage,
   shellFlagValueMessage,
+  shellFlagRefusedMessage,
   START_AFTER_IMPLICIT_START_MESSAGE,
   START_TRIGGER_IN_HANDLER_MESSAGE,
   startMessageExpressionMessage,
@@ -285,12 +285,8 @@ function formFieldRows(
 
 const nonBooleanCondition = (shape: string) =>
   nonBooleanConditionMessage(shape, 'condition');
-const fieldBinding = (subject: string, written?: string) =>
-  fieldBindingMessage(
-    subject,
-    written === undefined ? [] : [written],
-    ELEMENT_FIELD_BINDINGS,
-  );
+const fieldBinding = (subject: string) =>
+  fieldBindingMessage(subject, ELEMENT_FIELD_BINDINGS);
 const formField = (id: string, type: string) => ({ id, type }) as FormField;
 const constraintMisfit = (
   name: string,
@@ -308,12 +304,11 @@ const typeMismatch = (
   type: string,
   context: string,
   op: string,
-) =>
-  `variable '${name}' of type '${type}' cannot be used in ${context} with '${op}'`;
+) => `${context} with '${op}' cannot use ${type} variable '${name}'`;
 const stringAgainstNumber = (name: string, op: string) =>
   warn(
     `variable '${name}' of type 'string' is compared with a number using '${op}'\n` +
-      'note: the engine converts the text to a number and fails when it holds none',
+      'note: Operaton converts the text to a number and fails when it holds none',
   );
 const messageStartTwice = (name: string) =>
   `another process in this file starts on message "${name}"\n` +
@@ -340,28 +335,28 @@ const mintedTerminal = (
   container: string,
   subject = 'statement',
 ) =>
-  `${subject} name '${name}' is the id generated for the implicit ${role} event of '${container}'\n` +
+  `${subject} name '${name}' clashes with the implicit ${role} event of '${container}'\n` +
   'help: choose another name';
 const duplicateVariable = (name: string, process: string) =>
   `variable '${name}' is already declared in process '${process}'`;
 const duplicateStepName = (name: string, process: string) =>
   `step name '${name}' is already used by another step in process '${process}'\n` +
-  `note: 'goto ${name}' would be ambiguous`;
+  `note: 'goto ${name}' cannot tell the two apart`;
 const duplicateHandlerName = (name: string, process: string) =>
   `name '${name}' is already used in process '${process}'\n` +
   'note: the compiled file can hold only one element with that id';
 const stepNameEqualsProcess = (name: string) =>
   `step name '${name}' equals the process id\n` +
-  'note: the compiled document can hold only one element with that id';
+  'note: the compiled file can hold only one element with that id';
 const TYPE_CLASH_NOTE =
-  'note: the engine converts each value on its own and keeps no per-process variable type';
+  'note: Operaton converts each value on its own and keeps no per-process variable type';
 const catchBindingTypeClash = (name: string, prior: string) =>
   warn(
-    `catch-binding variable '${name}' is typed 'string', but '${name}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+    `catch-binding variable '${name}' is typed 'string' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
   );
 const formFieldTypeClash = (id: string, type: string, prior: string) =>
   warn(
-    `form field '${id}' is typed '${type}', but '${id}' is already declared as '${prior}'\n${TYPE_CLASH_NOTE}`,
+    `form field '${id}' is typed '${type}' here and '${prior}' elsewhere\n${TYPE_CLASH_NOTE}`,
   );
 
 const duplicateSetting = (key: string) => `duplicate setting '${key}'`;
@@ -374,7 +369,7 @@ const bindingNotAName = (field: string) =>
   `note: a catch binding names the variable the caught ${field} lands in\n` +
   `help: write '${field}: <name>'`;
 const barewordName = (trigger: string, text: string) =>
-  `a ${trigger} name is the text the engine matches by name, not a declared name\n` +
+  `a ${trigger} name is the text Operaton matches by name, not a declared name\n` +
   `help: write '${trigger}("${text}")'`;
 const quotedBoolean = (key: string) => booleanShapeMessage(key);
 const unquotedText = (key: string) =>
@@ -389,7 +384,7 @@ const scriptListenerBindingConflict = (subject: string) =>
   `${subject} declares more than one binding: 'class' and a fenced script body\n` +
   `note: exactly one of ${LISTENER_BINDINGS}, or a fenced script body, is allowed`;
 const emptyListenerExpression =
-  "setting 'expression' is empty\nnote: the engine evaluates the empty text and does nothing";
+  "setting 'expression' is empty\nnote: Operaton evaluates the empty text and does nothing";
 const emptyBinding = (key: string, noun: string) =>
   `setting '${key}' is empty\nhelp: name the ${noun}`;
 const bindingRequired = (subject: string, keys: string, alternative = '') =>
@@ -414,7 +409,7 @@ const formFieldType = (id: string, type: string) =>
   'help: use string, number, boolean, date, or enum';
 
 const noParameters = (description: string) =>
-  `${description} cannot declare an 'input' or 'output' parameter\n${PARAMETER_HOSTS_MESSAGE}`;
+  `${description} cannot declare an 'input' or 'output' parameter\nnote: Operaton refuses to deploy it\nhelp: declare it on a step instead`;
 const duplicateParameter = (direction: string, name: string) =>
   `duplicate '${direction}' parameter '${name}'`;
 const EMPTY_MAP_KEY =
@@ -434,13 +429,13 @@ const codeNotDeclared = (trigger: string, name: string) =>
 const unsupportedScriptTag = (subject: string, tag: string) =>
   warn(
     `${subject} has an unsupported language tag '${tag}'\n` +
-      'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name\n' +
+      'note: Operaton fails the script on its first run unless a JSR-223 script engine has that name\n' +
       "help: use 'juel', 'js', 'javascript', 'ecmascript', 'groovy', 'py', 'python', " +
       "'rb', 'ruby', 'feel', or 'freemarker'",
   );
 const emptyScript = (subject: string) =>
   warn(
-    `${subject} has an empty script body\nnote: the engine runs it and it does nothing`,
+    `${subject} has an empty script body\nnote: Operaton runs it and it does nothing`,
   );
 const unterminatedScript = (name: string) =>
   `script task '${name}' has a malformed or unterminated fenced script body\n` +
@@ -496,7 +491,7 @@ const bindingVersionClash = (subject: string) =>
   `${subject} combines 'binding' and 'version'\n` +
   "help: write 'version: <number>' to pin a specific version, or 'binding: latest' or 'binding: deployment' for the other modes";
 const MAPPING_ORDER_NOTE =
-  'note: the engine applies each mapping in order, so the later one wins';
+  'note: Operaton applies each mapping in order, so the later one wins';
 const duplicateMapping = (direction: string, target: string) =>
   warn(
     `duplicate '${direction}' mapping target '${target}'\n${MAPPING_ORDER_NOTE}`,
@@ -507,7 +502,7 @@ const duplicateAllMapping = (direction: string) =>
 const startNotFirst = (name: string) =>
   `'start ${name}' is neither a top-level statement nor the first statement of its block\n` +
   'note: a start event cannot have incoming flows\n' +
-  'help: put the start at the top level of its process, or first in its subprocess, attempt block, or event-handler body';
+  'help: make the start the first statement of its process or body';
 const startAfterLiveChain = (name: string) =>
   `the statement before 'start ${name}' still flows on to it\n` +
   'note: a start opens an entry of its own and takes no incoming flow\n' +
@@ -516,7 +511,7 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
   [kind: string, wrap: (body: string) => string]
 > = [
   ['a subprocess', (body) => `process p { subprocess S { ${body} } }`],
-  ['an attempt block', (body) => `process p { attempt S { ${body} } }`],
+  ["an 'attempt' block", (body) => `process p { attempt S { ${body} } }`],
   [
     'a handler body',
     (body) => `process p { error X user T on error(X) { ${body} } }`,
@@ -524,8 +519,8 @@ const NESTED_START_CONTAINERS: ReadonlyArray<
 ];
 const startTriggerInBlock = (kind: string) =>
   `the start of ${kind} cannot carry a trigger\n` +
-  `note: only the process's own start carries a trigger, and ${kind} is entered from the step before it\n` +
-  "help: put the trigger on an 'on' handler inside the block if it should react to an event";
+  `note: ${kind} is entered from the step before it, so its start has no trigger\n` +
+  "help: put the trigger on an 'on' handler inside the block";
 const START_CONDITION_REQUIRED =
   'a condition start has no condition\n' +
   "help: write 'start S condition(amount > 100)'";
@@ -536,7 +531,7 @@ const START_CONDITION_ONLY =
   'only a condition start takes a condition expression';
 const startNameRequired = (trigger: string) =>
   `a ${trigger} start has no ${trigger} name\n` +
-  `note: the engine matches ${trigger}s by name`;
+  `note: Operaton matches ${trigger}s by name`;
 const START_PARTICLE_ONLY = 'only a timer start takes a particle';
 
 const unknownParticle = (word: string) =>
@@ -548,14 +543,14 @@ const REPEATING_INTERRUPTS =
 const HANDLER_PLACEMENT =
   'this event handler sits inside a branch or loop body\n' +
   'note: a handler handles events for a whole scope\n' +
-  'help: move it directly into the body of a process, a subprocess, an attempt block, or another event handler';
+  "help: move it directly into a process, subprocess, 'attempt' block, or handler body";
 const HANDLER_TRAILING =
   'this event handler comes before a step of its body\n' +
   'note: event handlers read like catch blocks\n' +
   'help: move it after the last step of this body';
 const nameless = (trigger: string) =>
   `a ${trigger} handler has no ${trigger} name\n` +
-  `note: the engine matches ${trigger}s by name`;
+  `note: Operaton matches ${trigger}s by name`;
 const CONDITION_REQUIRED =
   'a condition handler has no condition\n' +
   "help: write 'on condition(amount > 100)'";
@@ -578,20 +573,19 @@ const code = (value: string) => `code '${value}'`;
 const eventName = (value: string) => `name '${value}'`;
 const escalationCatchAllBesideCoded = (scope: string) =>
   `an 'on escalation' handler with no code sits beside one with a code on scope '${scope}'\n` +
-  'note: the code-less one would catch every escalation, and Operaton refuses the pair\n' +
+  'note: Operaton refuses to deploy a catch-all escalation handler beside one with a code\n' +
   'help: give both a code, or keep one';
 
 const illegalHost = (name: string, kind: string) =>
   `this boundary event attaches to '${name}', which is ${kind}\n` +
-  'note: a boundary event can only attach to an activity: a user, service, script, ' +
-  'send, or receive task, a step, a decision step, a subprocess, an attempt block, or a call';
+  "note: a boundary event attaches only to a task, a step, a call, a subprocess, or an 'attempt' block";
 const escalationHost = (name: string, kind: string) =>
   `this escalation boundary attaches to '${name}', which is ${kind}\n` +
-  'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task';
+  "note: an escalation boundary attaches only to a subprocess, an 'attempt' block, a call, or a user task";
 
 const cancelHost = (name: string, kind: string) =>
   `this cancel handler attaches to '${name}', which is ${kind}\n` +
-  "note: a cancel handler can only attach to an 'attempt' block, since it catches that block being given up";
+  "note: a cancel handler attaches only to an 'attempt' block";
 
 const codeRequired = (
   subject: 'a thrown' | 'an emitted',
@@ -605,10 +599,10 @@ const emptyThrownMessage =
   'help: remove the empty name, or write one';
 const noImplementation = (key: string, subject: string) =>
   `setting '${key}' is not valid on ${subject}\n` +
-  'note: an implementation is what makes the engine send a message, so only a message carries one';
+  'note: an implementation sends the message, so only a message throw carries one';
 const nameRequired = (subject: string, kind = 'message') =>
   `${subject} has no ${kind} name\n` +
-  `note: the engine matches ${kind}s by name`;
+  `note: Operaton matches ${kind}s by name`;
 const awaitNameRequired = (kind: string) =>
   nameRequired(`an awaited ${kind}`, kind);
 const AWAIT_CONDITION_REQUIRED =
@@ -623,7 +617,7 @@ const AWAIT_PARTICLE_ONLY = "only 'await timer' takes a particle";
 
 const linkNoCatch = (name: string) =>
   `no 'await link("${name}")' catches this link\n` +
-  'note: the engine refuses to deploy an emitted link with no catch of its name\n' +
+  'note: Operaton refuses to deploy an emitted link with no catch of its name\n' +
   'help: write one where the flow should continue';
 const linkOtherContainer = (name: string) =>
   `'emit link("${name}")' and its 'await link' sit in different scopes\n` +
@@ -633,7 +627,7 @@ const linkIntoBranch = (name: string, keyword: 'parallel' | 'await') =>
   intoBranchMessage(`emit link("${name}")`, 'emit link', keyword);
 const linkNameTaken = (name: string) =>
   `another 'await link("${name}")' already catches this link\n` +
-  'note: the engine keeps one catch per link name in the whole file, even across subprocesses';
+  'note: Operaton keeps one catch per link name in the whole file, even across subprocesses';
 const linkUnused = (name: string) =>
   `no 'emit link("${name}")' names this catch\n` +
   'note: the catch and the steps after it never run';
@@ -647,14 +641,14 @@ const declarationEmpty = (kind: string, key: string) =>
   `the ${key} of an ${kind} declaration is empty`;
 const alreadyDeclared = (kind: string, name: string) =>
   `'${name}' is already declared in this process\n` +
-  `note: '${kind}(${name})' would be ambiguous`;
+  `note: '${kind}(${name})' cannot tell the two apart`;
 const duplicateDeclaredCode = (kind: string, code: string, owner: string) =>
   `${kind} code '${code}' is already declared by '${owner}'\n` +
   'note: two declarations cannot share a code';
 
 const notAnEngineId = (name: string) =>
-  `'${name}' is not an id Operaton deploys\n` +
-  "note: the name becomes the element's id, and Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'";
+  `'${name}' cannot be an element id\n` +
+  "note: an id starts with a letter or '_' and holds only ASCII letters, digits, '_', '-', and '.'";
 
 checks('Validation - names in backticks', [
   [
@@ -672,7 +666,7 @@ checks('Validation - names in backticks', [
     'process p { start S user `Task.1` step `Task.1` end E }',
     [
       "step name 'Task.1' is already used by another step in process 'p'\n" +
-        "note: 'goto `Task.1`' would be ambiguous",
+        "note: 'goto `Task.1`' cannot tell the two apart",
     ],
   ],
   [
@@ -690,7 +684,7 @@ checks('Validation - names in backticks', [
     'process p { var x: number start S if (`x` > 1) { end A } end E }',
     [
       "'x' in backticks is not a variable\n" +
-        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        'note: in an expression, a variable is read by its plain name\n' +
         `help: to refer to a variable named 'x', write the quoted raw expression "\${x}"`,
     ],
   ],
@@ -700,7 +694,7 @@ checks('Validation - names in backticks', [
     ['a b', 'my-var'].map(
       (name) =>
         `'${name}' in backticks is not a variable\n` +
-        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        'note: in an expression, a variable is read by its plain name\n' +
         `help: to refer to a variable named '${name}', write the quoted raw expression "\${execution.getVariable('${name}')}"`,
     ),
   ],
@@ -905,7 +899,7 @@ checks('Validation - a condition must be boolean', [
       nonBooleanCondition('a string'),
       nonBooleanCondition("a variable of type 'json'"),
       'the condition must be boolean, but it is null\n' +
-        "note: the engine throws 'condition expression returns null' when it evaluates it",
+        "note: Operaton throws 'condition expression returns null' when it evaluates it",
       nonBooleanCondition('a number'),
       nonBooleanCondition('an arithmetic expression'),
       nonBooleanCondition('an arithmetic expression'),
@@ -1001,7 +995,7 @@ checks('Validation - variable names in backticks', [
 }`,
     [
       "'c d' in backticks is not a variable\n" +
-        'note: backticks spell a declared name; an expression reads a variable by its plain name\n' +
+        'note: in an expression, a variable is read by its plain name\n' +
         `help: to refer to a variable named 'c d', write the quoted raw expression "\${execution.getVariable('c d')}"`,
     ],
   ],
@@ -1223,14 +1217,10 @@ checks('Validation - service, send, and decision bindings', [
     [
       bindingRequired(`service task 'S'`, SERVICE_BINDINGS),
       bindingRequired(`service task 'V'`, SERVICE_BINDINGS),
-      resultVariableBindingMessage('a service task', 'class', 'serviceTask'),
-      resultVariableBindingMessage('a service task', 'delegate', 'serviceTask'),
-      resultVariableBindingMessage('a send task', 'class', 'sendTask'),
-      resultVariableBindingMessage(
-        'a decision step',
-        'delegate',
-        'businessRuleTask',
-      ),
+      resultVariableBindingMessage('a service task', 'class'),
+      resultVariableBindingMessage('a service task', 'delegate'),
+      resultVariableBindingMessage('a send task', 'class'),
+      resultVariableBindingMessage('a decision step', 'delegate'),
       bindingVersionClash('a decision step'),
       BINDING_IS_VERSION,
       MAP_DECISION_RESULT,
@@ -1404,6 +1394,11 @@ describe('Validation - values the engine parses when the step runs', () => {
 });
 
 checks('Validation - the mail and shell bindings', [
+  [
+    'a shell flag field other than true or false in any case is refused',
+    `process p { service R(type: "shell") { field command = "ls" field cleanEnv = "yes" } }`,
+    [shellFlagRefusedMessage('cleanEnv')],
+  ],
   [
     "mail and shell task fields validate against each behaviour's own declared shape",
     `process p {
@@ -1741,7 +1736,7 @@ checks('Validation - a script condition', [
     `process p { await message(${FENCE}groovy x${FENCE}) user A }`,
     [
       'an awaited message has no message name\n' +
-        'note: the engine matches messages by name',
+        'note: Operaton matches messages by name',
       SCRIPT_OUTSIDE_CONDITION,
     ],
   ],
@@ -1835,7 +1830,7 @@ checks('Validation - a body with no flow steps', [
   start S
   attempt A { }
 }`,
-    [blockNoFlowSteps('an attempt block', 'A')],
+    [blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   [
     'an empty subprocess body names the subprocess head',
@@ -2016,7 +2011,7 @@ checks('Validation - reserved synthesized-id names', [
 ]);
 
 const errorMessageClash = (other: string): string =>
-  `error code 'X' has ${other} in process 'a'\nnote: BPMNscript writes one error per code, so both processes would throw one message`;
+  `error code 'X' has ${other} in process 'a'\nnote: BPMNscript writes one error per code, with one message`;
 
 checks('Validation - several processes per file', [
   [
@@ -3315,17 +3310,14 @@ process q { user Q }`,
       [
         `property id 'Flow_a_b' matches a reserved id pattern\n` +
           `note: the shapes ${RESERVED_SHAPES} are reserved for ids the compiler generates`,
-        `property id 'StartEvent_q' is the id generated for the implicit start event of 'q'\n` +
+        `property id 'StartEvent_q' clashes with the implicit start event of 'q'\n` +
           'help: choose another name',
       ],
     ],
     [
-      'a property id is one Operaton deploys',
+      'a property id is a valid element id',
       declared('id: "1-a"'),
-      [
-        "'1-a' is not an id Operaton deploys\n" +
-          "note: Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'",
-      ],
+      [notAnEngineId('1-a')],
     ],
   ],
 );
@@ -3720,7 +3712,7 @@ const PROPERTY_TYPES = 'string, number, boolean, date, enum, or any';
 const PROPERTY_KEYS =
   "'required', 'readable', 'writable', 'variable', 'expression', or 'pattern'";
 const VARIABLE_SHAPE =
-  "setting 'variable' is not a quoted name or a bare word\nnote: the engine reads it as text and never evaluates it\nhelp: write 'variable: \"name\"'";
+  "setting 'variable' is not a quoted name or a bare word\nnote: Operaton reads it as text and never evaluates it\nhelp: write 'variable: \"name\"'";
 const EXPRESSION_SHAPE = `setting 'expression' is not a quoted string or a "\${...}" expression\nhelp: put the value in quotes`;
 const formPropertiesIn = (fields: string) =>
   `process p { user T { form properties { ${fields} } } }`;
@@ -3728,7 +3720,7 @@ const unknownFormProperty = (id: string, key: string) =>
   `unknown form property setting '${key}' on '${id}'\nhelp: write ${PROPERTY_KEYS}`;
 const propertyPatternMisfit = (id: string, type: string) =>
   `setting 'pattern' does not fit the ${type} form property '${id}'\n` +
-  "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type";
+  "note: Operaton reads 'pattern' only on a 'date' form property";
 const propertyValueLines = (id: string, type: string) =>
   `the ${type} form property '${id}' cannot take value lines\n` +
   "note: value lines belong on an 'enum' form property";
@@ -4667,7 +4659,7 @@ checks('Validation - compensation', [
   [
     'two undo blocks in one attempt block merge the same way',
     `process p { attempt A { on compensation { user U1 } on compensation { user U2 } } }`,
-    [twoUndoBlocksMessage('A'), blockNoFlowSteps('an attempt block', 'A')],
+    [twoUndoBlocksMessage('A'), blockNoFlowSteps("an 'attempt' block", 'A')],
   ],
   ...(['throw', 'emit', 'await'] as const).map((keyword): Case => [
     `'${keyword} compensate' is a did-you-mean`,
@@ -5132,13 +5124,7 @@ checks('Validation - signal payloads and thrown-message fields', [
       [
         'a field on an expression-bound thrown message is refused',
         'throw message("M", expression: "${b}") { field f = "x" }',
-        [
-          fieldBindingMessage(
-            'a throw statement',
-            ['expression'],
-            THROW_FIELD_BINDINGS,
-          ),
-        ],
+        [fieldBindingMessage('a throw statement', THROW_FIELD_BINDINGS)],
       ],
       [
         'a repeated signal mapping target warns as on a call',
@@ -5331,7 +5317,7 @@ checks('Validation - awaited events', [
       "expected a name after '{'",
       "expected '{' after ')'",
       "expected '=' after 'M'\n" +
-        "note: inside a block, two plain words start a parameter such as 'input name = value', and every step starts with a keyword such as 'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'",
+        "note: two plain words start a parameter, and a step starts with a keyword such as 'user', 'service', 'if', or 'throw'",
       "expected a name after '}'",
       notValidOn('label', 'a branch of an await block'),
       warn(emptyNumberedBranch(1, 'await')),
@@ -5529,7 +5515,7 @@ checks('Validation - start triggers', [
   [
     'an attempt block start is named for its head',
     `process p { start S attempt A { start In message("M") user B } end E }`,
-    [startTriggerInBlock('an attempt block')],
+    [startTriggerInBlock("an 'attempt' block")],
   ],
   [
     "a handler body's start catches what the handler catches",
@@ -6002,9 +5988,9 @@ checks('Validation - injected fields', [
 }`,
     [
       noFieldHostMessage('a start event'),
-      fieldBinding('a service task', 'expression'),
-      fieldBinding('a service task', 'topic'),
-      fieldBinding('a decision step', 'decision'),
+      fieldBinding('a service task'),
+      fieldBinding('a service task'),
+      fieldBinding('a decision step'),
       fieldValueMessage('greeting'),
       unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
       noFieldHostMessage('a user task'),
@@ -6015,11 +6001,7 @@ checks('Validation - injected fields', [
       fieldValueMessage('body'),
       duplicateParameter('field', 'greeting'),
       unknownDirectionMessage('fld', ['input', 'output', 'field', 'property']),
-      fieldBindingMessage(
-        `the 'on start' listener`,
-        ['expression'],
-        LISTENER_FIELD_BINDINGS,
-      ),
+      fieldBindingMessage(`the 'on start' listener`, LISTENER_FIELD_BINDINGS),
       scriptListenerFieldMessage(`the 'on start' listener`),
       scriptListenerBindingConflict(`the 'on start' listener`),
       scriptListenerFieldMessage(`the 'on start' listener`),
@@ -6062,12 +6044,12 @@ checks('Validation - external task extras', [
       warn(undeclared('k')),
       warn(undeclared('externalTask')),
       notValidOn('taskPriority', 'an emit statement'),
-      topicBindingMessage('a service task', "'taskPriority'", ['class']),
-      topicBindingMessage('a decision step', "'taskPriority'", ['decision']),
-      topicBindingMessage('a service task', 'a property line', ['class']),
+      topicBindingMessage('a service task', "'taskPriority'"),
+      topicBindingMessage('a decision step', "'taskPriority'"),
+      topicBindingMessage('a service task', 'a property line'),
       propertyValueMessage('k'),
       duplicateParameter('property', 'k'),
-      topicBindingMessage('a service task', 'an error mapping', ['class']),
+      topicBindingMessage('a service task', 'an error mapping'),
       MAPPING_HEAD_MESSAGE,
       MAPPING_WHEN_MESSAGE,
     ],
@@ -6172,25 +6154,17 @@ checks('Validation - connector bindings', [
       [
         'a field beside a connector names the connector',
         'service S(connector: "x") { field f = "v" }',
-        [fieldBinding('a service task', 'connector')],
+        [fieldBinding('a service task')],
       ],
       [
         'a property beside a connector names the connector',
         'service S(connector: "x") { property k = "v" }',
-        [
-          topicBindingMessage('a service task', 'a property line', [
-            'connector',
-          ]),
-        ],
+        [topicBindingMessage('a service task', 'a property line')],
       ],
       [
         'a task priority beside a connector names the connector',
         'service S(connector: "x", taskPriority: 5)',
-        [
-          topicBindingMessage('a service task', "'taskPriority'", [
-            'connector',
-          ]),
-        ],
+        [topicBindingMessage('a service task', "'taskPriority'")],
       ],
       [
         'a result variable beside a connector is never written',
@@ -6491,13 +6465,7 @@ describe('Validation - process listeners', () => {
     [
       'an expression listener cannot take an injected field',
       `on end(expression: "\${audit.log(execution)}") { field target = "orders" }`,
-      [
-        fieldBindingMessage(
-          `the 'on end' listener`,
-          ['expression'],
-          LISTENER_FIELD_BINDINGS,
-        ),
-      ],
+      [fieldBindingMessage(`the 'on end' listener`, LISTENER_FIELD_BINDINGS)],
     ],
     [
       'a timer clause belongs to a timeout listener alone',
@@ -6784,7 +6752,7 @@ checks('Validation - process header value shapes', [
     header('historyTimeToLive: "none"'),
     [
       "setting 'historyTimeToLive' is not a quoted number of days\n" +
-        'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else\n' +
+        'note: Operaton reads it as text and refuses to deploy anything else\n' +
         'help: write "P<n>D", "<n>", or none',
     ],
   ],
@@ -6799,9 +6767,9 @@ checks('Validation - process header value shapes', [
     source!,
     [
       warn(
-        'this process deploys only on an engine that sets a default time to live or does not enforce one\n' +
-          "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default\n" +
-          `help: write a duration such as 'historyTimeToLive: "P30D"' unless the target engine sets a default or does not enforce one`,
+        "process has no 'historyTimeToLive'\n" +
+          "note: Operaton refuses to deploy it unless its configuration sets a default or turns off 'enforceHistoryTimeToLive'\n" +
+          `help: write 'historyTimeToLive: "P30D"'`,
       ),
     ],
   ]),
@@ -7198,7 +7166,7 @@ checks('Validation - shapes the engine deploys and runs are warnings', [
     [warn(booleanDefaultMessage('b', '"yes"'))],
   ],
   [
-    'a shell flag field other than true or false',
+    'a shell flag field in another case deploys and reads as false',
     `process p { service R(type: "shell") { field command = "ls" field wait = "True" } }`,
     [warn(shellFlagValueMessage('wait'))],
   ],
@@ -7306,7 +7274,7 @@ describe('Validation - an unparsed slot', () => {
 });
 
 const STRING_MAPPING_WARNING = warn(
-  'string in error mapping never matches\nhelp: write an expression, e.g. `when code == "DECLINED"`',
+  `string in error mapping never matches\nhelp: write an expression such as 'when code == "DECLINED"'`,
 );
 
 describe('Validation - error mapping conditions', () => {
@@ -7530,8 +7498,8 @@ checks('Validation - a variable name is text the engine compares as written', [
         'a raw template is never evaluated',
         '"${x}"',
         [
-          'setting \'variableName\' holds a "${...}" template, which the engine never evaluates\n' +
-            'note: the engine compares the name as written, so the template text itself is the name\n' +
+          'setting \'variableName\' holds a "${...}" template, which Operaton never evaluates\n' +
+            'note: Operaton compares the name as written, so the template text is the name\n' +
             'help: write "\\${...}" for that text',
         ],
       ],
@@ -7539,8 +7507,8 @@ checks('Validation - a variable name is text the engine compares as written', [
         'a hash template is named by its own prefix',
         '"#{x}"',
         [
-          'setting \'variableName\' holds a "#{...}" template, which the engine never evaluates\n' +
-            'note: the engine compares the name as written, so the template text itself is the name\n' +
+          'setting \'variableName\' holds a "#{...}" template, which Operaton never evaluates\n' +
+            'note: Operaton compares the name as written, so the template text is the name\n' +
             'help: write "\\#{...}" for that text',
         ],
       ],
@@ -7744,7 +7712,7 @@ checks(
       [
         `${keyword} message with a connector refuses a field line`,
         `process p { ${keyword} message("M", connector: "c") { field f = "x" } }`,
-        [fieldBindingMessage(subject, ['connector'], THROW_FIELD_BINDINGS)],
+        [fieldBindingMessage(subject, THROW_FIELD_BINDINGS)],
       ],
       [
         `${keyword} message with an empty connector id is refused`,
@@ -7757,7 +7725,7 @@ checks(
         [
           diagnosticText(
             `setting 'connector' is not valid on ${keyword === 'throw' ? 'a thrown' : 'an emitted'} signal`,
-            'note: an implementation is what makes the engine send a message, so only a message carries one',
+            'note: an implementation sends the message, so only a message throw carries one',
           ),
         ],
       ],

@@ -50,7 +50,7 @@ const ROWS: Row[] = [
   [
     'an attempt block names itself an attempt block, not a subprocess',
     'process p {\n  attempt <|>Pay(label: "Pay the invoice") { }\n}',
-    "an attempt block 'Pay': Pay the invoice",
+    "an 'attempt' block 'Pay': Pay the invoice",
   ],
   [
     'a declared error shows its code kind, name and message',

@@ -91,10 +91,10 @@ describe('decompile contract on the fixtures', () => {
     expect(parsed).toEqual({
       exit: undefined,
       stderr: [
-        "Warning: lane 'Operations' (Lane_Ops) was not imported\n" +
-          '  note: every step is placed in a single flat process',
-        "Warning: 'operaton:properties' on 'ReviewRequest' was not imported\n" +
-          "  note: BPMNscript reads no such setting on a 'bpmn:userTask', so the rebuilt document carries none",
+        `${LANES_AND_ASYNC_BPMN}: warning: lane 'Operations' (Lane_Ops) was not imported\n` +
+          '  note: Operaton ignores lanes',
+        `${LANES_AND_ASYNC_BPMN}: warning: 'operaton:properties' on 'ReviewRequest' was not imported\n` +
+          "  note: BPMNscript has no such setting on a 'bpmn:userTask'",
       ],
       output: `process lanes-and-async {
   start ReviewStart
@@ -131,8 +131,8 @@ describe('decompile contract on the fixtures', () => {
     expect(run).toEqual({
       exit: 1,
       stderr: [
-        `Error: ${ESCALATION_START_BPMN}: element 'ShipmentLate' cannot be imported: a process cannot start on an escalation\n` +
-          '  note: Operaton ignores the trigger and starts the process as if none were written, so importing it would write back a document the engine runs differently from what it says\n' +
+        `${ESCALATION_START_BPMN}: error: element 'ShipmentLate' cannot be imported: a process cannot start on an escalation\n` +
+          '  note: Operaton ignores the trigger, so the start runs as a plain start\n' +
           "  help: catch it with 'on escalation' inside the scope that raises it",
       ],
       output: undefined,
@@ -169,8 +169,8 @@ describe('decompile contract: the script it hands back goes through the pipeline
 }
 `,
       [
-        "label 'Order received' on 'StartEvent_generated-id-labels' was not written to the script\n" +
-          "note: 'StartEvent_generated-id-labels' is the kind of name BPMNscript generates for itself, which a script cannot repeat, so this start is left out entirely, and its label with it\n" +
+        "label 'Order received' on 'StartEvent_generated-id-labels' was left out of the script\n" +
+          "note: 'StartEvent_generated-id-labels' matches a reserved id pattern, so the whole start was left out of the script\n" +
           'help: rename it in the diagram to keep the label',
       ],
       [],

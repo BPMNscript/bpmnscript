@@ -51,17 +51,17 @@ const ROWS: Row[] = [
         category: 'rewritten',
         message:
           "the file's 'camunda' namespace was read as the 'operaton' namespace\n" +
-          "note: Operaton falls back to the 'camunda' URI wherever the 'operaton' spelling is absent, and the rebuilt document carries 'operaton:' alone",
+          "note: Operaton reads both spellings the same, and the rebuilt process uses 'operaton:'",
       },
       unmapped(
         'Participant_Billing',
         "pool 'Accounting' (Participant_Billing) was not imported\n" +
-          "note: Operaton reads a pool for the diagram alone, and the rebuilt pool around process 'billing' is named after the process",
+          "note: Operaton reads a pool only for the diagram, and the rebuilt pool is named after process 'billing'",
       ),
       unmapped(
         'Flow_Confirmed',
         "message flow 'Flow_Confirmed' from 'Announce' to 'OrderConfirmed' was not imported\n" +
-          'note: Operaton reads no message flow, so the process runs the same without it',
+          'note: Operaton ignores message flows',
       ),
     ],
     compiled: { collaborations: 1, processes: 2 },

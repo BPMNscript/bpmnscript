@@ -144,12 +144,12 @@ ${definition.includes('compensateEventDefinition') ? '' : '    <bpmn:endEvent id
     [
       'a compensation boundary on an event sub-process is refused, since the engine behaviour is unverified',
       'compensation',
-      /compensation boundary event attaches to 'Handler', an event sub-process/,
+      /it compensates event subprocess 'Handler'/,
     ],
     [
       'a cancel boundary on an event sub-process keeps its refusal',
       'cancel',
-      /cancel boundary event attaches to 'Handler', an event sub-process/,
+      /it attaches to 'Handler', an event subprocess/,
     ],
   ] as const)('%s', async (_title, trigger, detail) => {
     await expectRefusal(

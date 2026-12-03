@@ -200,7 +200,7 @@ describe('a variable name the plain form cannot spell round-trips in backticks',
 
     it('a name with a line break is refused', async () => {
       await expect(xmlToIr(document(position.xml, 'a\nb'))).rejects.toThrow(
-        /'a\\nb'/,
+        /has a line break/,
       );
     });
   });

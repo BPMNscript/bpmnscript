@@ -105,7 +105,6 @@ import type {
 } from './ir/types.js';
 import {
   carriesFields,
-  conditionSource,
   eventIdentities,
   gatewayDefaultFlowId,
   isActivity,
@@ -348,9 +347,7 @@ function unreachableWarning(elementId: string): PrintWarning {
   return {
     elementId,
     category: 'unreachable',
-    message:
-      `'${elementId}' was left out of the script, since no route reaches it\n` +
-      'note: the engine never runs it either, but a start-before-activity on its id finds nothing in the rebuilt process',
+    message: `unreachable '${elementId}' was left out of the script\nnote: Operaton never runs it either, but the rebuilt process has no '${elementId}' to start at`,
   };
 }
 
@@ -418,10 +415,10 @@ function nestedForkWarning(forkId: string, reordered: boolean): PrintWarning {
     elementId: forkId,
     category: 'nestedFork',
     message: reordered
-      ? `gateway '${forkId}' was printed as nested 'parallel' blocks that start its branches in another order\n` +
-        'note: Operaton starts branches in document order, and a join that takes only some of them needs them in a block of their own'
+      ? `gateway '${forkId}' was printed as nested 'parallel' blocks with its branches reordered\n` +
+        'note: a join that takes only some branches needs a block of its own'
       : `gateway '${forkId}' was printed as nested 'parallel' blocks\n` +
-        'note: each join that takes only some branches gets a fork of its own, and every branch still starts at once',
+        'note: a join that takes only some branches needs a block of its own, and every branch still starts at once',
   };
 }
 
@@ -512,21 +509,15 @@ function flowGraph(
   return { next, prev, lead };
 }
 
-const GATEWAY_HAS_NO_STATEMENT = [
-  'note: the script derives every split and every merge from its block ' +
-    'structure, so no statement here carries it, and the process runs the ' +
-    'same without it',
-];
+const GATEWAY_HAS_NO_STATEMENT =
+  'note: this gateway has no statement in the script to carry it';
 
 /** Reported once the walk shows the gateway has no statement to carry it. */
 function gatewayLabelWarning(gatewayId: string, name: string): PrintWarning {
   return {
     elementId: gatewayId,
     category: 'label',
-    message: [
-      `label '${oneLine(name)}' on gateway '${gatewayId}' was not written to the script`,
-      ...GATEWAY_HAS_NO_STATEMENT,
-    ].join('\n'),
+    message: `label '${oneLine(name)}' on gateway '${gatewayId}' was left out of the script\n${GATEWAY_HAS_NO_STATEMENT}`,
   };
 }
 
@@ -548,10 +539,7 @@ function warnGatewayDocumentation(
       warnings.push({
         elementId: el.id,
         category: 'documentation',
-        message: [
-          `documentation on gateway '${el.id}' was not written to the script`,
-          ...GATEWAY_HAS_NO_STATEMENT,
-        ].join('\n'),
+        message: `documentation on gateway '${el.id}' was left out of the script\n${GATEWAY_HAS_NO_STATEMENT}`,
       });
     }
   }
@@ -586,10 +574,7 @@ function reservedNameWarning(elementId: string): PrintWarning {
   return {
     elementId,
     category: 'refusedStatement',
-    message:
-      `step '${elementId}' has a name the script keeps for the names it derives itself\n` +
-      'note: the printed script draws an error there when it is read back\n' +
-      'help: rename the step in the model and print it again',
+    message: `step '${elementId}' matches a reserved id pattern\nnote: the printed script draws an error there\nhelp: rename the step in the model and print it again`,
   };
 }
 
@@ -824,7 +809,7 @@ class Emitter {
       // The desugarer resolves collisions, so a duplicate means malformed IR.
       if (this.byId.has(el.id)) {
         throw new Error(
-          `irToDsl: duplicate flow element id '${el.id}' in container '${container.id}'.`,
+          `irToDsl: duplicate flow element id '${el.id}' in container '${container.id}'`,
         );
       }
       this.byId.set(el.id, el);
@@ -1193,7 +1178,7 @@ class Emitter {
       // No progress means malformed IR; without this the loop never ends.
       if (this.emittedNodes.size === before) {
         throw new Error(
-          `irToDsl: walking '${head.id}' in container '${this.container.id}' printed nothing.`,
+          `irToDsl: walking '${head.id}' in container '${this.container.id}' printed nothing`,
         );
       }
     }
@@ -1820,7 +1805,7 @@ class Emitter {
       // The import refuses a flow into an event sub-process: malformed IR.
       if (el.triggeredByEvent === true) {
         throw new Error(
-          `irToDsl: event sub-process '${id}' in container '${this.container.id}' is reached through a flow edge; a handler is entered by its trigger alone.`,
+          `irToDsl: event subprocess '${id}' is reached through a flow`,
         );
       }
       this.emittedNodes.add(id);
@@ -3193,8 +3178,8 @@ class Emitter {
     if (condition === undefined) return;
     this.warnings.push(
       this.byId.get(splitId)?.kind === 'exclusiveGateway'
-        ? choiceFallbackConditionWarning(splitId, conditionSource(condition))
-        : forkFallbackConditionWarning(splitId, conditionSource(condition)),
+        ? choiceFallbackConditionWarning(splitId)
+        : forkFallbackConditionWarning(splitId),
     );
   }
 
@@ -3202,7 +3187,7 @@ class Emitter {
   private warnUnweighedBranchCondition(fork: Fork, outs: SequenceFlow[]): void {
     if (fork.kind !== 'parallelGateway') return;
     if (!outs.some((f) => f.conditionExpression !== undefined)) return;
-    this.warnings.push(unweighedBranchWarning(fork.id, outs));
+    this.warnings.push(unweighedBranchWarning(fork.id));
   }
 
   /**
@@ -3289,7 +3274,7 @@ class Emitter {
     }
 
     if (outs.some((f) => f.conditionExpression !== undefined)) {
-      this.warnings.push(raceConditionWarning(race.id, outs));
+      this.warnings.push(raceConditionWarning(race.id));
     }
 
     // An XOR merge: exactly one branch of a race ever runs.
@@ -3360,10 +3345,7 @@ class Emitter {
   private consume(flow: SequenceFlow): void {
     this.consumedFlows.add(flow.id);
     if (flow.conditionExpression === undefined) return;
-    const warning = this.droppedConditionWarning(
-      flow,
-      conditionSource(flow.conditionExpression),
-    );
+    const warning = this.droppedConditionWarning(flow);
     if (warning !== undefined) this.warnings.push(warning);
   }
 
@@ -3438,30 +3420,19 @@ class Emitter {
    */
   private droppedConditionWarning(
     flow: SequenceFlow,
-    condition: string,
   ): PrintWarning | undefined {
     const sourceId = flow.sourceRef;
     const source = this.byId.get(sourceId);
     if (flow.id === this.splitFallbackFlowId(sourceId)) return undefined;
     switch (source?.kind) {
       case 'parallelGateway':
-        return unweighedBranchWarning(sourceId, [flow]);
+        return unweighedBranchWarning(sourceId);
       case 'eventBasedGateway':
-        return raceConditionWarning(sourceId, [flow]);
-      default: {
-        const place =
-          source !== undefined && isGateway(source)
-            ? `gateway '${sourceId}'`
-            : `the route out of '${sourceId}'`;
+        return raceConditionWarning(sourceId);
+      default:
         return this.divertsToFallback(sourceId)
-          ? divertedRunWarning(sourceId, place, condition)
-          : droppedFlowConditionWarning(
-              sourceId,
-              place,
-              condition,
-              this.routesOut(sourceId).length === 1,
-            );
-      }
+          ? divertedRunWarning(flow)
+          : droppedFlowConditionWarning(flow);
     }
   }
 
@@ -3789,21 +3760,18 @@ function branchesEnd(statement: readonly string[], race: boolean): boolean {
 }
 
 function droppedEdgeMarker(target: string): string {
-  return `${UNSTRUCTURED_MARKER} (dropped edge into ${target})`;
+  return `${UNSTRUCTURED_MARKER} (route into '${target}' left out)`;
 }
 
 function degradedSplitMarker(splitId: string, kind: Gateway['kind']): string {
-  return `${UNSTRUCTURED_MARKER} (split ${splitId} degraded to jumps; was ${SPLIT_KIND_WORD[kind]})`;
+  return `${UNSTRUCTURED_MARKER} (split '${splitId}' printed as jumps, was ${SPLIT_KIND_WORD[kind]})`;
 }
 
 function droppedEdgeWarning(target: string): PrintWarning {
   return {
     elementId: target,
     category: 'droppedEdge',
-    message:
-      `a route into '${target}' was left out of the script\n` +
-      'note: the route has no form in the script, so this part of the script is unstructured\n' +
-      `help: start hand-repair at the marker comment where it belonged, which refers to '${target}'`,
+    message: `a route into '${target}' was left out of the script\nnote: the script has no form for this route\nhelp: hand-repair at the marker comment that refers to '${target}'`,
   };
 }
 
@@ -3814,10 +3782,7 @@ function degradedSplitWarning(
   return {
     elementId: splitId,
     category: 'degradedSplit',
-    message:
-      `${noun} '${splitId}' was printed as jumps and its split was lost\n` +
-      'note: each branch leaves as a jump that ends its path, so the rebuilt process runs at most one branch\n' +
-      'help: start hand-repair at the marker line above the jumps',
+    message: `${noun} '${splitId}' was printed as jumps\nnote: each branch ends its path with a jump, so the rebuilt process runs at most one branch\nhelp: hand-repair at the marker comment above the jumps`,
   };
 }
 
@@ -3825,9 +3790,7 @@ function changedJoinWarning(joinId: string): PrintWarning {
   return {
     elementId: joinId,
     category: 'changedJoin',
-    message:
-      `inclusive gateway '${joinId}' was printed as the join of a 'parallel' block\n` +
-      `note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where '${joinId}' goes on`,
+    message: `inclusive gateway '${joinId}' was printed as the join of a 'parallel' block\nnote: the rebuilt join waits for every branch and can wait forever when a boundary event leads one away`,
   };
 }
 
@@ -3835,9 +3798,7 @@ function skippedJoinWarning(joinId: string, target: string): PrintWarning {
   return {
     elementId: joinId,
     category: 'skippedJoin',
-    message:
-      `a jump was printed past gateway '${joinId}' and its join was lost\n` +
-      `note: each route jumps to '${target}' without waiting, so '${target}' and what follows run once per route instead of once`,
+    message: `a jump was printed past join '${joinId}'\nnote: each route jumps to '${target}' without waiting, so '${target}' runs once per route`,
   };
 }
 
@@ -3851,9 +3812,7 @@ function deadEndJoinWarning(id: string): PrintWarning {
   return {
     elementId: id,
     category: 'degradedSplit',
-    message:
-      `parallel gateway '${id}' has no route out, and the script goes on after the block it joins\n` +
-      `note: the engine ends the path at '${id}', so the run is the same only where the rebuilt path ends right after the block, with no enclosing join waiting for it`,
+    message: `parallel gateway '${id}' has no route out, but the printed script goes on after its block\nnote: Operaton ends the path there, so the run differs unless nothing follows the block`,
   };
 }
 
@@ -3862,22 +3821,19 @@ function emptySplitWarning(kind: Gateway['kind'], id: string): PrintWarning {
     // Operaton ends the execution: the whole run at top level, one branch in a
     // fork.
     parallelGateway: [
-      "note: the engine ends the run here too, but inside a fork's branch it ends only that branch, and the fork never completes",
+      'note: Operaton ends this path there, so inside a fork the join never completes',
     ],
     // Operaton throws `stuckExecutionException`.
     inclusiveGateway: [
-      'note: the engine stops the run with an error here, where the script ' +
-        'ends it, so what runs is not the same',
+      'note: Operaton stops the run here with an error, while the rebuilt process ends it',
     ],
     // A wait state with nothing to wait for never completes.
     eventBasedGateway: [
-      'note: the engine waits here forever, where the script ends the run, ' +
-        'so what runs is not the same',
+      'note: Operaton waits here forever, while the rebuilt process ends the run',
     ],
     // Operaton's `BpmnParse` rejects it: "has no outgoing sequence flows".
     exclusiveGateway: [
-      'note: the engine refuses to deploy the model as drawn, while the ' +
-        'script deploys and ends the run here',
+      'note: Operaton refuses to deploy the original, while the rebuilt process ends the run here',
     ],
   }[kind];
   return {
@@ -3894,110 +3850,59 @@ function crossBranchJumpWarning(target: string): PrintWarning {
   return {
     elementId: target,
     category: 'refusedStatement',
-    message:
-      `the jump into '${target}' crosses the border of a branch of an 'await' or 'parallel' block\n` +
-      'note: the steps of a branch run only when the whole block is reached, ' +
-      'so the printed script draws an error there when it is read back\n' +
-      'help: redraw the route in the model, or move the step out of the branch',
+    message: `the jump into '${target}' enters a branch of an 'await' or 'parallel' block\nnote: a branch is entered only through its block, so the printed script draws an error there\nhelp: redraw the route in the model, or move the step out of the branch`,
   };
 }
 
-/** Quotes the condition when exactly one of `flows` carries one. */
-function quotedCondition(flows: readonly SequenceFlow[]): string {
-  const conditions = flows.flatMap((f) =>
-    f.conditionExpression === undefined
-      ? []
-      : [conditionSource(f.conditionExpression)],
-  );
-  return conditions.length === 1 ? ` '${oneLine(conditions[0]!)}'` : '';
-}
-
-function raceConditionWarning(
-  raceId: string,
-  flows: readonly SequenceFlow[],
-): PrintWarning {
+function raceConditionWarning(raceId: string): PrintWarning {
   return {
     elementId: raceId,
     category: 'droppedCondition',
-    message:
-      `condition${quotedCondition(flows)} on a branch of gateway '${raceId}' was dropped\n` +
-      'note: a wait opens every branch at once and takes the first to ' +
-      'resolve, so the condition is weighed nowhere and the run is the same without it',
+    message: `a condition on a branch of event-based gateway '${raceId}' was left out of the script\nnote: Operaton ignores conditions on the branches of an event-based gateway`,
   };
 }
 
-/** `place` is where the route starts, `only` whether it is the sole route out. */
-function droppedFlowConditionWarning(
-  sourceId: string,
-  place: string,
-  condition: string,
-  only: boolean,
-): PrintWarning {
+/** A route as the script shows it: flows have no name there. */
+const routeOf = (flow: SequenceFlow): string =>
+  `the route from '${flow.sourceRef}' to '${flow.targetRef}'`;
+
+function droppedFlowConditionWarning(flow: SequenceFlow): PrintWarning {
   return {
-    elementId: sourceId,
+    elementId: flow.sourceRef,
     category: 'droppedCondition',
-    message:
-      `condition '${oneLine(condition)}' on ${place} was dropped\n` +
-      (only
-        ? `note: it is the only route out of '${sourceId}'`
-        : `note: it is the plain route on from '${sourceId}'`) +
-      ', so where Operaton stops with an error when it is false, the rebuilt process continues',
+    message: `the condition on ${routeOf(flow)} was left out of the script\nnote: Operaton stops with an error when it is false, while the rebuilt process continues`,
   };
 }
 
-function divertedRunWarning(
-  splitId: string,
-  place: string,
-  condition: string,
-): PrintWarning {
+function divertedRunWarning(flow: SequenceFlow): PrintWarning {
   return {
-    elementId: splitId,
+    elementId: flow.sourceRef,
     category: 'droppedCondition',
-    message:
-      `condition '${oneLine(condition)}' on ${place} was dropped\n` +
-      `note: where Operaton takes the fallback of '${splitId}' when it is false, the rebuilt process always takes this route`,
+    message: `the condition on ${routeOf(flow)} was left out of the script\nnote: if it is false, Operaton takes the fallback of '${flow.sourceRef}' while the rebuilt process keeps this route`,
   };
 }
 
-function unweighedBranchWarning(
-  forkId: string,
-  flows: readonly SequenceFlow[],
-): PrintWarning {
+function unweighedBranchWarning(forkId: string): PrintWarning {
   return {
     elementId: forkId,
     category: 'droppedCondition',
-    message:
-      `condition${quotedCondition(flows)} on a branch of parallel gateway '${forkId}' was dropped\n` +
-      'note: a parallel gateway takes every route whatever the conditions say, so the run is the same without it',
+    message: `a condition on a branch of parallel gateway '${forkId}' was left out of the script\nnote: Operaton ignores conditions on the branches of a parallel gateway`,
   };
 }
 
-function forkFallbackConditionWarning(
-  forkId: string,
-  condition: string,
-): PrintWarning {
+function forkFallbackConditionWarning(forkId: string): PrintWarning {
   return {
     elementId: forkId,
     category: 'defaultFlow',
-    message:
-      `condition '${oneLine(condition)}' on the fallback of gateway '${forkId}' was dropped\n` +
-      'note: a fallback runs when no other branch does, whatever its ' +
-      'condition says, so the run is the same without it',
+    message: `the condition on the fallback of gateway '${forkId}' was left out of the script\nnote: Operaton ignores the condition on a gateway's fallback`,
   };
 }
 
-function choiceFallbackConditionWarning(
-  splitId: string,
-  condition: string,
-): PrintWarning {
+function choiceFallbackConditionWarning(splitId: string): PrintWarning {
   return {
     elementId: splitId,
     category: 'defaultFlow',
-    message:
-      `condition '${oneLine(condition)}' on the fallback of exclusive gateway '${splitId}' was dropped\n` +
-      'note: an exclusive gateway takes one route, and the engine refuses ' +
-      'to deploy one whose fallback is weighed, so the original process does ' +
-      'not deploy, while the rebuilt one deploys and runs',
+    message: `the condition on the fallback of exclusive gateway '${splitId}' was left out of the script\nnote: Operaton refuses to deploy a fallback with a condition, so only the rebuilt process deploys`,
   };
 }
 
@@ -4028,9 +3933,7 @@ function unspellableConditionWarning(
   return {
     elementId: flowId,
     category: 'droppedCondition',
-    message:
-      `condition '${oneLine(condition)}' on '${flowId}' was written as 'true'\n` +
-      'note: it has no opener and is no expression, and the route is never taken, so the run is the same',
+    message: `condition '${oneLine(condition)}' on '${flowId}' was printed as 'true'\nnote: Operaton never evaluates this condition, and its text does not parse as an expression`,
   };
 }
 
@@ -4038,9 +3941,7 @@ function droppedRoutesWarning(gatewayId: string): PrintWarning {
   return {
     elementId: gatewayId,
     category: 'droppedEdge',
-    message:
-      `routes after the unconditioned route of gateway '${gatewayId}' were not written\n` +
-      'note: Operaton takes the first route without a condition, so the routes after it never run',
+    message: `routes after the unconditioned route of gateway '${gatewayId}' were left out of the script\nnote: Operaton takes the first route without a condition, so the routes after it never run`,
   };
 }
 
@@ -4048,9 +3949,7 @@ function droppedFallbackWarning(gatewayId: string): PrintWarning {
   return {
     elementId: gatewayId,
     category: 'defaultFlow',
-    message:
-      `the fallback of gateway '${gatewayId}' was not written\n` +
-      'note: a branch without a condition always runs, so the fallback never does',
+    message: `the fallback of gateway '${gatewayId}' was left out of the script\nnote: a branch without a condition always runs, so the fallback never does`,
   };
 }
 
@@ -4062,9 +3961,7 @@ function plainWaitWarning(gatewayId: string): PrintWarning {
   return {
     elementId: gatewayId,
     category: 'foldedGateway',
-    message:
-      `gateway '${gatewayId}' with one branch was written as a plain wait\n` +
-      'note: an instance waiting there shows the event as its current step, where the original shows the gateway',
+    message: `gateway '${gatewayId}' with one branch was printed as a plain wait\nnote: a waiting instance shows the event as its current step instead of the gateway`,
   };
 }
 
@@ -4075,11 +3972,7 @@ function droppedSettingWarning(
   return {
     elementId: gatewayId,
     category: 'droppedSetting',
-    message:
-      `${what} on gateway '${gatewayId}' were not written to the script\n` +
-      'note: the script derives every split and every merge from its block ' +
-      'structure, and this gateway has no statement to carry them, so the ' +
-      'process runs without them',
+    message: `${what} on gateway '${gatewayId}' were left out of the script\nnote: this gateway has no statement in the script to carry them`,
   };
 }
 
@@ -4087,10 +3980,7 @@ function unplacedTakeWarning(flowId: string): PrintWarning {
   return {
     elementId: flowId,
     category: 'droppedSetting',
-    message:
-      `listeners on flow '${flowId}' were not written to the script\n` +
-      'note: the script has no block where this flow starts, so the process ' +
-      'runs without them',
+    message: `listeners on flow '${flowId}' were left out of the script\nnote: the script has no block where this flow starts`,
   };
 }
 
@@ -4779,7 +4669,7 @@ function buildOnHeader(
   );
   if (start === undefined || start.eventDefinition === undefined) {
     throw new Error(
-      `irToDsl: event subprocess '${handler.id}' has no trigger start event.`,
+      `irToDsl: event subprocess '${handler.id}' has no trigger start event`,
     );
   }
   const trigger = renderTrigger(start.eventDefinition, names);
@@ -4875,7 +4765,7 @@ function renderTrigger(
       return { head: 'cancel', items: [] };
     case 'terminate':
       throw new Error(
-        'irToDsl: a terminate definition has no trigger head; it prints on the end statement.',
+        'irToDsl: a terminate definition has no trigger head, since it prints on the end statement',
       );
     default: {
       const exhaustive: never = def;

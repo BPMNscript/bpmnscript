@@ -244,6 +244,7 @@ process claim-intake {
 ```
 
 Only `start` and `end` exist at this position.
+An `on start` or `on end` line after the first step is an error.
 A gateway takes its listeners on the statement that creates it, see [Gateway labels, listeners and settings](#gateway-labels-listeners-and-settings), and a sequence flow takes them where it starts, see [Flow listeners](#flow-listeners).
 
 ## Tasks
@@ -500,7 +501,8 @@ A shell task needs `command`.
 `arg1` to `arg5` are positional arguments appended after it in order, unset ones skipped, and `directory` sets the working directory, which defaults to the engine process's own.
 `outputVariable` is the variable that receives the command's stdout and `errorCodeVariable` the one that receives its exit code.
 Every shell field is a quoted literal, never an expression, and the flags `wait`, `redirectError`, and `cleanEnv` are `"true"` or `"false"`.
-Any other spelling of a flag draws a warning, since the engine compares the text with `"true"` and reads the rest as false.
+Any other value is an error, since Operaton refuses to deploy it.
+`"TRUE"` and other cases of the same words deploy, but Operaton reads only a lowercase `"true"` as true, so they draw a warning.
 
 A missing required field is an error, and so is a field name the behaviour does not know.
 `resultVariable` beside `type` draws the same warning as beside `topic`.
@@ -1326,6 +1328,7 @@ process rollback {
 ```
 
 The handler's name becomes its id, replacing the one the compiler would mint, and follows the rules of a step's name.
+It shares the file's id space with the step names, and a clash is reported as an id clash.
 It is no `goto` target, since the engine refuses a flow into an event sub-process.
 A boundary attaches to a handler of the same body, and a name on a handler that has a host is an error.
 The triggers that attach are `error`, `escalation`, `message`, `signal`, `timer`, and `condition`, and `cancel` and `compensation` stay refused there.
@@ -1559,7 +1562,7 @@ A wait state before `stop`, a user task, a receive task or an `await`, is fine: 
 - `stop` as the first statement of a branch, since the gateway's flow would have no target,
 - `stop` after an `if`, a `parallel`, a loop or another compound statement, since a join with no outgoing flow fails when it is stuck,
 - `stop` right after a step with [routes](#routes-on-a-step), since the routes leave the step itself and an empty route has no step of its own to end,
-- `stop` at the end of a `while` or `do` body, since the loop could never repeat it.
+- `stop` at the end of a `do` body, since the loop could never repeat it.
 
 A statement after `stop` in its block can never run, which is an error as it is after `end`.
 A variable named `stop` is written as the raw expression `"${stop}"`.

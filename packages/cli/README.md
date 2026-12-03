@@ -26,7 +26,7 @@ bpmns parse invoice-approval.bpmn -o invoice-approval.bpmnscript
 From a clone of the repo, run it as `npx bpmns` after `npm run build`.
 
 `build` writes BPMN 2.0 XML with a generated diagram.
-When the layout library can't place the graph, `build` writes the document without a diagram, prints `Warning: no diagram could be drawn for this file` with notes stating the cause, and still exits `0`, since Operaton deploys such a file unchanged.
+When the layout library can't place the graph, `build` writes the document without a diagram, prints `<file>: warning: the file was written without a diagram` with a note stating the cause, and still exits `0`, since Operaton deploys such a file unchanged.
 
 `parse` writes `.bpmnscript` source and then prints two kinds of warning: what the import dropped or changed, and what the printer couldn't carry into the script.
 Some of these bear on what a rebuilt document runs, so read them before running `build` on the output.
@@ -43,7 +43,8 @@ The import and print rules behind those warnings are in [packages/transform/READ
 | `3`  | An unexpected exception inside any transform, the importer included, which is a bug in `bpmns`     |
 
 A command that exits `1` writes nothing.
-Every message opens with a headline stating what is wrong and where, with its `note:` and `help:` lines indented beneath it.
+Every message opens with a headline stating what is wrong, with its `note:` and `help:` lines indented beneath it.
+A diagnostic on a script starts with its location, as in `order.bpmnscript:3:7: warning: variable 'amount' is not declared`, which terminals and editors turn into a link.
 
 ## Files and paths
 

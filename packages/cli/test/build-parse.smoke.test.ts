@@ -110,9 +110,9 @@ const TWO_DROPPED_CONDITIONS_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-const dropped = (condition: string, step: string): string =>
-  `Warning: condition '\${${condition}}' on the route out of '${step}' was dropped\n` +
-  `  note: it is the only route out of '${step}', so where Operaton stops with an error when it is false, the rebuilt process continues`;
+const dropped = (from: string, to: string): string =>
+  `<dir>/input.bpmn: warning: the condition on the route from '${from}' to '${to}' was left out of the script\n` +
+  '  note: Operaton stops with an error when it is false, while the rebuilt process continues';
 
 // A second incoming route into a branch of a parallel block, from outside it:
 // the decompiler prints it as a jump, which the validator refuses.
@@ -173,16 +173,16 @@ describe('bpmns parse', () => {
       'a region the decompiler cannot phrase is written with a hand-repair marker, and both warnings name the split it starts at',
       { text: UNSTRUCTURED_FORK_BPMN },
       [
-        "Warning: gateway 'Fork' was printed as jumps and its split was lost\n" +
-          '  note: each branch leaves as a jump that ends its path, so the rebuilt process runs at most one branch\n' +
-          '  help: start hand-repair at the marker line above the jumps',
-        "Warning: a route into 'Fork' was left out of the script\n" +
-          '  note: the route has no form in the script, so this part of the script is unstructured\n' +
-          "  help: start hand-repair at the marker comment where it belonged, which refers to 'Fork'",
+        "<dir>/input.bpmn: warning: gateway 'Fork' was printed as jumps\n" +
+          '  note: each branch ends its path with a jump, so the rebuilt process runs at most one branch\n' +
+          '  help: hand-repair at the marker comment above the jumps',
+        "<dir>/input.bpmn: warning: a route into 'Fork' was left out of the script\n" +
+          '  note: the script has no form for this route\n' +
+          "  help: hand-repair at the marker comment that refers to 'Fork'",
       ],
       `process unstructured {
   start S
-  // unstructured region: hand-repair required (split Fork degraded to jumps; was inclusive)
+  // unstructured region: hand-repair required (split 'Fork' printed as jumps, was inclusive)
   if (true) {
     goto A
   } else {
@@ -191,14 +191,17 @@ describe('bpmns parse', () => {
   user A
   end E
   user B
-  // unstructured region: hand-repair required (dropped edge into Fork)
+  // unstructured region: hand-repair required (route into 'Fork' left out)
 }
 `,
     ],
     [
       'two steps that lost the same thing are told apart by the step each headline names',
       { text: TWO_DROPPED_CONDITIONS_BPMN },
-      [dropped('inStock', 'CheckStock'), dropped('paid', 'ReserveGoods')],
+      [
+        dropped('CheckStock', 'ReserveGoods'),
+        dropped('ReserveGoods', 'ShipOrder'),
+      ],
       `process two-conditions {
   var inStock: any
   var paid: any
@@ -218,12 +221,12 @@ describe('bpmns parse', () => {
       'an error the printed script draws is reported by re-validating it, and the script is still written',
       { text: JUMP_INTO_BRANCH_BPMN },
       [
-        "Warning: the jump into 'A' crosses the border of a branch of an 'await' or 'parallel' block\n" +
-          '  note: the steps of a branch run only when the whole block is reached, so the printed script draws an error there when it is read back\n' +
+        "<dir>/input.bpmn: warning: the jump into 'A' enters a branch of an 'await' or 'parallel' block\n" +
+          '  note: a branch is entered only through its block, so the printed script draws an error there\n' +
           '  help: redraw the route in the model, or move the step out of the branch',
-        'Warning: the printed script draws 1 error(s) when built and needs hand-repair:',
-        "  line 7: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch [A]\n" +
-          "    note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
+        '<dir>/output.bpmnscript: warning: the printed script has 1 error and needs hand-repair',
+        "<dir>/output.bpmnscript:7:16: error: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
+          "  note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
       ],
       `process jump-into-branch {
   start S
@@ -306,7 +309,7 @@ describe('bpmns build', () => {
       { text: WARNING_ONLY_SOURCE },
       undefined,
       [
-        "Warning: line 3: variable 'amount' is not declared\n" +
+        "<dir>/input.bpmnscript:3:7: warning: variable 'amount' is not declared\n" +
           "  help: add 'var amount: <type>' to the process",
       ],
       'warning-only',
@@ -316,8 +319,7 @@ describe('bpmns build', () => {
       { text: TYPE_MISMATCH_SOURCE },
       1,
       [
-        'Validation errors:',
-        "  line 4: variable 'amount' of type 'boolean' cannot be used in an ordered comparison with '>' [amount > 1000]",
+        "<dir>/input.bpmnscript:4:7: error: an ordered comparison with '>' cannot use boolean variable 'amount'",
       ],
       undefined,
     ],
@@ -326,8 +328,7 @@ describe('bpmns build', () => {
       { text: KEYWORD_TYPO_SOURCE },
       1,
       [
-        'Validation errors:',
-        "  line 1: unexpected 'proces' outside any process [proces]",
+        "<dir>/input.bpmnscript:1:1: error: unexpected 'proces' outside any process",
       ],
       undefined,
     ],
@@ -382,8 +383,8 @@ const VALID_BPMN = `<?xml version="1.0" encoding="UTF-8"?>
 const SWAPPED_DSL =
   'process rechnung_prüfen { start S user Prüfung(assignee: "demo") end E }';
 
-const NOT_XML = (preview: string) =>
-  `Error: not an XML document (starts with '${preview}')\n` +
+const NOT_XML = (preview: string) => (inputPath: string) =>
+  `${inputPath}: error: not an XML document (starts with '${preview}')\n` +
   "  help: build a .bpmnscript file with 'bpmns build'";
 
 type GuardCase = {
@@ -431,7 +432,7 @@ const refusesExisting =
       opts: {},
       exit: 2,
       line:
-        `Error: ${outputPath} exists\n` +
+        `error: ${outputPath} exists\n` +
         "  help: pass '--force' to overwrite it, or '-o' for another path",
       check: () =>
         expect(fs.readFileSync(outputPath, 'utf-8')).toBe('PRE-EXISTING'),
@@ -506,7 +507,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: { output: inputPath },
           exit: 2,
-          line: 'Error: the input and the output are the same file',
+          line: 'error: the input and the output are the same file',
           check: () => expect(fs.readFileSync(inputPath, 'utf-8')).toBe(source),
         };
       },
@@ -518,7 +519,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         inputPath: dir,
         opts: {},
         exit: 2,
-        line: `Error: ${dir} is a directory`,
+        line: `error: ${dir} is a directory`,
       }),
     ],
     [
@@ -530,7 +531,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: {},
           exit: 2,
-          line: `Error: file not found: ${inputPath}`,
+          line: `error: file not found: ${inputPath}`,
         };
       },
     ],
@@ -544,7 +545,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: {},
           exit: 2,
-          line: `Error: could not read ${inputPath}: EACCES: permission denied, open '${inputPath}'`,
+          line: `${inputPath}: error: could not read the file: EACCES: permission denied, open '${inputPath}'`,
         };
       },
     ],
@@ -560,7 +561,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
           inputPath,
           opts: { output: outputPath },
           exit: 2,
-          line: `Error: could not write output to ${outputPath}: EACCES: permission denied, open '${outputPath}'`,
+          line: `error: could not write output to ${outputPath}: EACCES: permission denied, open '${outputPath}'`,
         };
       },
     ],
@@ -588,7 +589,8 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'order.txt',
       VALID_DSL,
       2,
-      'Error: expected a file with one of these extensions: .bpmnscript\n' +
+      (inputPath) =>
+        `${inputPath}: error: expected a file with one of these extensions: .bpmnscript\n` +
         "  help: decompile a .bpmn file with 'bpmns parse'",
     ),
     refusedFile(
@@ -597,7 +599,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'empty.bpmnscript',
       '   \n  \n',
       1,
-      'Error: the file has no process',
+      (inputPath) => `${inputPath}: error: the file has no process`,
     ),
     refusedFile(
       'build: a comment-only source is reported the same way, not as an astToIr internal error',
@@ -605,7 +607,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'comment-only.bpmnscript',
       '// nothing but a comment here\n',
       1,
-      'Error: the file has no process',
+      (inputPath) => `${inputPath}: error: the file has no process`,
     ),
     refusedFile(
       'parse: an empty file is reported plainly, not as an XML parse failure',
@@ -613,7 +615,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       'empty.bpmn',
       '',
       2,
-      'Error: the file is empty',
+      (inputPath) => `${inputPath}: error: the file is empty`,
     ),
     refusedFile(
       'parse: binary input is reported, not dumped onto stderr',
@@ -633,15 +635,13 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
       NOT_XML(SWAPPED_DSL.slice(0, 40)),
     ),
     refusedFile(
-      'parse: a non-BPMN root names the tag and namespace it expected',
+      'parse: a non-BPMN root behind a comment holding a tag names the root, not the tag in the comment',
       'parse',
       'not-definitions.bpmn',
-      '<html><body>hi</body></html>',
+      '<?xml version="1.0"?><!-- see <b>docs</b> --><html><body>hi</body></html>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<html>', where BPMN expects '<bpmn:definitions>' in the namespace " +
-        "'http://www.omg.org/spec/BPMN/20100524/MODEL'",
+        `${inputPath}: error: the root '<html>' is not '<bpmn:definitions>'`,
     ),
     refusedFile(
       'parse: a sequence flow whose target names no element exits 2 as unreadable input',
@@ -653,7 +653,7 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         '</bpmn:process></bpmn:definitions>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: sequence flow 'f' has no resolvable 'targetRef'`,
+        `${inputPath}: error: sequence flow 'f' has no resolvable 'targetRef'`,
     ),
     refusedFile(
       'parse: a wrong bpmn namespace names the namespace it found',
@@ -664,21 +664,21 @@ describe('bpmns build / bpmns parse: guards against destructive or unclear failu
         '<bpmn:process id="p"/></bpmn:definitions>',
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: failed to parse document as <bpmn:Definitions>\n` +
-        "  note: the root element is '<bpmn:definitions>', and the file declares 'xmlns:bpmn=http://example.com/wrong', " +
-        "where BPMN expects '<bpmn:definitions>' in the namespace 'http://www.omg.org/spec/BPMN/20100524/MODEL'",
+        `${inputPath}: error: the root '<bpmn:definitions>' is in namespace 'http://example.com/wrong'\n` +
+        "  help: use the namespace 'http://www.omg.org/spec/BPMN/20100524/MODEL'",
     ),
     refusedFile(
-      'parse: an unclosed tag with no closing bracket anywhere is cut to its first line, capped at 200 characters, with any control byte stripped',
+      'parse: an unclosed tag with no closing bracket anywhere is cut to its first line, capped at 100 characters, with any control byte stripped',
       'parse',
       'unclosed.bpmn',
       UNCLOSED_TAG,
       2,
       (inputPath) =>
-        `Error: failed to parse ${inputPath}: ` +
-        (
-          `unparsable content ${UNCLOSED_TAG} detected`.slice(0, 200) + '...'
-        ).replace(/\p{C}/gu, ''),
+        `${inputPath}: error: ` +
+        (`unparsable content ${UNCLOSED_TAG} detected`
+          .replace(/\p{C}/gu, '')
+          .slice(0, 97) +
+          '...'),
     ),
   ])('%s', async (_title, action, make) => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'bpmns-guard-'));

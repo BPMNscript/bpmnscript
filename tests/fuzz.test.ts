@@ -219,7 +219,7 @@ const PROCESS_NAME_PATTERN = new RegExp(PROCESS_NAMES.join('|'), 'g');
  * warns about it and nothing else.
  */
 const UNCAUGHT_CANCEL_WARNING =
-  /^block '[^']+' has an end event that gives it up, but no cancel boundary event\s/;
+  /^transaction '[^']+' has a cancel end but no cancel boundary event\s/;
 
 /**
  * The exporter names a flow by its condition, and the printer re-renders a
@@ -227,7 +227,7 @@ const UNCAUGHT_CANCEL_WARNING =
  * quote style alone. The importer reports that name change.
  */
 const QUOTE_ONLY_NAME_CHANGE =
-  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: .*, and the rebuilt document names it by its condition \('(.*)'\)$/s;
+  /^name '(.*)' on the flow '[^']*' was not imported\n(?:.*\n)*note: .*, so the rebuilt flow is named '(.*)'$/s;
 
 function isQuoteOnlyNameChange(w: { category: string; message: string }) {
   const m = QUOTE_ONLY_NAME_CHANGE.exec(w.message);

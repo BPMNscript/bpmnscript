@@ -1,6 +1,5 @@
 import {
   BpmnScriptLanguageMetaData,
-  Diagnostic,
   DiagnosticSeverity,
 } from '@bpmn-script/language';
 import type { Model } from '@bpmn-script/language';
@@ -22,7 +21,6 @@ import {
   failInternal,
   formatDiagnostic,
   guardOutputPath,
-  indentNotes,
   resolveInputPath,
   resolveOutputPath,
   warn,
@@ -41,7 +39,7 @@ export async function buildAction(
   if (!extensions.includes(path.extname(resolvedInput))) {
     fail(
       2,
-      `Error: expected a file with one of these extensions: ${extensions.join(', ')}\n` +
+      `${fileName}: error: expected a file with one of these extensions: ${extensions.join(', ')}\n` +
         "  help: decompile a .bpmn file with 'bpmns parse'",
     );
   }
@@ -53,12 +51,11 @@ export async function buildAction(
   try {
     document = await buildDocument(resolvedInput);
   } catch (err) {
-    fail(2, `Error: failed to parse ${fileName}: ${(err as Error).message}`);
+    fail(2, `${fileName}: error: failed to parse: ${(err as Error).message}`);
   }
 
   const errors = diagnosticsOf(document, DiagnosticSeverity.Error);
   if (errors.length > 0) {
-    console.error(chalk.red('Validation errors:'));
     for (const diag of errors) {
       console.error(chalk.red(formatDiagnostic(document, diag)));
     }
@@ -67,12 +64,11 @@ export async function buildAction(
 
   // After the error gate: a keyword typo also parses into a model with no processes.
   const ast = document.parseResult.value as Model;
-  if (ast.processes.length === 0) fail(1, `Error: ${NO_PROCESS_MESSAGE}`);
+  if (ast.processes.length === 0)
+    fail(1, `${fileName}: error: ${NO_PROCESS_MESSAGE}`);
 
   for (const diag of diagnosticsOf(document, DiagnosticSeverity.Warning)) {
-    warn(
-      `Warning: line ${diag.range.start.line + 1}: ${indentNotes(Diagnostic.getMessageString(diag))}`,
-    );
+    warn(formatDiagnostic(document, diag));
   }
 
   let processes;
@@ -90,9 +86,7 @@ export async function buildAction(
     // Operaton deploys the document without a diagram.
     xml = err.xml;
     warn(
-      'Warning: no diagram could be drawn for this file\n' +
-        `  note: ${err.message}\n` +
-        '  note: the file deploys, but opens without shapes in a modeler',
+      `${fileName}: warning: the file was written without a diagram\n  note: ${err.message}`,
     );
   }
 

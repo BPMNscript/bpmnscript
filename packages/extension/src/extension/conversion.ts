@@ -128,7 +128,7 @@ export function compileCommand(extensionVersion: string): ConvertHandler {
         await vscode.window.showTextDocument(source.uri);
         await vscode.commands.executeCommand('workbench.action.problems.focus');
         await vscode.window.showErrorMessage(
-          `BPMNscript: "${source.name}" has ${result.diagnostics.length} compilation error(s). See the Problems panel.`,
+          `BPMNscript: "${source.name}" has ${counted(result.diagnostics.length, 'compilation error')}. See the Problems panel.`,
         );
       } else {
         await vscode.window.showErrorMessage(
@@ -152,6 +152,9 @@ export function compileCommand(extensionVersion: string): ConvertHandler {
     return outputUri;
   };
 }
+
+const counted = (n: number, noun: string): string =>
+  `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 export function decompileCommand(): ConvertHandler {
   return async (uri) => {
@@ -184,14 +187,14 @@ export function decompileCommand(): ConvertHandler {
     if (outputUri && result.warnings.length > 0) {
       notifyWithDetails(
         vscode.window.showWarningMessage,
-        `BPMNscript: "${source.name}" reported ${result.warnings.length} item(s) during decompile.`,
+        `BPMNscript: "${source.name}" reported ${counted(result.warnings.length, 'warning')} during decompile.`,
         result.warnings.map((w) => w.message),
       );
     }
     if (outputUri && result.buildErrors.length > 0) {
       notifyWithDetails(
         vscode.window.showWarningMessage,
-        `BPMNscript: The script decompiled from "${source.name}" has ${result.buildErrors.length} compilation error(s) and needs hand-repair.`,
+        `BPMNscript: The script decompiled from "${source.name}" has ${counted(result.buildErrors.length, 'compilation error')} and needs hand-repair.`,
         result.buildErrors.map((e) => `line ${e.line + 1}: ${e.message}`),
       );
     }

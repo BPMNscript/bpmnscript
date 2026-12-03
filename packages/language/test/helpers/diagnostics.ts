@@ -15,7 +15,7 @@ export function withTextMessages(
 
 export const UNREACHABLE =
   'this step can never run\n' +
-  'note: a statement before it always ends or redirects the flow, so the step would have no incoming flow, which is invalid BPMN';
+  'note: the statement before it always ends or jumps away';
 
 export const undeclaredVariable = (name: string): string =>
   `variable '${name}' is not declared\nhelp: add 'var ${name}: <type>' to the process`;

@@ -85,9 +85,9 @@ function executedCommands(): string[] {
   return mocks.executeCommand.mock.calls.map((call) => String(call[0]));
 }
 
-const DROPPED = (id: string): string =>
-  `condition '\${ok}' on the route out of '${id}' was dropped\n` +
-  'note: when the condition is false, Operaton stops the original process with an error';
+const DROPPED = (from: string, to: string): string =>
+  `the condition on the route from '${from}' to '${to}' was left out of the script\n` +
+  'note: Operaton stops with an error when it is false, while the rebuilt process continues';
 
 type Expected = {
   info?: string[];
@@ -127,12 +127,12 @@ describe('conversion commands: what the author is shown', () => {
           {
             elementId: 'CheckStock',
             category: 'droppedCondition',
-            message: DROPPED('CheckStock'),
+            message: DROPPED('CheckStock', 'ReserveGoods'),
           },
           {
             elementId: 'ReserveGoods',
             category: 'droppedCondition',
-            message: DROPPED('ReserveGoods'),
+            message: DROPPED('ReserveGoods', 'ShipOrder'),
           },
         ],
         buildErrors: [
@@ -150,16 +150,16 @@ describe('conversion commands: what the author is shown', () => {
       {
         info: ['BPMNscript: Decompiled "example.bpmn" -> "example.bpmnscript"'],
         warning: [
-          'BPMNscript: "example.bpmn" reported 2 item(s) during decompile.',
-          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error(s) and needs hand-repair.',
+          'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
+          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
         ],
         output: [
-          'BPMNscript: "example.bpmn" reported 2 item(s) during decompile.',
-          "  condition '${ok}' on the route out of 'CheckStock' was dropped\n" +
-            '    note: when the condition is false, Operaton stops the original process with an error',
-          "  condition '${ok}' on the route out of 'ReserveGoods' was dropped\n" +
-            '    note: when the condition is false, Operaton stops the original process with an error',
-          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error(s) and needs hand-repair.',
+          'BPMNscript: "example.bpmn" reported 2 warnings during decompile.',
+          "  the condition on the route from 'CheckStock' to 'ReserveGoods' was left out of the script\n" +
+            '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
+          "  the condition on the route from 'ReserveGoods' to 'ShipOrder' was left out of the script\n" +
+            '    note: Operaton stops with an error when it is false, while the rebuilt process continues',
+          'BPMNscript: The script decompiled from "example.bpmn" has 1 compilation error and needs hand-repair.',
           '  line 3: bad default\n    note: it is not an integer',
         ],
         returns: '/tmp/example.bpmnscript',
@@ -175,7 +175,7 @@ describe('conversion commands: what the author is shown', () => {
         kind: 'unsupported',
         message:
           "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'\n" +
-          "note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
+          'note: Operaton refuses to deploy it unless it is WSDL and the WSDL importer is installed',
       },
       {
         error: [
@@ -185,7 +185,7 @@ describe('conversion commands: what the author is shown', () => {
         output: [
           'BPMNscript: "example.bpmn" cannot be decompiled: ' +
             "the document cannot be imported: it declares a 'bpmn:import' of type 'http://www.w3.org/2001/XMLSchema'",
-          "  note: Operaton fails the deployment on every import type but WSDL, and on WSDL unless the engine's WSDL importer is on the classpath",
+          '  note: Operaton refuses to deploy it unless it is WSDL and the WSDL importer is installed',
         ],
         returns: undefined,
       },
@@ -211,7 +211,7 @@ describe('conversion commands: what the author is shown', () => {
       },
       {
         error: [
-          'BPMNscript: "example.bpmnscript" has 1 compilation error(s). See the Problems panel.',
+          'BPMNscript: "example.bpmnscript" has 1 compilation error. See the Problems panel.',
         ],
         returns: undefined,
         shown: ['/tmp/example.bpmnscript'],

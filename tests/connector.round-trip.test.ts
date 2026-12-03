@@ -139,7 +139,7 @@ const withConnector = (ns: string, attrs: string, parameters = '') =>
 const shadowed = (attr: string): ImportWarning => ({
   elementId: 'T',
   category: 'extensionAttribute',
-  message: `setting '${attr}' on 'T' was not imported\nnote: it has no effect alongside 'operaton:connector'`,
+  message: `setting '${attr}' on 'T' was not imported\nnote: Operaton ignores it beside 'operaton:connector'`,
 });
 
 const CONNECTOR_ONLY: ServiceTaskBinding = {
@@ -211,7 +211,7 @@ describe('a connector in a hand-written document round-trips with nothing droppe
           category: 'carriedAsWritten',
           message:
             "result variable 'r' on 'T' is never written\n" +
-            'note: the connector writes no result variable, and it was imported as written, so the printed script draws a warning at the step',
+            'note: the connector writes no result variable',
         },
       ],
       ["warning: setting 'resultVariable' has no effect beside 'connector'"],

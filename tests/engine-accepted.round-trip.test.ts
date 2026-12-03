@@ -499,14 +499,14 @@ it.each([
     'joins over adjacent branches keep the order the branches start in',
     'A B C D',
     "gateway 'F' was printed as nested 'parallel' blocks\n" +
-      'note: each join that takes only some branches gets a fork of its own, and every branch still starts at once',
+      'note: a join that takes only some branches needs a block of its own, and every branch still starts at once',
     [],
   ],
   [
     'joins over interleaved branches change the order the branches start in',
     'A C B D',
-    "gateway 'F' was printed as nested 'parallel' blocks that start its branches in another order\n" +
-      'note: Operaton starts branches in document order, and a join that takes only some of them needs them in a block of their own',
+    "gateway 'F' was printed as nested 'parallel' blocks with its branches reordered\n" +
+      'note: a join that takes only some branches needs a block of its own',
     ['S'],
   ],
 ])('%s', async (_title, order, message, differences) => {
@@ -574,12 +574,12 @@ it('nested inclusive joins name the join printed as parallel and the step a jump
   expect(irToDsl([ir]).warnings.map((w) => w.message)).toEqual([
     [
       "inclusive gateway 'J1' was printed as the join of a 'parallel' block",
-      "note: the rebuilt join waits for every branch, so a branch an interrupting boundary event leads away leaves it waiting forever, where 'J1' goes on",
+      'note: the rebuilt join waits for every branch and can wait forever when a boundary event leads one away',
     ].join('\n'),
     ...['J2', 'J3'].map((join) =>
       [
-        `a jump was printed past gateway '${join}' and its join was lost`,
-        "note: each route jumps to 'T' without waiting, so 'T' and what follows run once per route instead of once",
+        `a jump was printed past join '${join}'`,
+        "note: each route jumps to 'T' without waiting, so 'T' runs once per route",
       ].join('\n'),
     ),
   ]);

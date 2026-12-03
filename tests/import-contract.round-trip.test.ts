@@ -64,8 +64,7 @@ const FIXTURE = bpmnDoc(
 );
 
 const IMPORTED_FLOW_NOTE =
-  'note: BPMNscript imports the executable flow and the engine settings on ' +
-  'its steps, and nothing declared or drawn beside it';
+  'note: BPMNscript imports only the executable flow and the Operaton settings of its steps';
 
 const dataDropped = (tag: string, id: string) =>
   dataConstructDropMessage(`'bpmn:${tag}' element '${id}'`);
@@ -101,7 +100,7 @@ const EXPECTED_WARNINGS: ImportWarning[] = [
     category: 'extensionAttribute',
     message:
       "setting 'operaton:resource' on 'Flow_Decide_SignOff' was not imported\n" +
-      "note: it only takes effect alongside a 'language' attribute, and on its own the condition runs as the expression written in the body",
+      "note: Operaton reads it only beside a 'language' attribute",
   },
   {
     elementId: 'G3',
@@ -206,7 +205,7 @@ const association = (target: string) =>
   `\n    <bpmn:association id="Assoc1" sourceRef="CompensationBoundary" targetRef="${target}" />`;
 
 const SUPPORTED_ELEMENTS_NOTE =
-  'note: BPMNscript imports events, tasks, exclusive, parallel, inclusive and event-based gateways, embedded subprocesses, attempt blocks, call activities and sequence flows';
+  'note: BPMNscript imports events, tasks, embedded subprocesses, transactions, call activities, and non-complex gateways';
 
 describe('every construct the import refuses names itself in its own message', () => {
   it.each([
@@ -236,8 +235,8 @@ describe('every construct the import refuses names itself in its own message', (
       ),
       UnsupportedExtensionFormError,
       [
-        "the Operaton extension content on 'Compute' cannot be imported: the script on 'Compute' loads from unknown scheme 'file://'",
-        'note: Operaton loads only classpath:// and deployment:// paths',
+        "element 'Compute' cannot be imported: its script has an unknown scheme",
+        "note: it loads from 'file://', and Operaton loads only classpath:// and deployment:// paths",
       ].join('\n'),
     ],
     [
@@ -248,7 +247,7 @@ describe('every construct the import refuses names itself in its own message', (
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'Notify' uses an unsupported execution form: an 'operaton:connector' without a 'connectorId'",
+        "service task 'Notify' cannot be imported: it has a connector without a 'connectorId'",
         'note: Operaton refuses to deploy it',
       ].join('\n'),
     ],
@@ -260,8 +259,8 @@ describe('every construct the import refuses names itself in its own message', (
       ),
       UnsupportedServiceTaskFormError,
       [
-        "service task 'NotifyBeta' uses an unsupported execution form: a Java class with a result variable ('operaton:class', 'operaton:resultVariable')",
-        "note: Operaton refuses to deploy it with \"'resultVariableName' not supported for serviceTask elements using 'class'\"",
+        "service task 'NotifyBeta' cannot be imported: its class has a result variable",
+        "note: Operaton refuses to deploy it (\"'resultVariableName' not supported for serviceTask elements using 'class'\")",
       ].join('\n'),
     ],
     [
@@ -275,7 +274,7 @@ describe('every construct the import refuses names itself in its own message', (
       [
         "element 'CancelReservation' cannot be imported: the compensation handler has no boundary event",
         'note: Operaton never runs it',
-        "help: attach it with 'on <step>: compensation { ... }'",
+        'help: connect it to a compensation boundary event of the activity it compensates',
       ].join('\n'),
     ],
     [
@@ -287,8 +286,9 @@ describe('every construct the import refuses names itself in its own message', (
       ),
       UnsupportedEventFeatureError,
       [
-        "element 'CompensationBoundary' cannot be imported: its association targets 'NotAHandler', which lacks 'isForCompensation=\"true\"'",
+        "element 'CompensationBoundary' cannot be imported: its handler is not marked for compensation",
         'note: Operaton refuses to deploy it ("compensation boundary catch must be connected to element with isForCompensation=true")',
+        "help: mark 'NotAHandler' with 'isForCompensation=\"true\"'",
       ].join('\n'),
     ],
     [

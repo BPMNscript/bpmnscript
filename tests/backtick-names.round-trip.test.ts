@@ -128,6 +128,6 @@ describe('an id the plain form cannot spell round-trips in backticks', () => {
   it('an id with a colon is refused on import, since Operaton refuses it', async () => {
     await expect(
       xmlToIr(document({ ...PLAIN, task: 'ns:Task' })),
-    ).rejects.toThrow("the id 'ns:Task' is not an id Operaton deploys");
+    ).rejects.toThrow("'ns:Task' cannot be an element id");
   });
 });

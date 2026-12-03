@@ -81,7 +81,8 @@ async function run(
 
     return {
       exit,
-      stderr,
+      // The scratch directory differs per run, and diagnostics print the path.
+      stderr: stderr.map((line) => line.replaceAll(dir, '<dir>')),
       output: fs.existsSync(outputPath)
         ? await fsp.readFile(outputPath, 'utf-8')
         : undefined,

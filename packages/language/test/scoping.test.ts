@@ -169,7 +169,7 @@ describe('Scoping - process-scoped goto', () => {
       [
         'goto A -> p/A:UserTask',
         "error: 'goto A' jumps into a branch of a 'parallel' statement from outside that branch\n" +
-          "note: a branch's steps run only when the whole 'parallel' statement is reached, not through an outside 'goto'",
+          "note: a branch's steps run only when the whole 'parallel' statement is reached, never through 'goto'",
       ],
     ],
     [

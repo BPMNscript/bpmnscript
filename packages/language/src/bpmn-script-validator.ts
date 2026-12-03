@@ -146,7 +146,6 @@ import {
 import type { BpmnScriptServices } from './bpmn-script-module.js';
 import {
   ASYNC_FLAG_KEYS,
-  ATTEMPT_BLOCK_RULE,
   ATTRIBUTE_BLOCK_RULES,
   type AttributeBlockRule,
   attributeBlockRuleOf,
@@ -184,6 +183,7 @@ import {
   ELSE_FAIL_WORD,
   EMIT_TRIGGERS,
   END_TRIGGERS,
+  ENGINE_ID_NOTE,
   ENGINE_ID_TEXT,
   ENGINE_KEYS,
   GATEWAY_HEAD_KEYS,
@@ -292,6 +292,7 @@ import {
   FAILS_EVERY_RUN_NOTE,
   declarationLinkWithoutSrc,
   DECLARATION_LINK_WITHOUT_SRC_NOTE,
+  withArticle,
 } from './vocabulary.js';
 import {
   enclosingFlowContainer,
@@ -504,8 +505,6 @@ const CONNECTOR_DIRECTION_SET: ReadonlySet<string> = new Set(
   CONNECTOR_DIRECTIONS,
 );
 const FIELD_BINDING_KEY_SET: ReadonlySet<string> = new Set(FIELD_BINDING_KEYS);
-const FIELDLESS_BINDING_KEYS: readonly string[] =
-  BUSINESS_RULE_BINDING_KEYS.filter((key) => !FIELD_BINDING_KEY_SET.has(key));
 const SIGNAL_THROW_KEY_SET: ReadonlySet<string> = new Set(SIGNAL_THROW_KEYS);
 const LISTENER_BINDING_KEY_SET: ReadonlySet<string> = new Set(
   LISTENER_BINDING_KEYS,
@@ -532,21 +531,13 @@ const GATEWAY_JOIN_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
 const TASK_LISTENER_EVENT_SET: ReadonlySet<string> = new Set(
   TASK_LISTENER_EVENTS,
 );
-/**
- * Read off the block rules so the message matches what is enforced; `attempt`
- * has no row of its own.
- */
-export const PARAMETER_HOSTS_MESSAGE = `note: parameters belong on ${formatPlainWordList(
-  [...Object.values(ATTRIBUTE_BLOCK_RULES), ATTEMPT_BLOCK_RULE]
-    .filter((rule) => rule.parameters)
-    .map((rule) => rule.description),
-  'and',
-)}`;
-
+// A start event and an event subprocess: `BpmnParse` refuses an
+// `operaton:inputOutput` on either.
 const noParameterHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot declare an 'input' or 'output' parameter`,
-    PARAMETER_HOSTS_MESSAGE,
+    'note: Operaton refuses to deploy it',
+    'help: declare it on a step instead',
   );
 
 export const outputParameterRefusedMessage = (description: string) =>
@@ -558,28 +549,28 @@ export const outputParameterRefusedMessage = (description: string) =>
 
 export const LINK_EMIT_PARAMETERS_MESSAGE = diagnosticText(
   "an 'emit link' parameter has no effect",
-  'note: Operaton creates no activity for a link throw, so it never runs the mapping, and BPMNscript does not write it',
+  'note: Operaton creates no activity for a link throw, so it never runs the mapping',
 );
 
 export const LINK_AWAIT_PARAMETERS_MESSAGE = diagnosticText(
   "an 'await link' takes no parameters",
-  'note: Operaton would run it, but a link catch carries no mapping in BPMNscript',
+  'note: BPMNscript has no mapping on a link catch',
   'help: map the value on the step after it',
 );
 
 export const REPEATED_OUTPUT_MESSAGE = diagnosticText(
   "a repeated step cannot map an 'output' parameter",
-  'note: the engine refuses to deploy an output mapping on a repeated step',
+  'note: Operaton refuses to deploy an output mapping on a repeated step',
   'help: move the mapping to a step after the repetition',
 );
 
 /** A listener has no row of its own, so it is added back. */
-const FIELD_HOSTS_MESSAGE = `note: an injected field belongs on ${Object.values(
-  ATTRIBUTE_BLOCK_RULES,
-)
-  .filter((rule) => rule.fields)
-  .map((rule) => rule.description)
-  .join(', ')}, and on a listener`;
+const FIELD_HOSTS_MESSAGE = `note: fields go on ${formatPlainWordList([
+  ...Object.values(ATTRIBUTE_BLOCK_RULES)
+    .filter((rule) => rule.fields)
+    .map((rule) => rule.description),
+  'a listener',
+])}`;
 
 export const noFieldHostMessage = (description: string) =>
   diagnosticText(
@@ -587,21 +578,13 @@ export const noFieldHostMessage = (description: string) =>
     FIELD_HOSTS_MESSAGE,
   );
 
-/**
- * Names only the fieldless bindings written, since a listener takes neither
- * `topic` nor `decision`.
- */
 export const fieldBindingMessage = (
   subject: string,
-  written: readonly string[],
   takes: { keys: readonly string[]; targets: string },
 ) =>
   diagnosticText(
     `${subject} has a field but no ${formatWordList(takes.keys)} binding to inject it into`,
-    `note: the engine injects a field into ${takes.targets} that binding names` +
-      (written.length > 0
-        ? `, and the binding written with ${formatWordList(written)} receives no fields`
-        : ''),
+    `note: Operaton injects fields only into ${takes.targets}`,
   );
 
 export const ELEMENT_FIELD_BINDINGS = {
@@ -628,9 +611,6 @@ export const SIGNAL_IN_ONLY_MESSAGE = diagnosticText(
   'note: Operaton hands the payload to the catching side and reads nothing back',
 );
 
-const fieldlessBindingsOf = (attrs: readonly Setting[]): string[] =>
-  bindingKeysOf(attrs, FIELDLESS_BINDING_KEYS);
-
 /** `parseExternalServiceTask`, their one reader, runs for `operaton:type="external"` alone. */
 const EXTERNAL_HOSTS_PHRASE = `${formatPlainWordList(
   Object.values(ATTRIBUTE_BLOCK_RULES)
@@ -647,7 +627,7 @@ export const noPropertyHostMessage = (description: string) =>
 export const noMappingHostMessage = (description: string) =>
   diagnosticText(
     `${description} cannot map a reported failure`,
-    `note: only an external worker reports a failure, so an 'error <Code> when <condition>' line belongs on ${EXTERNAL_HOSTS_PHRASE}`,
+    `note: only an external worker reports a failure, so it belongs on ${EXTERNAL_HOSTS_PHRASE}`,
   );
 
 /** `ConnectorParseListener` reads a connector off these elements alone. */
@@ -684,17 +664,10 @@ export const CONNECTOR_ID_TEMPLATE_MESSAGE = diagnosticText(
   'note: Operaton looks the connector up by this exact text',
 );
 
-export const topicBindingMessage = (
-  subject: string,
-  item: string,
-  written: readonly string[],
-) =>
+export const topicBindingMessage = (subject: string, item: string) =>
   diagnosticText(
     `${subject} has ${item} but no 'topic' binding`,
-    `note: the engine reads ${item} only for a step handed to an external worker` +
-      (written.length > 0
-        ? `, and the binding written with ${formatWordList(written)} hands the step to no worker`
-        : ''),
+    `note: Operaton reads ${item} only for a step handed to an external worker`,
   );
 
 /** `ExternalTaskEntity.evaluateThrowBpmnError` raises a BPMN error and nothing else. */
@@ -711,12 +684,12 @@ export const MAPPING_WHEN_MESSAGE = diagnosticText(
 /** `ExternalTaskEntity.errorEventDefinitionMatches` accepts only a result equal to `Boolean.TRUE`. */
 const MAPPING_STRING_MESSAGE = diagnosticText(
   'string in error mapping never matches',
-  `help: write an expression, e.g. \`${ERROR_MAPPING_WHEN} code == "DECLINED"\``,
+  `help: write an expression such as '${ERROR_MAPPING_WHEN} code == "DECLINED"'`,
 );
 
 export const START_FORM_VERSION_EXPRESSION_MESSAGE = diagnosticText(
   "the start form's 'version' is an expression",
-  "note: the engine reads a start form's version as written, without evaluating it, so looking the form up fails",
+  'note: Operaton reads the version without evaluating it, so the form lookup fails',
   'help: write the version number',
 );
 
@@ -724,43 +697,43 @@ export const priorityShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not an integer or a "\${...}" expression`,
     key === USER_TASK_PRIORITY_KEY
-      ? 'note: the engine parses a constant as an integer when the task is created and fails the instance on anything else'
-      : 'note: the engine refuses to deploy a constant that is not an integer',
+      ? 'note: Operaton parses a constant as an integer when it creates the task, and fails on anything else'
+      : 'note: Operaton refuses to deploy a constant that is not an integer',
   );
 
 export const VERSION_SHAPE_MESSAGE = diagnosticText(
   `setting 'version' is not a positive whole number or a "\${...}" expression`,
-  'note: the engine parses the value, quoted or not, as an integer when the step runs and fails the instance on anything else',
+  'note: Operaton parses the value as an integer when the step runs, and fails on anything else',
 );
 
 export const dueDateShapeMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' is not a period, a date-time, or a "\${...}" expression`,
-    'note: the engine parses a constant when the task is created and fails the instance on anything else',
+    'note: Operaton parses a constant when it creates the task, and fails on anything else',
     `help: write a period starting with 'P' such as "P3D", or an ISO date-time such as "2026-01-01T09:00:00"`,
   );
 
 export const RETRY_CYCLE_SHAPE_MESSAGE = diagnosticText(
   "setting 'retryCycle' is not a duration, a repeat, or a list of durations",
-  'note: the engine ignores a single interval it cannot read, and retries without a wait on a bad member of a list',
-  `help: write an ISO 8601 duration such as "PT5M", an 'R<n>/<duration>' repeat such as "R3/PT5M", or a comma list such as "PT1M,PT5M"`,
+  'note: Operaton ignores a single bad interval, and retries a bad list member without a wait',
+  'help: write a duration such as "PT5M", or a repeat such as "R3/PT5M"',
 );
 
 export const resultVariableUnreadMessage = (binding: string) =>
   diagnosticText(
     `setting 'resultVariable' has no effect beside '${binding}'`,
-    "note: the engine hands it to an 'expression' binding only, so nothing writes the variable",
+    "note: Operaton hands it to an 'expression' binding only, so nothing writes the variable",
   );
 
 export const MAP_DECISION_RESULT_UNREAD_MESSAGE = diagnosticText(
   "setting 'mapDecisionResult' has no effect without 'resultVariable'",
-  'note: the engine applies the mapping only when it stores the result into that variable',
+  'note: Operaton applies the mapping only when it stores the result into that variable',
 );
 
 export const decisionModifierMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' has no 'decision' beside it`,
-    `note: the engine reads ${formatWordList(DECISION_MODIFIER_KEYS)} only on a step that evaluates a decision table`,
+    `note: Operaton reads '${key}' only on a step that evaluates a decision table`,
   );
 
 export const CALL_TARGET_MISSING_MESSAGE = diagnosticText(
@@ -800,36 +773,36 @@ export const versionTagClashMessage = (
 
 export const HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
   "setting 'historyTimeToLive' is not a quoted number of days",
-  'note: the engine reads the attribute as text, never as an expression, and refuses to deploy anything else',
+  'note: Operaton reads it as text and refuses to deploy anything else',
   `help: write "P<n>D", "<n>", or ${HISTORY_TIME_TO_LIVE_NONE}`,
 );
 
 export const NO_HISTORY_TIME_TO_LIVE_MESSAGE = diagnosticText(
-  'this process deploys only on an engine that sets a default time to live or does not enforce one',
-  "note: Operaton refuses a process without one while 'enforceHistoryTimeToLive' is on, which is its default",
-  `help: write a duration such as 'historyTimeToLive: "${HISTORY_TIME_TO_LIVE}"' unless the target engine sets a default or does not enforce one`,
+  "process has no 'historyTimeToLive'",
+  "note: Operaton refuses to deploy it unless its configuration sets a default or turns off 'enforceHistoryTimeToLive'",
+  `help: write 'historyTimeToLive: "${HISTORY_TIME_TO_LIVE}"'`,
 );
 
 export const VERSION_TAG_LITERAL_MESSAGE = diagnosticText(
   "setting 'versionTag' is not a quoted string",
-  'note: the engine stores the tag as written and never evaluates it',
+  'note: Operaton stores the tag as written and never evaluates it',
 );
 
 export const VERSION_TAG_LENGTH_MESSAGE = diagnosticText(
   `setting 'versionTag' is longer than ${VERSION_TAG_MAX_LENGTH} characters`,
-  `note: the column the engine stores it in holds ${VERSION_TAG_MAX_LENGTH} characters, so the deployment fails`,
+  `note: Operaton stores it in a column of ${VERSION_TAG_MAX_LENGTH} characters and refuses to deploy a longer one`,
 );
 
 export const candidateStarterMessage = (key: string) =>
   diagnosticText(
-    `setting '${key}' holds a "\${...}" template, which the engine never evaluates`,
-    'note: the engine stores each entry as a candidate id as written, so the template text itself becomes the id',
+    `setting '${key}' holds a "\${...}" template, which Operaton never evaluates`,
+    'note: Operaton stores each entry as written, so the template text becomes the candidate id',
   );
 
 export const headerLiteralMessage = (key: string) =>
   diagnosticText(
     `setting '${key}' on a process header is not a quoted string`,
-    'note: the engine stores it as written and never evaluates it',
+    'note: Operaton stores it as written and never evaluates it',
   );
 
 const NARROWING_KEY_NOTE = 'note: only a condition trigger takes it';
@@ -842,8 +815,8 @@ const EMPTY_VARIABLE_NAME_MESSAGE = diagnosticText(
 /** `opener` is the prefix as written, `$` or `#`. */
 const variableNameTemplateMessage = (opener: string) =>
   diagnosticText(
-    `setting '${VARIABLE_NAME_KEY}' holds a "${opener}{...}" template, which the engine never evaluates`,
-    'note: the engine compares the name as written, so the template text itself is the name',
+    `setting '${VARIABLE_NAME_KEY}' holds a "${opener}{...}" template, which Operaton never evaluates`,
+    'note: Operaton compares the name as written, so the template text is the name',
     `help: write "\\${opener}{...}" for that text`,
   );
 
@@ -899,36 +872,27 @@ export const RUN_JOB_PRIORITY_MESSAGE = diagnosticText(
 
 export const REPEAT_COUNT_MESSAGE = diagnosticText(
   'the repeat count is not a non-negative whole number, a variable, or a "${...}" expression',
-  'note: the engine parses a constant as an integer and truncates any other number to a whole one',
+  'note: Operaton parses a constant as an integer and truncates any other number to a whole one',
 );
 
 export const TYPE_VALUE_MESSAGE = `setting '${TYPE_BINDING_KEY}' must be ${formatWordList(TYPE_BINDING_VALUES)}`;
 
 /**
- * `parseServiceTaskLike` refuses a result variable beside these, keyed to the
- * attribute its refusal quotes; `decision` reads it on its own path.
+ * `parseServiceTaskLike` refuses a result variable beside these; `decision`
+ * reads it on its own path.
  */
-const RESULT_VARIABLE_REFUSING_BINDINGS: Readonly<Record<string, string>> = {
-  class: 'class',
-  delegate: 'delegateExpression',
-};
-
-const SERVICE_TASK_LIKE_ELEMENT: Readonly<
-  Record<(ServiceTask | SendTask | BusinessRuleTask)['$type'], string>
-> = {
-  ServiceTask: 'serviceTask',
-  SendTask: 'sendTask',
-  BusinessRuleTask: 'businessRuleTask',
-};
+const RESULT_VARIABLE_REFUSING_BINDINGS: ReadonlySet<string> = new Set([
+  'class',
+  'delegate',
+]);
 
 export const resultVariableBindingMessage = (
   description: string,
   binding: string,
-  element: string,
 ) =>
   diagnosticText(
     `${description} cannot carry 'resultVariable' beside '${binding}'`,
-    `note: the engine refuses to deploy it with "'resultVariableName' not supported for ${element} elements using '${RESULT_VARIABLE_REFUSING_BINDINGS[binding]}'"`,
+    'note: Operaton refuses to deploy it',
     "help: bind with 'expression' to store the return value, or remove 'resultVariable'",
   );
 
@@ -948,20 +912,26 @@ export const unknownBuiltinFieldMessage = (
 ) =>
   diagnosticText(
     `field '${name}' is not one a ${type} task takes`,
-    `note: the engine sets it on the built-in ${type} behaviour, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
+    `note: Operaton sets it on the built-in ${type} behaviour, which declares ${formatPlainWordList(BUILTIN_FIELD_NAMES[type], 'and')}`,
   );
 
 export const shellFieldExpressionMessage = (name: string) =>
   diagnosticText(
     `field '${name}' on a shell task is an expression`,
-    'note: Operaton reads every shell field as a fixed value and fails the deployment on an expression',
+    'note: Operaton reads shell fields as fixed values and refuses to deploy an expression',
     'help: write a quoted literal',
   );
 
 export const shellFlagValueMessage = (name: string) =>
   diagnosticText(
     `field '${name}' on a shell task is not "true" or "false"`,
-    'note: the engine reads any other spelling as false',
+    'note: Operaton reads only a lowercase "true" as true',
+  );
+
+export const shellFlagRefusedMessage = (name: string) =>
+  diagnosticText(
+    `field '${name}' on a shell task is not "true" or "false"`,
+    'note: Operaton refuses to deploy it',
   );
 
 const SHELL_FLAG_LITERAL_SET: ReadonlySet<string> = new Set(
@@ -970,7 +940,7 @@ const SHELL_FLAG_LITERAL_SET: ReadonlySet<string> = new Set(
 
 export const scriptListenerFieldMessage = (subject: string) =>
   diagnosticText(
-    `${subject} runs a fenced script, which the engine hands no field list`,
+    `${subject} runs a fenced script, which Operaton hands no field list`,
     `help: remove the script and bind the listener with ${formatWordList(LISTENER_FIELD_BINDING_KEYS)} to inject one`,
   );
 
@@ -983,13 +953,13 @@ export const fieldValueMessage = (name: string) =>
 export const emptyFieldMessage = (name: string) =>
   diagnosticText(
     `field '${name}' is empty`,
-    'note: the engine reads an empty value as absent, so the field declares neither a fixed value nor an expression and the deployment fails',
+    'note: Operaton reads an empty value as absent and refuses to deploy a field without one',
     `help: write '\${""}' for an actual empty string`,
   );
 
 export const EMPTY_STRING_VALUE_MESSAGE = diagnosticText(
   'an empty or blank string writes no value',
-  'note: the engine trims it and reads it as absent, not as an empty string',
+  'note: Operaton trims it and reads it as absent, not as an empty string',
   `help: write '\${""}' for an actual empty string`,
 );
 
@@ -1007,7 +977,7 @@ const JUEL_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 export const juelKeywordMessage = (word: string, key: string) =>
   diagnosticText(
-    `'${word}' is a JUEL keyword, so the engine refuses any expression naming it`,
+    `'${word}' is a JUEL keyword, so Operaton refuses any expression naming it`,
     `help: reach the variable through a string key: "\${${key}}"`,
   );
 
@@ -1015,7 +985,7 @@ export const juelKeywordMessage = (word: string, key: string) =>
 export const hyphenNameMessage = (name: string, key: string) =>
   diagnosticText(
     `'${name}' contains a hyphen, which JUEL reads as a minus`,
-    'note: the engine evaluates a subtraction instead of reading the variable',
+    'note: Operaton evaluates a subtraction instead of reading the variable',
     `help: reach the variable through a string key: "\${${key}}"`,
   );
 
@@ -1028,22 +998,22 @@ export const nonBooleanConditionMessage = (
   slot === 'until'
     ? diagnosticText(
         `the 'until' condition must be boolean, but it is ${shape}`,
-        'note: the engine throws when a completion condition evaluates to anything else',
+        'note: Operaton throws when a completion condition evaluates to anything else',
       )
     : diagnosticText(
         `the condition must be boolean, but it is ${shape}`,
-        `note: the engine throws 'condition expression returns ${shape === 'null' ? 'null' : 'non-Boolean'}' when it evaluates it`,
+        `note: Operaton throws 'condition expression returns ${shape === 'null' ? 'null' : 'non-Boolean'}' when it evaluates it`,
       );
 
 export const COMPOSITE_OPERAND_MESSAGE = diagnosticText(
   'a composite template cannot be an operand of the surrounding expression',
-  "note: JUEL has no '${' token inside an expression, so only a raw that is exactly one '${...}' with no '}' outside a string literal in its body can be an operand",
+  "note: only a raw that is exactly one '${...}' template can be an operand",
   'help: write the whole expression as one raw template',
 );
 
 export const NESTED_TEMPLATE_MESSAGE = diagnosticText(
   "a '${...}' template holds another '${' inside it",
-  "note: JUEL has no '${' token inside an expression, so the engine cannot parse it",
+  "note: JUEL has no '${' token inside an expression, so Operaton cannot parse it",
   'help: close the template before any text around it, as in "1${x}"',
 );
 
@@ -1091,7 +1061,7 @@ export const literalElBindingMessage = (key: string) =>
 
 export const templateAsClassMessage = (key: string, alternative: string) =>
   diagnosticText(
-    `setting '${key}' holds a "\${...}" template, but the engine loads a class name as written`,
+    `setting '${key}' holds a "\${...}" template, but Operaton loads a class name as written`,
     'note: the template is never evaluated',
     `help: write '${key}: com.example.X', or '${alternative}: "\${bean}"' to resolve one at runtime`,
   );
@@ -1126,7 +1096,7 @@ function bindingValueMessage(
           'warning',
           diagnosticText(
             `setting '${key}' is empty`,
-            'note: the engine evaluates the empty text and does nothing',
+            'note: Operaton evaluates the empty text and does nothing',
           ),
         ];
       }
@@ -1184,12 +1154,12 @@ export const unknownDirectionMessage = (
   );
 
 const TYPE_CLASH_NOTE =
-  'note: the engine converts each value on its own and keeps no per-process variable type';
+  'note: Operaton converts each value on its own and keeps no per-process variable type';
 
 export const formKeyAndRefMessage = (owner: string) =>
   diagnosticText(
     `${owner} names its form with both 'formKey' and 'formRef'`,
-    `note: the engine refuses to deploy ${owner} carrying the two`,
+    'note: Operaton refuses to deploy a form key beside a form reference',
   );
 
 const BINDING_MODE_PHRASES: readonly string[] = CALL_BINDING_VALUES.map(
@@ -1198,13 +1168,13 @@ const BINDING_MODE_PHRASES: readonly string[] = CALL_BINDING_VALUES.map(
 
 export const FORM_REF_BINDING_MESSAGE = diagnosticText(
   "'formRef' has no binding resolving it",
-  'note: the engine refuses to deploy a form reference with none',
-  `help: add ${formatPlainWordList([...BINDING_MODE_PHRASES, "'version: <number>'"])}`,
+  'note: Operaton refuses to deploy a form reference without a binding',
+  `help: add ${BINDING_MODE_PHRASES[0]} or 'version: <number>'`,
 );
 
 export const FORM_REF_MISSING_MESSAGE = diagnosticText(
   "'binding' and 'version' have no 'formRef' to pin",
-  'note: they pin which deployed version of a form the engine resolves',
+  'note: they pin which deployed version of a form Operaton resolves',
 );
 
 export const SECOND_BUSINESS_KEY_FIELD_MESSAGE = diagnosticText(
@@ -1261,12 +1231,12 @@ const unknownFormPropertySettingMessage = (id: string, key: string) =>
 const formPropertyPatternMisfitMessage = (id: string, type: string) =>
   diagnosticText(
     `setting 'pattern' does not fit the ${type} form property '${id}'`,
-    "note: 'pattern' is the date pattern a 'date' form property is parsed with, and the engine reads no pattern off any other type",
+    "note: Operaton reads 'pattern' only on a 'date' form property",
   );
 
 const FORM_PROPERTY_VARIABLE_MESSAGE = diagnosticText(
   "setting 'variable' is not a quoted name or a bare word",
-  'note: the engine reads it as text and never evaluates it',
+  'note: Operaton reads it as text and never evaluates it',
   `help: write 'variable: "name"'`,
 );
 
@@ -1295,13 +1265,13 @@ export const constraintMisfitMessage = (
 ) =>
   diagnosticText(
     `constraint '${name}' does not fit the ${field.type} field '${field.id}'`,
-    `note: it fits a ${formatPlainWordList(fits)} field, since the engine checks a submitted ${formatPlainWordList(fits)} only and fails every other submission`,
+    `note: Operaton checks it only on a ${formatPlainWordList(fits)} value and fails any other submitted value`,
   );
 
 export const patternMisfitMessage = (field: FormField) =>
   diagnosticText(
     `setting 'pattern' does not fit the ${field.type} field '${field.id}'`,
-    `note: 'pattern' is the date pattern a 'date' field is parsed with, and the engine reads no pattern off a ${field.type} field`,
+    "note: Operaton reads 'pattern' only on a 'date' field",
   );
 
 export const flagFalseMessage = (key: string) =>
@@ -1335,8 +1305,8 @@ export const PATTERN_VALUE_MESSAGE = diagnosticText(
 );
 
 export const PATTERN_LETTERS_MESSAGE = diagnosticText(
-  "setting 'pattern' holds a letter the engine's date format does not read",
-  'note: the engine builds a date format from it and throws on any letter outside a quoted run other than G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X',
+  "setting 'pattern' holds a letter Operaton's date format does not read",
+  'note: outside quotes Operaton accepts only G, y, Y, M, L, w, W, D, d, F, E, u, a, H, k, K, h, m, s, S, z, Z, and X',
 );
 
 export const VALIDATOR_EMPTY_MESSAGE = diagnosticText(
@@ -1357,7 +1327,7 @@ export const valuesOnNonEnumMessage = (
 export const emptyEnumMessage = (id: string) =>
   diagnosticText(
     `enum field '${id}' offers no values`,
-    'note: the engine rejects every submitted value',
+    'note: Operaton rejects every submitted value',
     `help: add a value line such as 'basic "Basic"'`,
   );
 
@@ -1370,26 +1340,26 @@ export const enumDefaultMessage = (
 ) =>
   diagnosticText(
     `the default "${value}" of enum field '${id}' names none of its values`,
-    'note: the engine converts the default every time the form renders, so the form never opens',
+    'note: Operaton converts the default whenever the form renders, so the form never opens',
     `help: write ${formatWordList(ids)}`,
   );
 
 export const numberDefaultMessage = (id: string, text: string) =>
   diagnosticText(
     `the default ${text} of number field '${id}' is not an integer`,
-    'note: the engine converts it to an integer every time the form renders and throws on anything else',
+    'note: Operaton converts it to an integer whenever the form renders, and fails on anything else',
   );
 
 export const booleanDefaultMessage = (id: string, text: string) =>
   diagnosticText(
     `the default ${text} of boolean field '${id}' is not "true" or "false"`,
-    'note: the engine reads any other spelling as false',
+    'note: Operaton reads any other spelling as false',
   );
 
 /** An ISO date reads as legal to a human and fails the engine's own pattern. */
 export const isoDateDefaultMessage = (id: string, value: string) =>
   diagnosticText(
-    `the default "${value}" of date field '${id}' is an ISO date, which the engine's default pattern does not read`,
+    `the default "${value}" of date field '${id}' does not fit the default pattern`,
     'note: the default pattern is "dd/MM/yyyy"',
     "help: add a 'pattern' setting, or write the date to fit the default pattern",
   );
@@ -1555,7 +1525,7 @@ function particleOnlyMessage(subject: string): string {
 function nameRequiredMessage(subject: string, kind: string): string {
   return diagnosticText(
     `${subject} has no ${kind} name`,
-    `note: the engine matches ${kind}s by name`,
+    `note: Operaton matches ${kind}s by name`,
   );
 }
 
@@ -1563,25 +1533,25 @@ const TIMER_PAYLOAD_HEADLINE = 'the timer does not say when it fires';
 
 export const TIMER_PAYLOAD_MESSAGE = diagnosticText(
   TIMER_PAYLOAD_HEADLINE,
-  `help: write 'timer("PT1H")', 'timer(at: "2026-08-01T09:00:00")', or 'timer(every: "R/PT10M")'`,
+  `help: write 'timer("PT1H")' or 'timer(at: "2026-08-01T09:00:00")'`,
 );
 
 export const LISTENER_TIMER_PAYLOAD_MESSAGE = diagnosticText(
   TIMER_PAYLOAD_HEADLINE,
-  `help: write 'after "PT1H"', 'at "2026-08-01T09:00:00"', or 'every "R/PT10M"'`,
+  `help: write 'after "PT1H"' or 'at "2026-08-01T09:00:00"'`,
 );
 
 const timerShapeMessage = (particle: string, noun: string, help: string) =>
   diagnosticText(
     `this '${particle}' time is not ${noun}`,
-    'note: the engine reads it as text and fails when it does not fit',
+    'note: Operaton reads it as text and fails when it does not fit',
     `help: write ${help}`,
   );
 
 export const AFTER_SHAPE_MESSAGE = timerShapeMessage(
   'after',
   'an ISO 8601 duration',
-  'a duration such as "PT1H", on its own or beside a start or end date-time such as "2026-01-01T00:00:00/PT1H" or "PT1H/2026-12-31T00:00:00"',
+  'a duration such as "PT1H", or a date-time and a duration such as "2026-01-01T00:00:00/PT1H"',
 );
 
 export const AT_SHAPE_MESSAGE = timerShapeMessage(
@@ -1593,7 +1563,7 @@ export const AT_SHAPE_MESSAGE = timerShapeMessage(
 export const EVERY_SHAPE_MESSAGE = timerShapeMessage(
   'every',
   'an ISO 8601 repeat or a cron expression',
-  'a repeat such as "R/PT10M", or a six-field cron expression or one of its nicknames such as "@daily"',
+  'a repeat such as "R/PT10M", or a six-field cron expression such as "0 0 9 * * ?"',
 );
 
 const TIMER_SHAPE_BY_PARTICLE: Readonly<
@@ -1630,7 +1600,7 @@ type PayloadPosition = keyof typeof PAYLOAD_PHRASING;
 
 export const SECOND_PAREN_VALUE_MESSAGE = diagnosticText(
   'a second unkeyed value in the parens names nothing',
-  'note: the parens carry one unkeyed value, the payload, and a second one never reaches the engine',
+  'note: the parens carry one unkeyed value, the payload',
   "help: write it as a 'key: value' setting, or remove it",
 );
 
@@ -1651,9 +1621,9 @@ export const PARALLEL_SECOND_ELSE_MESSAGE = diagnosticText(
 );
 
 export const PARALLEL_ROUTE_TAIL_MESSAGE = diagnosticText(
-  "routes at the end of a 'parallel' branch can reach its join more than once",
-  'note: the join waits for one arrival from each branch, while routes can send a branch into it along several flows',
-  "help: end each route with 'stop' or 'end', put a step after the routes, or give the 'parallel' branches conditions",
+  "routes at the end of a 'parallel' branch leave its join waiting",
+  'note: the join waits for an arrival on each incoming flow, and a route not taken never arrives',
+  "help: end each route with 'stop' or 'end', or put a step after the routes",
 );
 
 export const PARALLEL_ELSE_WITHOUT_CONDITION_MESSAGE = diagnosticText(
@@ -1682,7 +1652,7 @@ export const ELSE_FAIL_WITHOUT_CONDITION_MESSAGE = diagnosticText(
 
 export const ELSE_FAIL_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
   `'else ${ELSE_FAIL_WORD}' can never happen`,
-  'note: a branch with no condition is always taken, so the run never finds no branch to take',
+  'note: a branch with no condition is always taken',
   `help: give every branch a condition, or remove 'else ${ELSE_FAIL_WORD}'`,
 );
 
@@ -1698,20 +1668,20 @@ export const START_TRIGGER_IN_HANDLER_MESSAGE = diagnosticText(
 );
 
 export const NESTED_START_FORM_MESSAGE = diagnosticText(
-  'a start inside a subprocess, attempt block, or handler body cannot take a form',
-  "note: the engine reads a start form off the process's own start only, so this form is never shown",
+  "a start inside a subprocess, 'attempt' block, or handler body cannot take a form",
+  "note: Operaton shows a start form only on the process's own start",
 );
 
 export const NESTED_START_INITIATOR_MESSAGE = diagnosticText(
-  "a start inside a subprocess, attempt block, or handler body cannot take 'initiator'",
-  "note: the engine reads it off the process's own start only, so nothing is written",
+  "a start inside a subprocess, 'attempt' block, or handler body cannot take 'initiator'",
+  "note: Operaton reads it only on the process's own start",
 );
 
 const SECOND_DEFAULT_START_HEADLINE =
   "this is the process's second plain or timer start";
 
 const SECOND_DEFAULT_START_REFUSAL =
-  'note: Operaton refuses a second one, so the deployment fails';
+  'note: Operaton refuses to deploy a second one';
 
 export const SECOND_DEFAULT_START_MESSAGE = diagnosticText(
   SECOND_DEFAULT_START_HEADLINE,
@@ -1721,7 +1691,7 @@ export const SECOND_DEFAULT_START_MESSAGE = diagnosticText(
 
 export const START_AFTER_IMPLICIT_START_MESSAGE = diagnosticText(
   SECOND_DEFAULT_START_HEADLINE,
-  'note: a body that does not open with a start gets a plain start of its own, and Operaton refuses a second one, so the deployment fails',
+  'note: a body that does not open with a start gets a plain one, and Operaton refuses to deploy a second',
   'help: open the body with this start, or give it a message, signal, or condition trigger',
 );
 
@@ -1759,7 +1729,7 @@ function mintedTerminalMessage(
   subject: NameSubject = 'statement',
 ): string {
   return diagnosticText(
-    `${subjectNoun(subject)} '${name}' is the id generated for the implicit ${role} event of '${container}'`,
+    `${subjectNoun(subject)} '${name}' clashes with the implicit ${role} event of '${container}'`,
     'help: choose another name',
   );
 }
@@ -1781,7 +1751,7 @@ function propertyIdUsedMessage(id: string): string {
 function duplicateLinkCatchMessage(name: string): string {
   return diagnosticText(
     `another 'await link("${name}")' already catches this link`,
-    'note: the engine keeps one catch per link name in the whole file, even across subprocesses',
+    'note: Operaton keeps one catch per link name in the whole file, even across subprocesses',
   );
 }
 
@@ -1800,7 +1770,7 @@ function errorCodeMessageClashMessage(
 ): string {
   return diagnosticText(
     `error code '${code}' has ${other} in process '${process}'`,
-    'note: BPMNscript writes one error per code, so both processes would throw one message',
+    'note: BPMNscript writes one error per code, with one message',
   );
 }
 
@@ -1826,7 +1796,7 @@ export function duplicateNamedStartMessage(
 ): string {
   return diagnosticText(
     `another start already subscribes to ${trigger} '${name}'`,
-    `note: Operaton keeps one ${trigger} start subscription per name and process, so the deployment fails`,
+    `note: Operaton keeps one ${trigger} start per name in a process and refuses to deploy a second`,
   );
 }
 
@@ -1835,14 +1805,14 @@ export function duplicateConditionStartMessage(text: string): string {
     text === ''
       ? 'another start already loads a condition script with no body'
       : `another start already carries the condition '${text}'`,
-    'note: Operaton keeps one conditional start per condition text and process, so the deployment fails',
+    'note: Operaton keeps one condition start per condition in a process and refuses to deploy a second',
   );
 }
 
 export function timerJobKeyTwiceMessage(key: string): string {
   return diagnosticText(
     `setting '${key}' is already written on the 'on timer' head`,
-    "note: both land on this start event, the element the engine reads the timer job's settings from",
+    "note: both land on this start event, where Operaton reads the timer job's settings",
     'help: keep one',
   );
 }
@@ -1850,19 +1820,19 @@ export function timerJobKeyTwiceMessage(key: string): string {
 export function raceDuplicateMessage(trigger: string, name: string): string {
   return diagnosticText(
     `another branch of this 'await' already catches ${trigger} '${name}'`,
-    `note: every branch subscribes on the gateway's own scope, which keeps one ${trigger} subscription per name, so the deployment fails`,
+    `note: Operaton keeps one ${trigger} subscription per name on the gateway and refuses to deploy a second`,
   );
 }
 
 export const DEAD_LOOP_MESSAGE = diagnosticText(
   'this loop can never repeat',
-  "note: every path through the 'do' body ends or redirects the flow, so the condition is never evaluated and the loop gateway would have no incoming flow, which is invalid BPMN",
+  "note: every path through the 'do' body ends or jumps away, so the condition is never reached",
   'help: end after the loop, or keep one path through the body',
 );
 
 const UNREACHABLE_MESSAGE = diagnosticText(
   'this step can never run',
-  'note: a statement before it always ends or redirects the flow, so the step would have no incoming flow, which is invalid BPMN',
+  'note: the statement before it always ends or jumps away',
 );
 
 export const STOP_FIRST_MESSAGE = diagnosticText(
@@ -1873,8 +1843,8 @@ export const STOP_FIRST_MESSAGE = diagnosticText(
 
 export const stopAfterCompoundMessage = (keyword: string): string =>
   diagnosticText(
-    `'stop' follows a '${keyword}' statement`,
-    "note: where the statement's paths meet there would be no way out, which stops the run",
+    `'stop' follows ${withArticle(`'${keyword}'`)} statement`,
+    "note: 'stop' ends the path of one step, and the branches of this statement meet at a join",
     "help: write 'stop' at the end of each branch",
   );
 
@@ -1910,7 +1880,7 @@ export const ROUTES_ELSE_BESIDE_UNCONDITIONED_MESSAGE = diagnosticText(
 
 export const ROUTES_ELSE_ON_REPEATED_MESSAGE = diagnosticText(
   "a repeated step cannot have an 'else' route",
-  'note: the engine looks for the default route when the repetition ends and fails every run',
+  'note: Operaton looks for the default route when the repetition ends and fails every run',
   "help: give the last route a condition that always holds, or remove the 'else'",
 );
 
@@ -1956,9 +1926,9 @@ const VARIABLE_DECLARATION_EXPRESSION_KEY_SET: ReadonlySet<string> = new Set(
 export function declarationTemplateMessage(key: string): string {
   const evaluated = `${key}Expr`;
   return diagnosticText(
-    `setting '${key}' holds a "\${...}" template, which the engine never evaluates`,
+    `setting '${key}' holds a "\${...}" template, which Operaton never evaluates`,
     VARIABLE_DECLARATION_EXPRESSION_KEY_SET.has(evaluated) &&
-      `help: write '${evaluated}' to have the engine evaluate it`,
+      `help: write '${evaluated}' to have Operaton evaluate it`,
   );
 }
 
@@ -2000,7 +1970,7 @@ function writtenText(value: Expr | undefined): string | undefined {
 
 export const BLOCK_TAKE_MESSAGE = diagnosticText(
   'a listener written inside a body belongs to nothing and is dropped',
-  `help: write 'on ${FLOW_LISTENER_EVENT}' in the member block of the element the flow leaves, or first in the branch block the flow enters`,
+  `help: write 'on ${FLOW_LISTENER_EVENT}' where the flow leaves, or first in the branch it enters`,
 );
 
 export function noFlowToObserveMessage(subject: string): string {
@@ -2032,24 +2002,18 @@ export function gatewayTakeMessage(
 export function handlerAsListenerMessage(word: string): string {
   return diagnosticText(
     `'on ${word}' here reads as a listener, and '${word}' is no listener event`,
-    'note: an event handler with an empty body, written before the first step, parses as a listener line',
+    'note: an event handler with an empty body before the first step parses as a listener line',
     'help: give it a step in its body, or move it after the last step of this body',
   );
 }
 
-const END_TRIGGERS_FACT =
-  "an end event carries 'terminate', which stops every running path in this " +
-  "scope, or 'cancel', which gives up the 'attempt' block it sits in";
-
-const END_TRIGGERS_NOTE = `note: ${END_TRIGGERS_FACT}`;
+const END_TRIGGERS_NOTE = "note: an end carries only 'terminate' or 'cancel'";
 
 const endWaitMessage = (kind: string, payload: string) =>
   diagnosticText(
     `a ${kind} cannot end a process`,
-    `note: a ${kind} is something a process waits on, and ${END_TRIGGERS_FACT}`,
-    `help: write 'await ${kind}${payload}' to pause the flow here, ` +
-      `'on ${kind}${payload}' to react while the surrounding steps run, ` +
-      `or 'on <step>: ${kind}${payload}' to watch only while that step runs`,
+    `note: a ${kind} is something a process waits on`,
+    `help: write 'await ${kind}${payload}' to wait, or 'on ${kind}${payload}' to react`,
   );
 
 export const END_TIMER_MESSAGE = endWaitMessage('timer', '("PT1H")');
@@ -2074,19 +2038,19 @@ export const END_TRIGGER_NO_CODE_MESSAGES: Readonly<Record<string, string>> = {
 
 export const CANCEL_END_PLACEMENT_MESSAGE = diagnosticText(
   "this cancel end is not inside an 'attempt' block",
-  'note: a cancel end gives up the block it sits in, and the engine refuses one anywhere else',
+  'note: a cancel end gives up its block, and Operaton refuses to deploy one anywhere else',
   "help: wrap the steps to give up in 'attempt <name> { ... }', or end this path with a plain 'end'",
 );
 
 export const CANCEL_HOSTLESS_MESSAGE = diagnosticText(
   'this cancel handler names no block',
-  'note: a cancel is caught on the block it gives up, since a handler with no host opens on its own trigger and nothing opens on a cancel',
-  "help: write 'on <block>: cancel'",
+  "note: a cancel handler attaches to the 'attempt' block it watches",
+  "help: write 'on <block>: cancel { ... }'",
 );
 
 export const CANCEL_ALONGSIDE_MESSAGE = diagnosticText(
   "a cancel handler cannot run 'alongside'",
-  'note: giving a block up ends every step still running inside it, so nothing is left to run alongside',
+  'note: giving a block up ends every step still running in it',
   "help: remove 'alongside'",
 );
 
@@ -2116,7 +2080,7 @@ export const CANCEL_NOT_RAISED_MESSAGE = diagnosticText(
 export const CANCEL_NOT_AWAITED_MESSAGE = diagnosticText(
   'a cancel cannot be awaited',
   CANCEL_IS_GIVING_UP_NOTE,
-  "help: write 'end <name> cancel' inside the 'attempt' block, and 'on <block>: cancel' beside the block to say what happens then",
+  "help: write 'on <block>: cancel { ... }' beside the 'attempt' block",
 );
 
 export const COMPENSATION_NO_CODE_MESSAGE = diagnosticText(
@@ -2132,7 +2096,7 @@ export const COMPENSATION_BINDINGS_MESSAGE = diagnosticText(
 
 export const COMPENSATION_ALONGSIDE_MESSAGE = diagnosticText(
   "an undo block cannot run 'alongside'",
-  'note: the work it reverses has already finished, so no flow is running alongside',
+  'note: the work it reverses has already finished',
   "help: remove 'alongside'",
 );
 
@@ -2161,7 +2125,7 @@ export const UNDO_BLOCK_ONE_STEP_MESSAGE = diagnosticText(
 
 export const GOTO_UNDO_STEP_MESSAGE = diagnosticText(
   'a goto cannot enter an undo step',
-  'note: Operaton refuses a flow into a compensation handler',
+  'note: Operaton refuses to deploy a flow into a compensation handler',
 );
 
 export const UNDO_STEP_HOST_MESSAGE = diagnosticText(
@@ -2186,12 +2150,12 @@ export const REPEATED_UNDO_TARGET_MESSAGE = diagnosticText(
 export const LINK_CATCH_FLOW_MESSAGE = diagnosticText(
   "the flow runs into an 'await link'",
   "note: a link catch is entered only by 'emit link' of the same name",
-  "help: end the path before it with 'end', 'throw', 'goto', or 'emit link'",
+  "help: end the path before it with 'end' or 'emit link'",
 );
 
 export const LINK_IN_RACE_MESSAGE = diagnosticText(
   "'link' cannot head a branch of an 'await' block",
-  'note: the engine refuses a link catch after an event-based gateway',
+  'note: Operaton refuses to deploy a link catch after an event-based gateway',
   `help: write 'await link("<name>")' as its own statement`,
 );
 
@@ -2232,7 +2196,7 @@ export const refusedHeadKeyMessage = (
 ): string =>
   diagnosticText(
     `setting '${key}' is not valid on ${description}`,
-    'note: Operaton refuses it on an event-based gateway',
+    'note: Operaton refuses to deploy it on an event-based gateway',
     'help: write it on the branch triggers',
   );
 
@@ -3024,7 +2988,7 @@ export class BpmnScriptValidator {
         diagnosticText(
           `'start ${node.name}' is neither a top-level statement nor the first statement of its block`,
           'note: a start event cannot have incoming flows',
-          'help: put the start at the top level of its process, or first in its subprocess, attempt block, or event-handler body',
+          'help: make the start the first statement of its process or body',
         ),
         { node, property: 'name' },
       );
@@ -3241,7 +3205,7 @@ export class BpmnScriptValidator {
           'error',
           diagnosticText(
             `no 'await link("${name}")' catches this link`,
-            'note: the engine refuses to deploy an emitted link with no catch of its name',
+            'note: Operaton refuses to deploy an emitted link with no catch of its name',
             'help: write one where the flow should continue',
           ),
           at(throwEvent),
@@ -3326,7 +3290,7 @@ export class BpmnScriptValidator {
           accept(
             'warning',
             diagnosticText(
-              `catch-binding variable '${binding.variable}' is typed 'string', but '${binding.variable}' is already declared as '${prior}'`,
+              `catch-binding variable '${binding.variable}' is typed 'string' here and '${prior}' elsewhere`,
               TYPE_CLASH_NOTE,
             ),
             { node: binding.node, property: 'value' },
@@ -3346,7 +3310,7 @@ export class BpmnScriptValidator {
           accept(
             'warning',
             diagnosticText(
-              `form field '${field.id}' is typed '${field.type}', but '${field.id}' is already declared as '${prior}'`,
+              `form field '${field.id}' is typed '${field.type}' here and '${prior}' elsewhere`,
               TYPE_CLASH_NOTE,
             ),
             { node: field, property: 'type' },
@@ -3448,7 +3412,7 @@ export class BpmnScriptValidator {
               )
             : diagnosticText(
                 `step name '${node.name}' is already used by another step in process '${process.name}'`,
-                `note: 'goto ${printName(node.name)}' would be ambiguous`,
+                `note: 'goto ${printName(node.name)}' cannot tell the two apart`,
               ),
           { node, property: 'name' },
         ),
@@ -3461,7 +3425,7 @@ export class BpmnScriptValidator {
         'error',
         diagnosticText(
           `step name '${node.name}' equals the process id`,
-          'note: the compiled document can hold only one element with that id',
+          'note: the compiled file can hold only one element with that id',
         ),
         { node, property: 'name' },
       );
@@ -3567,7 +3531,7 @@ export class BpmnScriptValidator {
         'error',
         diagnosticText(
           `'${name}' in backticks is not a variable`,
-          'note: backticks spell a declared name; an expression reads a variable by its plain name',
+          'note: in an expression, a variable is read by its plain name',
           `help: to refer to a variable named '${name}', write the quoted raw expression "\${${key}}"`,
         ),
         { node: expr, property: 'ref' },
@@ -3703,7 +3667,7 @@ export class BpmnScriptValidator {
             'warning',
             diagnosticText(
               `variable '${operand.ref.$refText}' of type 'string' is compared with a number using '${node.op}'`,
-              'note: the engine converts the text to a number and fails when it holds none',
+              'note: Operaton converts the text to a number and fails when it holds none',
             ),
             { node, property: side },
           );
@@ -3714,7 +3678,7 @@ export class BpmnScriptValidator {
       if (!allowed.has(type)) {
         accept(
           'error',
-          `variable '${operand.ref.$refText}' of type '${type}' cannot be used in ${context} with '${node.op}'`,
+          `${context} with '${node.op}' cannot use ${type} variable '${operand.ref.$refText}'`,
           { node, property: side },
         );
       }
@@ -4011,10 +3975,17 @@ export class BpmnScriptValidator {
         isLiteralString(field.value) &&
         !SHELL_FLAG_LITERAL_SET.has(field.value.value)
       ) {
-        accept('warning', shellFlagValueMessage(field.name), {
-          node: field,
-          property: 'value',
-        });
+        // Operaton deploys "true" and "false" in any case but reads only a lowercase "true" as true.
+        const anyCase = SHELL_FLAG_LITERAL_SET.has(
+          field.value.value.toLowerCase(),
+        );
+        accept(
+          anyCase ? 'warning' : 'error',
+          anyCase
+            ? shellFlagValueMessage(field.name)
+            : shellFlagRefusedMessage(field.name),
+          { node: field, property: 'value' },
+        );
       }
     }
   }
@@ -4031,8 +4002,8 @@ export class BpmnScriptValidator {
     const result = settings.find((a) => a.key === 'resultVariable');
     if (result === undefined) return;
     const target = { node: result, property: 'key' } as const;
-    const refusing = settings.find(
-      (a) => RESULT_VARIABLE_REFUSING_BINDINGS[a.key] !== undefined,
+    const refusing = settings.find((a) =>
+      RESULT_VARIABLE_REFUSING_BINDINGS.has(a.key),
     );
     if (refusing !== undefined) {
       accept(
@@ -4040,7 +4011,6 @@ export class BpmnScriptValidator {
         resultVariableBindingMessage(
           attributeBlockRuleOf(task)!.description,
           refusing.key,
-          SERVICE_TASK_LIKE_ELEMENT[task.$type],
         ),
         target,
       );
@@ -4842,7 +4812,6 @@ export class BpmnScriptValidator {
       ? undefined
       : fieldBindingMessage(
           rule.description,
-          fieldlessBindingsOf(settings),
           isThrowStatement(owner) || isEmitStatement(owner)
             ? THROW_FIELD_BINDINGS
             : ELEMENT_FIELD_BINDINGS,
@@ -5168,11 +5137,7 @@ export class BpmnScriptValidator {
         ? scriptListenerFieldMessage(subject)
         : namesFieldBinding(settings)
           ? undefined
-          : fieldBindingMessage(
-              subject,
-              fieldlessBindingsOf(settings),
-              LISTENER_FIELD_BINDINGS,
-            );
+          : fieldBindingMessage(subject, LISTENER_FIELD_BINDINGS);
 
     const fields: IoParameter[] = [];
     for (const param of listener.params) {
@@ -5965,7 +5930,7 @@ export class BpmnScriptValidator {
             mapping.all
               ? `duplicate '${mapping.direction} *' mapping`
               : `duplicate '${mapping.direction}' mapping target '${mapping.target}'`,
-            'note: the engine applies each mapping in order, so the later one wins',
+            'note: Operaton applies each mapping in order, so the later one wins',
           ),
           mapping.all
             ? { node: mapping }
@@ -6272,7 +6237,7 @@ export class BpmnScriptValidator {
       diagnosticText(
         'this event handler sits inside a branch or loop body',
         'note: a handler handles events for a whole scope',
-        'help: move it directly into the body of a process, a subprocess, an attempt block, or another event handler',
+        "help: move it directly into a process, subprocess, 'attempt' block, or handler body",
       ),
       { node: handler },
     );
@@ -6625,7 +6590,7 @@ export class BpmnScriptValidator {
           'error',
           diagnosticText(
             `'${decl.name}' is already declared in this process`,
-            `note: '${decl.kind}(${printName(decl.name)})' would be ambiguous`,
+            `note: '${decl.kind}(${printName(decl.name)})' cannot tell the two apart`,
           ),
           { node: decl, property: 'name' },
         );
@@ -6724,25 +6689,15 @@ function checkEngineIds(
 ): void {
   for (const node of named) {
     if (node.name === undefined || ENGINE_ID_TEXT.test(node.name)) continue;
-    accept(
-      'error',
-      notAnEngineIdMessage(
-        node.name,
-        "the name becomes the element's id, and ",
-      ),
-      {
-        node,
-        property: 'name',
-      },
-    );
+    accept('error', notAnEngineIdMessage(node.name), {
+      node,
+      property: 'name',
+    });
   }
 }
 
-function notAnEngineIdMessage(id: string, becomes = ''): string {
-  return diagnosticText(
-    `'${id}' is not an id Operaton deploys`,
-    `note: ${becomes}Operaton validates every id against 'BPMN20.xsd' as an 'xs:ID', which is ASCII letters, digits, '_', '-' and '.', starting with a letter or '_'`,
-  );
+function notAnEngineIdMessage(id: string): string {
+  return diagnosticText(`'${id}' cannot be an element id`, ENGINE_ID_NOTE);
 }
 
 /** Exported so the printer can warn about an imported id. */
@@ -6860,7 +6815,7 @@ function checkFencedScript(
     'warning',
     diagnosticText(
       `${subject} has an empty script body`,
-      'note: the engine runs it and it does nothing',
+      'note: Operaton runs it and it does nothing',
     ),
   ],
 ): void {
@@ -6873,7 +6828,7 @@ function checkFencedScript(
       'warning',
       diagnosticText(
         `${subject} has an unsupported language tag '${tag}'`,
-        'note: the engine looks the language up when the script first runs and fails there unless a JSR-223 engine registers that name',
+        'note: Operaton fails the script on its first run unless a JSR-223 script engine has that name',
         `help: use ${formatWordList(Object.keys(SCRIPT_FORMAT_ALIASES))}`,
       ),
       body,
@@ -6938,7 +6893,7 @@ export function quotedCodeMessage(trigger: string, text: string): string {
 
 function barewordNameMessage(trigger: string, text: string): string {
   return diagnosticText(
-    `a ${trigger} name is the text the engine matches by name, not a declared name`,
+    `a ${trigger} name is the text Operaton matches by name, not a declared name`,
     `help: write '${trigger}("${text}")'`,
   );
 }
@@ -6963,7 +6918,8 @@ export function unknownDeclarationKindMessage(word: string): string {
 
 export const processListenerEventMessage = (word: string) =>
   diagnosticText(
-    `a process listener fires on 'start' or 'end', and '${word}' is a listener event of a ${word === FLOW_LISTENER_EVENT ? 'sequence flow' : 'user task'}`,
+    `'on ${word}' is not a process listener event`,
+    `note: '${word}' is an event of a ${word === FLOW_LISTENER_EVENT ? 'sequence flow' : 'user task'}`,
     `help: write 'on start(...)' or 'on end(...)' at the top of the process`,
   );
 
@@ -6996,7 +6952,7 @@ export function startTriggerMessage(word: string): string {
   if (word === 'error' || word === 'escalation') {
     return diagnosticText(
       `a process cannot start on an ${word}`,
-      'note: the engine ignores the trigger and starts the process as if none were written',
+      'note: Operaton ignores the trigger, so the start runs as a plain start',
       `help: catch it with 'on ${word}' inside the scope that raises it`,
     );
   }
@@ -7028,9 +6984,8 @@ export function alongsideMessage(trigger: string): string {
 
 export function endTriggerMessage(word: string): string {
   if (THROW_TRIGGERS_SET.has(word)) {
-    const article = /^[aeiou]/.test(word) ? 'an' : 'a';
     return diagnosticText(
-      `${article} ${word} is raised with 'throw', not on an end`,
+      `${withArticle(word)} is raised with 'throw', not on an end`,
       END_TRIGGERS_NOTE,
       `help: write 'throw ${word}' in place of this end`,
     );
@@ -7043,14 +6998,15 @@ export function endTriggerMessage(word: string): string {
   }
   return diagnosticText(
     `unknown event kind '${word}' on an end event`,
-    `note: ${END_TRIGGERS_FACT}, and every other kind is raised with 'throw'`,
+    END_TRIGGERS_NOTE,
+    "help: raise any other kind with 'throw'",
   );
 }
 
 export function startMessageExpressionMessage(name: string): string {
   return diagnosticText(
     `the message start name "${name}" contains an expression`,
-    "note: a process that has not started yet has no variables to evaluate it against, so the engine rejects it, while an 'on message' handler or an 'await message' runs once the process has variables",
+    'note: Operaton refuses to deploy it, since no variables exist before the process starts',
     'help: give the start a fixed name',
   );
 }
@@ -7089,6 +7045,12 @@ export function emitTriggerMessage(word: string): string {
   return unknownTriggerMessage(word, EMIT_TRIGGERS);
 }
 
+const CATCH_ELSEWHERE_HELP: Readonly<Record<string, string>> = {
+  error: "help: catch it with an 'on error' handler",
+  escalation: "help: catch it with an 'on escalation' handler",
+  compensation: "help: undo steps with 'on <step>: compensation { ... }'",
+};
+
 export function catchTriggerMessage(word: string): string {
   if (word === 'compensate') {
     return COMPENSATE_TYPO_MESSAGE;
@@ -7099,7 +7061,7 @@ export function catchTriggerMessage(word: string): string {
   return diagnosticText(
     `unknown event kind '${word}' on an intermediate catch`,
     `note: an intermediate catch supports ${formatWordList(CATCH_TRIGGERS)}`,
-    "help: raise an error or an escalation with 'throw' or 'emit', catch compensation with an undo block, and write a cancel on the end that gives up an 'attempt' block",
+    CATCH_ELSEWHERE_HELP[word],
   );
 }
 
@@ -7225,22 +7187,22 @@ function cancelHandlerFor(block: SubProcess): OnHandler | undefined {
 function cancelHostMessage(host: Statement): string {
   return diagnosticText(
     `this cancel handler attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    "note: a cancel handler can only attach to an 'attempt' block, since it catches that block being given up",
+    "note: a cancel handler attaches only to an 'attempt' block",
   );
 }
 
 export function cancelEndWithoutHandlerMessage(name: string): string {
   return diagnosticText(
     `'${name}' gives itself up but nothing catches it`,
-    'note: the engine stops with an error the first time that end is reached',
-    `help: write 'on ${name}: cancel { ... }' beside the block to say what happens then`,
+    'note: Operaton stops with an error the first time that end is reached',
+    `help: write 'on ${name}: cancel { ... }' beside the block`,
   );
 }
 
 export function cancelHandlerWithoutEndMessage(name: string): string {
   return diagnosticText(
     `nothing inside '${name}' gives it up, so this handler never runs`,
-    "help: write 'end <name> cancel' on the path that should give the block up, or remove the handler",
+    "help: write 'end <name> cancel' on the path that gives the block up, or remove the handler",
   );
 }
 
@@ -7253,22 +7215,22 @@ function startTriggerInBlockMessage(block: SubProcess): string {
   const kind = describeStatementKind(block);
   return diagnosticText(
     `the start of ${kind} cannot carry a trigger`,
-    `note: only the process's own start carries a trigger, and ${kind} is entered from the step before it`,
-    "help: put the trigger on an 'on' handler inside the block if it should react to an event",
+    `note: ${kind} is entered from the step before it, so its start has no trigger`,
+    "help: put the trigger on an 'on' handler inside the block",
   );
 }
 
 function illegalHostMessage(host: Statement): string {
   return diagnosticText(
     `this boundary event attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    'note: a boundary event can only attach to an activity: a user, service, script, send, or receive task, a step, a decision step, a subprocess, an attempt block, or a call',
+    "note: a boundary event attaches only to a task, a step, a call, a subprocess, or an 'attempt' block",
   );
 }
 
 function escalationHostMessage(host: Statement): string {
   return diagnosticText(
     `this escalation boundary attaches to '${targetStatementName(host)}', which is ${describeStatementKind(host)}`,
-    'note: an escalation boundary can only attach to a subprocess, an attempt block, a call, or a user task',
+    "note: an escalation boundary attaches only to a subprocess, an 'attempt' block, a call, or a user task",
   );
 }
 
@@ -7280,7 +7242,7 @@ export const NAMED_BOUNDARY_MESSAGE = diagnosticText(
 export function gotoHandlerMessage(name: string): string {
   return diagnosticText(
     `'goto ${printName(name)}' targets an event handler`,
-    'note: a handler runs only when its trigger fires, and Operaton refuses a flow into it',
+    'note: a handler runs only when its trigger fires, and Operaton refuses to deploy a flow into it',
   );
 }
 
@@ -7294,14 +7256,14 @@ export function compensationOnHandlerMessage(name: string): string {
 export function selfAttachedHostMessage(hostName: string): string {
   return diagnosticText(
     `this boundary event attaches to '${hostName}' inside its own escape path`,
-    `note: '${hostName}' only runs after this handler has already fired, so it can never host the event that starts that path`,
+    `note: '${hostName}' runs only after this handler fired`,
   );
 }
 
 export function hostedHandlerStartMessage(name: string): string {
   return diagnosticText(
     `'start ${name}' opens a handler that names a host`,
-    "note: the body runs inside the host's own container and is entered from the boundary event, so it has no start of its own, and its first step is where the escape path begins",
+    'note: a hosted handler is entered from its boundary event, so its body has no start',
     'help: remove the start',
   );
 }
@@ -7309,18 +7271,18 @@ export function hostedHandlerStartMessage(name: string): string {
 export function noDefaultStartMessage(name: string): string {
   return diagnosticText(
     `process '${name}' has no default start`,
-    'note: with only message, signal, or condition starts, the engine can create an instance only by triggering one of them, so starting the process by key fails at runtime',
+    'note: Operaton starts it only through a message, signal or condition, so starting it by key fails',
   );
 }
 
 export const FORM_NEVER_OFFERED_MESSAGE = diagnosticText(
   'this start form is never shown',
-  "note: the engine offers a start form only on the process's default start, its plain or timer start",
+  "note: Operaton offers a start form only on the process's plain or timer start",
 );
 
 export const INITIATOR_SHADOWED_MESSAGE = diagnosticText(
   "this 'initiator' setting is never written",
-  'note: the engine keeps one initiator per process, and the start parsed last wins',
+  'note: Operaton keeps one initiator per process, and the start parsed last wins',
   'help: move it to the last start, or remove it',
 );
 
@@ -7331,15 +7293,15 @@ const NAME_SCOPED_TRIGGERS: ReadonlySet<string> = new Set([
 
 export const HANDLER_DUPLICATE_RULE: Readonly<Record<string, string>> = {
   message:
-    'Operaton keeps one message subscription per name and scope, so the deployment fails',
+    'Operaton keeps one message subscription per name and scope and refuses to deploy a second',
   signal:
-    'Operaton keeps one signal subscription per name and scope, so the deployment fails',
+    'Operaton keeps one signal subscription per name and scope and refuses to deploy a second',
   escalation:
-    'Operaton keeps one escalation catch per code and scope, so the deployment fails',
+    'Operaton keeps one escalation catch per code and scope and refuses to deploy a second',
   cancel:
-    'Operaton keeps one cancel handler per attempt block, so the deployment fails',
+    "Operaton keeps one cancel handler per 'attempt' block and refuses to deploy a second",
   error:
-    'the engine sorts its error handlers and runs the first match, so this handler never runs',
+    'Operaton sorts its error handlers and runs the first match, so this handler never runs',
 };
 
 /**
@@ -7436,7 +7398,7 @@ function handlerDuplicateMessage(handler: OnHandler, scope: AstNode): string {
 function escalationCatchAllMessage(scope: AstNode): string {
   return diagnosticText(
     `an 'on escalation' handler with no code sits beside one with a code ${scopePhrase(scope)}`,
-    'note: the code-less one would catch every escalation, and Operaton refuses the pair',
+    'note: Operaton refuses to deploy a catch-all escalation handler beside one with a code',
     'help: give both a code, or keep one',
   );
 }
@@ -7590,11 +7552,7 @@ function topicRefusalOf(
 ): string | undefined {
   return settings.some((attr) => attr.key === EXTERNAL_BINDING_KEY)
     ? undefined
-    : topicBindingMessage(
-        rule.description,
-        item,
-        bindingKeysOf(settings, BUSINESS_RULE_BINDING_KEYS),
-      );
+    : topicBindingMessage(rule.description, item);
 }
 
 function connectorRefusalOf(
@@ -7686,7 +7644,7 @@ function checkThrowEmitBinding(
         'error',
         diagnosticText(
           `setting '${attr.key}' is not valid on ${subject} ${stmt.trigger}`,
-          'note: an implementation is what makes the engine send a message, so only a message carries one',
+          'note: an implementation sends the message, so only a message throw carries one',
         ),
         { node: attr, property: 'key' },
       );
@@ -8065,17 +8023,16 @@ export function intoBranchMessage(
   jump: string,
   keyword: 'parallel' | 'await',
 ): string {
-  const article = keyword === 'await' ? 'an' : 'a';
   return diagnosticText(
-    `'${subject}' jumps into a branch of ${article} '${keyword}' statement from outside that branch`,
-    `note: a branch's steps run only when the whole '${keyword}' statement is reached, not through an outside '${jump}'`,
+    `'${subject}' jumps into a branch of ${withArticle(`'${keyword}'`)} statement from outside that branch`,
+    `note: a branch's steps run only when the whole '${keyword}' statement is reached, never through '${jump}'`,
   );
 }
 
 export function linkThrowNeverRunsMessage(item: string): string {
   return diagnosticText(
     `${item} has no effect on an emitted link`,
-    'note: the engine creates no activity for a link throw, so nothing written on it runs',
+    'note: Operaton creates no activity for a link throw, so nothing written on it runs',
     "help: put it on the 'await link' of the same name",
   );
 }

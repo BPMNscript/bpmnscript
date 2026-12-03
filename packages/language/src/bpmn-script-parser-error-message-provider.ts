@@ -27,8 +27,7 @@ export const FENCED_SCRIPT_TOKEN_NAME = 'FENCED_SCRIPT';
 const EOF_TOKEN_NAME = 'EOF';
 const ELSE_KEYWORD = 'else';
 
-const STEP_KEYWORDS =
-  "'start', 'user', 'service', 'if', 'on', 'throw', or 'emit'";
+const STEP_KEYWORDS = "'user', 'service', 'if', or 'throw'";
 
 const STEP_KEYWORD_NOTE = `note: every step starts with a keyword such as ${STEP_KEYWORDS}`;
 
@@ -151,7 +150,7 @@ export class BpmnScriptParserErrorMessageProvider extends LangiumParserErrorMess
     if (expected.name === '=' && rule === 'IoParameter') {
       return diagnosticText(
         `expected '=' after '${options.previous.image}'`,
-        `note: inside a block, two plain words start a parameter such as 'input name = value', and every step starts with a keyword such as ${STEP_KEYWORDS}`,
+        `note: two plain words start a parameter, and a step starts with a keyword such as ${STEP_KEYWORDS}`,
       );
     }
     // A misplaced `var` or `for`, or a plain word after the first step, ends the
@@ -303,8 +302,7 @@ export const SCRIPT_OUT_OF_PLACE_MESSAGE = diagnosticText(
 
 const VAR_PLACEMENT_MESSAGE = diagnosticText(
   "a variable declaration ('var ...') comes after the first step",
-  'note: declarations come before the first step of the process',
-  'help: move it above the first statement',
+  'help: move it above the first step',
 );
 
 export function processListenerPlacementMessage(event: string): string {
@@ -351,7 +349,7 @@ function blockMemberMessage(word: string, looksLikeSetting: boolean): string {
 function declarationOrStepMessage(word: string): string {
   return diagnosticText(
     `'${word}' is neither a known declaration nor a step keyword`,
-    `note: a declaration starting with a plain word is ${formatWordList([...DECLARED_CODE_TRIGGERS])} followed by the name it declares, and every step starts with a keyword such as ${STEP_KEYWORDS}`,
+    `note: a declaration starts with ${formatWordList([...DECLARED_CODE_TRIGGERS])}, and a step with a keyword such as ${STEP_KEYWORDS}`,
   );
 }
 

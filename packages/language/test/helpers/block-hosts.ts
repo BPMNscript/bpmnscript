@@ -96,7 +96,7 @@ export const BLOCK_HOSTS: ReadonlyArray<
   ],
   [
     'attempt',
-    'an attempt block',
+    "an 'attempt' block",
     (c) => `process p { attempt S { ${c} } { user U } }`,
     (i) => `process p { attempt S(${i}) { user U } }`,
   ],
