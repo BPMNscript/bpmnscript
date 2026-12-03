@@ -36,6 +36,6 @@
     "@codingame/monaco-vscode-editor-api": "37.6.1",
     "monaco-languageclient": "11.0.3",
     "vitest": "^5.0.5",
-    "vscode-languageclient": "10.1.2"
+    "vscode-languageclient": "12.0.0"
   }
 }
