@@ -201,14 +201,19 @@ export async function historicInstances(
 
 // One deployment of several files, named by the resource name each is deployed
 // under. A `deployment://` script resolves against these names, so the process
-// and the scripts it loads must share one deployment.
+// and the scripts it loads must share one deployment. A tenant id puts every
+// definition of the deployment in that tenant.
 export async function deployFiles(
   fixture: FixtureAdapter,
   deploymentName: string,
   files: Readonly<Record<string, string>>,
+  tenantId?: string,
 ): Promise<string> {
   const form = new FormData();
   form.append('deployment-name', deploymentName);
+  if (tenantId !== undefined) {
+    form.append('tenant-id', tenantId);
+  }
   for (const [name, content] of Object.entries(files)) {
     form.append(name, new Blob([content]), name);
   }
@@ -236,6 +241,37 @@ export async function deploymentDefinitions(
     `/engine-rest/process-definition?deploymentId=${encodeURIComponent(deploymentId)}`,
     `deploymentDefinitions(${deploymentId})`,
   );
+}
+
+// The human task of the case a call activity started. The case instance is
+// found through the process instance that called it, and a task of the case is
+// not one of the process's own, so `getActiveTasks` never lists it.
+export async function caseTaskOf(
+  fixture: FixtureAdapter,
+  processInstanceId: string,
+): Promise<{ id: string }> {
+  const tasks = await waitFor(
+    async () => {
+      const instances = await engineGet<{ id: string }[]>(
+        fixture,
+        `/engine-rest/case-instance?superProcessInstance=${encodeURIComponent(processInstanceId)}`,
+        `caseTaskOf(${processInstanceId}) case instance`,
+      );
+      if (instances[0] === undefined) {
+        return [];
+      }
+      return engineGet<{ id: string }[]>(
+        fixture,
+        `/engine-rest/task?caseInstanceId=${encodeURIComponent(instances[0].id)}`,
+        `caseTaskOf(${processInstanceId}) tasks`,
+      );
+    },
+    (list) => list.length > 0,
+  );
+  if (tasks[0] === undefined) {
+    throw new Error(`no case task under process instance ${processInstanceId}`);
+  }
+  return tasks[0];
 }
 
 export interface HistoricVariable {
