@@ -404,21 +404,28 @@ export class ElementFailsEveryRunError extends UnsupportedConstructError {
   }
 }
 
-/** `detail` is the engine's own wording, so the refusal reads as the deployment error would. */
+/**
+ * A gateway shape without a faithful form. For a deployment failure `detail`
+ * is the engine's own wording, so the refusal reads as that error would.
+ */
 export class UnsupportedGatewayShapeError extends UnsupportedConstructError {
   declare readonly elementId: string;
   declare readonly detail: string;
 
-  constructor(elementId: string, detail: string) {
-    super(
-      `exclusive gateway '${elementId}' cannot be imported`,
-      [
-        `note: Operaton fails the deployment with "${detail}", so no running process exists to write back`,
-        'help: give every route but the fallback a condition, and name the ' +
-          "fallback in the gateway's 'default'",
-      ],
-      { elementId, detail },
-    );
+  constructor(
+    elementId: string,
+    detail: string,
+    kind: 'exclusive' | 'parallel' = 'exclusive',
+    lines: readonly string[] = [
+      `note: Operaton fails the deployment with "${detail}", so no running process exists to write back`,
+      'help: give every route but the fallback a condition, and name the ' +
+        "fallback in the gateway's 'default'",
+    ],
+  ) {
+    super(`${kind} gateway '${elementId}' cannot be imported`, lines, {
+      elementId,
+      detail,
+    });
   }
 }
 

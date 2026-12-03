@@ -1383,6 +1383,54 @@ describe('irToDsl: synthesized terminal omission', () => {
   );
 });
 
+describe('irToDsl: a minted start with nothing else to print', () => {
+  // Red when the start is left out, so the block prints empty and the
+  // validator refuses it for having no steps.
+  it.each<[title: string, ir: BpmnProcess, body: string[]]>([
+    [
+      'a process holding only its start prints the start',
+      minimalProcess([start('StartEvent_p')]),
+      ['  start StartEvent_p'],
+    ],
+    [
+      'a process whose start leads straight to a minted end prints the start',
+      minimalProcess(
+        [start('StartEvent_p'), end('EndEvent_p')],
+        flowChain('StartEvent_p', 'EndEvent_p'),
+      ),
+      ['  start StartEvent_p'],
+    ],
+    [
+      'a sub-process holding only its start prints the start',
+      minimalProcess(
+        [
+          start('S'),
+          {
+            kind: 'subProcess',
+            id: 'Sub',
+            flowElements: [start('StartEvent_Sub')],
+            sequenceFlows: [],
+          },
+          end('E'),
+        ],
+        flowChain('S', 'Sub', 'E'),
+      ),
+      [
+        '  start S',
+        '  subprocess Sub {',
+        '    start StartEvent_Sub',
+        '  }',
+        '  end E',
+      ],
+    ],
+  ])('%s', async (_, ir, body) => {
+    const source = await printed(ir);
+    expect(bodyOf(source)).toBe(['process p {', ...body, '}', ''].join('\n'));
+    // A block that opens with a start mints none, so the name is free.
+    expect(printDsl([ir]).warnings).toEqual([]);
+  });
+});
+
 describe('irToDsl: ids the plain form cannot spell print in backticks', () => {
   const ir = processIr(
     'WFP-6-',
@@ -3513,6 +3561,67 @@ describe('irToDsl: a split with no route out', () => {
     expect(source).toBe('process p {\n  start S\n}\n');
     expectReports(warnings, ['emptySplit', 'G']);
     expect(warnings[0]!.message).toContain(says);
+    await printed(ir);
+  });
+});
+
+describe('irToDsl: a parallel join with no route out', () => {
+  // Red when the join reports itself as left out, or claims the engine ends
+  // the run where the rebuilt process goes on.
+  it('prints as the join of its block and says the rebuilt path goes on after it', async () => {
+    const ir = minimalProcess(
+      [
+        start('S'),
+        gateway('X', 'FZ'),
+        { kind: 'parallelGateway', id: 'F' },
+        task('A'),
+        task('B'),
+        { kind: 'parallelGateway', id: 'J' },
+        task('Z'),
+        end('E'),
+      ],
+      [
+        edge('S', 'X'),
+        edge('X', 'F', { condition: '${x}' }),
+        edge('X', 'Z', { id: 'FZ' }),
+        ...chain('Z', 'E'),
+        edge('F', 'A'),
+        edge('F', 'B'),
+        edge('A', 'J'),
+        edge('B', 'J'),
+      ],
+    );
+    const { source, warnings } = printDsl([ir]);
+
+    expect(bodyOf(source)).toBe(
+      [
+        'process p {',
+        '  start S',
+        '  if (x) {',
+        '    parallel {',
+        '      {',
+        '        step A',
+        '      }',
+        '      {',
+        '        step B',
+        '      }',
+        '    }',
+        '  }',
+        '  step Z',
+        '  end E',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    expect(warnings).toEqual([
+      {
+        elementId: 'J',
+        category: 'degradedSplit',
+        message:
+          "parallel gateway 'J' has no route out, and the script goes on after the block it joins\n" +
+          "note: the engine ends the path at 'J', so the run is the same only where the rebuilt path ends right after the block, with no enclosing join waiting for it",
+      },
+    ]);
     await printed(ir);
   });
 });
@@ -6397,6 +6506,47 @@ describe('irToDsl: splits whose routes reconverge on a step that is already prin
     ).toEqual([]);
     // A reported fallback drops its condition's `var`, so the reprint compares bodies.
     expect(bodyOf(irToDsl(rebuilt))).toBe(bodyOf(source));
+  });
+});
+
+describe('irToDsl: routes on a step inside a fork branch', () => {
+  // Red when the walk from the routes passes the step they meet at and hands
+  // the fork's join to the routed step, which then prints as a gateway.
+  it.each<[title: string, source: string, routes: string[]]>([
+    [
+      'routes meeting at a step print as the routes of the step before it',
+      'process P { parallel { { service A(class: "a.B") then { if (x) { user X } else { user Y } } user Z } { user B } } user C }',
+      ['        else {', '          user Y', '        }'],
+    ],
+    [
+      'two conditioned routes meeting at a step print as the routes of the step before it',
+      'process P { parallel { { service A(class: "a.B") then { if (x) { user X } if (y) { user Y } } user Z } { user B } } user C }',
+      ['        if (y) {', '          user Y', '        }'],
+    ],
+  ])('%s', async (_, source, routes) => {
+    const dsl = await expectIdempotent(await ir(source));
+    expect(bodyOf(dsl)).toBe(
+      [
+        'process P {',
+        '  parallel {',
+        '    {',
+        '      service A(class: "a.B") then {',
+        '        if (x) {',
+        '          user X',
+        '        }',
+        ...routes,
+        '      }',
+        '      user Z',
+        '    }',
+        '    {',
+        '      user B',
+        '    }',
+        '  }',
+        '  user C',
+        '}',
+        '',
+      ].join('\n'),
+    );
   });
 });
 

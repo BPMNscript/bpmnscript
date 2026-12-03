@@ -65,7 +65,8 @@ import {
 import type { BuiltinTaskType, TimerJobKey } from '@bpmn-script/language';
 import { Parser } from 'saxen';
 import { bareExpression, writtenBackBody } from './juel.js';
-import { isConstantTrueBody } from './route-semantics.js';
+import { closure } from './cfg-analysis.js';
+import { isConstantTrueBody, tokenSourcesOf } from './route-semantics.js';
 import type { ParseContext } from 'saxen';
 import type {
   BoundaryEvent,
@@ -86,6 +87,7 @@ import type {
   ExecutionListener,
   ExtensionProperty,
   FieldInjection,
+  FlowContainer,
   FlowElement,
   FormField,
   FormFieldConstraint,
@@ -162,6 +164,7 @@ import {
   BARE_CARDINALITY,
   isElidedOnPrint,
   type PrintContainer,
+  unreachableIds,
 } from './ir-to-dsl.js';
 import {
   conditionLabel,
@@ -1872,7 +1875,8 @@ function mapProcess(
     warnings,
     'process',
   );
-  checkCompensationTargets({ id, flowElements });
+  checkCompensationTargets({ id, flowElements, sequenceFlows });
+  checkStarvedJoins({ flowElements, sequenceFlows });
   const versionTag = readNamespacedAttr(processEl, 'versionTag');
   const historyTimeToLive = readNamespacedAttr(processEl, 'historyTimeToLive');
   if (readNamespacedText(processEl, 'historyTimeToLive') === '') {
@@ -2315,6 +2319,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
   }
 }
 
+type ReachContainer = PrintContainer & Pick<FlowContainer, 'sequenceFlows'>;
+
 /**
  * `BpmnParse.parseThrowCompensateEventDefinition` looks an `activityRef` up
  * among the activities of the throw's own block, and from an event
@@ -2322,8 +2328,8 @@ function pairCompensationHandlers(processEl: ModdleElement): void {
  * outside its reach.
  */
 function checkCompensationTargets(
-  container: PrintContainer & { triggeredByEvent?: true },
-  outer?: PrintContainer,
+  container: ReachContainer & { triggeredByEvent?: true },
+  outer?: ReachContainer,
 ): void {
   const scopes =
     container.triggeredByEvent === true && outer !== undefined
@@ -2365,6 +2371,18 @@ function checkCompensationTargets(
         'note: the script writes no statement under that name',
       );
     }
+    // The print leaves an unreachable target out, and a throw without its
+    // target would compensate every step instead.
+    if (
+      unreachableIds(scope).has(target) &&
+      !unreachableIds(container).has(el.id)
+    ) {
+      throw new UnsupportedEventFeatureError(
+        el.id,
+        `its compensation target '${target}' is unreachable`,
+        'note: the script leaves out an unreachable step, so the throw would refer to a step it does not hold',
+      );
+    }
     const refused = (detail: string, reason: string): never => {
       throw new UnsupportedEventFeatureError(
         el.id,
@@ -2402,6 +2420,56 @@ function checkCompensationTargets(
         `Operaton reads the throw first and then finds only the repetition of '${target}'`,
       );
     }
+  }
+}
+
+/**
+ * `ParallelGatewayActivityBehavior` fires only once a token waits on every
+ * incoming flow. Behind nothing that splits a token, one token at most reaches
+ * the join, and the run waits there forever; the script has no form for that
+ * join, since each of its joins closes a block its fork opened, so the print
+ * would complete where the original never does.
+ */
+function checkStarvedJoins(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+): void {
+  const { flowElements, sequenceFlows } = container;
+  const out = Map.groupBy(sequenceFlows, (f) => f.sourceRef);
+  const splits = (el: FlowElement): boolean =>
+    (el.kind === 'boundaryEvent' && el.cancelActivity === false) ||
+    (el.kind !== 'exclusiveGateway' &&
+      el.kind !== 'eventBasedGateway' &&
+      (out.get(el.id)?.length ?? 0) > 1);
+  const sources = tokenSourcesOf(container, sequenceFlows);
+  const byId = new Map(flowElements.map((el) => [el.id, el]));
+  for (const el of flowElements) {
+    if (el.kind === 'subProcess') checkStarvedJoins(el);
+    const incoming = sources(el.id).length;
+    // A starved fork can come from the script itself, which then prints it
+    // back as it reads: starts or a `do` loop leading into a `parallel`.
+    if (
+      el.kind !== 'parallelGateway' ||
+      incoming < 2 ||
+      (out.get(el.id)?.length ?? 0) > 1
+    ) {
+      continue;
+    }
+    const ahead = closure(sources(el.id), sources);
+    if (
+      [...ahead].some((n) => n !== el.id && splits(byId.get(n)!)) ||
+      unreachableIds(container).has(el.id)
+    ) {
+      continue;
+    }
+    throw new UnsupportedGatewayShapeError(
+      el.id,
+      `it waits for a token on each of its ${incoming} incoming flows`,
+      'parallel',
+      [
+        `note: it waits for a token on each of its ${incoming} incoming flows, and at most one reaches it, so Operaton keeps the run waiting there forever`,
+        'help: join the routes with an exclusive gateway if the run is meant to go on',
+      ],
+    );
   }
 }
 

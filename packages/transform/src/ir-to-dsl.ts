@@ -122,7 +122,7 @@ import {
 import { oneLine } from './errors.js';
 import { derivedName, HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 import { analyzeCfg, type CfgAnalysis, closure } from './cfg-analysis.js';
-import { changesAJoin } from './route-semantics.js';
+import { changesAJoin, linkPairs } from './route-semantics.js';
 import {
   bareExpression,
   escapeQuoted,
@@ -290,27 +290,30 @@ function withoutUnreachable<T extends FlowContainer>(
   container: T,
   warnings: PrintWarning[],
 ): T {
+  const dead = unreachableIds(container);
+  for (const id of dead) warnings.push(unreachableWarning(id));
+  return {
+    ...container,
+    flowElements: container.flowElements
+      .filter((el) => !dead.has(el.id))
+      .map((el) =>
+        el.kind === 'subProcess' ? withoutUnreachable(el, warnings) : el,
+      ),
+    sequenceFlows: container.sequenceFlows.filter(
+      (f) => !dead.has(f.sourceRef) && !dead.has(f.targetRef),
+    ),
+  };
+}
+
+/** The ids of the container's own elements the printer leaves out as unreachable. */
+export function unreachableIds(
+  container: Pick<FlowContainer, 'flowElements' | 'sequenceFlows'>,
+): Set<string> {
   const { next, lead } = flowGraph(
     container.flowElements,
     container.sequenceFlows,
   );
-  const linkName = (el: FlowElement): string | undefined =>
-    'eventDefinition' in el && el.eventDefinition?.kind === 'link'
-      ? el.eventDefinition.linkName
-      : undefined;
-  for (const el of container.flowElements) {
-    if (el.kind !== 'intermediateThrowEvent' || linkName(el) === undefined) {
-      continue;
-    }
-    for (const other of container.flowElements) {
-      if (
-        other.kind === 'intermediateCatchEvent' &&
-        linkName(other) === linkName(el)
-      ) {
-        lead(el.id, other.id);
-      }
-    }
-  }
+  for (const [from, to] of linkPairs(container.flowElements)) lead(from, to);
   // An undo step has no flow in: it runs only through its boundary's association.
   for (const el of container.flowElements) {
     if (isBoundary(el) && el.compensationHandler !== undefined) {
@@ -331,21 +334,9 @@ function withoutUnreachable<T extends FlowContainer>(
     )
     .map((el) => el.id);
   const live = closure(entries, (n) => next.get(n) ?? []);
-  const dead = new Set(
+  return new Set(
     container.flowElements.map((el) => el.id).filter((id) => !live.has(id)),
   );
-  for (const id of dead) warnings.push(unreachableWarning(id));
-  return {
-    ...container,
-    flowElements: container.flowElements
-      .filter((el) => !dead.has(el.id))
-      .map((el) =>
-        el.kind === 'subProcess' ? withoutUnreachable(el, warnings) : el,
-      ),
-    sequenceFlows: container.sequenceFlows.filter(
-      (f) => !dead.has(f.sourceRef) && !dead.has(f.targetRef),
-    ),
-  };
 }
 
 function unreachableWarning(elementId: string): PrintWarning {
@@ -571,8 +562,11 @@ function warnRefusedStatements(
   startTriggerSuppressed = false,
 ): void {
   for (const el of container.flowElements) {
+    // A printed start opens its block, which then mints no start, so the
+    // minted start's name is free there.
     if (
       !isElidedOnPrint(el, container, startTriggerSuppressed) &&
+      !(el.kind === 'startEvent' && isMintedStartId(el.id, container.id)) &&
       isReservedName(el.id, container.id)
     ) {
       warnings.push(reservedNameWarning(el.id));
@@ -661,9 +655,9 @@ function neverTakenRoutes(
 /**
  * Drops the routes `neverTakenRoutes` finds, with a warning per gateway, where
  * every step behind them is also reached without them: a step reached only
- * through such a route would otherwise vanish from the print. A route a
- * parallel gateway counts on, or that is a step's only way to an inclusive
- * one, stays (`changesAJoin`).
+ * through such a route would otherwise vanish from the print. A route a join
+ * counts on, or that is a step's only way to an inclusive gateway, stays
+ * (`changesAJoin`).
  */
 function withoutNeverTakenRoutes(
   container: FlowContainer,
@@ -895,6 +889,10 @@ class Emitter {
       const seen = new Set<string>();
       for (let n: string | undefined = from; n !== undefined;) {
         if (n === split || seen.has(n)) return undefined;
+        // The routes already meet at a step entered from several flows.
+        if (!this.isGatewayId(n) && this.cfg.incoming(n).length > 1) {
+          return undefined;
+        }
         seen.add(n);
         const closes = owner.get(n);
         if (isMerge(n) && (closes === undefined || !nests(split, closes))) {
@@ -1790,7 +1788,11 @@ class Emitter {
     // Model routes: a construct may hand down an empty leftover list.
     if (isGateway(el) && this.routesOut(id).length === 0) {
       this.emittedNodes.add(id);
-      this.warnings.push(emptySplitWarning(el.kind, id));
+      this.warnings.push(
+        el.kind === 'parallelGateway' && this.cfg.incoming(id).length > 1
+          ? deadEndJoinWarning(id)
+          : emptySplitWarning(el.kind, id),
+      );
       return STOP;
     }
 
@@ -3866,6 +3868,22 @@ function skippedJoinWarning(joinId: string, target: string): PrintWarning {
   };
 }
 
+/**
+ * The join prints as its block's, and the script has no statement that ends
+ * the path right after a block (`stop` there is refused), so the path goes on
+ * to whatever follows. Operaton leaves the join along no flow, which ends the
+ * path.
+ */
+function deadEndJoinWarning(id: string): PrintWarning {
+  return {
+    elementId: id,
+    category: 'degradedSplit',
+    message:
+      `parallel gateway '${id}' has no route out, and the script goes on after the block it joins\n` +
+      `note: the engine ends the path at '${id}', so the run is the same only where the rebuilt path ends right after the block, with no enclosing join waiting for it`,
+  };
+}
+
 function emptySplitWarning(kind: Gateway['kind'], id: string): PrintWarning {
   const model = {
     // Operaton ends the execution: the whole run at top level, one branch in a
@@ -4367,12 +4385,25 @@ export function isElidedOnPrint(
 ): boolean {
   switch (el.kind) {
     case 'startEvent':
+      // A process or sub-process with no other statement keeps its start,
+      // since the validator refuses one with no steps; an `on` handler may be
+      // empty. Every start but the first plain one prints.
       return (
         container.flowElements.find(
           (s) =>
             s.kind === 'startEvent' &&
             isPlainUnnamed(s, container, startTriggerSuppressed),
-        )?.id === el.id
+        )?.id === el.id &&
+        (startTriggerSuppressed ||
+          container.flowElements.some(
+            (other) =>
+              other !== el &&
+              !(
+                ['endEvent', 'boundaryEvent', 'subProcess'].includes(
+                  other.kind,
+                ) && isElidedOnPrint(other, container, startTriggerSuppressed)
+              ),
+          ))
       );
     case 'endEvent':
       if (!isSynthesizedTerminalId(el.id, el.kind, container)) return false;

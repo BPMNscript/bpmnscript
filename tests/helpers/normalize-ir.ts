@@ -871,9 +871,8 @@ function withoutUnreachable(ir: FlowContainer): FlowContainer {
 // (`InclusiveGatewayActivityBehavior`), and an always-taken flow is always
 // selected, so beside one the default never runs; every other flow of an
 // inclusive gateway is evaluated and stays.
-// A flow a parallel gateway counts on, or that is a step's only way to an
-// inclusive one, stays though nothing takes it (`changesAJoin`): dropping it
-// would let the join go on.
+// A flow a join counts on stays though nothing takes it (`changesAJoin`):
+// dropping it would let the join go on.
 function withoutShadowedRoutes(ir: FlowContainer): FlowContainer {
   const dropped = new Set<string>();
   const cleared = new Set<string>();
