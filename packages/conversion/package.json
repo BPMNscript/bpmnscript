@@ -1,7 +1,7 @@
 {
   "name": "@bpmn-script/conversion",
   "description": "In-memory compile (DSL to BPMN XML) and decompile (BPMN XML to DSL) for BPMNscript, free of Node APIs",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -41,8 +41,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@bpmn-script/language": "0.1.1",
-    "@bpmn-script/transform": "0.1.1",
+    "@bpmn-script/language": "0.3.0",
+    "@bpmn-script/transform": "0.3.0",
     "langium": "^4.4.2"
   },
   "devDependencies": {
