@@ -65,7 +65,7 @@ code --install-extension vscode-bpmnscript-0.3.0.vsix
 
 ### CLI from source
 
-You need Git and Node.js 24 or newer.
+You need Git and Node.js 24.15 or newer (25 is not supported).
 The packages are not published to npm, so build them from the release tag:
 
 ```sh
@@ -177,7 +177,7 @@ Design decisions are recorded as [ADRs](docs/decisions/) in [MADR 4.0.0](https:/
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and code style in this repository.
-Bug reports, feature requests and pull requests follow the [organisation contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md), and questions go to [Discussions](https://github.com/BPMNscript/bpmnscript/discussions).
+Bug reports, feature requests and pull requests follow the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md), and questions go to [Discussions](https://github.com/BPMNscript/bpmnscript/discussions).
 
 ## Origin
 

@@ -1,13 +1,13 @@
 # Contributing to BPMNscript
 
 This file covers working in this repository.
-How to report a bug, suggest a feature and open a pull request is in the [organisation contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), and everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md).
+How to report a bug, suggest a feature and open a pull request is in the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md), and everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## Development setup
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 24 or newer (`.nvmrc` pins it, and `nvm use` reads it)
+- [Node.js](https://nodejs.org/) 24.15 or newer, except 25 (`.nvmrc` pins it, and `nvm use` reads it)
 - [VS Code](https://code.visualstudio.com/) with the recommended extensions, which VS Code offers on first open
 - [Docker](https://www.docker.com/) for the end-to-end tests ([Podman](https://podman.io/) or [Rancher Desktop](https://rancherdesktop.io/) work too)
 
