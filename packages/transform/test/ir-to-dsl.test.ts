@@ -1031,6 +1031,7 @@ describe('irToDsl: boundary events', () => {
   user A
   on A: error(X) {
     user Fix
+    stop
   }
 }
 `,
@@ -2450,6 +2451,7 @@ describe('irToDsl: engine attributes', () => {
         '  }',
         '  subprocess Sub(asyncBefore: true) {',
         '    user Inner',
+        '    stop',
         '  }',
         '  await timer("PT1H", asyncBefore: true)',
         '  emit escalation(ESC, exclusive: false)',
@@ -2864,6 +2866,7 @@ x = 1;
     input extra = {}
   } {
     user Inner
+    stop
   }
   call C(process: "other") {
     output total = "\${sum}"
@@ -4216,7 +4219,7 @@ describe('a route Operaton fails on when its condition is false', () => {
 
   const rows: Row[] = [
     [
-      'the only route out of a step prints as a guard after it',
+      'the only route out of a step prints as its one route, with no gateway',
       minimalProcess(
         [start('S'), user('A'), user('B'), end('E')],
         [
@@ -4227,13 +4230,14 @@ describe('a route Operaton fails on when its condition is false', () => {
       ),
       [
         '  start S',
-        '  user A',
-        '  if (ok) {',
-        '  } else fail',
+        '  user A then {',
+        '    if (ok) {',
+        '    }',
+        '  }',
         '  user B',
         '  end E',
       ],
-      guard('${ok}'),
+      [],
     ],
     [
       'a do-while exit prints as a guard after the loop',
@@ -4302,7 +4306,7 @@ describe('a route Operaton fails on when its condition is false', () => {
       ],
     ],
     [
-      'a script condition prints as the guard fence',
+      'a script condition on a step prints as the route fence',
       minimalProcess(
         [start('S'), user('A'), user('B'), end('E')],
         [
@@ -4316,13 +4320,14 @@ describe('a route Operaton fails on when its condition is false', () => {
       ),
       [
         '  start S',
-        '  user A',
-        '  if (```groovy x > 1```) {',
-        '  } else fail',
+        '  user A then {',
+        '    if (```groovy x > 1```) {',
+        '    }',
+        '  }',
         '  user B',
         '  end E',
       ],
-      guard('x > 1'),
+      [],
     ],
     [
       'the only route out of a start event prints as a guard after it',
@@ -4472,17 +4477,19 @@ describe('a route Operaton fails on when its condition is false', () => {
 
   it.each([
     [
-      "a step's route with a take listener keeps the plain print and its warning",
+      "a step's route with a take listener carries it in the head of its branch",
       user('A'),
       [
         '  start S',
-        '  user A {',
-        '    on take(class: "com.acme.Take")',
+        '  user A then {',
+        '    if (ok) {',
+        '      on take(class: "com.acme.Take")',
+        '    }',
         '  }',
         '  user B',
         '  end E',
       ],
-      [['droppedFlowCondition', 'A']],
+      [],
     ],
     [
       "a gateway's route with a take listener carries it inside the guard",
@@ -4801,8 +4808,9 @@ function inclusiveIr(
   );
 }
 
-// Where the token ends, the rebuild must not draw a flow on to a join or a loop head.
-describe('a step where the token ends prints last in its body', () => {
+// Where the token ends, the rebuild must not draw a flow on to a join, a loop
+// head or the next statement: the print writes `stop` right after the step.
+describe('a step where the token ends prints a stop right after it', () => {
   const sub = (id: string, elements: FlowElement[], flows: SequenceFlow[]) =>
     ({
       kind: 'subProcess',
@@ -4865,50 +4873,51 @@ describe('a step where the token ends prints last in its body', () => {
 
   it.each([
     [
-      'a then-block ending in a step prints the step last and jumps to it',
+      'a then-block ending in a step stops inside the block',
       thenBlock,
       [
         '  start S',
         '  if (a) {',
         '    user A',
-        '    goto X',
+        '    user X',
+        '    stop',
         '  }',
         '  user B',
         '  user C',
         '  end E',
-        '  user X',
       ],
-      { X: ['<END>'] },
+      { X: [] },
     ],
     [
-      'only one of two such steps moves, the other keeps its block',
+      'two such steps each stop inside their own block',
       twoDeadEnds,
       [
         '  start S',
         '  if (a) {',
         '    user A',
-        '    goto X1',
+        '    user X1',
+        '    stop',
         '  } else if (b) {',
         '    user B',
         '    user X2',
+        '    stop',
         '  }',
         '  user C',
         '  end E',
-        '  user X1',
       ],
-      { X1: ['<END>'] },
+      { X1: [], X2: [] },
     ],
     [
-      'a step ending the whole body stays where it is',
+      'a step ending the whole body stops it',
       minimalProcess(
         [start('S'), user('A'), user('X')],
         [edge('S', 'A'), edge('A', 'X')],
       ),
-      ['  start S', '  user A', '  user X'],
-      { X: ['<END>'] },
+      ['  start S', '  user A', '  user X', '  stop'],
+      { X: [] },
     ],
     [
-      'a step ending a then-block moves to the end of its sub-process',
+      'a step ending a then-block stops inside its sub-process',
       minimalProcess(
         [
           start('S'),
@@ -4940,15 +4949,15 @@ describe('a step where the token ends prints last in its body', () => {
         '    start SubS',
         '    if (a) {',
         '      user A',
-        '      goto X',
+        '      user X',
+        '      stop',
         '    }',
         '    user B',
         '    end SubE',
-        '    user X',
         '  }',
         '  end E',
       ],
-      { X: ['<END>'] },
+      { X: [] },
     ],
     [
       'two steps ending the token print inside their branches when the choice ends the body',
@@ -4974,12 +4983,13 @@ describe('a step where the token ends prints last in its body', () => {
         '  if (a) {',
         '    user A',
         '    user X1',
-        '  } else {',
-        '    user B',
-        '    user X2',
+        '    stop',
         '  }',
+        '  user B',
+        '  user X2',
+        '  stop',
       ],
-      {},
+      { X1: [], X2: [] },
     ],
     [
       'a step ending a block of a boundary handler stays in the handler',
@@ -5013,15 +5023,16 @@ describe('a step where the token ends prints last in its body', () => {
         '    if (a) {',
         '      user H1',
         '      user X',
+        '      stop',
         '    }',
         '    user H2',
         '    end E2',
         '  }',
       ],
-      {},
+      { X: [] },
     ],
     [
-      'a step that hosts the handler leading back to it is claimed by a jump, not printed inside that handler',
+      'a step that hosts the handler leading back to it stops outside that handler',
       minimalProcess(
         [
           start('S'),
@@ -5048,11 +5059,11 @@ describe('a step where the token ends prints last in its body', () => {
         '  start S',
         '  if (c) {',
         '    user A',
-        '    goto T',
+        '    user T',
+        '    stop',
         '  }',
         '  user X',
         '  end E',
-        '  user T',
         '  on T: timer("PT1H") {',
         '    if (d) {',
         '      goto X',
@@ -5138,6 +5149,28 @@ describe('where the printed flow ends', () => {
     ['a jump', ['user A', 'goto B'], true],
     ['an end event', ['user A', 'end E'], true],
     ['a thrown error', ['user A', 'throw error Boom'], true],
+    ['a stop', ['user A', 'stop'], true],
+    [
+      'an if whose branches both stop',
+      ['if (a) {', '  user A', '  stop', '} else {', '  user B', '  stop', '}'],
+      true,
+    ],
+    [
+      'a parallel block whose branches both stop',
+      [
+        'parallel {',
+        '  {',
+        '    user A',
+        '    stop',
+        '  }',
+        '  {',
+        '    user B',
+        '    stop',
+        '  }',
+        '}',
+      ],
+      true,
+    ],
     ['a link throw', ['emit link("X")'], true],
     ['a message throw', ['emit message("X")'], false],
     ['an empty body', [], false],
@@ -5694,9 +5727,12 @@ describe('irToDsl: a split left with nowhere to go when no condition holds', () 
     expect(bodyOf(source)).toBe(
       'process p {\n' +
         '  start S\n' +
-        '  user Triage\n' +
-        '  if (paid) {\n' +
-        '    end E1\n' +
+        '  user Triage then {\n' +
+        '    if (paid) {\n' +
+        '      end E1\n' +
+        '    }\n' +
+        '    else {\n' +
+        '    }\n' +
         '  }\n' +
         '  end E2\n' +
         '}\n',
@@ -6584,9 +6620,11 @@ println 'bye'
       input due = "\${order.due}"
     } {
       user Ship
+      stop
     }
     timer("P3D") {
       user Chase
+      stop
     }
   }
 }

@@ -1,0 +1,513 @@
+// A step that leaves through conditioned flows prints them as routes on the
+// step itself (`then { }`): the engine takes every flow whose condition holds
+// and the default only when none does, which is what the rebuilt step does with
+// no gateway behind it, whatever the step's class decides. Routes that meet
+// again at an inclusive gateway have no spelling and keep the gateway print, as
+// does a repeated step with a default.
+
+import { describe, expect, it } from 'vitest';
+
+import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
+
+import { bpmnDoc } from './helpers/bpmn-doc.js';
+import { compareDocuments } from './helpers/model-equivalence.js';
+import { parseToAst, validationErrors } from './helpers/pipeline.js';
+
+type Route = [id: string, to: string, condition?: string];
+
+const route = ([id, to, condition]: Route): string =>
+  condition === undefined
+    ? `    <bpmn:sequenceFlow id="${id}" sourceRef="Check" targetRef="${to}" />`
+    : `    <bpmn:sequenceFlow id="${id}" sourceRef="Check" targetRef="${to}">` +
+      `<bpmn:conditionExpression>${condition}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+
+interface StepOptions {
+  /** What each route runs into: the end event, a task, or a merge gateway of this kind. */
+  meet?: 'end' | 'task' | 'exclusiveGateway' | 'inclusiveGateway';
+  defaultId?: string;
+  /** The attributes of the step element. */
+  host?: string;
+  /** Runs the step once per item of a collection. */
+  repeated?: boolean;
+}
+
+/** A service task `Check` leaving through `routes`, each into a user task of its own. */
+const step = (
+  routes: Route[],
+  {
+    meet = 'end',
+    defaultId,
+    host = 'operaton:expression="${run}"',
+    repeated = false,
+  }: StepOptions = {},
+): string => {
+  const targets = [...new Set(routes.map(([, to]) => to))];
+  const into = meet === 'end' ? 'E' : meet === 'task' ? 'After' : 'M';
+  const merged = meet === 'exclusiveGateway' || meet === 'inclusiveGateway';
+  return bpmnDoc(
+    [
+      '    <bpmn:startEvent id="S" />',
+      `    <bpmn:serviceTask id="Check" ${host}${
+        defaultId === undefined ? '' : ` default="${defaultId}"`
+      }>`,
+      ...(repeated
+        ? [
+            '      <bpmn:multiInstanceLoopCharacteristics operaton:collection="items" operaton:elementVariable="item" />',
+          ]
+        : []),
+      '    </bpmn:serviceTask>',
+      ...targets.map((to) => `    <bpmn:userTask id="${to}" />`),
+      ...(meet === 'task' || merged
+        ? ['    <bpmn:userTask id="After" />']
+        : []),
+      ...(merged ? [`    <bpmn:${meet} id="M" />`] : []),
+      '    <bpmn:endEvent id="E" />',
+      '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Check" />',
+      ...routes.map(route),
+      ...targets.map(
+        (to, i) =>
+          `    <bpmn:sequenceFlow id="J${i}" sourceRef="${to}" targetRef="${into}" />`,
+      ),
+      ...(merged
+        ? ['    <bpmn:sequenceFlow id="JM" sourceRef="M" targetRef="After" />']
+        : []),
+      ...(meet === 'end'
+        ? []
+        : [
+            '    <bpmn:sequenceFlow id="JE" sourceRef="After" targetRef="E" />',
+          ]),
+    ].join('\n'),
+  );
+};
+
+const DISJOINT: Route[] = [
+  ['R1', 'Small', '${amount &lt; 100}'],
+  ['R2', 'Large', '${amount &gt;= 100}'],
+];
+
+async function print(xml: string) {
+  const { processes, warnings } = await xmlToIr(xml);
+  const printed = irToDsl(processes);
+  const rebuilt = astToIr(await parseToAst(printed.source));
+  return {
+    processes,
+    importWarnings: warnings,
+    printWarnings: printed.warnings,
+    source: printed.source,
+    errors: await validationErrors(printed.source),
+    rebuilt,
+    compiled: await irToXml(rebuilt),
+  };
+}
+
+const branch = (head: string, ...body: string[]): string[] => [
+  `    ${head}{`,
+  ...body.map((l) => `      ${l}`),
+  '    }',
+];
+
+describe('a step with conditioned flows prints them as routes on the step', () => {
+  // Red when a step with conditioned flows prints behind a gateway again: the
+  // source then holds an `if` or `parallel` block, and the rebuild a gateway.
+  it.each<
+    [
+      title: string,
+      xml: string,
+      vars: string[],
+      host: string,
+      routes: string[],
+      tail: string[],
+      level?: 'same' | 'canonical',
+    ]
+  >([
+    [
+      'two complementary comparisons that end at one end event',
+      step(DISJOINT),
+      ['amount'],
+      'expression: "${run}"',
+      [
+        ...branch('if (amount < 100) ', 'user Small'),
+        ...branch('if (amount >= 100) ', 'user Large'),
+      ],
+      ['  end E'],
+    ],
+    [
+      'distinct string literals that run on into a common task',
+      step(
+        [
+          ['R1', 'Small', '${kind == "a"}'],
+          ['R2', 'Large', '${kind == "b"}'],
+        ],
+        { meet: 'task' },
+      ),
+      ['kind'],
+      'expression: "${run}"',
+      [
+        ...branch('if (kind == "a") ', 'user Small'),
+        ...branch('if (kind == "b") ', 'user Large'),
+      ],
+      ['  user After', '  end E'],
+    ],
+    [
+      'two conditions that can hold together, with no default',
+      step([
+        ['R1', 'Small', '${amount > 1}'],
+        ['R2', 'Large', '${amount > 2}'],
+      ]),
+      ['amount'],
+      'expression: "${run}"',
+      [
+        ...branch('if (amount > 1) ', 'user Small'),
+        ...branch('if (amount > 2) ', 'user Large'),
+      ],
+      ['  end E'],
+    ],
+    [
+      'conditions on different variables',
+      step([
+        ['R1', 'Small', '${a == 1}'],
+        ['R2', 'Large', '${b == 2}'],
+      ]),
+      ['a', 'b'],
+      'expression: "${run}"',
+      [
+        ...branch('if (a == 1) ', 'user Small'),
+        ...branch('if (b == 2) ', 'user Large'),
+      ],
+      ['  end E'],
+    ],
+    [
+      'a flow with no condition beside a conditioned one',
+      step([
+        ['R1', 'Small', '${a == 1}'],
+        ['R2', 'Large'],
+      ]),
+      ['a'],
+      'expression: "${run}"',
+      [...branch('if (a == 1) ', 'user Small'), ...branch('', 'user Large')],
+      ['  end E'],
+    ],
+    [
+      'two conditions and a default that is listed between them',
+      step(
+        [
+          ['R1', 'Small', '${amount &lt; 100}'],
+          ['R3', 'Other'],
+          ['R2', 'Large', '${amount &gt; 500}'],
+        ],
+        { defaultId: 'R3' },
+      ),
+      ['amount'],
+      'expression: "${run}"',
+      [
+        ...branch('if (amount < 100) ', 'user Small'),
+        ...branch('if (amount > 500) ', 'user Large'),
+        ...branch('else ', 'user Other'),
+      ],
+      ['  end E'],
+    ],
+    [
+      'a flow with no condition beside a conditioned one and a default',
+      step(
+        [
+          ['R1', 'Small', '${a == 1}'],
+          ['R2', 'Large'],
+          ['R3', 'Other'],
+        ],
+        { defaultId: 'R3' },
+      ),
+      ['a'],
+      'expression: "${run}"',
+      [
+        ...branch('if (a == 1) ', 'user Small'),
+        ...branch('if (true) ', 'user Large'),
+        ...branch('else ', 'user Other'),
+      ],
+      ['  end E'],
+      // The rebuilt flow carries the condition `${true}` the original lacks.
+      'canonical',
+    ],
+    [
+      'a delegate expression host with a condition and a default',
+      step(
+        [
+          ['R1', 'Small', '${big}'],
+          ['R2', 'Other'],
+        ],
+        {
+          defaultId: 'R2',
+          host: 'operaton:delegateExpression="${delegate}"',
+        },
+      ),
+      ['big'],
+      'delegate: "${delegate}"',
+      [...branch('if (big) ', 'user Small'), ...branch('else ', 'user Other')],
+      ['  end E'],
+    ],
+    [
+      'routes that meet at an exclusive merge before the next task',
+      step(
+        [
+          ['R1', 'Small', '${big}'],
+          ['R2', 'Other'],
+        ],
+        { defaultId: 'R2', meet: 'exclusiveGateway' },
+      ),
+      ['big'],
+      'expression: "${run}"',
+      [...branch('if (big) ', 'user Small'), ...branch('else ', 'user Other')],
+      ['  user After', '  end E'],
+    ],
+  ])(
+    '%s, validates, compiles with no gateway and compares with no differences',
+    async (_title, xml, vars, host, routes, tail, level = 'same') => {
+      const run = await print(xml);
+      const report = compareDocuments(run.processes, run.rebuilt);
+
+      expect({
+        importWarnings: run.importWarnings,
+        printWarnings: run.printWarnings,
+        errors: run.errors,
+        source: run.source,
+        gateways: run.rebuilt[0]!.flowElements.filter((fe) =>
+          fe.kind.endsWith('Gateway'),
+        ),
+        comparison: { level: report.level, differences: report.differences },
+      }).toEqual({
+        importWarnings: [],
+        printWarnings: [],
+        errors: [],
+        source: [
+          'process p {',
+          ...vars.map((v) => `  var ${v}: any`),
+          '  start S',
+          `  service Check(${host}) then {`,
+          ...routes,
+          '  }',
+          ...tail,
+          '}',
+          '',
+        ].join('\n'),
+        gateways: [],
+        comparison: { level, differences: [] },
+      });
+    },
+  );
+
+  // Red when a route's take listener is dropped, or when routes whose chains
+  // all end print a `stop` after the block or a jump for a chain.
+  it.each<[title: string, body: string[], source: string[]]>([
+    [
+      'a take listener on a route opens the head of its branch',
+      [
+        '    <bpmn:startEvent id="S" />',
+        '    <bpmn:serviceTask id="Check" operaton:expression="${run}" />',
+        '    <bpmn:userTask id="Next" />',
+        '    <bpmn:endEvent id="E" />',
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Check" />',
+        '    <bpmn:sequenceFlow id="F1" sourceRef="Check" targetRef="Next"><bpmn:extensionElements><operaton:executionListener class="a.Take" event="take" /></bpmn:extensionElements><bpmn:conditionExpression>${ready}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F2" sourceRef="Check" targetRef="E" />',
+        '    <bpmn:sequenceFlow id="F3" sourceRef="Next" targetRef="E" />',
+      ],
+      [
+        '  service Check(expression: "${run}") then {',
+        '    if (ready) {',
+        '      on take(class: "a.Take")',
+        '      user Next',
+        '    }',
+        '    {',
+        '    }',
+        '  }',
+        '  end E',
+      ],
+    ],
+    [
+      'routes whose chains all end print each chain in its branch and nothing after the block',
+      [
+        '    <bpmn:startEvent id="S" />',
+        '    <bpmn:serviceTask id="Check" operaton:expression="${run}" />',
+        '    <bpmn:userTask id="A" />',
+        '    <bpmn:userTask id="B" />',
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Check" />',
+        '    <bpmn:sequenceFlow id="F1" sourceRef="Check" targetRef="A"><bpmn:conditionExpression>${a}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F2" sourceRef="Check" targetRef="B"><bpmn:conditionExpression>${b}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+      ],
+      [
+        '  service Check(expression: "${run}") then {',
+        '    if (a) {',
+        '      user A',
+        '      stop',
+        '    }',
+        '    if (b) {',
+        '      user B',
+        '      stop',
+        '    }',
+        '  }',
+      ],
+    ],
+    [
+      'a script task, a call and a sub-process carry their routes after their own block',
+      [
+        '    <bpmn:startEvent id="S" />',
+        '    <bpmn:scriptTask id="Calc" scriptFormat="groovy"><bpmn:script>x = 1</bpmn:script></bpmn:scriptTask>',
+        '    <bpmn:callActivity id="Call" calledElement="other"><bpmn:extensionElements><operaton:in source="x" target="y" /></bpmn:extensionElements></bpmn:callActivity>',
+        '    <bpmn:subProcess id="Sub"><bpmn:startEvent id="SubS" /><bpmn:endEvent id="SubE" />',
+        '      <bpmn:sequenceFlow id="SF" sourceRef="SubS" targetRef="SubE" /></bpmn:subProcess>',
+        '    <bpmn:userTask id="Next" />',
+        '    <bpmn:endEvent id="E" />',
+        '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Calc" />',
+        '    <bpmn:sequenceFlow id="F1" sourceRef="Calc" targetRef="Call"><bpmn:conditionExpression>${a}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F2" sourceRef="Call" targetRef="Sub"><bpmn:conditionExpression>${b}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F3" sourceRef="Sub" targetRef="Next"><bpmn:conditionExpression>${c}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+        '    <bpmn:sequenceFlow id="F4" sourceRef="Next" targetRef="E" />',
+      ],
+      [
+        '  script Calc ```groovy',
+        'x = 1``` then {',
+        '    if (a) {',
+        '    }',
+        '  }',
+        '  call Call(process: "other") {',
+        '    in y = x',
+        '  } then {',
+        '    if (b) {',
+        '    }',
+        '  }',
+        '  subprocess Sub {',
+        '    start SubS',
+        '    end SubE',
+        '  } then {',
+        '    if (c) {',
+        '    }',
+        '  }',
+        '  user Next',
+        '  end E',
+      ],
+    ],
+  ])('%s', async (_title, body, source) => {
+    const run = await print(bpmnDoc(body.join('\n')));
+    const report = compareDocuments(run.processes, run.rebuilt);
+
+    expect({
+      printWarnings: run.printWarnings,
+      errors: run.errors,
+      body: run.source
+        .split('\n')
+        .filter((l) => !l.startsWith('process ') && !l.startsWith('  var '))
+        .slice(0, -2),
+      comparison: { level: report.level, differences: report.differences },
+    }).toEqual({
+      printWarnings: [],
+      errors: [],
+      body: ['  start S', ...source],
+      comparison: { level: 'same', differences: [] },
+    });
+  });
+
+  // Red when a step's only flow, conditioned, prints as a guard gateway again.
+  it('a step whose one flow carries a condition prints that flow as the only route', async () => {
+    const run = await print(
+      bpmnDoc(
+        [
+          '    <bpmn:startEvent id="S" />',
+          '    <bpmn:serviceTask id="Check" operaton:expression="${run}" />',
+          '    <bpmn:userTask id="Next" />',
+          '    <bpmn:endEvent id="E" />',
+          '    <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="Check" />',
+          '    <bpmn:sequenceFlow id="F1" sourceRef="Check" targetRef="Next"><bpmn:conditionExpression>${ready}</bpmn:conditionExpression></bpmn:sequenceFlow>',
+          '    <bpmn:sequenceFlow id="F2" sourceRef="Next" targetRef="E" />',
+        ].join('\n'),
+      ),
+    );
+
+    expect({
+      source: run.source,
+      errors: run.errors,
+      comparison: compareDocuments(run.processes, run.rebuilt).level,
+    }).toEqual({
+      source: [
+        'process p {',
+        '  var ready: any',
+        '  start S',
+        '  service Check(expression: "${run}") then {',
+        '    if (ready) {',
+        '    }',
+        '  }',
+        '  user Next',
+        '  end E',
+        '}',
+        '',
+      ].join('\n'),
+      errors: [],
+      comparison: 'same',
+    });
+  });
+
+  // Red when either exception stops keeping the gateway print: `then` has no
+  // join to write behind routes that meet at an inclusive gateway, and the
+  // engine looks for a repeated step's default behind the whole repetition.
+  it.each<[title: string, xml: string, source: string[]]>([
+    [
+      'routes that meet at an inclusive join',
+      step(
+        [
+          ['R1', 'Small', '${a == 1}'],
+          ['R2', 'Large', '${b == 2}'],
+        ],
+        { meet: 'inclusiveGateway' },
+      ),
+      [
+        'process p {',
+        '  var a: any',
+        '  var b: any',
+        '  start S',
+        '  service Check(expression: "${run}")',
+        '  parallel {',
+        '    if (a == 1) {',
+        '      user Small',
+        '    }',
+        '    if (b == 2) {',
+        '      user Large',
+        '    }',
+        '    else fail',
+        '  }',
+        '  user After',
+        '  end E',
+        '}',
+        '',
+      ],
+    ],
+    [
+      'a repeated step with a default',
+      step(
+        [
+          ['R1', 'Small', '${big}'],
+          ['R2', 'Other'],
+        ],
+        { defaultId: 'R2', repeated: true },
+      ),
+      [
+        'process p {',
+        '  var big: any',
+        '  var items: any',
+        '  start S',
+        '  service Check for each item in items(expression: "${run}")',
+        '  if (big) {',
+        '    user Small',
+        '  } else {',
+        '    user Other',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ],
+    ],
+  ])('%s keeps the gateway print', async (_title, xml, source) => {
+    const run = await print(xml);
+
+    expect({ source: run.source, errors: run.errors }).toEqual({
+      source: source.join('\n'),
+      errors: [],
+    });
+  });
+});

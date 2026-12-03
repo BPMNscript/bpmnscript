@@ -258,7 +258,6 @@ describe('every diagnostic has one headline, at most one note and one help line,
       }
     }
     expect([...categories].sort()).toEqual([
-      'addedJoin',
       'behaviourChanged',
       'changedJoin',
       'extensionAttribute',

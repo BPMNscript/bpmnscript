@@ -1,10 +1,9 @@
 // A step leaving through several flows whose conditions cannot hold together
 // takes the one that holds, and refuses to go on when none does. The printer
-// writes that as `if / else if / else fail`, which the compiler turns into an
-// exclusive split behind the step. Each journey runs a hand-written original
-// and its rebuild (import, print, parse and validate the printed source,
-// compile, export) on the engine, starts each with every value and compares
-// the routes taken.
+// writes that as routes on the step, which the compiler turns back into the
+// step's own flows. Each journey runs a hand-written original and its rebuild
+// (import, print, parse and validate the printed source, compile, export) on
+// the engine, starts each with every value and compares the routes taken.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
@@ -63,10 +62,9 @@ ${withDefault ? flow('F3', 'Other') : ''}
     <bpmn:sequenceFlow id="F6" sourceRef="Other" targetRef="End" />`,
   );
 
-// A step with no flow to take fails in `performOutgoingBehavior`; the rebuilt
-// exclusive split with no route to take fails in its own behaviour.
+// A step with no flow to take fails in `performOutgoingBehavior`, and so does
+// the rebuilt step.
 const NO_FLOW_FROM_STEP = 'ENGINE-02006';
-const NO_FLOW_FROM_SPLIT = 'ENGINE-02004';
 
 async function rebuild(xml: string, expectedTail: RegExp): Promise<string> {
   const {
@@ -114,7 +112,7 @@ describe.skipIf(SKIP)(
         title: 'without a default, a value that matches nothing stops the run',
         key: 'disjoint-fails',
         withDefault: false,
-        tail: /\} else fail\n/,
+        tail: /\) then \{\n {4}if \(kind == "a"\) \{\n {6}user Small\n {4}\}\n {4}if \(kind == "b"\) \{\n {6}user Large\n {4}\}\n {2}\}\n/,
         expected: {
           a: { tasks: ['Small'], refused: false, left: 1 },
           b: { tasks: ['Large'], refused: false, left: 1 },
@@ -125,7 +123,7 @@ describe.skipIf(SKIP)(
         title: 'with a default, a value that matches nothing takes the default',
         key: 'disjoint-default',
         withDefault: true,
-        tail: /\} else \{\n {4}user Other\n/,
+        tail: /\n {4}else \{\n {6}user Other\n {4}\}\n {2}\}\n/,
         expected: {
           a: { tasks: ['Small'], refused: false, left: 1 },
           b: { tasks: ['Large'], refused: false, left: 1 },
@@ -145,12 +143,10 @@ describe.skipIf(SKIP)(
           await deployFiles(fixture, `${key}-${variant}`, {
             [`${key}.bpmn`]: source,
           });
-          const refusal =
-            variant === 'original' ? NO_FLOW_FROM_STEP : NO_FLOW_FROM_SPLIT;
           outcomes[variant] = {
-            a: await observe(key, 'a', refusal),
-            b: await observe(key, 'b', refusal),
-            c: await observe(key, 'c', refusal),
+            a: await observe(key, 'a', NO_FLOW_FROM_STEP),
+            b: await observe(key, 'b', NO_FLOW_FROM_STEP),
+            c: await observe(key, 'c', NO_FLOW_FROM_STEP),
           };
         }
         expect(outcomes).toEqual({ original: expected, rebuilt: expected });

@@ -29,6 +29,38 @@ function shape(container: FlowContainer) {
   };
 }
 
+describe('astToIr: the flows of routes keep the branch order', () => {
+  // Red when the flow of an empty branch, drawn once the next statement is
+  // known, lands behind the flows of the branches written after it.
+  it.each<[string, string, string[]]>([
+    [
+      'an empty branch before a branch with a body',
+      'service C(class: "a.B") then { if (a) { } if (b) { user X } } user Y',
+      ['C -> Y [${a}]', 'C -> X [${b}]'],
+    ],
+    [
+      'two empty branches around one with a body',
+      'service C(class: "a.B") then { if (a) { } if (b) { user X } if (c) { } } user Y',
+      ['C -> Y [${a}]', 'C -> X [${b}]', 'C -> Y [${c}]'],
+    ],
+  ])('%s', async (_title, statements, flows) => {
+    const process = await ir(inProcess(statements));
+
+    expect(
+      process.sequenceFlows
+        .filter((f) => f.sourceRef === 'C')
+        .map(
+          (f) =>
+            `C -> ${f.targetRef}${
+              f.conditionExpression === undefined
+                ? ''
+                : ` [${f.conditionExpression as string}]`
+            }`,
+        ),
+    ).toEqual(flows);
+  });
+});
+
 describe('astToIr: a path that stops', () => {
   // Red when a stopped branch is joined again, or when the tail of a stopped
   // path mints an end event.

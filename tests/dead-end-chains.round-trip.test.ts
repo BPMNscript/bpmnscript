@@ -1,8 +1,7 @@
-// A step with no outgoing flow ends its token, but the script has no statement
-// for that: it runs on into whatever prints next, so a second chain would gain
-// a flow from it. The print puts such a step where nothing follows it: last,
-// with the chains that reach it ending in a `goto`, or inside a branch of a
-// choice that ends the body.
+// An element with no outgoing flow ends its path, and `stop` is the statement
+// for that: the print writes it right behind the element, wherever the element
+// sits, so no chain runs on into the next one and no join or end event the
+// model lacks is drawn.
 
 import { expect, it } from 'vitest';
 
@@ -25,6 +24,7 @@ const signalThrow = (id: string) =>
   `    <bpmn:intermediateThrowEvent id="${id}"><bpmn:signalEventDefinition signalRef="Sig" /></bpmn:intermediateThrowEvent>`;
 const task = (id: string) => `    <bpmn:userTask id="${id}" />`;
 const gateway = (id: string) => `    <bpmn:exclusiveGateway id="${id}" />`;
+const fork = (id: string) => `    <bpmn:parallelGateway id="${id}" />`;
 
 /** The body of the one process, a statement per line. */
 const statements = (source: string) =>
@@ -35,9 +35,11 @@ const statements = (source: string) =>
 
 const SIGNAL = '  <bpmn:signal id="Sig" name="Ping" />\n';
 
+// Red when the print leaves out a `stop`: the rebuilt element then runs on
+// into whatever follows, or an end event the model lacks is minted.
 const shapes = [
   [
-    'a signal throw ends the first chain, and a second start follows it',
+    'a signal throw that ends the first chain, with a second start after it',
     [
       '    <bpmn:startEvent id="S1" />',
       task('A'),
@@ -53,15 +55,15 @@ const shapes = [
     [
       '  start S1',
       '  user A',
-      '  goto Ping',
+      '  emit signal Ping("Ping")',
+      '  stop',
       '  start S2 signal("Ping")',
       '  user B',
       '  end E',
-      '  emit signal Ping("Ping")',
     ],
   ],
   [
-    'a task both chains run through ends in the dead end, which prints after both',
+    'a task both chains run through, which ends in the dead end',
     [
       '    <bpmn:startEvent id="S1" />',
       task('A'),
@@ -79,15 +81,26 @@ const shapes = [
       '  start S1',
       '  user A',
       '  user Shared',
-      '  goto Ping',
+      '  emit signal Ping("Ping")',
+      '  stop',
       '  start S2 signal("Ping")',
       '  user B',
       '  goto Shared',
-      '  emit signal Ping("Ping")',
     ],
   ],
   [
-    'four steps with no flow on, each at the end of its own route of a nested choice',
+    'a task at the process tail with no end event after it',
+    [
+      '    <bpmn:startEvent id="S" />',
+      task('A'),
+      task('B'),
+      flow('F1', 'S', 'A'),
+      flow('F2', 'A', 'B'),
+    ],
+    ['  start S', '  user A', '  user B', '  stop'],
+  ],
+  [
+    'three steps with no flow on, each at the end of its own route of a nested choice',
     [
       '    <bpmn:startEvent id="S" />',
       gateway('G1'),
@@ -111,24 +124,218 @@ const shapes = [
       '    user Ask',
       '    if (fast) {',
       '      user X1',
+      '      stop',
       '    } else if ("${not fast}") {',
       '      user X2',
+      '      stop',
       '    } else fail',
       '  } else if (kind == "manual") {',
       '    user Z1',
       '    user Z2',
+      '    stop',
       '  } else fail',
+    ],
+  ],
+  [
+    'a parallel branch that ends while the other goes on to a join that only it reaches',
+    [
+      '    <bpmn:startEvent id="S" />',
+      fork('F'),
+      task('A'),
+      task('R'),
+      fork('J'),
+      task('Z'),
+      '    <bpmn:endEvent id="E" />',
+      flow('F1', 'S', 'F'),
+      flow('F2', 'F', 'A'),
+      flow('F3', 'F', 'R'),
+      flow('F4', 'R', 'J'),
+      flow('F5', 'J', 'Z'),
+      flow('F6', 'Z', 'E'),
+    ],
+    [
+      '  start S',
+      '  parallel {',
+      '    {',
+      '      user A',
+      '      stop',
+      '    }',
+      '    {',
+      '      user R',
+      '    }',
+      '  }',
+      '  user Z',
+      '  end E',
+    ],
+  ],
+  [
+    'a parallel branch that ends while the other goes on with no join in the model',
+    [
+      '    <bpmn:startEvent id="S" />',
+      fork('F'),
+      task('A'),
+      task('R'),
+      task('Z'),
+      '    <bpmn:endEvent id="E" />',
+      flow('F1', 'S', 'F'),
+      flow('F2', 'F', 'A'),
+      flow('F3', 'F', 'R'),
+      flow('F4', 'R', 'Z'),
+      flow('F5', 'Z', 'E'),
+    ],
+    [
+      '  start S',
+      '  parallel {',
+      '    {',
+      '      user A',
+      '      stop',
+      '    }',
+      '    {',
+      '      user R',
+      '      user Z',
+      '      end E',
+      '    }',
+      '  }',
+    ],
+  ],
+  [
+    'every branch of a parallel block ending, so no join and nothing after it',
+    [
+      '    <bpmn:startEvent id="S" />',
+      fork('F'),
+      task('A'),
+      task('B'),
+      flow('F1', 'S', 'F'),
+      flow('F2', 'F', 'A'),
+      flow('F3', 'F', 'B'),
+    ],
+    [
+      '  start S',
+      '  parallel {',
+      '    {',
+      '      user A',
+      '      stop',
+      '    }',
+      '    {',
+      '      user B',
+      '      stop',
+      '    }',
+      '  }',
+    ],
+  ],
+  [
+    'both routes out of a sub-process, each ending without an end event',
+    [
+      '    <bpmn:startEvent id="S" />',
+      '    <bpmn:subProcess id="P"><bpmn:startEvent id="PS" /><bpmn:endEvent id="PE" />',
+      flow('F1', 'PS', 'PE'),
+      '    </bpmn:subProcess>',
+      task('A'),
+      task('B'),
+      flow('F2', 'S', 'P'),
+      flow('F3', 'P', 'A'),
+      flow('F4', 'P', 'B'),
+    ],
+    [
+      '  start S',
+      '  subprocess P {',
+      '    start PS',
+      '    end PE',
+      '  }',
+      '  parallel {',
+      '    {',
+      '      user A',
+      '      stop',
+      '    }',
+      '    {',
+      '      user B',
+      '      stop',
+      '    }',
+      '  }',
+    ],
+  ],
+  [
+    'one route that ends without an end event beside one that ends at an end event',
+    [
+      '    <bpmn:startEvent id="S" />',
+      fork('F'),
+      task('A'),
+      task('B'),
+      '    <bpmn:endEvent id="E" />',
+      flow('F1', 'S', 'F'),
+      flow('F2', 'F', 'A'),
+      flow('F3', 'F', 'B'),
+      flow('F4', 'B', 'E'),
+    ],
+    [
+      '  start S',
+      '  parallel {',
+      '    {',
+      '      user A',
+      '      stop',
+      '    }',
+      '    {',
+      '      user B',
+      '      end E',
+      '    }',
+      '  }',
+    ],
+  ],
+  [
+    'a choice route that ends beside a default that goes on',
+    [
+      '    <bpmn:startEvent id="S" />',
+      gateway('G'),
+      task('A'),
+      task('Z'),
+      '    <bpmn:endEvent id="E" />',
+      flow('F1', 'S', 'G'),
+      flow('F2', 'G', 'A', 'urgent'),
+      flow('F3', 'G', 'Z'),
+      flow('F4', 'Z', 'E'),
+    ],
+    [
+      '  start S',
+      '  if (urgent) {',
+      '    user A',
+      '    stop',
+      '  }',
+      '  user Z',
+      '  end E',
+    ],
+  ],
+  [
+    'a sub-process whose last step ends it, with a step of its own that ends too',
+    [
+      '    <bpmn:startEvent id="S" />',
+      '    <bpmn:subProcess id="Sub">',
+      '      <bpmn:startEvent id="SubS" />',
+      '      <bpmn:userTask id="Inner" />',
+      '      <bpmn:sequenceFlow id="SF1" sourceRef="SubS" targetRef="Inner" />',
+      '    </bpmn:subProcess>',
+      flow('F1', 'S', 'Sub'),
+    ],
+    [
+      '  start S',
+      '  subprocess Sub {',
+      '    start SubS',
+      '    user Inner',
+      '    stop',
+      '  }',
+      '  stop',
     ],
   ],
 ] as const;
 
 it.each(shapes)(
-  'prints %s so the dead end stops the flow',
+  'prints %s with a stop, and the rebuild has the original flows',
   async (_, body, printed) => {
     const run = await rebuild(modelerDoc(body.join('\n'), SIGNAL));
 
     expect(statements(run.source)).toEqual(printed);
     expect(await validationOf(run.source)).toEqual([]);
+    expect(run.printWarnings).toEqual([]);
+    expect(summaryOf(run)[0]).toBe('same');
     expect(summaryOf(run)[2]).toEqual([]);
   },
 );

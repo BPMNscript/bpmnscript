@@ -228,6 +228,8 @@ interface OpenEnd {
   source: string;
   flowId?: string;
   attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>;
+  /** The branch of a step's routes it leaves through, which fixes its place among them. */
+  rank?: number;
 }
 
 /**
@@ -260,13 +262,15 @@ interface Frontier {
  * `takeBySource` holds a member block's take lines under the element whose
  * outgoing flow runs them; it is shared per process, since an event
  * sub-process's start sits in a nested container. `stops` counts the `stop`
- * statements lowered in this container.
+ * statements lowered in this container. `routeRank` holds the branch index of
+ * each flow of a step's routes, by flow id.
  */
 interface Builder {
   readonly flowElements: FlowElement[];
   readonly sequenceFlows: IrSequenceFlow[];
   readonly taken: Set<string>;
   readonly takeBySource: Map<string, ListenerBinding[]>;
+  readonly routeRank: Map<string, number>;
   stops: number;
 }
 
@@ -276,6 +280,7 @@ function nestedBuilder(parent: Builder): Builder {
     sequenceFlows: [],
     taken: parent.taken,
     takeBySource: parent.takeBySource,
+    routeRank: parent.routeRank,
     stops: 0,
   };
 }
@@ -308,6 +313,7 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     sequenceFlows: [],
     taken,
     takeBySource: new Map(),
+    routeRank: new Map(),
     stops: 0,
   };
 
@@ -552,7 +558,7 @@ function connectExits(
     addFlow(builder, frontier.exit, target, undefined, frontier.exitFlowId);
   }
   for (const end of frontier.open ?? []) {
-    addFlow(builder, end.source, target, end.attrs, end.flowId);
+    addFlow(builder, end.source, target, end.attrs, end.flowId, end.rank);
   }
 }
 
@@ -601,10 +607,10 @@ function lowerRoutes(
     };
     const lowered = lowerBlock(builder, branch.body.statements, `${x}_b${i}`);
     if (lowered.entry === null) {
-      open.push({ source: stepId, ...defined({ flowId }), attrs });
+      open.push({ source: stepId, ...defined({ flowId }), attrs, rank: i });
       return;
     }
-    addFlow(builder, stepId, lowered.entry, attrs, flowId);
+    addFlow(builder, stepId, lowered.entry, attrs, flowId, i);
     if (lowered.exit !== null) {
       open.push({
         source: lowered.exit,
@@ -2344,22 +2350,38 @@ function flowCondition(head: {
   };
 }
 
+/**
+ * A flow of a step's routes (`rank` is its branch index) goes before the
+ * step's flows of later branches, since an empty branch is drawn only once
+ * the statement after the step is known and the engine takes a step's flows
+ * in document order.
+ */
 function addFlow(
   builder: Builder,
   sourceRef: string,
   targetRef: string,
   attrs?: Partial<FlowCondition> & Pick<IrSequenceFlow, 'takeListeners'>,
   forcedId?: string,
+  rank?: number,
 ): void {
   const id =
     forcedId ?? makeSequenceFlowId(sourceRef, targetRef, builder.taken);
 
-  builder.sequenceFlows.push({
-    id,
-    ...attrs,
-    sourceRef,
-    targetRef,
-  });
+  const flow = { id, ...attrs, sourceRef, targetRef };
+  if (rank === undefined) {
+    builder.sequenceFlows.push(flow);
+    return;
+  }
+  builder.routeRank.set(id, rank);
+  const later = builder.sequenceFlows.findIndex(
+    (f) =>
+      f.sourceRef === sourceRef && (builder.routeRank.get(f.id) ?? -1) > rank,
+  );
+  builder.sequenceFlows.splice(
+    later < 0 ? builder.sequenceFlows.length : later,
+    0,
+    flow,
+  );
 }
 
 function takeLines(listeners: AstListener[]): ListenerBinding[] {
