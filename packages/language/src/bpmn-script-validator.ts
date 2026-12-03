@@ -1878,6 +1878,12 @@ export const stopAfterCompoundMessage = (keyword: string): string =>
     "help: write 'stop' at the end of each branch",
   );
 
+export const STOP_AFTER_ROUTES_MESSAGE = diagnosticText(
+  "'stop' follows a step with routes",
+  'note: the routes leave the step itself, and an empty route has no step of its own to end',
+  "help: write 'stop' after the last step of each branch that should end",
+);
+
 export const STOP_LOOP_TAIL_MESSAGE = diagnosticText(
   "'stop' ends the body of a loop",
   'note: the loop could never repeat',
@@ -5404,7 +5410,8 @@ export class BpmnScriptValidator {
   /**
    * A `stop` writes no element: it ends the path of the step before it, so it
    * needs one. A compound statement before it is refused because its paths
-   * meet on a join that would have no outgoing flow. A terminator before it
+   * meet on a join that would have no outgoing flow. So is a step with routes,
+   * whose empty routes have no step of their own to end. A terminator before it
    * already draws the unreachable error.
    */
   checkStopStatement = (
@@ -5423,6 +5430,8 @@ export class BpmnScriptValidator {
       const keyword = compoundKeywordOf(previous);
       if (keyword !== undefined) {
         accept('error', stopAfterCompoundMessage(keyword), { node: stmt });
+      } else if (routesOf(previous) !== undefined) {
+        accept('error', STOP_AFTER_ROUTES_MESSAGE, { node: stmt });
       }
     }
     const last = siblings.findLast((sibling) => !isOnHandler(sibling));

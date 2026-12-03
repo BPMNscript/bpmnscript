@@ -11,7 +11,8 @@ import { astToIr, irToDsl, irToXml, xmlToIr } from '@bpmn-script/transform';
 
 import { bpmnDoc } from './helpers/bpmn-doc.js';
 import { compareDocuments } from './helpers/model-equivalence.js';
-import { parseToAst, validationErrors } from './helpers/pipeline.js';
+import { parseToAst, roundTrip, validationErrors } from './helpers/pipeline.js';
+import type { BpmnProcess } from '@bpmn-script/transform';
 
 type Route = [id: string, to: string, condition?: string];
 
@@ -637,5 +638,46 @@ describe('what the comparison still normalizes once routes sit on the step', () 
       source: source.join('\n'),
       errors: [],
     });
+  });
+});
+
+describe("a step's own take line runs ahead of the head lines of its routes", () => {
+  // Red when the step's line replaces a route's head lines, which drops them.
+  it('keeps both on the route flow through the XML and the printed source', async () => {
+    const run = await roundTrip(
+      [
+        'process p(historyTimeToLive: none) {',
+        '  var x: any',
+        '  start S',
+        '  service A(class: "a.B") { on take(class: "m") } then {',
+        '    if (x == 1) {',
+        '      on take(class: "h")',
+        '      user B',
+        '    }',
+        '    if (x == 2) {',
+        '      user C',
+        '    }',
+        '  }',
+        '  end E',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const listened = (ir: BpmnProcess) =>
+      ir.sequenceFlows.flatMap((flow) =>
+        flow.takeListeners === undefined
+          ? []
+          : [
+              `${flow.sourceRef} -> ${flow.targetRef}: ${flow.takeListeners
+                .map((listener) =>
+                  'className' in listener ? listener.className : '?',
+                )
+                .join(', ')}`,
+            ],
+      );
+
+    expect(await validationErrors(run.dsl)).toEqual([]);
+    expect(listened(run.ir1)).toEqual(['A -> B: m, h', 'A -> C: m']);
+    expect(listened(run.ir3)).toEqual(listened(run.ir1));
   });
 });

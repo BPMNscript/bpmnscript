@@ -166,6 +166,7 @@ import {
   SECOND_DEFAULT_START_MESSAGE,
   SECOND_PAREN_VALUE_MESSAGE,
   SIGNAL_IN_ONLY_MESSAGE,
+  STOP_AFTER_ROUTES_MESSAGE,
   STOP_FIRST_MESSAGE,
   STOP_LOOP_TAIL_MESSAGE,
   stopAfterCompoundMessage,
@@ -2355,6 +2356,21 @@ checks("Validation - 'stop'", [
     `a stop after ${before} would end on a join with no way out`,
     `process p { var c: boolean ${before} stop }`,
     [stopAfterCompoundMessage(keyword)],
+  ]),
+  ...(
+    [
+      ['a route with a body', 'then { if (c) { user X } }'],
+      ['an empty route', 'then { if (c) { } if (d) { user X } }'],
+      ['routes with an else', 'then { if (c) { user X } else { user Y } }'],
+      [
+        'a route that stops beside one that goes on',
+        'then { if (c) { user X stop } else { user Y } }',
+      ],
+    ] as const
+  ).map(([title, routes]): Case => [
+    `a stop after a step with ${title} has no path of its own to end`,
+    `process p { var c: boolean var d: boolean service C(class: "a.B") ${routes} stop }`,
+    [STOP_AFTER_ROUTES_MESSAGE],
   ]),
   ...(
     [

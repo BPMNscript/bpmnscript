@@ -966,6 +966,15 @@ describe('astToIr: flow take listeners', () => {
       [{ ...flow('Gateway_P_0_loop', 'A'), takeListeners: take('t') }],
     ],
     [
+      "a step's take line runs on every flow of its routes before the head line of a route",
+      'service A(class: "a.B") { on take(class: "m") } then { if (x) { on take(class: "h") user B } if (y) { user C } if (z) { } } user D',
+      [
+        { ...flow('A', 'B'), takeListeners: [...take('m'), ...take('h')] },
+        { ...flow('A', 'C'), takeListeners: take('m') },
+        { ...flow('A', 'D'), takeListeners: take('m') },
+      ],
+    ],
+    [
       "a take line after a branch's first statement lands on no flow",
       'if (x) { user A  on take(class: "t") }',
       [],

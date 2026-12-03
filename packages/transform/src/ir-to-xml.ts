@@ -29,6 +29,10 @@ import {
   layoutInputXml,
   processDiagram,
 } from './compensation-layout.js';
+import {
+  orderOutgoingForLayout,
+  reverseSplitsForLayout,
+} from './layout-order.js';
 import { composePools } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
@@ -175,7 +179,15 @@ export async function irToXml(
 
   if (collaboration === undefined && !holdsAssociations(processElements[0]!)) {
     try {
-      return writtenXml(await layoutProcess(xml));
+      return writtenXml(
+        await layOutWithRetry(processElements, async (reversed) =>
+          layoutProcess(
+            reversed
+              ? (await moddle.toXML(definitions, { format: true })).xml
+              : xml,
+          ),
+        ),
+      );
     } catch (cause) {
       return failed(cause);
     }
@@ -183,9 +195,11 @@ export async function irToXml(
 
   let laidOut: string[];
   try {
-    laidOut = await Promise.all(
-      processElements.map((processElement) =>
-        layoutAlone(moddle, processElement, sharedRoots),
+    laidOut = await layOutWithRetry(processElements, () =>
+      Promise.all(
+        processElements.map((processElement) =>
+          layoutAlone(moddle, processElement, sharedRoots),
+        ),
       ),
     );
   } catch (cause) {
@@ -198,6 +212,30 @@ export async function irToXml(
   ];
   const { xml: laidOutXml } = await moddle.toXML(definitions, { format: true });
   return writtenXml(laidOutXml);
+}
+
+/**
+ * `attempt(false)` lays out the processes as built. When the library cannot,
+ * `attempt(true)` runs once more with every split's flows listed the other
+ * way round, which the library places differently (see `layout-order.ts`).
+ * The first failure is the one reported.
+ */
+async function layOutWithRetry<T>(
+  processElements: readonly ModdleElement[],
+  attempt: (reversed: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await attempt(false);
+  } catch (first) {
+    for (const processElement of processElements) {
+      reverseSplitsForLayout(processElement);
+    }
+    try {
+      return await attempt(true);
+    } catch {
+      throw first;
+    }
+  }
 }
 
 /**
@@ -862,12 +900,14 @@ function buildContainerChildren(
     flowNodeById,
     roots.taken,
   );
+  const nodesInOrder = inEngineParseOrder(container.flowElements).map((n) =>
+    requireById(flowNodeById, n.id),
+  );
+  orderOutgoingForLayout(nodesInOrder);
 
   return {
     flowElements: [
-      ...inEngineParseOrder(container.flowElements).map((n) =>
-        requireById(flowNodeById, n.id),
-      ),
+      ...nodesInOrder,
       ...container.sequenceFlows.map((f) =>
         requireById(sequenceFlowById, f.id),
       ),
@@ -1825,19 +1865,6 @@ function attachIncomingOutgoing(
     const flowModdle = requireById(sequenceFlowById, flow.id);
     requireById(flowNodeById, flow.sourceRef).outgoing.push(flowModdle);
     requireById(flowNodeById, flow.targetRef).incoming.push(flowModdle);
-  }
-
-  // `bpmn-auto-layout` places each branch of a split below the target of the
-  // `outgoing` entry before it, and leaves a target with several incoming
-  // flows unplaced until its last one is. A branch listed after an empty
-  // branch to the join therefore lands in the start column or crashes the
-  // layout, so such targets go last. The engine ignores the order of this list.
-  const merges = (flow: ModdleElement): number =>
-    flow.targetRef.incoming.length > 1 ? 1 : 0;
-  for (const node of flowNodeById.values()) {
-    node.outgoing.sort(
-      (a: ModdleElement, b: ModdleElement) => merges(a) - merges(b),
-    );
   }
 }
 

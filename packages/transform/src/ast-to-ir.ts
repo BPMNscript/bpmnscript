@@ -2416,8 +2416,9 @@ function headTake(block: Block): Pick<IrSequenceFlow, 'takeListeners'> {
 }
 
 /**
- * A member block's take lines go on every flow leaving their element. Most of
- * those flows are created after the element is lowered, and an event
+ * A member block's take lines go on every flow leaving their element, ahead of
+ * the take lines the flow carries already (the head of a route's branch). Most
+ * of those flows are created after the element is lowered, and an event
  * sub-process's start is minted inside its body, so they are attached once
  * the whole process is built.
  */
@@ -2427,7 +2428,9 @@ function attachTakeListeners(
 ): void {
   for (const flow of container.sequenceFlows) {
     const take = bySource.get(flow.sourceRef);
-    if (take !== undefined) flow.takeListeners = take;
+    if (take !== undefined) {
+      flow.takeListeners = [...take, ...(flow.takeListeners ?? [])];
+    }
   }
   for (const element of container.flowElements) {
     if (element.kind === 'subProcess') attachTakeListeners(element, bySource);
