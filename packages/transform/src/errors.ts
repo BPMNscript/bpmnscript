@@ -10,10 +10,12 @@ import {
   END_TRIGGERS,
   FORM_CONSTRAINT_NAMES,
   formatPlainWordList,
+  formatWordList,
   HANDLER_START_TRIGGERS,
   START_TRIGGERS,
   THROW_TRIGGERS,
 } from '@bpmn-script/language';
+import { FORM_FIELD_TYPE_TO_OPERATON } from './ir/types.js';
 
 /**
  * A message is a headline naming what is wrong and where, then at most one
@@ -54,13 +56,6 @@ export class MalformedDocumentError extends Error {
  */
 export function oneLine(text: string): string {
   return text.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
-}
-
-function quotedList(words: readonly string[], conjunction: 'and' | 'or') {
-  return formatPlainWordList(
-    words.map((word) => `'${word}'`),
-    conjunction,
-  );
 }
 
 const SERVICE_TASK_FORMS = [
@@ -139,14 +134,14 @@ export class UnsupportedFormFieldTypeError extends UnsupportedConstructError {
     super(
       `${noun} '${fieldId}' on '${elementId}' has the unsupported type '${fieldType}'`,
       [
-        `note: the supported ${noun} types are ${quotedList(['string', 'long', 'boolean', 'date', 'enum'], 'and')}`,
+        `note: the supported ${noun} types are ${formatWordList(Object.values(FORM_FIELD_TYPE_TO_OPERATON), 'and')}`,
       ],
       { elementId, fieldId, fieldType },
     );
   }
 }
 
-const REGISTERED_VALIDATOR_NAMES = quotedList(
+const REGISTERED_VALIDATOR_NAMES = formatWordList(
   FORM_CONSTRAINT_NAMES.filter((name) => name !== 'validator'),
   'and',
 );
@@ -268,7 +263,7 @@ const END_EVENT_TRIGGERS = [
   ...THROW_TRIGGERS,
 ];
 
-export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${quotedList(HANDLER_START_TRIGGERS, 'or')} trigger on its single start event`;
+export const HANDLER_TRIGGER_NOTE = `note: an event handler catches one ${formatWordList(HANDLER_START_TRIGGERS)} trigger on its single start event`;
 
 export const THROW_CODE_HELP =
   'help: give a throw or emit the code or name its kind requires, and a compensation at most the step it undoes';
@@ -463,19 +458,19 @@ function supportedKindsLines(eventKind: EventPosition): string[] {
   switch (eventKind) {
     case 'start':
       return [
-        `note: a plain start event carries no definition, a process's start supports ${quotedList(START_TRIGGERS, 'or')}, ` +
-          `and an event handler's start supports ${quotedList(HANDLER_START_TRIGGERS, 'or')}`,
+        `note: a plain start event carries no definition, a process's start supports ${formatWordList(START_TRIGGERS)}, ` +
+          `and an event handler's start supports ${formatWordList(HANDLER_START_TRIGGERS)}`,
       ];
     case 'end':
       return [
-        `note: a typed end event supports ${quotedList(END_EVENT_TRIGGERS, 'or')}, ` +
+        `note: a typed end event supports ${formatWordList(END_EVENT_TRIGGERS)}, ` +
           "plus 'cancel' inside a block that can be given up",
       ];
     case 'intermediate throw':
-      return [`note: an emit supports ${quotedList(EMIT_TRIGGERS, 'or')}`];
+      return [`note: an emit supports ${formatWordList(EMIT_TRIGGERS)}`];
     case 'boundary':
       return [
-        `note: a boundary event supports ${quotedList(BOUNDARY_TRIGGERS_BUT_CANCEL, 'or')}, ` +
+        `note: a boundary event supports ${formatWordList(BOUNDARY_TRIGGERS_BUT_CANCEL)}, ` +
           "plus 'cancel' on a block that can be given up",
       ];
   }

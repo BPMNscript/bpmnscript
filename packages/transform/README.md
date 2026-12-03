@@ -255,7 +255,7 @@ A thrown message refuses on a `mail` or `shell` type too, since BPMNscript carri
 `UnsupportedEventFeatureError` (`elementId`, `detail`) covers an event of the right kind in a shape the script cannot express or the engine refuses to deploy: a start trigger Operaton ignores, a second start, a reference that leads to no root, a link, cancel or compensation pairing the engine refuses, and a conflict between the error, escalation, message and signal roots the events share.
 A compensation boundary pairs with its handler through the associations of its own block or of a block around it, and imports as `on <step>: compensation { }` ([ADR-0028](../../docs/decisions/0028-compensation-as-subprocess-undo-block.md)).
 
-`UnsupportedGatewayShapeError` (`elementId`, `detail`) covers an exclusive gateway whose outgoing flows the engine fails the deployment on, and quotes the engine's own sentence.
+`UnsupportedGatewayShapeError` (`elementId`, `detail`) covers an exclusive gateway whose outgoing flows the engine fails the deployment on (quoting the engine's own sentence) and a parallel join only one token can reach, where Operaton keeps the run waiting forever.
 
 `UnsupportedLoopCharacteristicsError` (`elementId`, `loopType`, `detail`) covers a multi-instance repetition on an event handler, which its trigger enters rather than repeats, and one in a shape the engine refuses or the script cannot write back.
 

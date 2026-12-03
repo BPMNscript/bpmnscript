@@ -80,17 +80,50 @@ function isListenerPlacement(error: ParserError): boolean {
   return error.message === processListenerPlacementMessage(error.token.image);
 }
 
-/** The offset of the `}` closing the `{` at `tokens[openIndex]`. */
-function closingBraceOffset(
+const CLOSER: Readonly<Record<string, string>> = { '(': ')', '{': '}' };
+
+/** The index of the token closing the bracket at `tokens[openIndex]`. */
+function closingIndex(
   tokens: readonly Token[],
   openIndex: number,
 ): number | undefined {
+  const open = tokens[openIndex]?.image ?? '';
   let depth = 0;
-  for (const token of tokens.slice(openIndex)) {
-    if (token.image === '{') depth++;
-    if (token.image === '}' && --depth === 0) return token.startOffset;
+  for (let at = openIndex; at < tokens.length; at++) {
+    const { image } = tokens[at]!;
+    if (image === open) depth++;
+    if (image === CLOSER[open] && --depth === 0) return at;
   }
   return undefined;
+}
+
+interface Block {
+  open: number;
+  close: number;
+  /** The offset of the first token inside the braces. */
+  first: number | undefined;
+}
+
+/**
+ * The block after the listener head whose event word sits at `tokens[index]`,
+ * past its parens and its script.
+ */
+function blockAfterListenerHead(
+  tokens: readonly Token[],
+  index: number,
+): Block | undefined {
+  let at = index + 1;
+  if (tokens[at]?.image === '(') at = (closingIndex(tokens, at) ?? at) + 1;
+  if (tokens[at]?.tokenType.name === FENCED_SCRIPT_TOKEN_NAME) at++;
+  const brace = tokens[at];
+  const close = brace?.image === '{' ? closingIndex(tokens, at) : undefined;
+  return close === undefined
+    ? undefined
+    : {
+        open: brace!.startOffset,
+        close: tokens[close]!.startOffset,
+        first: tokens[at + 1]?.startOffset,
+      };
 }
 
 export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
@@ -142,7 +175,15 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
         tokens ??= this.tokensOf(root);
         const index = indexAt(tokens, token.startOffset);
         const key = tokens[index - 1];
-        if (fenceAfter(tokens, index) && key) {
+        // Only inside settings parens is the word before the colon a key the
+        // slip turned into a value; elsewhere it is a step name that keeps
+        // its own findings.
+        const opener = tokens[index - 2]?.image;
+        if (
+          fenceAfter(tokens, index) &&
+          key &&
+          (opener === '(' || opener === ',')
+        ) {
           spans.push([key.startOffset, token.startOffset]);
         }
       }
@@ -163,6 +204,10 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
    *
    * After a misplaced `on start` or `on end`, recovery reads the event word
    * as a statement that fails at the next token, and that second error goes.
+   * A block of steps after its head fails as a parameter block at its first
+   * token, recovery closes it there, and its `}` then closes the process
+   * early, so those errors go as they do for a listener's stray brace. A
+   * parameter block failing further in keeps its errors.
    */
   protected override processParsingErrors(
     parseResult: ParseResult,
@@ -176,8 +221,16 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
     let stray: { open: number; close: number } | undefined;
     let skipTopLevel = false;
     let skipAt: number | undefined;
+    let placedBlock: Block | undefined;
     for (const error of parseResult.parserErrors) {
       const offset = error.token.startOffset;
+      if (placedBlock && offset > placedBlock.open) {
+        if (offset === placedBlock.first) {
+          stray = placedBlock;
+          skipTopLevel = true;
+        }
+        placedBlock = undefined;
+      }
       if (stray && offset > stray.open && offset <= stray.close) continue;
       // The process closes one brace early, and the top-level rule reports
       // whichever token follows.
@@ -190,7 +243,9 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
       // run, so the neighbours come from the token stream.
       if (isListenerPlacement(error)) {
         tokens ??= this.tokensOf(root);
-        skipAt = tokens[indexAt(tokens, offset) + 1]?.startOffset;
+        const index = indexAt(tokens, offset);
+        skipAt = tokens[index + 1]?.startOffset;
+        placedBlock = blockAfterListenerHead(tokens, index);
         parserErrors.push(error);
         continue;
       }
@@ -213,9 +268,9 @@ export class BpmnScriptDocumentValidator extends DefaultDocumentValidator {
         parserErrors.push(error);
         continue;
       }
-      const close = closingBraceOffset(tokens, index);
+      const close = closingIndex(tokens, index);
       if (close !== undefined) {
-        stray = { open: offset, close };
+        stray = { open: offset, close: tokens[close]!.startOffset };
         skipTopLevel = true;
       }
       parserErrors.push({ ...error, message: LISTENER_BLOCK_MESSAGE });

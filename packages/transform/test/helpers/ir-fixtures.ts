@@ -1,4 +1,4 @@
-import { HISTORY_TIME_TO_LIVE } from '../../src/ir-to-xml.js';
+import { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 import type { BuiltinTaskType } from '@bpmn-script/language';
 import type {
   BoundaryEvent,

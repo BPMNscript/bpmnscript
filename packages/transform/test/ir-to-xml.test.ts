@@ -5,9 +5,9 @@ import { ir as parseIr } from './helpers/parse.js';
 import {
   createModdle,
   irToXml,
-  HISTORY_TIME_TO_LIVE,
   SERVICE_TASK_LIKE_TAG,
 } from '../src/ir-to-xml.js';
+import { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 import {
   around,
   boundaryEvent,

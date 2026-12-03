@@ -82,6 +82,7 @@ import {
   TYPE_BINDING_KEY,
   TYPE_BINDING_VALUES,
   VERSION_TAG_KEY,
+  CALL_TARGET_KEYS,
   caughtBindingsOf,
   declaredCodeOf,
   settingsOf,
@@ -100,6 +101,7 @@ import {
   DOCUMENTATION_KEY,
   VALUE_DOCUMENTATION_KEYS,
   EXPRESSION_ANYWHERE,
+  HISTORY_TIME_TO_LIVE,
   HISTORY_TIME_TO_LIVE_NONE,
   LABEL_KEY,
   VARIABLE_DECLARATION_KEYS,
@@ -218,7 +220,6 @@ import {
   claimDeclarationName,
   claimId,
 } from './synthesize-ids.js';
-import { HISTORY_TIME_TO_LIVE } from './ir-to-xml.js';
 
 /**
  * A flow still waiting for its target: its source and the properties it was
@@ -272,6 +273,8 @@ interface Builder {
   readonly taken: Set<string>;
   readonly takeBySource: Map<string, ListenerBinding[]>;
   readonly routeRank: Map<string, number>;
+  /** The parallel forks of this container, which take one incoming flow each. */
+  readonly parallelForks: FlowElement[];
   stops: number;
 }
 
@@ -282,6 +285,7 @@ function nestedBuilder(parent: Builder): Builder {
     taken: parent.taken,
     takeBySource: parent.takeBySource,
     routeRank: parent.routeRank,
+    parallelForks: [],
     stops: 0,
   };
 }
@@ -315,6 +319,7 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     taken,
     takeBySource: new Map(),
     routeRank: new Map(),
+    parallelForks: [],
     stops: 0,
   };
 
@@ -337,7 +342,7 @@ function lowerProcess(process: Process, taken: Set<string>): BpmnProcess {
     id: process.name,
     ...namedAttrs(process),
     isExecutable: true,
-    ...defined({ versionTag: attrValue(settings, 'versionTag') }),
+    ...defined({ versionTag: attrValue(settings, VERSION_TAG_KEY) }),
     ...defined({
       historyTimeToLive: historyTimeToLive(settings),
       candidateStarterUsers: attrValue(settings, 'candidateStarterUsers'),
@@ -459,6 +464,7 @@ function lowerContainerBody(
     builder.flowElements.push({ kind: 'endEvent', id: endId });
     addFlow(builder, startId, endId);
   }
+  mergeBeforeParallelForks(builder);
 }
 
 /**
@@ -1310,16 +1316,15 @@ function lowerDoWhile(
   });
 
   connectExits(builder, body, loopId);
-  const entry = mergeBeforeParallelFork(builder, body.entry, x);
-  if (entry !== null) {
-    addFlow(builder, loopId, entry, {
+  if (body.entry !== null) {
+    addFlow(builder, loopId, body.entry, {
       ...condition,
       ...headTake(stmt.body),
     });
   }
 
   return {
-    entry: entry ?? loopId,
+    entry: body.entry ?? loopId,
     exit: loopId,
     exitFlowId: defaultFlowId,
   };
@@ -1327,23 +1332,25 @@ function lowerDoWhile(
 
 /**
  * A parallel gateway fires only once an execution has arrived on every
- * incoming flow, so a fork that also took the back edge would wait for both
- * the loop entry and the repeat and never fire. An exclusive merge in front
- * takes either one.
+ * incoming flow, so a fork entered along several flows (a `do` loop's entry
+ * and its repeat, several `start`s, the tails of a step's routes) would wait
+ * for all of them and never fire. An exclusive merge in front takes each
+ * arrival on its own.
  */
-function mergeBeforeParallelFork(
-  builder: Builder,
-  entry: string | null,
-  x: string,
-): string | null {
-  const fork = builder.flowElements.some(
-    (el) => el.id === entry && el.kind === 'parallelGateway',
-  );
-  if (entry === null || !fork) return entry;
-  const mergeId = makeGatewayJoinId(x);
-  builder.flowElements.push({ kind: 'exclusiveGateway', id: mergeId });
-  addFlow(builder, mergeId, entry);
-  return mergeId;
+function mergeBeforeParallelForks(builder: Builder): void {
+  for (const fork of builder.parallelForks) {
+    const incoming = builder.sequenceFlows.filter(
+      (f) => f.targetRef === fork.id,
+    );
+    if (incoming.length < 2) continue;
+    const mergeId = claimId(`${fork.id}_merge`, builder.taken);
+    builder.flowElements.splice(builder.flowElements.indexOf(fork), 0, {
+      kind: 'exclusiveGateway',
+      id: mergeId,
+    });
+    for (const flow of incoming) flow.targetRef = mergeId;
+    addFlow(builder, mergeId, fork.id);
+  }
 }
 
 /**
@@ -1390,7 +1397,13 @@ function lowerParallel(
       ...join,
     });
   } else {
-    builder.flowElements.push({ kind: 'parallelGateway', id: forkId, ...fork });
+    const parallelFork: FlowElement = {
+      kind: 'parallelGateway',
+      id: forkId,
+      ...fork,
+    };
+    builder.flowElements.push(parallelFork);
+    builder.parallelForks.push(parallelFork);
     builder.flowElements.push({ kind: 'parallelGateway', id: joinId, ...join });
   }
 
@@ -1829,8 +1842,9 @@ function namedTriggerDefinition(
 
 function lowerCallActivity(builder: Builder, stmt: AstCallActivity): Frontier {
   const settings = settingsOf(stmt.items);
-  const processKey = attrValue(settings, 'process');
-  const caseKey = attrValue(settings, 'case');
+  const [processKey, caseKey] = CALL_TARGET_KEYS.map((key) =>
+    attrValue(settings, key),
+  );
   const { inMappings, outMappings } = lowerCallMappings(stmt.mappings);
 
   builder.flowElements.push({

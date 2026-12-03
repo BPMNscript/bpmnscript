@@ -21,6 +21,7 @@ import {
   EVENT_CODE_FIELD,
   EVENT_MESSAGE_FIELD,
   STEP_ROUTES_WORD,
+  STOP_WORD,
 } from './vocabulary.js';
 import { isVariableSymbolNode } from './bpmn-script-references.js';
 import { settingsOf } from './paren-items.js';
@@ -58,7 +59,8 @@ function ownHoverContent(node: AstNode): string | undefined {
 }
 
 const KEYWORD_HOVER: Readonly<Record<string, string>> = {
-  stop: 'ends this path with no end event: the step before it has no outgoing flow, which Operaton ends as it ends a path at an end event',
+  [STOP_WORD]:
+    'ends this path with no end event: the step before it has no outgoing flow, which Operaton ends as it ends a path at an end event',
   [STEP_ROUTES_WORD]:
     "conditions on the step's own outgoing flows: Operaton takes every flow whose condition holds, and the else flow only when none does",
 };

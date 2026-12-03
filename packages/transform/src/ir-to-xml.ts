@@ -24,16 +24,12 @@ import { layoutProcess } from 'bpmn-auto-layout';
 
 import { humanize } from './humanize.js';
 import { LayoutError } from './errors.js';
-import {
-  holdsAssociations,
-  layoutInputXml,
-  processDiagram,
-} from './compensation-layout.js';
+import { holdsAssociations, layoutInputXml } from './compensation-layout.js';
 import {
   orderOutgoingForLayout,
   reverseSplitsForLayout,
 } from './layout-order.js';
-import { composePools } from './pool-layout.js';
+import { composePools, processDiagram } from './pool-layout.js';
 import { claimId, resolveCollision } from './synthesize-ids.js';
 import type {
   BpmnDocument,
@@ -55,7 +51,6 @@ import type {
   FormField,
   FormReference,
   FormFieldConstraint,
-  FormFieldType,
   FormProperty,
   IoParameter,
   IoValue,
@@ -73,7 +68,9 @@ import {
   conditionSource,
   eachElement,
   eventIdentities,
-  isGateway,
+  FORM_FIELD_TYPE_TO_OPERATON,
+  isActivity,
+  isHandler,
   repeats,
 } from './ir/types.js';
 
@@ -82,12 +79,6 @@ import {
  * definition's category; it never fetches it as a URI.
  */
 const TARGET_NAMESPACE = 'http://bpmnscript.io/processes';
-
-/**
- * The compiler writes it for a script without the setting, and the printer
- * omits exactly this value.
- */
-export const HISTORY_TIME_TO_LIVE = 'P30D';
 
 // Imported statically so the transform has no Node-only code and bundles for
 // the browser as is.
@@ -948,7 +939,7 @@ function earlyTargetsOf(el: FlowElement): string[] {
       ? [node.eventDefinition.activityRef]
       : [];
   if (el.kind === 'intermediateThrowEvent') return targetOf(el);
-  if (el.kind === 'subProcess' && el.triggeredByEvent === true) {
+  if (isHandler(el)) {
     return el.flowElements.flatMap(targetOf);
   }
   return [];
@@ -1217,19 +1208,7 @@ export function derivedName(
   node: FlowElement | BpmnProcess,
 ): string | undefined {
   if (!('kind' in node)) return humanize(node.id);
-  if (isGateway(node)) return undefined;
-  switch (node.kind) {
-    case 'intermediateThrowEvent':
-    case 'intermediateCatchEvent':
-    case 'boundaryEvent':
-    case 'startEvent':
-    case 'endEvent':
-      return undefined;
-    case 'subProcess':
-      return node.triggeredByEvent === true ? undefined : humanize(node.id);
-    default:
-      return humanize(node.id);
-  }
+  return isActivity(node) ? humanize(node.id) : undefined;
 }
 
 /** Surfaces without a label slot (`emit`, `await`, `on`) write none. */
@@ -1619,14 +1598,6 @@ function scriptBody(source: ScriptSource): string | undefined {
     : source.code;
 }
 
-export const FORM_FIELD_TYPE_TO_OPERATON: Record<FormFieldType, string> = {
-  string: 'string',
-  number: 'long',
-  boolean: 'boolean',
-  date: 'date',
-  enum: 'enum',
-};
-
 function buildFormData(
   moddle: BpmnModdleInstance,
   formFields: FormField[],
@@ -1956,23 +1927,6 @@ function pairCompensationHandlers(
     );
   }
   return associations;
-}
-
-/** The kinds `BpmnParse` can mark `isForCompensation`: tasks, sub-processes and calls. */
-function isActivity(node: FlowElement): boolean {
-  if (isGateway(node)) return false;
-  switch (node.kind) {
-    case 'startEvent':
-    case 'endEvent':
-    case 'intermediateThrowEvent':
-    case 'intermediateCatchEvent':
-    case 'boundaryEvent':
-      return false;
-    case 'subProcess':
-      return node.triggeredByEvent !== true;
-    default:
-      return true;
-  }
 }
 
 function requireById<T>(map: Map<string, T>, id: string): T {

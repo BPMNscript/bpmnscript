@@ -14,8 +14,9 @@ import { AstUtils } from 'langium';
 import {
   isScriptLiteral,
   NO_HISTORY_TIME_TO_LIVE_MESSAGE,
+  HISTORY_TIME_TO_LIVE,
 } from '@bpmn-script/language';
-import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
+import { irToXml } from '../src/ir-to-xml.js';
 import { byId, only, onlyProcess } from './helpers/ir-query.js';
 import {
   around,

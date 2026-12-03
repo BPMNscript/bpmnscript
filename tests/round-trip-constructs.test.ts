@@ -83,45 +83,100 @@ describe('structured control flow survives the round trip as written', () => {
     );
   });
 
-  it('a `do` body opening with a parallel enters its fork through a merge, so the fork waits for one arrival, and prints back', async () => {
-    const source = [
-      'process P {',
-      '  var x: any',
-      '  start S',
-      '  do {',
-      '    parallel {',
-      '      {',
-      '        user D',
-      '      }',
-      '      {',
-      '        user F',
-      '      }',
-      '    }',
-      '  } while (x)',
-      '  end E',
-      '}',
-      '',
-    ].join('\n');
-    const run = await roundTrip(source);
-    const incoming = (ir: BpmnProcess) =>
-      Object.fromEntries(
-        ir.flowElements
-          .filter((el) => el.kind === 'parallelGateway')
-          .map((el) => [
-            el.id,
-            ir.sequenceFlows.filter((f) => f.targetRef === el.id).length,
-          ]),
-      );
-    expect({
-      incoming: incoming(run.ir1),
-      dsl: run.dsl,
-      comparison: compareModels(run.ir1, run.ir3).level,
-    }).toEqual({
+  // A parallel gateway fires only once an execution has arrived on every
+  // incoming flow, so each fork must take exactly one.
+  it.each([
+    {
+      title: 'a `do` body opening with a parallel',
+      source: [
+        'process P {',
+        '  var x: any',
+        '  start S',
+        '  do {',
+        '    parallel {',
+        '      {',
+        '        user D',
+        '      }',
+        '      {',
+        '        user F',
+        '      }',
+        '    }',
+        '  } while (x)',
+        '  end E',
+        '}',
+        '',
+      ],
       incoming: { Gateway_P_1_0_fork: 1, Gateway_P_1_0_join: 2 },
-      dsl: source,
-      comparison: 'same',
-    });
-  });
+    },
+    {
+      title: 'two starts before a parallel',
+      source: [
+        'process P {',
+        '  start A message("a")',
+        '  start B message("b")',
+        '  parallel {',
+        '    {',
+        '      user X',
+        '    }',
+        '    {',
+        '      user Y',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ],
+      incoming: { Gateway_P_2_fork: 1, Gateway_P_2_join: 2 },
+    },
+    {
+      title: 'routes before a parallel',
+      source: [
+        'process P {',
+        '  var c: any',
+        '  user X then {',
+        '    if (c) {',
+        '      user A',
+        '    }',
+        '    else {',
+        '      user B',
+        '    }',
+        '  }',
+        '  parallel {',
+        '    {',
+        '      user C',
+        '    }',
+        '    {',
+        '      user D',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ],
+      incoming: { Gateway_P_1_fork: 1, Gateway_P_1_join: 2 },
+    },
+  ])(
+    '$title enters its fork through a merge, so the fork waits for one arrival, and prints back',
+    async ({ source, incoming }) => {
+      const run = await roundTrip(source.join('\n'));
+      const parallelIncoming = (ir: BpmnProcess) =>
+        Object.fromEntries(
+          ir.flowElements
+            .filter((el) => el.kind === 'parallelGateway')
+            .map((el) => [
+              el.id,
+              ir.sequenceFlows.filter((f) => f.targetRef === el.id).length,
+            ]),
+        );
+      expect({
+        incoming: parallelIncoming(run.ir1),
+        dsl: run.dsl,
+        comparison: compareModels(run.ir1, run.ir3).level,
+      }).toEqual({
+        incoming,
+        dsl: source.join('\n'),
+        comparison: 'same',
+      });
+    },
+  );
 });
 
 // Every edge in this fixture has a `goto` form; edges with none belong to the

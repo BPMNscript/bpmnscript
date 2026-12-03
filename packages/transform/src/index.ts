@@ -54,12 +54,11 @@ export type {
   ServiceTaskBinding,
 } from './ir/types.js';
 export type { BuiltinTaskType } from '@bpmn-script/language';
-export { javaTrim } from '@bpmn-script/language';
+export { HISTORY_TIME_TO_LIVE } from '@bpmn-script/language';
 
 export {
   isGateway,
   gatewayDefaultFlowId,
-  conditionSource,
   eventIdentities,
   repeats,
 } from './ir/types.js';
@@ -87,7 +86,7 @@ export {
 export { bareExpression, parseJuel, renderRawFallback } from './juel.js';
 export type { JuelNode } from './juel.js';
 
-export { derivedName, HISTORY_TIME_TO_LIVE, irToXml } from './ir-to-xml.js';
+export { derivedName, irToXml } from './ir-to-xml.js';
 export {
   dataConstructDropMessage,
   loopDroppedMessage,

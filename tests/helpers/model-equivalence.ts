@@ -11,9 +11,9 @@ import {
   isGateway,
   isConstantTrueBody,
   isSynthesizedTerminalId,
-  javaTrim,
   parseJuel,
 } from '@bpmn-script/transform';
+import { javaTrim } from '@bpmn-script/language';
 import type {
   BpmnDocument,
   BpmnProcess,

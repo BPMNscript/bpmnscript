@@ -11,7 +11,7 @@ import {
   xmlToIr,
 } from '../src/xml-to-ir.js';
 import type { ImportWarning } from '../src/xml-to-ir.js';
-import { HISTORY_TIME_TO_LIVE, irToXml } from '../src/ir-to-xml.js';
+import { irToXml } from '../src/ir-to-xml.js';
 import { irToDsl } from '../src/ir-to-dsl.js';
 import {
   ALWAYS_FAILING_SHAPES,
@@ -48,7 +48,10 @@ import type {
   ServiceTaskBinding,
 } from '../src/ir/types.js';
 import { eachElement, isGateway } from '../src/ir/types.js';
-import { formPropertyBoolean } from '@bpmn-script/language';
+import {
+  formPropertyBoolean,
+  HISTORY_TIME_TO_LIVE,
+} from '@bpmn-script/language';
 import { expectRefusal } from './helpers/expect-refusal.js';
 import {
   boundaryEvent,
@@ -13218,16 +13221,32 @@ ${flows}`;
     condition === undefined
       ? `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}" />`
       : `    <bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}"><bpmn:conditionExpression>${condition}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
-  it('refuses the join of an exclusive split', async () => {
+  it.each<[title: string, head: string, flows: string[]]>([
+    [
+      'the join of an exclusive split',
+      '',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B'),
+      ],
+    ],
+    [
+      'a join of an exclusive split that forks again',
+      '<bpmn:task id="C" />',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A', '${a}'),
+        flow('f2', 'X', 'B'),
+        flow('f3', 'J', 'C'),
+      ],
+    ],
+  ])('refuses %s', async (_title, head, flows) => {
     const e = await expectRefusal<UnsupportedGatewayShapeError>(
       xmlToIr(
         joinDoc(
-          '<bpmn:exclusiveGateway id="X" default="f2" />',
-          [
-            flow('f0', 'S', 'X'),
-            flow('f1', 'X', 'A', '${a}'),
-            flow('f2', 'X', 'B'),
-          ].join('\n'),
+          `<bpmn:exclusiveGateway id="X" default="f2" />${head}`,
+          flows.join('\n'),
         ),
       ),
       UnsupportedGatewayShapeError,
@@ -13246,6 +13265,16 @@ ${flows}`;
       'a parallel fork',
       '<bpmn:parallelGateway id="X" />',
       [flow('f0', 'S', 'X'), flow('f1', 'X', 'A'), flow('f2', 'X', 'B')],
+    ],
+    [
+      'a parallel fork, the join forking again,',
+      '<bpmn:parallelGateway id="X" /><bpmn:task id="C" />',
+      [
+        flow('f0', 'S', 'X'),
+        flow('f1', 'X', 'A'),
+        flow('f2', 'X', 'B'),
+        flow('f3', 'J', 'C'),
+      ],
     ],
     [
       'a step whose routes can both be taken',
@@ -13267,16 +13296,6 @@ ${flows}`;
         flow('f6', 'T2', 'X'),
         flow('f1', 'X', 'A', '${a}'),
         flow('f2', 'X', 'B', '${!a}'),
-      ],
-    ],
-    [
-      'an exclusive split whose join forks again, a shape the script writes for starts before a parallel block,',
-      '<bpmn:exclusiveGateway id="X" /><bpmn:task id="C" />',
-      [
-        flow('f0', 'S', 'X'),
-        flow('f1', 'X', 'A', '${a}'),
-        flow('f2', 'X', 'B', '${!a}'),
-        flow('f3', 'J', 'C'),
       ],
     ],
     [
