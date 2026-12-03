@@ -58,8 +58,7 @@ flowchart LR
   <img alt="Pass rates at BPMNscript v0.3.0: real-world corpus 5,630 of 5,946 (94.7 %), engine repositories and examples 2,420 of 2,475 (97.8 %), generated programs 5,985 of 5,988 (99.9 %)" src="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/pass-rates-light.svg">
 </picture>
 
-A pass is a model comparison up to documented tolerances.
-For the corpus and the engine repositories, Operaton 2.1.0 also deploys both models and never runs them.
+For the corpus and the engine repositories, Operaton 2.1.0 deploys both models and never runs them.
 The reports break each rate down: [real-world corpus](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md), [engine repositories and examples](https://github.com/BPMNscript/validation/blob/main/results/purposive/report.md), [generated programs](https://github.com/BPMNscript/validation/blob/main/results/generated/report.md).
 The corpus holds the executable Camunda and Operaton models of the [GitHub BPMN Artifacts Dataset](https://doi.org/10.5281/zenodo.5903352) by Türker, Völske and Heinze that are still on GitHub and deploy on Operaton.
 
