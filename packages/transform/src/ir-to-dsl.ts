@@ -19,6 +19,7 @@ import {
   type EngineKey,
   ERROR_MAPPING_HEAD,
   ERROR_MAPPING_WHEN,
+  ENGINE_ID_TEXT,
   EXPRESSION_ANYWHERE,
   EXPRESSION_OPEN,
   EXTERNAL_BINDING_KEY,
@@ -146,6 +147,8 @@ interface PrintNames {
   error: Map<string, string>;
   escalation: Map<string, string>;
   types: ReadonlyMap<string, VarType>;
+  /** The printed name of each event handler a boundary attaches to, by id. */
+  handlers: ReadonlyMap<string, string>;
 }
 
 export type PrintContainer = Pick<FlowContainer, 'id' | 'flowElements'>;
@@ -181,14 +184,59 @@ export function irToDsl(document: BpmnDocument): {
   source: string;
   warnings: PrintWarning[];
 } {
-  const printed = document.map(printProcess);
+  const taken = new Set(document.flatMap((process) => allIds(process)));
+  const printed = document.map((model) => printProcess(model, taken));
   return {
     source: printed.map((block) => block.source).join('\n'),
     warnings: printed.flatMap((block) => block.warnings),
   };
 }
 
-function printProcess(model: BpmnProcess): {
+function allIds(container: FlowContainer): string[] {
+  return [
+    container.id,
+    ...container.flowElements.flatMap((el) =>
+      el.kind === 'subProcess' ? allIds(el) : [el.id],
+    ),
+  ];
+}
+
+/**
+ * A handler gets a name only when a boundary attaches to it, since a boundary's
+ * host is a statement name. The id stays when a statement may carry it, as the
+ * compiler then gives the rebuilt handler the same id; otherwise the name is
+ * derived from it and claimed in `taken`.
+ */
+function handlerNames(
+  container: FlowContainer,
+  taken: Set<string>,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  const hosts = new Set(
+    container.flowElements.flatMap((el) =>
+      isBoundary(el) ? [el.attachedToRef] : [],
+    ),
+  );
+  for (const el of container.flowElements) {
+    if (isHandler(el) && hosts.has(el.id)) {
+      names.set(
+        el.id,
+        ENGINE_ID_TEXT.test(el.id) && !isReservedName(el.id, container.id)
+          ? el.id
+          : claimId(`Handler_${el.id.replace(/[^\w.-]/g, '_')}`, taken),
+      );
+    }
+    if (el.kind === 'subProcess') {
+      for (const [id, name] of handlerNames(el, taken)) names.set(id, name);
+    }
+  }
+  return names;
+}
+
+function printProcess(
+  model: BpmnProcess,
+  taken: Set<string>,
+): {
   source: string;
   warnings: PrintWarning[];
 } {
@@ -198,7 +246,11 @@ function printProcess(model: BpmnProcess): {
     warnings,
   );
   const codes = codeDeclarations(process);
-  const names: PrintNames = { ...codes.names, types: variableTypes(process) };
+  const names: PrintNames = {
+    ...codes.names,
+    types: variableTypes(process),
+    handlers: handlerNames(process, taken),
+  };
   warnGatewayDocumentation(process, warnings);
   warnRefusedStatements(process, warnings);
 
@@ -1071,13 +1123,20 @@ class Emitter {
     );
     const boundaries: {
       index: number;
+      host: string;
       base: string;
       rank: number;
       block: string[];
     }[] = [];
+    // No walk prints a handler, so a boundary on one never waits for its host.
+    const handlerIds = new Set(
+      this.container.flowElements.filter(isHandler).map((el) => el.id),
+    );
     while (pending.length > 0) {
-      const ready = pending.findIndex(({ el }) =>
-        this.emittedNodes.has(el.attachedToRef),
+      const ready = pending.findIndex(
+        ({ el }) =>
+          handlerIds.has(el.attachedToRef) ||
+          this.emittedNodes.has(el.attachedToRef),
       );
       const { el, index } = pending.splice(Math.max(ready, 0), 1)[0]!;
       // A walk that met a malformed boundary has printed it already.
@@ -1090,6 +1149,7 @@ class Emitter {
       );
       boundaries.push({
         index,
+        host: el.attachedToRef,
         base,
         rank: boundaryIdRank(el.id, base),
         block,
@@ -1107,6 +1167,17 @@ class Emitter {
         a.rank === b.rank ? 0 : a.rank - b.rank,
       );
       slots.forEach((slot, i) => boundaryBlocks.set(slot, byRank[i]!.block));
+    }
+    // A boundary on a handler prints right after it, the host the compiler
+    // looks for before the boundary.
+    const behindHandler = new Map<string, string[]>();
+    for (const { index, host } of boundaries) {
+      if (!handlerIds.has(host)) continue;
+      behindHandler.set(host, [
+        ...(behindHandler.get(host) ?? []),
+        ...boundaryBlocks.get(index)!,
+      ]);
+      boundaryBlocks.delete(index);
     }
 
     // 4. Orphans: a cycle no entry reaches, and what a handler left for a jump.
@@ -1176,6 +1247,7 @@ class Emitter {
       if (isHandler(el) && !this.emittedNodes.has(el.id)) {
         this.emitHandler(el, lines);
       }
+      lines.push(...(behindHandler.get(el.id) ?? []));
     });
 
     // Swept after the walk: an elided pass-through or a jump forwarded through
@@ -4557,7 +4629,7 @@ function quotedSetting(key: string, text: string | undefined): string[] {
 function fieldMembers(binding: ServiceTaskBinding | ListenerBinding): Lines[] {
   const fields = carriesFields(binding) ? (binding.fields ?? []) : [];
   return fields.map((field) => {
-    const value = field.literal === true ? quoteLiteral : quote;
+    const value = field.literal === true ? quoteAsText : quote;
     return [
       `${FIELD_DIRECTION} ${printName(field.name)} = ${value(field.value)}`,
     ];
@@ -4773,6 +4845,7 @@ function buildOnHeader(
     );
   }
   const trigger = renderTrigger(start.eventDefinition, names);
+  const name = names.handlers.get(handler.id);
   const elided = isElidedOnPrint(start, handler, true);
   const lifted = elided
     ? jobSettingItems(splitTimerJobSettings(start).timer)
@@ -4780,7 +4853,7 @@ function buildOnHeader(
   const routes = handler.sequenceFlows.filter((f) => f.sourceRef === start.id);
   const take = elided && routes.length === 1 ? takeLines(routes[0]) : [];
   return bodyHeader(
-    `on ${trigger.head}`,
+    `on ${trigger.head}${name === undefined ? '' : ` ${printName(name)}`}`,
     [
       ...trigger.items,
       ...engineSettings(handler),
@@ -4798,7 +4871,7 @@ function buildBoundaryHeader(
 ): Lines {
   const trigger = renderTrigger(boundary.eventDefinition, names);
   return bodyHeader(
-    `on ${printName(boundary.attachedToRef)}: ${trigger.head}`,
+    `on ${printName(names.handlers.get(boundary.attachedToRef) ?? boundary.attachedToRef)}: ${trigger.head}`,
     [
       ...trigger.items,
       ...jobSettingItems(boundary),
@@ -5543,7 +5616,7 @@ export const BARE_CARDINALITY = /^\d+$/;
  */
 function codeDeclarations(process: BpmnProcess): {
   lines: string[];
-  names: Omit<PrintNames, 'types'>;
+  names: Pick<PrintNames, 'error' | 'escalation'>;
 } {
   const names = {
     error: new Map<string, string>(),
@@ -5942,4 +6015,12 @@ function quote(value: string): string {
 function quoteLiteral(value: string): string {
   const escaped = escapeQuoted(value);
   return `"${/^[$#]\{/.test(escaped) ? '\\' + escaped : escaped}"`;
+}
+
+/**
+ * For text in a slot the engine evaluates, where an opener anywhere starts an
+ * expression: every opener gets a backslash, which the reader consumes.
+ */
+function quoteAsText(value: string): string {
+  return `"${escapeQuoted(value).replace(/([$#])\{/g, '\\$1{')}"`;
 }

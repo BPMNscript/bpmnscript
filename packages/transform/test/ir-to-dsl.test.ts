@@ -7939,3 +7939,228 @@ describe('irToDsl: callable pins, repeat elements in backticks and thrown-messag
     expect(byId(await reDesugar(source), 'C')).toEqual(throwing);
   });
 });
+
+describe('irToDsl: a handler a boundary attaches to prints its name', () => {
+  /** The handler `H` with a boundary on it, in a process or in a sub-process. */
+  const guarded = (
+    handlerId: string,
+    boundary: EventDefinition,
+    extra: FlowElement[] = [],
+  ): BpmnProcess =>
+    minimalProcess(
+      [
+        start('S'),
+        user('Work'),
+        ...extra,
+        end('E'),
+        // The body's ids stay `H_...`: only the handler's own id varies.
+        { ...eventHandler('H', 'HS', errorDef('X')), id: handlerId },
+        boundaryEvent('B', handlerId, boundary),
+        end('Failed'),
+      ],
+      [
+        ...chain('S', 'Work', ...extra.map((el) => el.id), 'E'),
+        edge('B', 'Failed'),
+      ],
+    );
+  /** The boundary listed ahead of the handler it attaches to. */
+  const boundaryFirst = (model: BpmnProcess): BpmnProcess => ({
+    ...model,
+    flowElements: model.flowElements.toSorted(
+      (a, b) =>
+        Number(b.kind === 'boundaryEvent') - Number(a.kind === 'boundaryEvent'),
+    ),
+  });
+  const handlerBody = (name: string): string =>
+    `  on error ${name}(X) {\n    start HS\n    user H_Work\n    end H_End\n  }\n`;
+  const tail = (head: string): string =>
+    `  ${head} {\n    end Failed\n  }\n}\n`;
+
+  const insideSub = minimalProcess(
+    [
+      start('S'),
+      {
+        kind: 'subProcess',
+        id: 'Sub',
+        flowElements: [
+          start('SS'),
+          user('Inner'),
+          end('SE'),
+          eventHandler('SubH', 'SHS', errorDef('X')),
+          boundaryEvent('B', 'SubH', errorDef('Y')),
+          end('Failed'),
+        ],
+        sequenceFlows: [
+          edge('SS', 'Inner'),
+          edge('Inner', 'SE'),
+          edge('B', 'Failed'),
+        ],
+      },
+      end('E'),
+    ],
+    [edge('S', 'Sub'), edge('Sub', 'E')],
+  );
+
+  const MINTED = 'EventSubProcess_1';
+
+  it.each<[title: string, model: BpmnProcess, name: string, source: string]>([
+    [
+      'an error boundary on an error handler names the handler and follows it',
+      guarded('H', errorDef('Y')),
+      'H',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: error(Y)')}`,
+    ],
+    [
+      'a boundary listed ahead of its handler still prints after it',
+      boundaryFirst(guarded('H', errorDef('Y'))),
+      'H',
+      `process p {\n  error Y\n  error X\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: error(Y)')}`,
+    ],
+    [
+      'a timer boundary on a handler follows it with the timer in its parens',
+      guarded('H', timerDef('duration', 'PT1H')),
+      'H',
+      `process p {\n  error X\n  start S\n  user Work\n  end E\n${handlerBody('H')}${tail('on H: timer("PT1H")')}`,
+    ],
+    [
+      'an id in minted form is renamed, and the boundary attaches to the new name',
+      guarded(MINTED, errorDef('Y')),
+      'Handler_EventSubProcess_1',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  end E\n${handlerBody('Handler_EventSubProcess_1')}${tail('on Handler_EventSubProcess_1: error(Y)')}`,
+    ],
+    [
+      'a renamed handler takes the next free name when the file already uses one',
+      guarded(MINTED, errorDef('Y'), [user('Handler_EventSubProcess_1')]),
+      'Handler_EventSubProcess_1_2',
+      `process p {\n  error X\n  error Y\n  start S\n  user Work\n  user Handler_EventSubProcess_1\n  end E\n${handlerBody('Handler_EventSubProcess_1_2')}${tail('on Handler_EventSubProcess_1_2: error(Y)')}`,
+    ],
+  ])('%s', async (_title, model, name, source) => {
+    const printedDsl = printDsl([model]);
+
+    expect(printedDsl.source).toBe(source);
+    expect(printedDsl.warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const rebuilt = await reDesugar(source);
+    expect(
+      rebuilt.flowElements.flatMap((el) =>
+        el.kind === 'subProcess' && el.triggeredByEvent === true ? [el.id] : [],
+      ),
+    ).toEqual([name]);
+    expect(
+      rebuilt.flowElements.flatMap((el) =>
+        el.kind === 'boundaryEvent' ? [el.attachedToRef] : [],
+      ),
+    ).toEqual([name]);
+  });
+
+  it('a handler inside a sub-process names itself in that body and the boundary follows it there', async () => {
+    const { source, warnings } = printDsl([insideSub]);
+
+    expect(source).toBe(
+      `process p {
+  error X
+  error Y
+  start S
+  subprocess Sub {
+    start SS
+    user Inner
+    end SE
+    on error SubH(X) {
+      start SHS
+      user SubH_Work
+      end SubH_End
+    }
+    on SubH: error(Y) {
+      end Failed
+    }
+  }
+  end E
+}
+`,
+    );
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const sub = (await reDesugar(source)).flowElements.find(
+      (el) => el.kind === 'subProcess',
+    )!;
+    expect(
+      'flowElements' in sub &&
+        sub.flowElements.flatMap((el) =>
+          el.kind === 'boundaryEvent' ? [el.attachedToRef] : [],
+        ),
+    ).toEqual(['SubH']);
+  });
+
+  it.each<[title: string, handler: FlowElement, line: string]>([
+    [
+      'a handler nothing attaches to prints without a name',
+      eventHandler('H', 'HS', errorDef('X')),
+      '  on error(X) {',
+    ],
+    [
+      'a message handler with no boundary prints without a name',
+      eventHandler('Pack', 'HS', messageDef('M')),
+      '  on message("M") {',
+    ],
+  ])('%s', async (_title, handler, line) => {
+    const model = minimalProcess(
+      [start('S'), user('Work'), end('E'), handler],
+      [edge('S', 'Work'), edge('Work', 'E')],
+    );
+    const { source, warnings } = printDsl([model]);
+
+    expect(source.split('\n').filter((l) => l.startsWith('  on '))).toEqual([
+      line,
+    ]);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+  });
+});
+
+describe('irToDsl: a field value with text around a template', () => {
+  const field = (value: FieldInjection): BpmnProcess =>
+    around({
+      kind: 'serviceTask',
+      id: 'T',
+      binding: { ...classBinding('com.example.D'), fields: [value] },
+    });
+
+  it.each<[title: string, value: FieldInjection, line: string]>([
+    [
+      'an evaluated value with text before and after its template prints raw',
+      { name: 'subject', value: 'Hello ${name}, welcome #{place}' },
+      '    field subject = "Hello ${name}, welcome #{place}"',
+    ],
+    [
+      'an evaluated value keeps the whitespace before its opener',
+      { name: 'subject', value: '\n  ${name}' },
+      '    field subject = "\\n  ${name}"',
+    ],
+    [
+      'a text value with an opener after other text prints every opener escaped',
+      { name: 'subject', value: 'Total ${x} and #{y}', literal: true },
+      '    field subject = "Total \\${x} and \\#{y}"',
+    ],
+    [
+      'a text value with a backslash before its opener keeps both',
+      { name: 'subject', value: 'a\\${x}', literal: true },
+      '    field subject = "a\\\\\\${x}"',
+    ],
+    [
+      'a value with no opener prints as plain text',
+      { name: 'subject', value: 'Hello' },
+      '    field subject = "Hello"',
+    ],
+  ])('%s', async (_title, value, line) => {
+    const model = field(value);
+    const { source, warnings } = printDsl([model]);
+
+    expect(source.split('\n').filter((l) => l.includes('field '))).toEqual([
+      line,
+    ]);
+    expect(warnings).toEqual([]);
+    expect(await diagnosticTexts(source)).toEqual([]);
+    const back = byId(await reDesugar(source), 'T') as ServiceTask;
+    expect(back.binding).toEqual((byId(model, 'T') as ServiceTask).binding);
+  });
+});
