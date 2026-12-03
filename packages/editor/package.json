@@ -1,7 +1,7 @@
 {
   "name": "@bpmn-script/editor",
   "description": "Browser editor core for BPMNscript: Monaco setup, the language client on the web worker, theme, and diagram helpers, as TypeScript source",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "license": "Apache-2.0",
   "private": true,
   "repository": {
@@ -31,7 +31,7 @@
     "vscode-languageclient": "~10.1.2"
   },
   "devDependencies": {
-    "@bpmn-script/conversion": "0.1.1",
+    "@bpmn-script/conversion": "0.3.0",
     "@codingame/monaco-vscode-api": "37.6.1",
     "@codingame/monaco-vscode-editor-api": "37.6.1",
     "monaco-languageclient": "11.0.3",

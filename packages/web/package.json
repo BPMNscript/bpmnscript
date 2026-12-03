@@ -1,7 +1,7 @@
 {
   "name": "@bpmn-script/web",
   "description": "BPMNscript language server with compile and decompile in one browser web worker",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -32,8 +32,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@bpmn-script/conversion": "0.1.1",
-    "@bpmn-script/language": "0.1.1",
+    "@bpmn-script/conversion": "0.3.0",
+    "@bpmn-script/language": "0.3.0",
     "langium": "^4.4.2",
     "vscode-languageserver": "~10.1.2"
   },

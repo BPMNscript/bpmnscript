@@ -7,6 +7,9 @@ updates:
     groups:
       production:
         update-types: ["minor", "patch"]
+    ignore:
+      # vsce refuses typings newer than engines.vscode, so they move only with the engine floor.
+      - dependency-name: "@types/vscode"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
