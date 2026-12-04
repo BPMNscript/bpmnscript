@@ -1,6 +1,6 @@
 # @bpmn-script/editor
 
-The browser editor core every BPMNscript playground shares: Monaco set up for BPMNscript, the language client on the [`@bpmn-script/web`](../web/README.md) worker, the syntax theme, and helpers for showing compiled diagrams in bpmn-js.
+The browser editor core every BPMNscript playground shares: Monaco set up for BPMNscript, the language client on the [`@bpmn-script/web`](../web/README.md) worker, the syntax theme, helpers for showing compiled diagrams in bpmn-js, and the logo.
 It holds no UI and no framework code, so each site builds its own page around it.
 
 ## How a site consumes it
@@ -11,7 +11,8 @@ That way the site's bundle holds one Monaco and one VS Code API instance, its ow
 
 - Imports between the files are extensionless, as a bundler resolves them (`moduleResolution: "bundler"`).
 - The Monaco packages are peer dependencies: the site installs `@codingame/monaco-vscode-api`, `@codingame/monaco-vscode-editor-api`, `monaco-languageclient` and `vscode-languageclient` in the versions `package.json` lists.
-- `monaco.ts` and `client.ts` load Monaco and run only in the browser. The other files are plain functions with no imports at runtime, so server code can use them (`share.ts` in a server-rendered link, for example).
+- `monaco.ts` and `client.ts` load Monaco and run only in the browser.
+  The other files are plain functions and constants with no imports at runtime, so server code can use them (`share.ts` in a server-rendered link, for example).
 
 ## Files
 
@@ -26,6 +27,7 @@ That way the site's bundle holds one Monaco and one VS Code API instance, its ow
 | `share.ts`    | `encodeShare`, `decodeShare`: a source in a URL hash, `src=` plus base64url of deflate-raw                                                  |
 | `diagram.ts`  | `fitViewbox`, and `fixLayout` with its parts: spread boundary events, flows routed outside the sub-process they enter, flow and task labels |
 | `presets.ts`  | `PRESETS`: the examples a playground offers, as paths in this repo                                                                          |
+| `brand.ts`    | `BPMNSCRIPT_MARK_SVG` and `BPMNSCRIPT_LOCKUP_SVG`: the logo mark and the mark with the wordmark, as SVG markup                              |
 
 ## Contract
 
@@ -39,6 +41,9 @@ What a site provides, and what it gets:
   The theme is dark while `<html>` has the class `dark`, and it follows changes to that class.
 - `openBpmnscriptModel(name, text)` keys a model by `file:///playground/<name>`, and peek titles show the name alone.
 - `isCompileShortcut(event)` is Ctrl+Enter, or Cmd+Enter on a Mac, and the site binds it where it handles its own keys.
+- Insert `BPMNSCRIPT_MARK_SVG` or `BPMNSCRIPT_LOCKUP_SVG` into the page as markup and set its CSS height.
+  The width follows from the `viewBox`.
+  The logo draws in `currentColor`, so it takes the `color` of its container and follows the site's theme.
 - Copy each `PRESETS[].path` from the same checkout and serve it.
   The site names the examples itself.
 

@@ -89,8 +89,8 @@ The bundle takes `@bpmn-script/language` and `@bpmn-script/transform` from their
 | `media/sidebar.html`                              | Webview HTML (strict CSP with a per-render nonce, and no inline scripts or remote sources)                                    |
 | `media/sidebar.css`                               | Webview styles built on `--vscode-*` theme variables                                                                          |
 | `media/sidebar.js`                                | Webview script: renders state, posts convert and open messages to the extension host                                          |
-| `media/sidebar-icon.svg`                          | Activity-bar icon for the "BPMNscript" view container                                                                         |
-| `media/icon.png`                                  | Marketplace/Extensions-view icon, rasterized from `media/sidebar-icon.svg`                                                    |
+| `media/sidebar-icon.svg`                          | 24 px activity-bar icon for the "BPMNscript" view container, drawn in `currentColor` so VS Code tints it with the theme       |
+| `media/icon.png`                                  | 128 px Marketplace and Extensions-view icon: the BPMNscript mark on its own dark tile, legible on light and dark themes       |
 | `package.json`                                    | Registers the language, commands, menus, sidebar, and activation events                                                       |
 | `language-configuration.json`                     | Brackets, comments, auto-closing pairs, and the word pattern                                                                  |
 | `esbuild.mjs`                                     | Bundles both entry points, adds the `import.meta.url` CJS shim and copies the moddle asset                                    |
