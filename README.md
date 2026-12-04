@@ -1,20 +1,17 @@
-# BPMNscript
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BPMNscript/.github/main/assets/logo-lockup-on-dark.svg">
+    <img alt="BPMNscript" src="https://raw.githubusercontent.com/BPMNscript/.github/main/assets/logo-lockup-on-light.svg" height="64">
+  </picture>
+</h1>
 
 Write executable business processes as text, compile them to BPMN 2.0 XML, and read existing BPMN files back as text.
 
-> Status: The bachelor thesis this project was created for has finished with release v0.1.1.
-> The repository is open to outside contributions.
-> Download the `.vsix` of the VS Code extension from the GitHub Release, or build everything from source as described below.
-> The packages are not published to npm or the VS Code Marketplace.
+BPMNscript is a textual language for executable BPMN 2.0 processes.
+Its compiler writes standard BPMN 2.0 XML with a generated diagram, which [Operaton](https://operaton.org/) deploys and any BPMN modeler opens.
+Steps run in the order you write them, so there are no sequence flows to draw, and a process lives in git next to the code it calls.
 
-## What it is
-
-BPMN 2.0 is the standard for describing a business workflow as a diagram of tasks, gateways, and events.
-A process engine such as [Operaton](https://operaton.org/) loads that diagram and runs it: it assigns the human steps to people, calls the automated ones, and waits on timers and incoming messages.
-The diagram is stored as XML, and the XML is what gets deployed.
-
-Usually you draw it in a graphical modeler.
-BPMNscript gives BPMN a textual form instead:
+An invoice over 1,000 needs a senior approval, and a Java delegate approves the rest:
 
 ```bpmnscript
 process invoice-approval {
@@ -33,166 +30,81 @@ process invoice-approval {
 }
 ```
 
-Compiling this gives you a BPMN 2.0 file that a graphical modeler opens as a diagram and Operaton deploys.
+`bpmns build` compiles it to:
 
-## Who it's for
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/invoice-approval-dark.svg">
+  <img alt="BPMN diagram compiled from the example: a start event, the user task Review Invoice, an exclusive split where amount > 1000 leads to the user task Senior Approval and the default flow to the service task Auto Approve, a join, and an end event" src="docs/images/invoice-approval-light.svg">
+</picture>
 
-Developers who'd rather work in a text editor than on a diagram canvas, and who want processes to fit their existing code workflow: git and diffs, autocompletion, and compile-time error checking.
+Without the diagram, that XML is a median 6.68 times as long as its source across the 35 example programs ([notation report](https://github.com/BPMNscript/validation/blob/main/results/notation/report.md)).
 
-You don't need to know BPMN to read or write BPMNscript.
-The keywords say what a step does rather than mirroring the BPMN element behind them.
-The diagram is generated for you, so there are no lines to route and no layout to redo after a change.
+## Round-trip results
 
-## Installing
-
-You'll need Node.js 22 or newer and npm 10.2.3 or newer.
-
-```sh
-git clone https://github.com/BPMNscript/bpmnscript.git
-cd bpmnscript
-npm install
-npm run build
-```
-
-`npm run build` generates the parser from the grammar, compiles every package, and bundles the VS Code extension.
-To check it worked, run `npm test`.
-The suite includes end-to-end tests that boot an Operaton engine in Docker, so it needs a running Docker daemon.
-Set `SKIP_DOCKER_TESTS=true` to skip them ([CONTRIBUTING.md](CONTRIBUTING.md#getting-started)).
-
-## Using the CLI
-
-After a build, run the `bpmns` command with `npx`:
-
-```sh
-# Compile .bpmnscript to BPMN 2.0 XML, next to the source file
-npx bpmns build examples/spring-boot/processes/invoice-approval.bpmnscript
-
-# Choose the output path
-cd examples/spring-boot/processes
-npx bpmns build invoice-approval.bpmnscript -o out/invoice-approval.bpmn
-
-# Decompile BPMN XML back to BPMNscript
-npx bpmns parse out/invoice-approval.bpmn -o out/invoice-approval.bpmnscript
-```
-
-Warnings go to stderr and still produce a file.
-A validation error on `build` or a BPMN construct the language can't express on `parse` exits `1` and writes nothing.
-[packages/cli/README.md](packages/cli/README.md) has the exit codes and the rules for overwriting files.
-
-## Using the VS Code extension
-
-Press <kbd>F5</kbd> from the repo root.
-VS Code opens a second window with the extension loaded, where `.bpmnscript` files get:
-
-- syntax highlighting, including a fenced script in its own language (JavaScript, Groovy, Python and Ruby)
-- completion, hover, go to definition, find all references, rename, and an outline
-- errors and warnings inline as you type, from the same validator `bpmns build` runs
-- a Convert panel in the sidebar that compiles the open file, opens its counterpart when one exists, or decompiles a `.bpmn` picked from disk
-
-Compile and decompile are also in the command palette, under "BPMNscript".
-To install the extension for everyday use, see [Installing](packages/extension/README.md#installing) in the extension README.
-
-## The language
-
-A file holds one or several `process` blocks, and each compiles to its own executable process in one BPMN file.
-Steps run top to bottom, so you never write a sequence flow.
-Control flow uses structured statements (`if`, `while`, `parallel`, `goto`), and events read like try/catch with `on`, `throw` and `emit`.
-The [language reference](packages/language/README.md) lists every statement, the BPMN element it compiles to, and the settings it takes.
-
-[examples/spring-boot/processes/](examples/spring-boot/processes/) holds the example processes, each covering one construct or combination, and [examples/README.md](examples/README.md) says which.
-
-## Round-tripping BPMN XML to BPMNscript
-
-BPMN is a much larger language than BPMNscript, so a `.bpmn` file can hold more than a script has a form for.
-A decompile never changes a process without saying so ([ADR-0012](docs/decisions/0012-honest-bpmn-import.md)):
-
-- A construct the language can't express, one Operaton refuses to deploy, or one it deploys and then fails on whenever it is evaluated, is refused with an error and nothing is written.
-- Content BPMNscript doesn't carry, such as a lane, a pool or a text annotation, is dropped with a warning listing each item.
-- A construct imported in a changed form gets a warning that says whether the engine runs it differently.
-- A construct the engine deploys and misreads, such as a boolean default it reads as false, is carried as written with a warning.
-- A part of the graph the printer can't fit into a block becomes a `goto`, or a `// unstructured region: hand-repair required` comment where no jump fits, and is warned about.
-
-Engine settings a modeler tunes on a step, such as async continuations, listeners, input/output parameters and forms, import without a warning.
-The diagram's coordinates are discarded, since the layout is generated again on every compile.
-[packages/transform/README.md](packages/transform/README.md#the-import-contract) lists every refusal and warning, and [docs/bpmn-coverage.md](docs/bpmn-coverage.md) shows what happens to each BPMN element.
-
-## Running a process on a real engine
-
-[examples/spring-boot/](examples/spring-boot/) is an Operaton 2.1.0 and Spring Boot deployment with Java delegates for the service tasks.
-Its [README](examples/spring-boot/README.md) walks through compiling the processes, starting the engine, and stepping through a loan approval in Cockpit and Tasklist.
-
-## Architecture
-
-Both directions go through a shared intermediate representation (IR), so each transform converts to or from the IR and never directly between file formats.
+The [validation](https://github.com/BPMNscript/validation) repository imports each model as BPMNscript, compiles it back and compares the two:
 
 ```mermaid
 flowchart LR
-    SRC[".bpmnscript"]
-    AST["AST"]
-    IR{{"IR"}}
-    BPMN[".bpmn (BPMN XML)"]
-
-    SRC -- parse --> AST
-    AST -- astToIr --> IR
-    IR -- irToXml --> BPMN
-    BPMN -- xmlToIr --> IR
-    IR -- irToDsl --> SRC
+    ORIG["original .bpmn"] -- bpmns parse --> SRC[".bpmnscript"]
+    SRC -- bpmns build --> REB["rebuilt .bpmn"]
+    ORIG --> CMP["compare models (documented tolerances)"]
+    REB --> CMP
+    ORIG --> DEP["Operaton deploys both"]
+    REB --> DEP
 ```
 
-The IR is a small set of plain TypeScript objects that describe the processes of one file in the engine's terms, tied to no file format ([ADR-0007](docs/decisions/0007-intermediate-representation-ast-bpmn.md)).
-[packages/transform/README.md](packages/transform/README.md) describes it and the four transforms.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/pass-rates-dark.svg">
+  <img alt="Pass rates at BPMNscript v0.3.0: real-world corpus 5,630 of 5,946 (94.7 %), engine repositories and examples 2,420 of 2,475 (97.8 %), generated programs 5,985 of 5,988 (99.9 %)" src="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/pass-rates-light.svg">
+</picture>
 
-| Library                                                         | Role                                    |
-| --------------------------------------------------------------- | --------------------------------------- |
-| [Langium](https://langium.org/)                                 | Grammar, parser, AST, LSP server        |
-| [bpmn-moddle](https://github.com/bpmn-io/bpmn-moddle)           | BPMN 2.0 XML reading and writing        |
-| [bpmn-auto-layout](https://github.com/bpmn-io/bpmn-auto-layout) | Generates diagram layout data on export |
+For the corpus and the engine repositories, Operaton 2.1.0 deploys both models and never runs them.
+The reports break each rate down: [real-world corpus](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md), [engine repositories and examples](https://github.com/BPMNscript/validation/blob/main/results/purposive/report.md), [generated programs](https://github.com/BPMNscript/validation/blob/main/results/generated/report.md).
+The corpus holds the executable Camunda and Operaton models of the [GitHub BPMN Artifacts Dataset](https://doi.org/10.5281/zenodo.5903352) by Türker, Völske and Heinze that are still on GitHub and deploy on Operaton.
 
-## Repository structure
+## Install
 
-```text
-packages/
-  language/      Langium grammar, AST, validator, language server
-  transform/     IR types and the four transforms (AST/IR/XML/DSL)
-  conversion/    In-memory compile and decompile, shared by the extension and the browser worker
-  cli/           bpmns build / parse commands
-  extension/     VS Code extension: language server, conversion commands, sidebar
-  web/           Browser web worker: language server plus compile and decompile requests
-  editor/        Browser editor core on the worker: Monaco setup, language client, theme, diagram helpers
-tests/           Round-trip, fixture, and end-to-end tests
-examples/
-  spring-boot/   Operaton + Spring Boot deployment, also the e2e fixture
-docs/
-  decisions/        Architectural decision records
-  bpmn-coverage.md  BPMN elements and what happens to each
-  glossary.md       Shared vocabulary
+For the VS Code extension (VS Code 1.134 or newer), download `vscode-bpmnscript-0.3.0.vsix` from the [v0.3.0 release](https://github.com/BPMNscript/bpmnscript/releases/tag/v0.3.0) and install it:
+
+```sh
+code --install-extension vscode-bpmnscript-0.3.0.vsix
 ```
 
-## Limitations
+The CLI builds from source with Git and Node.js 24.15 or newer, except 25:
 
-- A pool name and a message flow have no textual form.
-  A collaboration imports as its executable processes, with a warning per message flow and per pool the rebuild does not draw again, and a file of several processes is rebuilt with one pool per process named after the process.
-- Lanes, data objects, data stores, text annotations and groups have no textual form and are dropped with a warning.
-  Process variables are declared with `var` and reach a step through `input` and `output` parameters.
-- An ad hoc sub-process and a complex gateway refuse the import.
-- A standard loop is dropped with a warning, so the activity runs once.
-- A compensation boundary event imports with its handler as `on <step>: compensation { }`, and a targeted compensation throw as `compensation(<step>)`.
-  A handler without a boundary event, or one the engine would run outside a repeated step, refuses the import.
-- A `decide` step refers to a deployed decision table, and the table itself is written outside BPMNscript.
-- Hand-placed diagram coordinates are discarded on import without a warning ([ADR-0009](docs/decisions/0009-auto-layout-and-expansion-hint.md)).
+```sh
+git clone --branch v0.3.0 https://github.com/BPMNscript/bpmnscript.git
+cd bpmnscript
+npm ci
+npm run build
+npx bpmns build examples/spring-boot/processes/invoice-approval.bpmnscript
+```
 
-[docs/bpmn-coverage.md](docs/bpmn-coverage.md) has the full list.
+The last command writes `invoice-approval.bpmn` next to the source, and `npx bpmns parse` turns a `.bpmn` file back into BPMNscript.
+To work on BPMNscript itself, follow [Getting started](CONTRIBUTING.md#getting-started).
 
-## Project status
+## Learn more
 
-BPMNscript was built as a bachelor's thesis at [University of Hamburg](https://www.uni-hamburg.de/), supervised by Dr. Oliver Kopp.
-The thesis asks whether a textual DSL can be a practical alternative to graphical BPMN editors for developers who prefer working in code.
+- [Language reference](packages/language/README.md): every statement, the BPMN element it compiles to, and its settings.
+- [Examples](examples/README.md): one construct or combination each.
+- [Spring Boot example](examples/spring-boot/README.md): a Spring Boot app on Operaton 2.1.0 with Java delegates, stepped through in Cockpit and Tasklist.
+- [CLI](packages/cli/README.md): `bpmns build` and `bpmns parse`, exit codes and overwriting.
+- [VS Code extension](packages/extension/README.md): completion, hover, rename, inline errors and a Convert panel.
+- [Import contract](packages/transform/README.md#the-import-contract) and [BPMN coverage](docs/bpmn-coverage.md): the import refuses what the language can't express and warns about everything it drops or changes.
+- [Transform package](packages/transform/README.md): the architecture, with the shared IR and its four transforms.
+- [Design decisions](docs/decisions/) and the [glossary](docs/glossary.md).
 
-Design decisions are written up as [Markdown ADRs](docs/decisions/) using [MADR 4.0.0](https://adr.github.io/madr/), and terms are collected in the [glossary](docs/glossary.md).
+Built on [Langium](https://langium.org/), [bpmn-moddle](https://github.com/bpmn-io/bpmn-moddle) and [bpmn-auto-layout](https://github.com/bpmn-io/bpmn-auto-layout) around a shared IR.
+Pools, lanes and data objects have no textual form ([BPMN coverage](docs/bpmn-coverage.md)).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and code style, and the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md) covers issues and pull requests.
+Everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md), and questions go to [Discussions](https://github.com/BPMNscript/bpmnscript/discussions).
+
+## Origin
+
+BPMNscript started as the bachelor thesis "A Domain-Specific Language for Business Process Model and Notation" at the University of Hamburg, supervised by Dr. Oliver Kopp.
 
 ## License
 
