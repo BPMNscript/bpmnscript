@@ -5,13 +5,130 @@
   </picture>
 </h1>
 
-Write executable business processes as text, compile them to BPMN 2.0 XML, and read existing BPMN files back as text.
+A programming language for executable BPMN 2.0 processes.
 
-BPMNscript is a textual language for executable BPMN 2.0 processes.
-Its compiler writes standard BPMN 2.0 XML with a generated diagram, which [Operaton](https://operaton.org/) deploys and any BPMN modeler opens.
-Steps run in the order you write them, so there are no sequence flows to draw, and a process lives in git next to the code it calls.
+BPMN processes are usually drawn in a modeler and stored as XML that is hard to read and to review.
+BPMNscript lets you write them as code instead, with tasks, `if`, `while` and `parallel` in the order they run.
+The compiler turns that into standard BPMN 2.0 XML with a generated diagram, ready to deploy on [Operaton](https://operaton.org/) or to open in any BPMN modeler.
+Because the process is plain text, it lives in git next to its Java delegates and shows up in code review as an ordinary diff.
+`bpmns parse` converts an existing `.bpmn` file into BPMNscript.
 
-An invoice over 1,000 needs a senior approval, and a Java delegate approves the rest:
+## Example: invoice approval
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/invoice-approval-dark.svg">
+  <img alt="BPMN diagram compiled from the example: a start event, the user task Review Invoice, an exclusive split where amount > 1000 leads to the user task Senior Approval and the default flow to the service task Auto Approve, a join, and an end event" src="docs/images/invoice-approval-light.svg">
+</picture>
+
+<details>
+<summary>BPMN 2.0 XML (102 lines)</summary>
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:operaton="http://operaton.org/schema/1.0/bpmn" id="Definitions_invoice-approval" targetNamespace="http://bpmnscript.io/processes" exporter="BPMNscript" exporterVersion="0.3.0">
+  <bpmn:process id="invoice-approval" name="Invoice Approval" isExecutable="true" operaton:historyTimeToLive="P30D">
+    <bpmn:startEvent id="ReviewStart">
+      <bpmn:extensionElements>
+        <operaton:formData>
+          <operaton:formField id="amount" label="Invoice amount" type="long" />
+        </operaton:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_ReviewStart_ReviewInvoice</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="ReviewInvoice" name="Review Invoice" operaton:assignee="demo">
+      <bpmn:incoming>Flow_ReviewStart_ReviewInvoice</bpmn:incoming>
+      <bpmn:outgoing>Flow_ReviewInvoice_Gateway_invoice-approval_2_split</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_invoice-approval_2_split" default="Flow_Gateway_invoice-approval_2_split_default">
+      <bpmn:incoming>Flow_ReviewInvoice_Gateway_invoice-approval_2_split</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_invoice-approval_2_split_SeniorApproval</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Gateway_invoice-approval_2_split_default</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gateway_invoice-approval_2_join">
+      <bpmn:incoming>Flow_SeniorApproval_Gateway_invoice-approval_2_join</bpmn:incoming>
+      <bpmn:incoming>Flow_AutoApprove_Gateway_invoice-approval_2_join</bpmn:incoming>
+      <bpmn:outgoing>Flow_Gateway_invoice-approval_2_join_Done</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="SeniorApproval" name="Senior Approval" operaton:assignee="manager">
+      <bpmn:incoming>Flow_Gateway_invoice-approval_2_split_SeniorApproval</bpmn:incoming>
+      <bpmn:outgoing>Flow_SeniorApproval_Gateway_invoice-approval_2_join</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="AutoApprove" name="Auto Approve" operaton:class="com.example.invoice.AutoApproveDelegate">
+      <bpmn:incoming>Flow_Gateway_invoice-approval_2_split_default</bpmn:incoming>
+      <bpmn:outgoing>Flow_AutoApprove_Gateway_invoice-approval_2_join</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Done">
+      <bpmn:incoming>Flow_Gateway_invoice-approval_2_join_Done</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ReviewStart_ReviewInvoice" sourceRef="ReviewStart" targetRef="ReviewInvoice" />
+    <bpmn:sequenceFlow id="Flow_Gateway_invoice-approval_2_split_SeniorApproval" name="amount &#62; 1000" sourceRef="Gateway_invoice-approval_2_split" targetRef="SeniorApproval">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${amount &gt; 1000}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_SeniorApproval_Gateway_invoice-approval_2_join" sourceRef="SeniorApproval" targetRef="Gateway_invoice-approval_2_join" />
+    <bpmn:sequenceFlow id="Flow_Gateway_invoice-approval_2_split_default" sourceRef="Gateway_invoice-approval_2_split" targetRef="AutoApprove" />
+    <bpmn:sequenceFlow id="Flow_AutoApprove_Gateway_invoice-approval_2_join" sourceRef="AutoApprove" targetRef="Gateway_invoice-approval_2_join" />
+    <bpmn:sequenceFlow id="Flow_ReviewInvoice_Gateway_invoice-approval_2_split" sourceRef="ReviewInvoice" targetRef="Gateway_invoice-approval_2_split" />
+    <bpmn:sequenceFlow id="Flow_Gateway_invoice-approval_2_join_Done" sourceRef="Gateway_invoice-approval_2_join" targetRef="Done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_invoice-approval">
+    <bpmndi:BPMNPlane id="BPMNPlane_invoice-approval" bpmnElement="invoice-approval">
+      <bpmndi:BPMNShape id="ReviewStart_di" bpmnElement="ReviewStart">
+        <dc:Bounds x="57" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReviewInvoice_di" bpmnElement="ReviewInvoice">
+        <dc:Bounds x="175" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_invoice-approval_2_split_di" bpmnElement="Gateway_invoice-approval_2_split" isMarkerVisible="true">
+        <dc:Bounds x="350" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SeniorApproval_di" bpmnElement="SeniorApproval">
+        <dc:Bounds x="475" y="30" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_invoice-approval_2_join_di" bpmnElement="Gateway_invoice-approval_2_join" isMarkerVisible="true">
+        <dc:Bounds x="650" y="45" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Done_di" bpmnElement="Done">
+        <dc:Bounds x="807" y="52" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="AutoApprove_di" bpmnElement="AutoApprove">
+        <dc:Bounds x="475" y="170" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ReviewStart_ReviewInvoice_di" bpmnElement="Flow_ReviewStart_ReviewInvoice">
+        <di:waypoint x="93" y="70" />
+        <di:waypoint x="175" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ReviewInvoice_Gateway_invoice-approval_2_split_di" bpmnElement="Flow_ReviewInvoice_Gateway_invoice-approval_2_split">
+        <di:waypoint x="275" y="70" />
+        <di:waypoint x="350" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_invoice-approval_2_split_SeniorApproval_di" bpmnElement="Flow_Gateway_invoice-approval_2_split_SeniorApproval">
+        <di:waypoint x="400" y="70" />
+        <di:waypoint x="475" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_invoice-approval_2_split_default_di" bpmnElement="Flow_Gateway_invoice-approval_2_split_default">
+        <di:waypoint x="375" y="95" />
+        <di:waypoint x="375" y="210" />
+        <di:waypoint x="475" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_SeniorApproval_Gateway_invoice-approval_2_join_di" bpmnElement="Flow_SeniorApproval_Gateway_invoice-approval_2_join">
+        <di:waypoint x="575" y="70" />
+        <di:waypoint x="650" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_Gateway_invoice-approval_2_join_Done_di" bpmnElement="Flow_Gateway_invoice-approval_2_join_Done">
+        <di:waypoint x="700" y="70" />
+        <di:waypoint x="807" y="70" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_AutoApprove_Gateway_invoice-approval_2_join_di" bpmnElement="Flow_AutoApprove_Gateway_invoice-approval_2_join">
+        <di:waypoint x="575" y="210" />
+        <di:waypoint x="675" y="210" />
+        <di:waypoint x="675" y="95" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
+```
+
+</details>
 
 ```bpmnscript
 process invoice-approval {
@@ -30,37 +147,25 @@ process invoice-approval {
 }
 ```
 
-`bpmns build` compiles it to:
+Without the diagram, the XML is a median 6.68 times as long as its source across the 35 example programs ([notation report](https://github.com/BPMNscript/validation/blob/main/results/notation/report.md)).
+
+## Compatibility with existing diagrams
+
+BPMNscript v0.3.0 imported 5,946 executable models from GitHub and 2,475 from the Operaton and Camunda 7 repositories and its own examples, compiled each one back and compared the result with the original.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/invoice-approval-dark.svg">
-  <img alt="BPMN diagram compiled from the example: a start event, the user task Review Invoice, an exclusive split where amount > 1000 leads to the user task Senior Approval and the default flow to the service task Auto Approve, a join, and an end event" src="docs/images/invoice-approval-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/compatibility-dark.svg">
+  <img alt="Compatibility at BPMNscript v0.3.0. Real-world GitHub models, 5,946: 1,819 work as is, 3,811 work after small automatic changes, 263 need manual changes, 53 are not supported. Engine repositories and examples, 2,475: 371 work as is, 2,049 work after small automatic changes, 49 need manual changes, 6 are not supported" src="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/compatibility-light.svg">
 </picture>
 
-Without the diagram, that XML is a median 6.68 times as long as its source across the 35 example programs ([notation report](https://github.com/BPMNscript/validation/blob/main/results/notation/report.md)).
+| Result                              | What happens                                                                                                            |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Works as is                         | The rebuilt model equals the original.                                                                                  |
+| Works after small automatic changes | The import derives missing names, drops pass-through gateways or adds the gateways and end events the original implied. |
+| Needs manual changes                | The import changes something Operaton reads and warns about most of it.                                                 |
+| Not supported                       | The import refuses a construct BPMNscript can't express, or the rebuild fails.                                          |
 
-## Round-trip results
-
-The [validation](https://github.com/BPMNscript/validation) repository imports each model as BPMNscript, compiles it back and compares the two:
-
-```mermaid
-flowchart LR
-    ORIG["original .bpmn"] -- bpmns parse --> SRC[".bpmnscript"]
-    SRC -- bpmns build --> REB["rebuilt .bpmn"]
-    ORIG --> CMP["compare models (documented tolerances)"]
-    REB --> CMP
-    ORIG --> DEP["Operaton deploys both"]
-    REB --> DEP
-```
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/pass-rates-dark.svg">
-  <img alt="Pass rates at BPMNscript v0.3.0: real-world corpus 5,630 of 5,946 (94.7 %), engine repositories and examples 2,420 of 2,475 (97.8 %), generated programs 5,985 of 5,988 (99.9 %)" src="https://raw.githubusercontent.com/BPMNscript/validation/main/docs/images/pass-rates-light.svg">
-</picture>
-
-For the corpus and the engine repositories, Operaton 2.1.0 deploys both models and never runs them.
-The reports break each rate down: [real-world corpus](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md), [engine repositories and examples](https://github.com/BPMNscript/validation/blob/main/results/purposive/report.md), [generated programs](https://github.com/BPMNscript/validation/blob/main/results/generated/report.md).
-The corpus holds the executable Camunda and Operaton models of the [GitHub BPMN Artifacts Dataset](https://doi.org/10.5281/zenodo.5903352) by Türker, Völske and Heinze that are still on GitHub and deploy on Operaton.
+The [validation](https://github.com/BPMNscript/validation) repository holds the compatibility tests and the reports for the [GitHub models](https://github.com/BPMNscript/validation/blob/main/results/corpus/report.md) and the [engine repositories and examples](https://github.com/BPMNscript/validation/blob/main/results/purposive/report.md).
 
 ## Install
 
@@ -99,8 +204,10 @@ Pools, lanes and data objects have no textual form ([BPMN coverage](docs/bpmn-co
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and code style, and the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md) covers issues and pull requests.
-Everyone taking part follows the [code of conduct](https://github.com/BPMNscript/.github/blob/main/CODE_OF_CONDUCT.md), and questions go to [Discussions](https://github.com/BPMNscript/bpmnscript/discussions).
+To contribute, start with the [organization contributing guide](https://github.com/BPMNscript/.github/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and code style for this repository.
+Report bugs and request features in [issues](https://github.com/BPMNscript/bpmnscript/issues), and ask questions in [Discussions](https://github.com/BPMNscript/bpmnscript/discussions).
+Pull requests are welcome.
 
 ## Origin
 
