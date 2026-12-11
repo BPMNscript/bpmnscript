@@ -35,7 +35,7 @@
     "@bpmn-script/conversion": "0.3.0",
     "@bpmn-script/language": "0.3.0",
     "langium": "^4.4.2",
-    "vscode-languageserver": "~10.1.2"
+    "vscode-languageserver": "~11.0.2"
   },
   "devDependencies": {
     "esbuild": "~0.28.2",
