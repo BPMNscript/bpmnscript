@@ -34,7 +34,7 @@
     "@bpmn-script/conversion": "0.3.0",
     "@codingame/monaco-vscode-api": "41.0.0",
     "@codingame/monaco-vscode-editor-api": "37.6.1",
-    "monaco-languageclient": "11.0.3",
+    "monaco-languageclient": "11.1.0",
     "vitest": "^5.0.5",
     "vscode-languageclient": "12.0.0"
   }
